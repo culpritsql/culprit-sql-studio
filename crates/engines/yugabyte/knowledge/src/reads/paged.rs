@@ -1,12 +1,12 @@
 //! YSQL page selection, bounded decoding, and final identity evidence on one admitted source.
 use super::approval::Approval;
-use super::members;
 use super::native::{
     self,
     metadata::{self, Metadata},
     schema, statements as counters,
 };
 use super::recipes::{Registration, Route, TELEMETRY};
+use super::{history, members};
 use crate::{
     catalog_scan::OriginalRelation,
     family::{
@@ -21,7 +21,7 @@ use crate::{
 use culprit_check_kit::statement_changes::{CounterEpoch, MAX_LISTED, StatementRecord, listed_within};
 use culprit_model::{
     Engine, MeasurementScope, Result,
-    coverage::{HiddenRows, OtherMembers, SourcePart, UnreadAnswer},
+    coverage::{HiddenRows, OtherMembers, SourcePart, UnreadAnswer, WhyPartial},
     error::{DeclaredRight, Held},
 };
 use culprit_protocol::{
@@ -87,6 +87,11 @@ fn counts_index_reads(recipe: Recipe) -> bool {
     matches!(recipe, Recipe::Schema(schema::Kind::Indexes))
 }
 
+/// Whatever a node counts or is set to. The definitions are those of the whole database, whichever node lists them.
+fn is_about_one_node(recipe: Recipe) -> bool {
+    !matches!(recipe, Recipe::Schema(schema::Kind::Tables | schema::Kind::Catalog(_)))
+}
+
 /// The rights without which the node leaves something out of a list and says nothing.
 fn needs_of(recipe: Recipe) -> &'static [DeclaredRight] {
     match recipe {
@@ -118,6 +123,9 @@ pub(super) fn statements(read: &Registration, server: &Probe) -> Result<Vec<Stri
         statements.push(query(recipe, server, Some(layout), Some(&condition), &read.limit, grammar)?);
     }
     statements.push(query(recipe, server, layout.as_ref(), None, &read.limit, grammar)?);
+    if recipe == Recipe::Plans {
+        statements.push(history::TRACKED_SQL.into());
+    }
     Ok(statements)
 }
 
@@ -230,6 +238,9 @@ impl PageCapture {
         approval.ensure_active()?;
         let meta = metadata::read(reader, &self.host, self.port).await?;
         approval.admit(reader, &meta)?;
+        if is_about_one_node(self.recipe) {
+            meta.named()?;
+        }
         let layout = if counts_statements(self.recipe) {
             Some(counters::Layout::read(reader, &meta, self.owner.spec()).await?)
         } else {
@@ -334,6 +345,9 @@ impl PageCapture {
         let cut = left_out_rows(self.rows_read, row_limit(self.recipe, &self.budget));
         let unchanged = before.metadata.same_source(&after);
         let hidden = self.hidden(reader).await;
+        if self.recipe == Recipe::Plans && self.rows_read == 0 && history::keeps_no_plans(reader).await? {
+            return Err(history::not_kept().into_error());
+        }
         let complete = reader.notices() == before.notices;
         self.complete = unchanged && complete && !cut;
         // If something else answers at the end, the host drops the read with all its rows.
@@ -346,14 +360,18 @@ impl PageCapture {
             scopes: vec![
                 SnapshotScope::Available {
                     source: self.recipe.source().into(),
-                    complete,
                     failure: None,
                     unread_counts: Vec::new(),
-                    part: cut.then_some(SourcePart::FirstRows { of: self.all_rows }),
+                    part: cut
+                        .then_some(SourcePart::FirstRows { of: self.all_rows })
+                        .or((!complete).then_some(SourcePart::Because(WhyPartial::LeftOut))),
                     unread_texts: self.unread_texts.clone(),
                     unread_use: None,
                     other_members: self.others.clone(),
                     unproven_right: None,
+                    unplaced: None,
+                    hidden_start: None,
+                    server_started_at: None,
                 }
                 .without_hidden(hidden),
             ],

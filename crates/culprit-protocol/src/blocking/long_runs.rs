@@ -1,7 +1,7 @@
 //! What the polls recorded of requests that run for long. `culprit-checks` decides what is too long.
 use super::WatchMark;
 use crate::activity::RunKey;
-use culprit_model::{ActivityKey, Counter, UtcInstant, workload::family::WorkExtent};
+use culprit_model::{ActivityKey, Counter, UtcInstant, identity::valid_activity_label, workload::family::WorkExtent};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -30,6 +30,20 @@ pub struct LongRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub usual: Option<UsualRun>,
+    /// The one wait in which every poll has found it so far. `None` as soon as one of them found it otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub always_in: Option<SameWait>,
+}
+
+/// So many polls in a row found a request in this wait, and none found it in another one or at work.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub struct SameWait {
+    pub wait_type: String,
+    pub polls: u32,
 }
 
 /// How long the same work took before.
@@ -130,7 +144,14 @@ impl LongRequest {
             && self.keys.len() <= MAX_RUN_KEYS
             && self.keys.iter().all(RunKey::is_valid)
             && self.locked_ms <= self.longest_ms
+            && self.always_in.as_ref().is_none_or(SameWait::is_valid)
             && self.usual.as_ref().is_none_or(UsualRun::is_valid)
+    }
+}
+
+impl SameWait {
+    fn is_valid(&self) -> bool {
+        self.polls > 0 && valid_activity_label(&self.wait_type)
     }
 }
 
@@ -139,3 +160,6 @@ impl UsualRun {
         self.longest_ms.get() > 0 && self.limit_ms > 0
     }
 }
+
+#[cfg(test)]
+mod tests;

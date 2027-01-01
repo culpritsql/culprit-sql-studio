@@ -96,6 +96,9 @@ ORDER BY fk.parent_object_id,fk.object_id OPTION(MAXDOP 1)
 }
 pub const CATALOG_CHANGED: &str = "culprit_statistics_catalog_changed";
 // Limit the statistics themselves. A table may have no statistics or many of them.
+/// A readable replica makes temporary statistics when it needs newer ones. SQL Server keeps them itself, a restart
+/// removes them, and nobody can update them, so they aren't in the list.
+/// https://learn.microsoft.com/sql/relational-databases/statistics/statistics#statistics-options
 fn statistics_metadata(window: CatalogWindow) -> String {
     let predicate = window.objects("AND", "t.object_id") + &window.objects("AND", "st.object_id");
     format!(
@@ -104,7 +107,7 @@ SELECT TOP (@P1) t.object_id,t.create_date,t.name AS table_name,s.name AS schema
  st.stats_id,st.name AS stats_name,st.auto_created,st.user_created,st.no_recompute
 FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id
 JOIN sys.stats st ON st.object_id=t.object_id
-WHERE t.is_ms_shipped=0 {predicate} ORDER BY t.object_id,st.stats_id"#
+WHERE t.is_ms_shipped=0 AND st.is_temporary=0 {predicate} ORDER BY t.object_id,st.stats_id"#
     )
 }
 
@@ -517,9 +520,12 @@ INSERT @groups SELECT TOP (@every) mig.index_group_handle,mig.index_handle FROM 
 }
 pub(crate) use database_missing_index_groups;
 
+/// SQL Server 2019 is the first one with this view. An older one answers with a row that names nothing.
 pub const MISSING_INDEX_QUERIES_SQL: &str = concat!(
     database_missing_index_groups!(),
-    "SELECT TOP (@P1) q.group_handle, CONVERT(varchar(20), q.query_hash, 1) AS query_hash
+    "IF OBJECT_ID(N'sys.dm_db_missing_index_group_stats_query') IS NULL
+ SELECT CAST(NULL AS int) AS group_handle,CAST(NULL AS varchar(20)) AS query_hash
+ELSE SELECT TOP (@P1) q.group_handle, CONVERT(varchar(20), q.query_hash, 1) AS query_hash
 FROM sys.dm_db_missing_index_group_stats_query q JOIN @groups mig ON mig.group_handle=q.group_handle
 OPTION(FORCE ORDER,LOOP JOIN,MAXDOP 1)"
 );
@@ -550,7 +556,7 @@ pub fn bracket_list(value: Option<String>) -> Result<Vec<String>> {
     }
 }
 
-pub const SEQUENCES_SQL: &str = "SELECT CONCAT('sequence:',q.object_id) AS native_id,s.name + '.' + q.name AS name, CAST(NULL AS nvarchar(512)) AS table_name,
+const SEQUENCES_SQL: &str = "SELECT CONCAT('sequence:',q.object_id) AS native_id,s.name + '.' + q.name AS name, CAST(NULL AS nvarchar(512)) AS table_name,
  CONVERT(nvarchar(40), q.current_value) AS current_value, CONVERT(nvarchar(40), q.increment) AS step,
  CONVERT(nvarchar(40), q.minimum_value) AS min_value, CONVERT(nvarchar(40), q.maximum_value) AS max_value,
  CAST(q.is_cycling AS int) AS cycles, 1 AS allocated
@@ -563,3 +569,25 @@ pub const SEQUENCES_SQL: &str = "SELECT CONCAT('sequence:',q.object_id) AS nativ
  CASE TYPE_NAME(c.system_type_id) WHEN 'tinyint' THEN '255' WHEN 'smallint' THEN '32767' WHEN 'int' THEN '2147483647' WHEN 'bigint' THEN '9223372036854775807' WHEN 'numeric' THEN REPLICATE('9', c.precision) WHEN 'decimal' THEN REPLICATE('9', c.precision) END,
  0, 1 FROM sys.identity_columns c JOIN sys.tables t ON t.object_id = c.object_id
  JOIN sys.schemas s ON s.schema_id = t.schema_id WHERE t.is_ms_shipped = 0 AND c.last_value IS NOT NULL";
+
+/// All sequences and identity columns, or as many as one read may bring, and how many there are. Those with the smallest part
+/// of their range left come first, as `SequenceCapacity::remaining` measures it. One that starts over by itself has no end.
+///
+/// A small table keeps them in that order, so the server neither sorts nor hashes: that would take query memory, for which
+/// this read would have to wait while memory is short.
+pub fn sequences_sql() -> String {
+    let columns = "native_id,name,table_name,current_value,step,min_value,max_value,cycles,allocated";
+    format!(
+        "DECLARE /* culprit */ @every bigint=9223372036854775807;
+DECLARE @sequences TABLE(part_left float NOT NULL,place int IDENTITY,native_id nvarchar(60) NOT NULL,name nvarchar(400) NOT NULL,
+ table_name nvarchar(400) NULL,current_value nvarchar(40) NULL,step nvarchar(40) NULL,min_value nvarchar(40) NULL,max_value nvarchar(40) NULL,
+ cycles int NOT NULL,allocated int NOT NULL,PRIMARY KEY(part_left,place));
+INSERT @sequences(part_left,{columns})
+SELECT TOP (@every) ISNULL(CASE WHEN cycles=1 THEN NULL WHEN LEFT(step,1)='-' THEN CONVERT(float,current_value)-CONVERT(float,min_value)
+ ELSE CONVERT(float,max_value)-CONVERT(float,current_value) END/NULLIF(CONVERT(float,max_value)-CONVERT(float,min_value),0),2),{columns}
+FROM ({SEQUENCES_SQL}) AS listed OPTION(LOOP JOIN,MAXDOP 1,OPTIMIZE FOR(@every=1));
+DECLARE @all bigint=(SELECT COUNT_BIG(*) FROM @sequences);
+SELECT TOP (@P1) {columns},@all AS {ALL_SEQUENCES} FROM @sequences ORDER BY part_left,place OPTION(MAXDOP 1)"
+    )
+}
+pub const ALL_SEQUENCES: &str = "all_sequences";

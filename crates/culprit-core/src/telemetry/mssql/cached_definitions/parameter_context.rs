@@ -66,8 +66,7 @@ fn context() -> PlanParameterContext {
 fn original_safe_comparisons_bind_the_exact_native_statement_payload_and_source_before_redaction() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let source = source();
-    let mut definition = culprit_mssql::test_support::type_schema::retained();
-    definition.redact();
+    let mut definition = culprit_mssql::test_support::type_schema::masked();
     let proof = bind_retained_parameter_context(&source, &definition, context()).unwrap();
     assert!(parameter_context_matches_source(&proof, &source, &definition));
     assert_eq!(proof.context.parameters[0].data_type.as_deref(), Some("[sales].[dbo].[CustomerType]"));
@@ -129,8 +128,7 @@ fn excessive_metadata_retains_an_explicit_gap_without_a_selected_parameter_subse
 #[test]
 fn unsafe_original_metadata_cannot_gain_export_authority_by_being_masked_later() {
     let source = source();
-    let mut definition = culprit_mssql::test_support::type_schema::retained();
-    definition.redact();
+    let mut definition = culprit_mssql::test_support::type_schema::masked();
     let mut proof = bind_retained_parameter_context(&source, &definition, context()).unwrap();
     proof.context.parameters[0].data_type = Some("varchar(9) DEFAULT 'private-value'".into());
     proof.input_sha256 =

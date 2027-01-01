@@ -49,13 +49,16 @@ impl ReadDeclaration {
 impl ReadKind {
     pub fn subject(self) -> RecipeSubject {
         match self {
-            Self::Instance(_) | Self::GroupMemberLog => RecipeSubject::Shared(SharedResourceKind::Instance),
+            Self::Instance(_) | Self::GroupMemberLog | Self::ConflictLosers => {
+                RecipeSubject::Shared(SharedResourceKind::Instance)
+            }
             Self::Activity
             | Self::Blocking
             | Self::MetadataLocks
             | Self::DeadlockHistory
             | Self::CurrentRequestWork
             | Self::RuntimeDistributions
+            | Self::ReplicaWriters
             | Self::Jobs
             | Self::Snapshot(_) => RecipeSubject::Database,
         }
@@ -74,6 +77,12 @@ impl ReadKind {
             Self::GroupMemberLog => {
                 TelemetryCollection::Snapshot(DatasetFields::Native(MysqlCaptureDataset::GroupMemberLog.into()))
             }
+            Self::ConflictLosers => {
+                TelemetryCollection::Snapshot(DatasetFields::Native(MysqlCaptureDataset::ConflictLosers.into()))
+            }
+            Self::ReplicaWriters => {
+                TelemetryCollection::Snapshot(DatasetFields::Native(MysqlCaptureDataset::ReplicaWriters.into()))
+            }
             Self::Snapshot(kind) => TelemetryCollection::Snapshot(kind.dataset()),
         }
     }
@@ -85,7 +94,7 @@ impl InstanceRead {
             Self::SessionMemory => DatasetFields::Native(MysqlCaptureDataset::SessionMemory.into()),
             Self::GroupReplication => DatasetFields::Native(MysqlCaptureDataset::GroupReplication.into()),
             Self::Galera => DatasetFields::Native(MysqlCaptureDataset::Galera.into()),
-            Self::ThreadPool => DatasetFields::Operational,
+            Self::ThreadPool => DatasetFields::Native(MysqlCaptureDataset::ThreadPool.into()),
         }
     }
 }

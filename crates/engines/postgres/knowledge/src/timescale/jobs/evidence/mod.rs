@@ -7,7 +7,7 @@ use culprit_model::{
     Counter, Error, NativeIdentity, ObservationBounds, Result, SourceState, StateSourceCoverage, plan::digest,
     time::canonical_time, valid_digest,
 };
-use culprit_postgres_portable::{ID, failure_kind::PostgresFailureKind};
+use culprit_postgres_portable::ID;
 use culprit_protocol::{CollectionStop, SourcePartition, own_rows::StoredRow};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -15,14 +15,17 @@ use ts_rs::TS;
 mod continuous_aggregates;
 pub mod decode;
 mod freshness;
+pub mod incidents;
 mod original;
 mod points;
+#[cfg(test)]
+mod tests;
 pub use continuous_aggregates::{
     MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS, TimescaleContinuousAggregate, TimescaleInvalidation,
     TimescaleMaterialization, TimescaleRelationLabel,
 };
 pub use freshness::TimescaleMaterializationObjective;
-pub use original::{SchedulerIncident, TimescaleOriginal};
+pub use original::{FailedJobRun, SchedulerIncident, TimescaleOriginal};
 pub use points::{
     TimescaleJobLastRun, TimescaleJobProcedure, TimescaleJobProcedureOrigin, TimescaleJobRun, TimescaleJobState,
     TimescaleJobStatistics, TimescaleJobTimestamp, TimescaleReportedJobProcedure, TimescaleReportedJobState,
@@ -51,7 +54,11 @@ fn invalid() -> Error {
 pub const TIMESCALE_JOBS_SOURCE: &str = super::JOBS.name;
 pub const TIMESCALE_JOB_RUNS_SOURCE: &str = super::JOB_RUNS.name;
 pub const TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE: &str = super::CONTINUOUS_AGGREGATES.name;
-pub const MAX_TIMESCALE_JOB_OBSERVATIONS: usize = 512;
+pub const MAX_JOB_STATE_ROWS: u32 = 256;
+pub const MAX_JOB_RUN_ROWS: u32 = 256;
+/// Each of the three lists has places of its own.
+pub const MAX_TIMESCALE_JOB_OBSERVATIONS: usize =
+    (MAX_JOB_STATE_ROWS + MAX_JOB_RUN_ROWS + MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS) as usize;
 pub const MAX_TIMESCALE_JOB_LABEL_BYTES: usize = 1024;
 pub const TIMESCALE_JOB_HISTORY_HOURS: i64 = 24;
 
@@ -168,6 +175,10 @@ impl TimescaleJobsMetadata {
     pub fn available(&self, kind: TimescaleJobViewKind) -> bool {
         self.view(kind).is_some_and(|view| view.state == TimescaleJobViewState::Available)
     }
+    /// The server shows the runs of a job to its owner and to the owner of the database.
+    pub fn shows_runs_of(&self, state: &TimescaleJobState) -> bool {
+        self.run_visibility == TimescaleJobRunVisibility::DatabaseOwner || state.runs_shown
+    }
     pub fn is_valid(&self) -> bool {
         if self.views.len() != 5 || ObservationBounds::new(&self.run_window.from, &self.run_window.until).is_none() {
             return false;
@@ -254,6 +265,11 @@ impl TimescaleJobsMetadata {
     }
 }
 
+/// The scheduler runs in one server process, so its rows belong to that run of the server.
+pub(crate) fn names_its_server(partition: &SourcePartition) -> bool {
+    matches!(partition, SourcePartition::InstanceLocal { epoch: Some(_), .. })
+}
+
 /// The host identifies the original row and supplies the already validated native point.
 pub trait SchedulerRow {
     fn scheduler_point(&self) -> Option<(&str, &str, TimescaleJobPoint<'_>)>;
@@ -283,7 +299,7 @@ impl<Row: SchedulerRow> culprit_protocol::scheduler::SchedulerMetadata<Row> for 
         if !snapshot.context.is_valid()
             || snapshot.context.target.engine() != ID
             || snapshot.context.target.database().is_none()
-            || snapshot.context.partition != SourcePartition::Target
+            || !names_its_server(&snapshot.context.partition)
             || snapshot.context.database_writable != snapshot.metadata.database_writable
             || snapshot.context.observed_from.len() > 64
             || snapshot.context.observed_until.len() > 64

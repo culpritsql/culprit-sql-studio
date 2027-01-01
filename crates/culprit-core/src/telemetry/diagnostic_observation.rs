@@ -8,13 +8,13 @@ use super::{
 use crate::telemetry::DiagnosticRevision;
 use culprit_check_kit::incident_limit::Trouble;
 use culprit_checks::blocking::{
-    LockCase, RunLimits, Sorted, TwoPolls, earlier_texts, has_most_of, is_long_at_work, is_over, known_limit_ms,
-    long_requests, longest_of_each, running_limit_ms, runs_are_over, short_waits, speak_for, waits_for_lock,
-    watch_pauses, watched, worth_a_case,
+    AllAlong, LockCase, OnThisServer, RunLimits, Sorted, TwoPolls, client_says_why, earlier_texts, has_most_of,
+    is_long_at_work, is_over, known_limit_ms, long_requests, longest_of_each, running_limit_ms, runs_are_over,
+    short_waits, speak_for, waits_for_lock, watch_pauses, watched, worth_a_case,
 };
 use culprit_checks::following::is_unseen_for_long;
-use culprit_model::{ActivityKey, ActivityScopeBasis, error_detail::CollectionStop, waits::WaitMechanism};
-use culprit_protocol::diagnostic_revision::{Absence, Miss, ReadLacks, RevisionEpisode, RevisionSignal};
+use culprit_model::{ActivityKey, error_detail::CollectionStop, waits::WaitMechanism};
+use culprit_protocol::diagnostic_revision::{Absence, Miss, ReadLacks, RevisionEpisode};
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
     activity::SessionKind,
@@ -24,6 +24,7 @@ use culprit_protocol::{
 mod earlier_poll;
 mod heavy_statements;
 mod later_read;
+mod one_target;
 mod originals;
 mod replication_pressure;
 mod waits;
@@ -83,7 +84,18 @@ pub fn observe_diagnostic_activity<'l>(
     limits: impl Into<RunLimits<'l>>,
     analyzed_at: &str,
 ) -> Result<DiagnosticObservationUpdate> {
-    let limits: RunLimits<'_> = limits.into();
+    observe_one_of_several(source, input, rows, previous, (limits.into(), None), analyzed_at)
+}
+
+/// The same where the collector also watches something else on this server.
+pub(crate) fn observe_one_of_several(
+    source: &CollectionDescription,
+    input: &DiagnosticCaptureRef,
+    rows: &[DiagnosticActivityRow<'_>],
+    previous: Option<&DiagnosticCheckpoint>,
+    (limits, on_this_server): (RunLimits<'_>, Option<&OnThisServer<DiagnosticEpisode>>),
+    analyzed_at: &str,
+) -> Result<DiagnosticObservationUpdate> {
     let policy = limits.policy;
     policy.validate()?;
     let frame =
@@ -91,22 +103,33 @@ pub fn observe_diagnostic_activity<'l>(
     let native = frame.native();
     let at = culprit_model::UtcInstant::parse(&native.at).map_err(|_| culprit_model::locate_error!(invalid()))?;
     let scope = source.diagnostic_scope()?;
-    let before = previous.and_then(|checkpoint| checkpoint.watch.as_ref());
+    let polled = (&scope.partition, input.source_scope_id.as_str());
+    let before = previous.and_then(|checkpoint| checkpoint.watches.of(&scope));
+    let before = before.map(|watch| watch.in_scope(polled));
+    let before = before.as_deref();
     let sees_all_waits = frame.sees_all(SessionKind::Waits);
-    let mut watch = watched(before, &input.source_scope_id, &at, sees_all_waits);
+    let mut watch = watched(before, polled, &at, sees_all_waits);
+    watch.hides_its_start = scope.hidden_start.is_some();
     let requests = || rows.iter().map(|row| row.observation);
     let sees_every_request = frame.sees_all(SessionKind::Runs);
     watch_pauses(requests(), sees_every_request, before, &mut watch);
     let long = long_requests(requests(), sees_every_request, before, limits, &mut watch);
-    let mut batch = Baseline::admit(previous, &[], &scope, input, &at, analyzed_at)?;
+    // The poll can be the first read of a new process. Then it speaks for everything that lived in the one before, also for
+    // what another source saw there.
+    let ended_by_restart = |episode: &DiagnosticEpisode| {
+        episode.history().ended_by_new_process(&scope, input, &at, native.server_started_at())
+    };
+    let batch = Baseline::admit(previous, &[], &scope, input, &at, analyzed_at)?;
+    let mut batch = batch.without(|episode| ended_by_restart(episode).is_some());
     let mut focuses = Vec::new();
     let mut too_short = Vec::new();
     let classified = ActivityEvidence::select_frame(&frame, policy, |row| known_limit_ms(&row.key, &long))?;
     let uncertain_blocking = ActivityEvidence::context_for_frame(&frame, &classified.uncertain);
     let waits = lock_waits(&frame);
-    // Without an actual native member/generation, these are private capture-local points only. Keeping one
-    // unresolvable durable episode per poll would exhaust the working set without establishing continuity.
-    if scope.partition.continuity_gap().is_none() {
+    let can_be_followed = scope.partition.can_be_followed(scope.hidden_start.as_deref());
+    // If nobody can tell whether the next poll sees the same sessions, these are private capture-local points only. Keeping
+    // one unresolvable durable episode per poll would exhaust the working set without establishing continuity.
+    if can_be_followed {
         let (mut cases, unnamed) = waits::behind_sessions(&frame, &waits, batch.ongoing());
         let mut of_requests = Vec::new();
         let blocked = |key: &ActivityKey| DiagnosticSignal::Activity {
@@ -118,6 +141,14 @@ pub fn observe_diagnostic_activity<'l>(
             let conditions = classified.conditions.get(&row.key);
             !waits_for_lock(row) && conditions.is_some_and(|found| found.contains(&ActivityCondition::Blocked))
         };
+        let polls = TwoPolls::new(before, &watch.scope_id, &at);
+        let takes_too_long = |row: &ActivityObservation| {
+            let conditions = classified.conditions.get(&row.key);
+            conditions.is_some_and(|found| found.contains(&ActivityCondition::LongRunning))
+                && running_limit_ms(row, policy, &long).is_some_and(|limit| is_long_at_work(row, before, &watch, limit))
+        };
+        let all_along = AllAlong::of(requests(), &long, takes_too_long);
+        let polls = polls.and_all_along(&all_along);
         let longest = longest_of_each(frame.index(), sees_all_waits, blocked_without_lock, |row| {
             batch.is_ongoing(&blocked(&row.key))
         });
@@ -128,26 +159,41 @@ pub fn observe_diagnostic_activity<'l>(
             let conditions = classified.conditions.get(&row.key);
             let uncertain = uncertain_blocking.contains(&row.key);
             let mut signals = signals(row, conditions, uncertain, policy, source.target.engine());
+            let its_client =
+                signals.iter().find(|signal| signal.waits_for_client()).map(|signal| signal.declared().limit);
+            let client_says_why = its_client.is_some_and(|limit| client_says_why(row, limit, polls, &long))
+                || batch.ongoing().any(|episode| episode.signal.waits_for_client() && episode.is_shown_by(&row.key));
             signals.retain(|signal| {
                 let speaks_for_others = longest.contains(&row.key) || *signal != blocked(&row.key);
                 let limit = running_limit_ms(row, policy, &long);
-                let runs_long = limit.is_some_and(|limit| is_long_at_work(row, before, &watch, limit));
                 let covered = matches!(signal, DiagnosticSignal::Activity { condition, .. }
                     if waits.cover(*condition, row, limit)
-                        || *condition == ActivityCondition::LongRunning && !runs_long);
+                        || *condition == ActivityCondition::LongRunning && (client_says_why || !takes_too_long(row)));
                 batch.is_ongoing(signal) || speaks_for_others && !covered
             });
             of_requests.extend(signals.into_iter().map(|signal| (signal, row)));
         }
         let ongoing: Vec<_> = batch.ongoing().collect();
-        let polls = TwoPolls::new(before, &watch.scope_id, &at);
+        let elsewhere = on_this_server
+            .map(|others| one_target::Elsewhere::new(others, (&frame, &waits), of_requests.clone(), polls, &long));
         cases.extend(waits::of_requests(of_requests, polls, &long, &ongoing));
         let is_open = |case: &waits::Seen<'_>| waits::is_open(case, &ongoing);
         let names = |case: &waits::Seen<'_>, row: &ActivityObservation| match case.wait.contended() {
             Some(contended) => has_most_of(frame.index(), &contended, row),
             None => matches!(case.wait, DiagnosticSignal::LockWait { .. }) && waits.end_with(case.shown_by, row),
         };
-        let Sorted { cases, others } = worth_a_case(cases, is_open, names, sees_all_waits, before, &mut watch);
+        let Sorted { mut cases, others } = worth_a_case(cases, is_open, names, sees_all_waits, polls, &mut watch);
+        let mut at_the_server = Vec::new();
+        cases.retain(|case| {
+            let Some(elsewhere) = &elsewhere else { return true };
+            let Some(open) = ongoing.iter().copied().find(|episode| episode.signal == case.wait) else {
+                return !elsewhere.has(case, &at);
+            };
+            let other = elsewhere.at_the_server(case, &at);
+            let stays = other.is_none();
+            at_the_server.extend(other.map(|other| (open, other)));
+            stays
+        });
         let owner = culprit_portable_roster::profile_for_id(&source.target.engine());
         let owner = owner.ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         too_short = short_waits(&(&frame).into(), &others, input, &at, owner)?;
@@ -164,7 +210,7 @@ pub fn observe_diagnostic_activity<'l>(
                 if let Some(queue) = unnamed.of(&signal) {
                     episode.queue = Some(queue.clone());
                 }
-                episode.count_sample(&waiting, &long, &watch);
+                episode.count_sample(&waiting, &long, all_along.polls_before(&waiting), &watch);
                 if episode.signal.asks_about_others() {
                     episode.can_be_named_later = waiting.iter().any(|row| row.can_be_named_later());
                     if before.is_none() {
@@ -198,18 +244,19 @@ pub fn observe_diagnostic_activity<'l>(
                 batch.goes_on_in(episode, other, proof);
             }
         }
+        for (episode, other) in at_the_server {
+            batch.goes_on_at_the_server(episode, other);
+        }
         speak_for(&mut watch, &lock_cases, rows.iter().map(|row| row.observation));
     }
     let mut batch = batch.watched(watch.clone());
     let clock_went_back = batch.clock_went_back();
-    // The poll can be the first read of a new process. Then it speaks for everything that lived in the one before, also for
-    // what another source saw there.
     batch.review_absences(is_unseen_for_long, |episode| {
-        if let Some(ended) = episode.history().ended_by_new_process(&scope, input, &at, native.server_started_at()) {
+        if let Some(ended) = ended_by_restart(episode) {
             let issue = (episode.owes_primary_analysis() && !was_answered(episode)).then(|| too_late(episode));
             return Some(Absence { miss: Miss::Over(ended), issue });
         }
-        if !scope.partition.is_qualified() || episode.signal.is_capture_point() || !episode.scope.same_member(&scope) {
+        if !can_be_followed || !episode.scope.same_member(&scope) {
             return None;
         }
         // Only a missing actor in a complete native inventory can prove recovery.
@@ -222,14 +269,16 @@ pub fn observe_diagnostic_activity<'l>(
             return None;
         }
         let issue = if gone {
-            (episode.owes_primary_analysis() && !was_answered(episode) && !can_still_ask(episode))
-                .then(|| too_late(episode))
+            stays_unanswered(episode)
         } else {
             matches!(&episode.signal, DiagnosticSignal::Activity { policy: original, .. } if original != policy)
                 .then_some(DiagnosticAnalysisIssue::PolicyChanged)
         };
+        let request_goes_on = || episode.signal.seen_by_read().is_some_and(|seen| frame.row(seen.key).is_some());
         let miss = if gone {
             Miss::Over(DiagnosticRecoveryProof::CompleteScope { capture: input.clone() })
+        } else if is_about_these && request_goes_on() {
+            Miss::RequestGoesOn
         } else {
             Miss::without_proof(is_about_these.then(|| ReadLacks::of_poll(native)).flatten())
         };
@@ -250,11 +299,17 @@ fn too_late(episode: &DiagnosticEpisode) -> DiagnosticAnalysisIssue {
     late.unwrap_or(DiagnosticAnalysisIssue::NativeContextGone)
 }
 
+/// Why nobody will answer the question of an incident that is over. `None` if it has an answer or can still get one.
+fn stays_unanswered(episode: &DiagnosticEpisode) -> Option<DiagnosticAnalysisIssue> {
+    (episode.owes_primary_analysis() && !was_answered(episode) && !can_still_ask(episode)).then(|| too_late(episode))
+}
+
 /// Who blocked whom is in the poll. The question about it also brings the statements, and a server that remembers them
-/// answers that after the wait is over.
+/// answers that after the wait is over. What only a later read shows is over in moments, and its question can be in the
+/// queue by then. The server says itself what is left of it.
 fn can_still_ask(episode: &DiagnosticEpisode) -> bool {
     let not_asked = matches!(episode.analysis, DiagnosticAnalysisStatus::Pending | DiagnosticAnalysisStatus::Deferred);
-    not_asked && episode.can_be_named_later
+    not_asked && (episode.can_be_named_later || episode.signal.seen_by_read().is_some())
 }
 
 fn signals(
@@ -286,12 +341,8 @@ fn signals(
         return signals;
     }
     let own = crate::own_policies(&engine);
-    if row.scope == ActivityScopeBasis::RequestDatabase
-        && row
-            .request_wait()
-            .and_then(|wait| wait.native_type.as_deref())
-            .is_some_and(|native| own.wait_rules.mechanism(native) == Some(WaitMechanism::ClientResultOutput))
-    {
+    let native_wait = row.request_wait().and_then(|wait| wait.native_type.as_deref());
+    if native_wait.and_then(|native| own.wait_rules.mechanism(native)) == Some(WaitMechanism::ClientResultOutput) {
         signals.push(DiagnosticSignal::ClientResultOutput {
             key: row.key.clone(),
             statement_identity: row.statement_identity.clone(),

@@ -1,8 +1,13 @@
 //! The runs of a statement that failed, as a part of its own runs.
 use super::*;
 use crate::ledger::HoursBefore;
+use culprit_check_kit::incident_limit::FailureLimit;
 
 const FAILED: HeavyMeasure = HeavyMeasure::FailedRuns;
+
+fn limit() -> HeavyHour {
+    HourIncident::that_looks_at(FAILED).limit
+}
 
 fn id() -> StatementId {
     with_text("INSERT INTO visits")
@@ -15,11 +20,11 @@ fn failed(hour: i64, failures: f64, all: f64) -> HourPage {
 }
 
 fn ledger(pages: Vec<HourPage>, last: i64) -> Ledger {
-    open(pages, HeavyHour::FAILURES.window(UtcHour(last)))
+    open(pages, limit().window(UtcHour(last)))
 }
 
 fn judged(ledger: &Ledger) -> HeavyHourState {
-    HeavyHour::FAILURES.judge(ledger, &id(), FAILED)
+    limit().judge(ledger, &id(), FAILED)
 }
 
 /// After three hours in which `before` of 1,000 runs failed.
@@ -100,7 +105,7 @@ fn failures_are_over_after_three_quiet_hours() {
             failed(hour, failures, 1_000.0)
         });
         let window = HoursBefore { before: UtcHour(last + 1), hours: 24 };
-        quiet_after(&open(pages.collect(), window), &id(), std::iter::once(FAILED), UtcHour(100)..UtcHour(last + 1))
+        quiet_after(&open(pages.collect(), window), &incident(id(), &[FAILED]), UtcHour(100)..UtcHour(last + 1))
             .map(|quiet| quiet.start)
     };
     assert_eq!(hours(&[100, 101, 103], 103), Some(UtcHour(100)), "nobody read the hour in between");
@@ -124,7 +129,7 @@ fn below_cutoff(hour: i64, unassigned_failures: f64) -> HourPage {
 fn an_uncertain_run_count_cannot_hide_a_proven_quiet_hour() {
     let last = below_cutoff(103, 0.0);
     let hours = |last| ledger(vec![failed(100, 24.0, 61.0), failed(101, 0.0, 4.0), failed(102, 0.0, 5.0), last], 103);
-    let quiet = |last| quiet_after(&hours(last), &id(), std::iter::once(FAILED), UtcHour(101)..UtcHour(104));
+    let quiet = |last| quiet_after(&hours(last), &incident(id(), &[FAILED]), UtcHour(101)..UtcHour(104));
     assert_eq!(quiet(last.clone()), Some(UtcHour(101)..UtcHour(104)));
     assert!(quiet(below_cutoff(103, 4.0)).is_some());
     assert_eq!(quiet(below_cutoff(103, 5.0)), None);

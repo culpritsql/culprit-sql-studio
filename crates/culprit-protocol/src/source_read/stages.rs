@@ -6,7 +6,7 @@ use super::{ObservationOrdinal, ReadFocus, ReadQuestion, SourceReadStage, Source
 use crate::{
     DiagnosticAnalysisStatus, DiagnosticLifecycle,
     collector_fleet::DiagnosticAnalysisIssue,
-    diagnostic_revision::{NotFollowed, RevisionEpisode, RevisionSignal, UnseenEnd},
+    diagnostic_revision::{NotFollowed, RevisionEpisode, UnseenEnd},
     invalid_page,
 };
 use culprit_model::{Result, UtcInstant};
@@ -137,7 +137,11 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStages<Focus, Answer> {
         focus.question().can_start_during(lifecycle)
             && match self.get_focus(focus) {
                 Some(stage) => stage.needs_admission() && !stage.cannot_start(lifecycle),
-                None => self.has_room_for(focus) && focus.is_valid() && focus.follows(self),
+                None => {
+                    (self.has_room_for(focus) || self.late_one(focus).is_some())
+                        && focus.is_valid()
+                        && focus.follows(self)
+                }
             }
     }
 
@@ -152,8 +156,32 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStages<Focus, Answer> {
         if !self.needs_admission(&stage.focus, lifecycle) {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
+        if let Some(late) = self.late_one(&stage.focus) {
+            self.0.remove(late);
+        }
         self.insert_ordered(stage);
         Ok(())
+    }
+
+    /// The place of the same question about an earlier request, if it came too late. This one takes the place.
+    fn late_one(&self, focus: &Focus) -> Option<usize> {
+        self.iter().position(|stage| stage.came_too_late() && Self::same_observation(&stage.focus, focus))
+    }
+
+    /// Whether this question came too late. The one about the next request may have its place already.
+    pub fn came_too_late(&self, focus: &Focus) -> bool {
+        match self.get_focus(focus) {
+            Some(stage) => stage.came_too_late(),
+            None => self.iter().any(|stage| Self::same_observation(&stage.focus, focus)),
+        }
+    }
+
+    /// Whether this question may be missing in the next state: it came too late, and the next request took its place.
+    fn makes_room_in(before: &SourceReadStage<Focus, Answer>, next: &Self) -> bool {
+        let takes_its_place = |after: &SourceReadStage<Focus, Answer>| {
+            after.needs_admission() && Self::same_observation(&before.focus, &after.focus)
+        };
+        before.came_too_late() && next.iter().any(takes_its_place)
     }
 
     fn has_room_for(&self, focus: &Focus) -> bool {
@@ -200,12 +228,9 @@ impl<Source, Signal, Report, Focus: ReadFocus<Answer>, Answer: PartialEq>
     /// Nobody reads its database any more, or the reads have missed the trouble for so long that nobody waits for its
     /// end, so it ends without a proof that the trouble is over. If a later read shows the trouble, that opens a new
     /// incident, because nobody saw what happened in between. Its questions end with this reason, except for one that
-    /// is being read right now. An incident of a single capture has nothing else that could end. The caller says
+    /// is being read right now. One that was a single moment has nothing else that could end. The caller says
     /// whether the general question is still open.
-    pub fn stop_observing(&mut self, asks_in_general: bool, issue: &DiagnosticAnalysisIssue) -> Result<()>
-    where
-        Signal: RevisionSignal,
-    {
+    pub fn stop_observing(&mut self, asks_in_general: bool, issue: &DiagnosticAnalysisIssue) -> Result<()> {
         self.end_without_proof(DiagnosticLifecycle::NoLongerObserved, asks_in_general, issue)
     }
 
@@ -217,11 +242,8 @@ impl<Source, Signal, Report, Focus: ReadFocus<Answer>, Answer: PartialEq>
         asks_in_general: bool,
         issue: &DiagnosticAnalysisIssue,
         (since, until): (&UtcInstant, &UtcInstant),
-    ) -> Result<()>
-    where
-        Signal: RevisionSignal,
-    {
-        if self.can_end() {
+    ) -> Result<()> {
+        if !self.lifecycle.has_ended() {
             self.unseen_end = Some(UnseenEnd::of_other_server(since.clone(), until.clone()));
         }
         if self.unseen_end.as_ref().and_then(UnseenEnd::server_unread_since).is_some() {
@@ -231,24 +253,14 @@ impl<Source, Signal, Report, Focus: ReadFocus<Answer>, Answer: PartialEq>
     }
 
     /// Its steps keep breaking a rule, so it ends in the same way. If its trouble goes on, that opens a new incident.
-    /// No later sample says anything about an incident of a single capture, so that one stays as it is.
-    pub fn stop_following(&mut self, asks_in_general: bool, ended: NotFollowed) -> Result<()>
-    where
-        Signal: RevisionSignal,
-    {
-        if self.can_end() {
+    /// One that was a single moment has ended already.
+    pub fn stop_following(&mut self, asks_in_general: bool, ended: NotFollowed) -> Result<()> {
+        if !self.lifecycle.has_ended() {
             let issue = DiagnosticAnalysisIssue::NotPlanned { rule: ended.rule.clone() };
             self.end_without_proof(DiagnosticLifecycle::NotFollowed, asks_in_general, &issue)?;
             self.not_followed = Some(ended);
         }
         Ok(())
-    }
-
-    fn can_end(&self) -> bool
-    where
-        Signal: RevisionSignal,
-    {
-        !self.lifecycle.has_ended() && !self.signal.is_capture_point()
     }
 
     /// Nobody asks its general question any more, for this reason. One that is being read right now still gets its answer.
@@ -272,15 +284,12 @@ impl<Source, Signal, Report, Focus: ReadFocus<Answer>, Answer: PartialEq>
         lifecycle: DiagnosticLifecycle,
         asks_in_general: bool,
         issue: &DiagnosticAnalysisIssue,
-    ) -> Result<()>
-    where
-        Signal: RevisionSignal,
-    {
+    ) -> Result<()> {
         if asks_in_general {
             self.stop_asking_in_general(issue);
         }
         self.source_reads.stop_unasked(issue, self.lifecycle)?;
-        if self.can_end() {
+        if !self.lifecycle.has_ended() {
             self.lifecycle = lifecycle;
             // How long the reads missed it is the reason of such an end. Any other one needs none.
             let is_this_end =
@@ -304,8 +313,7 @@ impl<Focus: ReadFocus<Answer>, Answer: PartialEq> SourceReadStages<Focus, Answer
             .find(|stage| stage.focus == *focus)
             .ok_or_else(|| culprit_model::locate_error!(invalid_page()))?;
         stage.check_transition(&state, lifecycle)?;
-        stage.last_try = stage.last_try_in(&state);
-        stage.state = state;
+        stage.enter(state);
         Ok(())
     }
 
@@ -319,7 +327,7 @@ impl<Focus: ReadFocus<Answer>, Answer: PartialEq> SourceReadStages<Focus, Answer
             stage.check_transition(&SourceReadStageState::Recovered, lifecycle)?;
         }
         for stage in self.0.iter_mut().filter(|stage| stage.awaits_recovery(lifecycle)) {
-            stage.state = SourceReadStageState::Recovered;
+            stage.enter(SourceReadStageState::Recovered);
         }
         Ok(())
     }
@@ -328,7 +336,7 @@ impl<Focus: ReadFocus<Answer>, Answer: PartialEq> SourceReadStages<Focus, Answer
         for stage in self.0.iter_mut().filter(|stage| stage.needs_admission()) {
             let stopped = SourceReadStageState::Stopped { issue: issue.unless_refused(stage.state.issue()) };
             stage.check_transition(&stopped, lifecycle)?;
-            stage.state = stopped;
+            stage.enter(stopped);
         }
         Ok(())
     }
@@ -363,9 +371,10 @@ impl<Focus: ReadFocus<Answer>, Answer: PartialEq> SourceReadStages<Focus, Answer
     pub(super) fn accepts_transition(&self, next: &Self, lifecycle: DiagnosticLifecycle) -> bool {
         self.is_valid()
             && next.is_valid()
-            && self
-                .iter()
-                .all(|before| next.get_focus(&before.focus).is_some_and(|after| before.accepts_next(after, lifecycle)))
+            && self.iter().all(|before| match next.get_focus(&before.focus) {
+                Some(after) => before.accepts_next(after, lifecycle),
+                None => Self::makes_room_in(before, next),
+            })
             && next.iter().all(|after| {
                 self.get_focus(&after.focus).is_some()
                     || (after.needs_admission() || after.asked_as.is_some())

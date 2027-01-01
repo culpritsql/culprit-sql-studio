@@ -5,7 +5,8 @@ use culprit_model::valid_digest;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-/// A crowd that a recorded read showed and no poll. Only the next read of the same scope can show that it goes on.
+/// What a recorded read showed and no poll: a crowd, or a failure that the server still tries again by itself. Only the
+/// next read of the same scope can show that it goes on.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
@@ -13,7 +14,7 @@ use ts_rs::TS;
 pub struct RecordedCrowd {
     /// The digest of what the read covers.
     pub scope: String,
-    /// Where the server lists those who wait.
+    /// Where the server lists it.
     pub source: String,
     pub crowd: WaitCrowd,
 }

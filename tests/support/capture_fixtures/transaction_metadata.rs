@@ -20,9 +20,10 @@ use culprit_model::{MeasurementScope, SourceState};
 use culprit_postgres_knowledge::family::activity_point::BackendSample;
 use culprit_postgres_knowledge::{
     retention::{CleanupHorizon, RetentionCoverage, RetentionSnapshot, RetentionSourceCoverage},
+    source_question::PostgresAnswer,
     transaction_metadata::{
-        POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresAnswer, PostgresSlruCounters, PostgresSlruKind,
-        PostgresSubtransactionCache, PostgresTransactionMetadata, TransactionMetadataAnswer, TransactionMetadataWait,
+        POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresSlruCounters, PostgresSlruKind, PostgresSubtransactionCache,
+        PostgresTransactionMetadata, TransactionMetadataAnswer, TransactionMetadataWait,
     },
 };
 use culprit_postgres_portable::capture::PostgresDataset;
@@ -297,7 +298,7 @@ pub fn transaction_metadata_result_at(
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     use TransactionMetadataCase::*;
     let culprit_core::telemetry::SourceReadPrerequisite::Postgres(proof) = &focus.prerequisite else { panic!() };
-    let (key, _, mechanism) = proof.participant();
+    let (key, _, mechanism) = proof.participant().expect("the question is about a request");
     let mut caches = vec![
         PostgresSubtransactionCache {
             backend_id: 7,

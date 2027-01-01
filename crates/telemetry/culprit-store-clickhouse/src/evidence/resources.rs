@@ -9,6 +9,11 @@ use culprit_evidence::delivery::contract::Contract;
 use culprit_model::Result;
 use std::collections::BTreeMap;
 
+/// A number that the publication has about a read of a state.
+fn in_snapshot(path: &str) -> String {
+    format!("JSONExtractUInt(SourceDescription,'observation','data','snapshot',{path})")
+}
+
 pub(super) async fn read(
     store: &ClickHouseReadStore,
     contract: &Contract,
@@ -23,11 +28,10 @@ pub(super) async fn read(
         ("recovery".into(), request.recovery_store_id.clone()),
         ("as_of".into(), nanos(&request.selection.as_of)?),
     ]);
-    let database = if let Some(database) = &request.database {
-        parameters.insert("database".into(), database.key().into());
-        " AND DatabaseSelector={database:String}"
-    } else {
-        ""
+    let databases = super::databases(request, &mut parameters);
+    let database = match databases.is_empty() {
+        true => " AND ResourceKind='database'".to_owned(),
+        false => format!(" AND DatabaseSelector IN ({databases})"),
     };
     let content = if let Some(kind) = request.content.observation_kind() {
         parameters.insert("observation".into(), kind.into());
@@ -35,13 +39,21 @@ pub(super) async fn read(
     } else {
         ""
     };
-    let standing = match request.content {
+    let among_them = match request.content {
         PublishedResourceContent::EarlyWarnings => {
-            format!(" AND RangeId IN ({})", super::warnings::standing(store, &request.rules)?)
+            format!(" AND RangeId IN ({})", super::warnings::standing(store, &request.rules, &databases)?)
         }
         PublishedResourceContent::All
         | PublishedResourceContent::DerivedDiagnosis
-        | PublishedResourceContent::QueryHistory => String::new(),
+        | PublishedResourceContent::QueryHistory
+        | PublishedResourceContent::Activity
+        | PublishedResourceContent::LoggedFailures => String::new(),
+        PublishedResourceContent::FoundFailures => format!(" AND {}>0", in_snapshot("'records'")),
+        PublishedResourceContent::UnusableEntries => {
+            let [without_zone, unreadable] = ["without_zone", "unreadable"]
+                .map(|entries| in_snapshot(&format!("'sources',1,'unread_log','{entries}'")));
+            format!(" AND ({without_zone}>0 OR {unreadable}>0)")
+        }
     };
     let window = if let Some(window) = &request.selection.window {
         parameters.extend([("from".into(), nanos(&window.from)?), ("until".into(), nanos(&window.until)?)]);
@@ -67,7 +79,7 @@ pub(super) async fn read(
         ""
     };
     let text = format!(
-        "SELECT DISTINCT {} FROM {} WHERE ContractId={{contract:String}} AND SchemaDigest={{schema:String}} AND RecoveryStoreId={{recovery:String}} AND ResourceKind='database' AND CollectedUntil<=fromUnixTimestamp64Nano({{as_of:Int64}}){database}{content}{standing}{window}{after} ORDER BY ResourceId,SourceId,RangeId LIMIT {}",
+        "SELECT DISTINCT {} FROM {} WHERE ContractId={{contract:String}} AND SchemaDigest={{schema:String}} AND RecoveryStoreId={{recovery:String}} AND CollectedUntil<=fromUnixTimestamp64Nano({{as_of:Int64}}){database}{content}{among_them}{window}{after} ORDER BY ResourceId,SourceId,RangeId LIMIT {}",
         schema.verification_projection(),
         quote(schema.table()),
         request.selection.page_rows + 1,

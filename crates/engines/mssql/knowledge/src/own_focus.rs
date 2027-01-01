@@ -11,9 +11,10 @@ use crate::{
             focus::{holders::PageTaskHolderFocus, writers::PageWaitWriterFocus},
         },
         participant::{MssqlRequestFocus, waits_for_its_workers},
+        works_there,
     },
 };
-use culprit_model::{ActivityScopeBasis, Result, StateSourceCoverage, i18n::Message, locate_error};
+use culprit_model::{ActivityKey, Result, StateSourceCoverage, i18n::Message, locate_error};
 use culprit_protocol::{
     CollectionStop, CollectionSubject, DatasetFields, DiagnosticEvidenceRef, NativeReadContext, SourcePartition,
     activity::{
@@ -175,7 +176,7 @@ where
         }
         let Some(signal) = incident.own_signal() else { return Ok(FocusPlan::NotRequired) };
         if matches!(signal, MssqlDiagnosticSignal::PageWait { .. }) {
-            let plan = signal.plan_page_wait(incident.scope().native_epoch.is_some(), request, seen);
+            let plan = signal.plan_page_wait(incident.scope().follows_sessions(), request, seen);
             return Ok(plan.bind(|focus| Self::PageWait { focus, waiters: None }));
         }
         let Some(about) = signal.question_about_request() else { return Ok(FocusPlan::NotRequired) };
@@ -186,13 +187,22 @@ where
         if let Some(part) = focus.partition.missing_part() {
             return Ok(part.into());
         }
-        if seen.scope != ActivityScopeBasis::RequestDatabase {
+        if !works_there(seen.scope) {
             return Ok(MissingIdentity::Database.into());
         }
         if seen.work() == RequestWork::Unnamed {
             return Ok(MissingIdentity::Statement.into());
         }
         Ok(FocusPlan::Ready(Box::new(about(Box::new(focus)))))
+    }
+
+    fn asks_about(&self, request: &ActivityKey) -> bool {
+        match self {
+            Self::PageWaitTasks { original_requests, .. } => {
+                original_requests.named.iter().any(|named| named.key == *request)
+            }
+            _ => self.participant().original.key == *request,
+        }
     }
 
     fn is_asked_by(&self, incident: &impl AskingIncident<Self::Request, Self::Signal, Self::Answer>) -> bool {
@@ -427,4 +437,39 @@ pub fn asks_about_tasks<N: RequestSession, L: ActivityLock>(
         && incident.is_slow_request()
         && incident.is_about(focus)
         && focus.is_page_wait_tasks_focus(context)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::page_waits::{identified_request, request, writer};
+    use culprit_mssql_portable::reports::page_holders::{ActivityRequestSelector, AskedRequests};
+
+    /// The same request number of another session is another request. What a question finds says nothing about that one.
+    #[test]
+    fn a_question_about_one_request_is_about_no_other() {
+        let focus = identified_request();
+        let (own, other) = (focus.original.key.clone(), request("another session").key);
+        let question = MssqlDiagnosticFocus::RequestMemory { focus: Box::new(focus), others: None };
+        assert!(question.asks_about(&own) && !question.asks_about(&other));
+    }
+
+    /// A question about waiting tasks names several requests of one poll, and it's about each of them.
+    #[test]
+    fn a_question_about_waiting_tasks_is_about_every_request_that_it_names() {
+        let focus = identified_request();
+        let of = |key: ActivityKey| ActivityRequestSelector {
+            key,
+            statement_identity: focus.original.statement_identity.clone().unwrap(),
+        };
+        let [own, second, unnamed] =
+            [focus.original.key.clone(), request("a second session").key, request("a third session").key];
+        let original_requests = AskedRequests { named: vec![of(own.clone()), of(second.clone())], left_out: 1 };
+        let question = MssqlDiagnosticFocus::PageWaitTasks {
+            focus: Box::new(focus),
+            original_context: Box::new(writer().1),
+            original_requests,
+        };
+        assert_eq!([&own, &second, &unnamed].map(|request| question.asks_about(request)), [true, true, false]);
+    }
 }

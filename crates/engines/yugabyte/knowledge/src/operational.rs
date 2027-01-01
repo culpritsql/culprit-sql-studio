@@ -5,6 +5,7 @@ use crate::{
     docdb::NodeResourceRow,
     evidence::{YsqlTerminationObservation, root_tracker, unavailable_node},
     family::rights::{ALL_STATS, OPEN},
+    long_waits::LONG_WAITS_SOURCE,
     row::{Columns, invalid},
 };
 use culprit_model::{
@@ -18,7 +19,7 @@ use culprit_model::{
     workload::{family::StatementId, sampled::SampledTime},
 };
 use culprit_protocol::{
-    NativeRow,
+    NativeReadContext, NativeRow,
     saved_scan::{ActiveSamples, SampledStatement},
 };
 use culprit_yugabyte_portable::reports::{MemoryLimit, NodeResource};
@@ -26,6 +27,9 @@ use culprit_yugabyte_portable::reports::{MemoryLimit, NodeResource};
 pub struct OperationalHeader {
     pub target: DatabaseIdentity,
     pub node: String,
+    /// The same node with the start of its process. An incident can ask it more, but only as long as that process runs. `None`
+    /// if the node doesn't say when it started.
+    pub execution: Option<NativeReadContext>,
     pub observed_from: String,
 }
 #[derive(Clone)]
@@ -37,15 +41,20 @@ pub enum OperationalRow {
 pub enum OperationalRead {
     Database,
     Resources,
+    /// A source of its own, although the server has the same samples: the general history of a busy node never has room for
+    /// all of them, and then nobody could say that no request waits any more.
+    LongWaits,
     Activity,
     Terminations,
 }
 impl OperationalRead {
-    pub const ALL: &[Self] = &[Self::Database, Self::Resources, Self::Activity, Self::Terminations];
+    /// In the order in which a read asks for them. The first ones may need more time than the others.
+    pub const ALL: &[Self] = &[Self::Resources, Self::LongWaits, Self::Database, Self::Activity, Self::Terminations];
     pub const fn source(self) -> &'static str {
         match self {
             Self::Database => "pg_stat_database",
             Self::Resources => "yb_servers_metrics",
+            Self::LongWaits => LONG_WAITS_SOURCE,
             Self::Activity => "yb_active_session_history",
             Self::Terminations => "yb_terminated_queries",
         }
@@ -56,7 +65,7 @@ impl OperationalRead {
         match self {
             Self::Database => OPEN,
             Self::Resources => crate::CLUSTER,
-            Self::Activity | Self::Terminations => ALL_STATS,
+            Self::LongWaits | Self::Activity | Self::Terminations => ALL_STATS,
         }
     }
 }

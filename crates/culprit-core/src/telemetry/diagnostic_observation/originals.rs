@@ -2,7 +2,7 @@
 use super::{
     Baseline, CollectionDescription, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode,
     DiagnosticObservationUpdate, DiagnosticRecoveryProof, DiagnosticSignal, OriginalEvidence, ReplicationHistoryFrame,
-    Result, TelemetryRecord, invalid,
+    Result, TelemetryRecord, invalid, one_target,
 };
 use crate::telemetry::DiagnosticScope;
 use crate::telemetry::diagnostics::OriginalCaptureClassifier;
@@ -12,7 +12,7 @@ use crate::telemetry::{
     counter_history::{self, Compared},
 };
 use culprit_check_kit::incident_limit::LimitedIncident;
-use culprit_checks::blocking::was_recorded_before;
+use culprit_checks::blocking::{OnThisServer, was_recorded_before};
 use culprit_protocol::DiagnosticOriginals;
 use culprit_protocol::diagnostic_revision::{GroupExtent, OriginalGroups, OriginalState, RevisionEpisode};
 use std::collections::BTreeSet;
@@ -65,13 +65,23 @@ impl DiagnosticOriginalEvidence {
             |signal, record| OriginalObservationVerdict::from_record(signal, source, record),
             |signal, records| {
                 let DiagnosticSignal::OriginalObservation { condition, .. } = signal else {
-                    return GroupExtent { opens_a_case: false, least_times: None, is_crowd: false, sampled: None };
+                    return GroupExtent {
+                        opens_a_case: false,
+                        often: None,
+                        is_named_by_its_time: false,
+                        opens_if_shown_again: false,
+                        sampled: vec![],
+                    };
                 };
                 let (limit, seen) = (condition.incident_limit(), classifier.extent(records));
+                // The next read can bring the ones that are still missing, so its times decide it and not this count.
+                let often = limit.often();
+                let moment = records.first().and_then(|row| condition.moment(source, row));
                 GroupExtent {
-                    opens_a_case: limit.is_reached_by(&seen),
-                    least_times: limit.least_times(),
-                    is_crowd: limit.is_crowd(&seen),
+                    opens_a_case: often.is_some() || limit.is_reached_by(&seen),
+                    often,
+                    is_named_by_its_time: moment.is_some_and(|moment| condition.is_named_by(&moment)),
+                    opens_if_shown_again: limit.opens_if_shown_again(&seen),
                     sampled: seen.sampled,
                 }
             },
@@ -95,6 +105,18 @@ impl DiagnosticOriginalEvidence {
             self.groups.confirm_crowds(|trouble| was_recorded_before(&before.recorded, &scope, trouble, &at));
         }
         self.with_replication_history(previous, predecessors)
+    }
+
+    /// Leaves out what another target of this server has or opens. A history doesn't say when it was read, so nobody can
+    /// say what the others knew by then.
+    pub fn beside(mut self, others: Option<&OnThisServer<DiagnosticEpisode>>) -> Self {
+        if let Some((others, at)) = others.zip(self.groups.observed_at().ok().cloned()) {
+            self.groups.leave_to_others(
+                |signal| one_target::is_elsewhere(others, signal, &at),
+                |signal| one_target::at_the_server(others, signal, &at),
+            );
+        }
+        self
     }
 
     fn with_replication_history(
@@ -191,6 +213,7 @@ impl DiagnosticOriginalEvidence {
         self.pressure.as_ref()
     }
 
+    /// Whether this read opens the incident. So the incident also has everything else that this read found out.
     pub fn starts_episode(&self, episode: &DiagnosticEpisode) -> Result<bool> {
         Ok(episode.scope == *self.scope && episode.is_valid() && self.groups.opens(&episode.signal, &episode.first)?)
     }

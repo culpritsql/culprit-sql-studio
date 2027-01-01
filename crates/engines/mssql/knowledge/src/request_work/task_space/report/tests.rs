@@ -16,6 +16,7 @@ use culprit_mssql_portable::{
     PROFILE,
     reports::task_space::{TaskAllocationActivity, TaskSpaceExplanation, TaskSpaceIdentity},
 };
+use culprit_protocol::CollectionTarget;
 mod request_context;
 
 fn grammar() -> &'static GrammarProfile {
@@ -171,6 +172,22 @@ fn checked_context(row: &mut NativeTaskSpace) {
     row.after_check =
         Some(TaskRequestCheck { observed_at: "2026-11-13T10:00:00.3Z".into(), state: TaskRequestState::SameStatement });
     assert!(row.is_valid());
+}
+
+#[test]
+fn a_task_belongs_to_the_database_and_the_read_that_saw_its_request() {
+    let mut row = measured_zero();
+    checked_context(&mut row);
+    let read = |database: &str, from: &str| {
+        let mut context = request_memory::context();
+        let CollectionTarget::Database(target) = &mut context.target else { unreachable!() };
+        target.database = database.into();
+        (context.observed_from, context.observed_until) = (from.into(), "2026-11-13T10:00:01Z".into());
+        row.fits_context(&context)
+    };
+    assert!(read("db", "2026-11-13T10:00:00Z"));
+    assert!(!read("another", "2026-11-13T10:00:00Z"));
+    assert!(!read("db", "2026-11-13T10:00:00.5Z"), "a later read");
 }
 
 #[test]

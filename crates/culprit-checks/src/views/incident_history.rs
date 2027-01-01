@@ -103,6 +103,7 @@ where
         && episode.id == entry.episode_id
         && episode.scope.target.telemetry_id()? == entry.target_id
         && episode.scope.target.measurement_scope() == entry.target_scope
+        && episode.signal.trouble_of() == entry.trouble_of
         && episode.scope.key()? == entry.scope_id
         && episode.scope.source == entry.source
         && episode.scope.measurement_scope == entry.scope
@@ -113,6 +114,7 @@ where
         && episode.issue == entry.issue
         && episode.moments == entry.moments
         && episode.seen() == [entry.first_seen_at.clone(), entry.last_seen_at.clone()]
+        && episode.goes_on_in == entry.goes_on_in
         && revision.analyzed_at == entry.recorded_at
         && revision.inputs.len() == entry.input_references as usize
         && investigation.map(|event| event.lineage.recipe_id.as_str()) == entry.followup_recipe.as_deref()
@@ -279,6 +281,7 @@ fn entry<E: ReportedEpisode>(
         episode_id: episode.id.to_owned(),
         target_id: episode.scope.target.telemetry_id()?,
         target_scope: episode.scope.target.measurement_scope(),
+        trouble_of: episode.signal.trouble_of(),
         scope_id: episode.scope.key()?,
         source: episode.scope.source.clone(),
         scope: episode.scope.measurement_scope,
@@ -316,6 +319,7 @@ fn entry<E: ReportedEpisode>(
         moments: episode.moments.clone(),
         first_seen_at,
         last_seen_at,
+        goes_on_in: episode.goes_on_in.clone(),
         recorded_at: revision.analyzed_at.clone(),
         original: item.original.cloned(),
         evidence,
@@ -418,7 +422,7 @@ fn recorded_reasons<E: ReportedEpisode>(
     predecessor_selected: bool,
 ) -> Vec<Message> {
     let episode = revision.episode.history();
-    reasons.extend(following::open_end(&revision.episode));
+    reasons.extend(following::left_open(&revision.episode));
     if let Some(issue) = &episode.issue {
         reasons.push(issue_message(issue));
     }

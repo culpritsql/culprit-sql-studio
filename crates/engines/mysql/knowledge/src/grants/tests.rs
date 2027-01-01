@@ -1,4 +1,5 @@
 use super::{test_support::lines as answer, *};
+use crate::names::{Spelling, stored};
 use crate::reads::{
     Flavor,
     capture::recipes::rights,
@@ -11,7 +12,7 @@ use culprit_model::{
 use culprit_protocol::CollectionStop;
 
 fn login(lines: &[&str]) -> Grants {
-    Grants::of_rows(&answer(lines), "shop")
+    Grants::of_rows(&answer(lines), stored(Flavor::Mysql, "shop"))
 }
 
 fn held(lines: &[&str]) -> [Held; 2] {
@@ -43,6 +44,30 @@ fn a_login_has_what_the_server_says_about_the_whole_database() {
     assert_eq!(held(&[NOBODY, every]), [Yes, Yes]);
 }
 
+/// MySQL 8.4 and MariaDB 10.11 and 11.8 answered this for the database `Shop` if they ignored the case of names. The login
+/// had got its rights on `Shop` or on `Sho_`.
+#[test]
+fn a_right_on_a_name_in_lower_case_is_one_on_the_database_if_the_server_ignores_case() {
+    let held = |spelling: &Spelling, line: &str| {
+        let names = Names { database: "Shop", flavor: Flavor::Mysql, spelling };
+        let every = "GRANT TRIGGER ON *.* TO `small`@`localhost`";
+        let login = Grants::of_rows(&answer(&[every, line]), names);
+        ["SELECT", "TRIGGER"].map(|right| login.held(right))
+    };
+    let [named, pattern, back] = [
+        "GRANT SELECT ON `shop`.* TO `small`@`localhost`",
+        "GRANT SELECT ON `sho_`.* TO `small`@`localhost`",
+        "REVOKE TRIGGER ON `shop`.* FROM `small`@`localhost`",
+    ];
+    let folded = Spelling::Folded("shop".into());
+    assert_eq!([named, pattern, back].map(|line| held(&folded, line)), [[Yes, Yes], [Yes, Yes], [No, No]]);
+    // Here `shop` is another database.
+    assert_eq!([named, pattern, back].map(|line| held(&Spelling::Stored, line)), [[No, Yes]; 3]);
+    // Nobody knows which lines are about it. What holds for every database is still known.
+    let rare = [named, pattern, back].map(|line| held(&Spelling::RareLetter, line));
+    assert_eq!(rare, [[NotKnown, Yes], [NotKnown, Yes], [NotKnown, NotKnown]]);
+}
+
 #[test]
 fn a_right_that_is_taken_back_or_answered_by_two_lines_is_not_simply_there() {
     let every = "GRANT SELECT, TRIGGER ON *.* TO `small`@`localhost`";
@@ -55,7 +80,7 @@ fn a_right_that_is_taken_back_or_answered_by_two_lines_is_not_simply_there() {
 
 #[test]
 fn without_an_answer_that_can_be_read_no_right_counts_as_missing() {
-    let read = |answer| complete(Grants::read(&mut Read::with(vec![Err(answer)]), "shop"));
+    let read = |answer| complete(Grants::read(&mut Read::with(vec![Err(answer)]), stored(Flavor::Mysql, "shop")));
     let nothing = read(CollectionStop::TimedOut.error()).unwrap();
     assert_eq!((nothing.held("TRIGGER"), held(&[])), (NotKnown, [NotKnown; 2]));
     let left = read(CollectionStop::Cancelled.error()).unwrap_err();

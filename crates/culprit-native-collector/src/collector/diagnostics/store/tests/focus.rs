@@ -8,9 +8,9 @@ use culprit_core::telemetry::EngineSignal;
 use culprit_core::telemetry::NativeDataset;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::{coverage::StateSourceCoverage, identity::NativeIdentity, plan::digest, time::SourceContinuity};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, PageWaitResolution};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::{
     CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle, MAX_DIAGNOSTIC_EPISODES,
@@ -48,7 +48,7 @@ pub(super) fn focus_at(input: &DiagnosticInput, ordinal: usize) -> ActivityWaitF
             parent: row.reference.clone(),
             target: input.source.target.clone(),
             source: input.source.source.clone(),
-            epoch: native.epoch.clone().unwrap(),
+            epoch: native.epoch.clone(),
             original_observed_at: native.at.clone(),
             original: original.as_ref().clone(),
             statement_identity: original.statement_identity.clone(),

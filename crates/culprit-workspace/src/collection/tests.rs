@@ -16,7 +16,7 @@ use culprit_model::{
     error::ErrorDetail,
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, OutboxLimits, SourcePartition, SourceShutdown,
 };
@@ -159,7 +159,7 @@ async fn retained_parent_for_route(
             partition: input.source.partition.clone(),
             database_writable: snapshot.database_writable,
             source: input.source.source.clone(),
-            epoch: snapshot.epoch.clone().unwrap(),
+            epoch: snapshot.epoch.clone(),
             original_observed_at: snapshot.at.clone(),
             original: original.as_ref().clone(),
             statement_identity: original.statement_identity.clone(),

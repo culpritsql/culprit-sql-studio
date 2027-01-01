@@ -1,12 +1,10 @@
 //! Native cache frames and physical calls used by the installed SQL Server binding's conformance tests.
 use super::fixture_stream;
 use crate::local_source::Context;
+pub use culprit_mssql_knowledge::plan_cache::reads::cached_statements::fixture::with_role;
 use culprit_mssql_knowledge::session::scripted::FakeRead;
-use culprit_mssql_knowledge::{
-    plan_capture::cache::CacheRead,
-    row::{NativeRow, Val},
-};
-use culprit_protocol::NativeReadContext;
+use culprit_mssql_knowledge::{dataset::MssqlDataset, row::NativeRow};
+use culprit_protocol::{DatasetFields, NativeReadContext};
 
 pub const DATABASE_PREDICATE: &str = crate::cached_statements::DATABASE_PREDICATE;
 pub fn grant_authority(at: &str) -> NativeRow {
@@ -14,6 +12,9 @@ pub fn grant_authority(at: &str) -> NativeRow {
 }
 pub fn grant_platform() -> NativeRow {
     culprit_mssql_knowledge::plan_cache::reads::grants::fixture::platform()
+}
+pub fn grant_row() -> NativeRow {
+    culprit_mssql_knowledge::plan_cache::reads::grants::fixture::row()
 }
 pub fn grant_columns(available: bool) -> NativeRow {
     crate::grants::fixture::columns(available)
@@ -33,28 +34,22 @@ pub fn pressure() -> NativeRow {
 pub fn spill_columns() -> Vec<NativeRow> {
     culprit_mssql_knowledge::plan_cache::reads::cached_runtime::fixture::spill_columns()
 }
-pub fn frame(read: CacheRead, writable: Option<bool>) -> NativeRow {
-    let base = match read {
-        CacheRead::Runtime => culprit_mssql_knowledge::plan_cache::reads::cached_runtime::fixture::row(),
-        CacheRead::StatementGrants => culprit_mssql_knowledge::plan_cache::reads::grants::fixture::row(),
-        CacheRead::StatementDefinitions => culprit_mssql_knowledge::plan_cache::reads::statement_plans::fixture::row(0),
-        CacheRead::Definitions | CacheRead::RetainedPlans => {
-            culprit_mssql_knowledge::plan_cache::reads::cached_definitions::fixture::row()
+/// A statement as the read of this dataset finds it, with the role of its database if the capture asks for that.
+pub fn frame(dataset: DatasetFields<MssqlDataset>, writable: Option<bool>) -> NativeRow {
+    let base = match dataset {
+        DatasetFields::Native(MssqlDataset::CachedRuntime) => {
+            culprit_mssql_knowledge::plan_cache::reads::cached_runtime::fixture::row()
         }
+        _ => culprit_mssql_knowledge::plan_cache::reads::cached_definitions::fixture::row(),
     };
     match writable {
         Some(writable) => with_role(&base, writable),
         None => base,
     }
 }
-pub fn with_role(base: &NativeRow, writable: bool) -> NativeRow {
-    assert!(base.columns().all(|(name, _)| name != "updateability"));
-    NativeRow::new(
-        base.columns().map(|(name, value)| (name, value.clone())).chain(std::iter::once((
-            "updateability",
-            Val::Text(if writable { "READ_WRITE" } else { "READ_ONLY" }.into()),
-        ))),
-    )
+/// The first statement that a question names, and its plan.
+pub fn statement_plan() -> NativeRow {
+    with_role(&culprit_mssql_knowledge::plan_cache::reads::statement_plans::fixture::row(0), true)
 }
 /// The answer to the question which statements the cache has, when this one is all of them.
 pub fn ranking(row: &NativeRow) -> Vec<NativeRow> {

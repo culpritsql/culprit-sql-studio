@@ -3,8 +3,9 @@
 mod failures;
 pub mod incident;
 pub mod room;
+mod time;
 
-use crate::query_family::followed::subject_key;
+use crate::{case::words::unnamed_object, query_family::followed::subject_key};
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
@@ -92,15 +93,19 @@ pub fn facts<P, C, V, W>(
     workload: &Workload<P, C, V, W>,
     statement: &StatementFamily,
 ) -> Option<Box<FindingStatement>> {
-    let ranked = workload.contributors.as_ref()?;
+    Some(Box::new(facts_of(workload.contributors.as_ref()?, statement)))
+}
+
+/// The same, for a ranking without a workload.
+pub fn facts_of(ranked: &RankedStatements, statement: &StatementFamily) -> FindingStatement {
     let shares = main_shares(ranked, statement);
-    Some(Box::new(FindingStatement {
+    FindingStatement {
         statement: statement.clone(),
         over_day: shares_over_day(ranked, statement, &shares),
         shares,
         call_pattern: ranked.call_pattern(statement).cloned(),
         omitted_plans: 0,
-    }))
+    }
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
@@ -282,6 +287,7 @@ fn words(case: &WorkShare<'_>, handle: String) -> Words {
     } else if !case.is_proven() {
         caveats.push(t!("check.work_share.caveat.hash_only"));
     }
+    caveats.extend(unnamed_object(&case.recorded.statement).map(|message| message.render()));
     Words {
         title: t!(
             "check.work_share.title",

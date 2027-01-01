@@ -19,7 +19,7 @@ use culprit_model::{
 };
 use culprit_mssql::{
     dataset::MssqlDataset, plan_cache::runtime::CachedStatementContext, plan_capture::MssqlPlan,
-    resources::session_read::NativeReadSettlement,
+    request_work::participant::Place, resources::session_read::NativeReadSettlement,
 };
 use culprit_mssql_provider::{
     MssqlProvider,
@@ -491,7 +491,8 @@ fn qualify_waiter<'a>(
     }
     assert_eq!(holder.request.as_ref().unwrap().key, original_holder.request.as_ref().unwrap().key);
     assert_eq!(holder.resource, original_holder.resource);
-    assert!(holder.shares_admission_resource(waiter, &point.context.target.database().ok_or_else(invalid)?.database));
+    let database = &point.context.target.database().ok_or_else(invalid)?.database;
+    assert!(holder.shares_admission_resource(waiter, Place::Database(database)));
     require_holder_report(point, holder);
     assert!(point.report.entries.iter().any(|entry| entry.observation_identity == waiter.identity
         && entry.qualified_request.as_ref() == Some(&request.key)

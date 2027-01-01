@@ -31,6 +31,8 @@ mod lost_read;
 #[path = "../../../../../tests/support/leaving.rs"]
 mod leaving;
 
+mod scripted_rows;
+
 fn server() -> u16 {
     lost_read::environment("CULPRIT_TEST_CLICKHOUSE_PORT").parse().unwrap()
 }
@@ -185,16 +187,17 @@ async fn a_wrong_port_and_a_result_that_is_too_large_never_block_the_connection(
     }
 }
 
-/// The fixture fills the log of queries, for each of these databases with more failures than one read shows. Five failures
-/// of a kind are enough for an incident if they are one in a hundred of its runs.
+/// The fixture fills the log of queries, for each of these databases but the last one with more failures than one read
+/// shows. Five failures of a kind are enough for an incident if they are one in a hundred of its runs.
 #[tokio::test]
 #[ignore = "requires the owned ClickHouse fixture"]
 async fn failures_open_an_incident_however_many_there_are() {
     let no_room = FailureKindsPart { read: 128, of: 300, enough_left_out: 172 };
+    let first_rows = || Some(SourcePart::FirstRows { of: None });
     for (database, kinds, most, incidents, part) in [
-        ("many_kinds", 64, (5, 5), 64, None),
-        ("always_fails", 1, (13_000, 13_000), 1, None),
-        ("noisy_and_rare", 2, (13_000, 13_000), 2, None),
+        ("many_kinds", 64, (5, 5), 64, first_rows()),
+        ("always_fails", 1, (13_000, 13_000), 1, first_rows()),
+        ("noisy_and_rare", 2, (13_000, 13_000), 2, first_rows()),
         ("no_room", 128, (5, 5), 128, Some(SourcePart::FailureKinds(no_room))),
         ("rarely_fails", 1, (50, 10_000), 0, None),
     ] {
@@ -211,7 +214,7 @@ async fn failures_open_an_incident_however_many_there_are() {
         }
         let opens = |rows: &&Vec<&ClickHouseObservation>| {
             let extent = rows.iter().map(|row| row.incident_extent()).reduce(|all, one| all.and(one)).unwrap();
-            rows[0].incident().unwrap().incident_limit().is_reached_by(&extent)
+            rows[0].incident().unwrap().declared().limit.is_reached_by(&extent)
         };
         let counted = read.rows.iter().map(|row| match row {
             ClickHouseObservation::Failure(row) => row.counted.map(|counted| (counted.failures, counted.runs)).unwrap(),

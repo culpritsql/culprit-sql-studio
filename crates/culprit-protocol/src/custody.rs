@@ -19,7 +19,7 @@ mod withheld;
 pub use response::{RequiredRows, ResponseRows};
 pub use saved_manifest::SavedInvestigation;
 
-pub const EXPORT_FORMAT_VERSION: u32 = 99;
+pub const EXPORT_FORMAT_VERSION: u32 = 101;
 pub const REPRESENTATION_VERSION: u32 = 8;
 
 /// Writes a value as it stands in the file that describes a capture. The limit of that file counts every byte, so it is one
@@ -517,6 +517,11 @@ impl DiagnosticEvidenceRef {
             && self.capture == capture.capture
             && self.manifest_sha256 == capture.manifest_sha256
             && self.source_scope_id == capture.source_scope_id
+    }
+
+    /// Whether it's the reference of the row with this name.
+    pub fn is_of(&self, row: &NativeRecordIdentity) -> bool {
+        self.native_key == *row
     }
 
     /// Both rows come out of the same read, whether a capture has it, a saved scan or only a view.

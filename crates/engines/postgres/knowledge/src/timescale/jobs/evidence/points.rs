@@ -27,6 +27,19 @@ pub struct TimescaleJobProcedure {
     pub name: String,
 }
 impl TimescaleJobProcedure {
+    pub fn qualified(&self) -> String {
+        format!("{}.{}", self.schema, self.name)
+    }
+
+    /// The procedure of a policy that brings a continuous aggregate up to date.
+    pub fn is_refresh(&self) -> bool {
+        self.is_of_the_extension() && self.name == "policy_refresh_continuous_aggregate"
+    }
+
+    pub fn is_of_the_extension(&self) -> bool {
+        matches!(self.schema.as_str(), "_timescaledb_functions" | "_timescaledb_internal")
+    }
+
     fn is_valid(&self) -> bool {
         label(&self.schema, MAX_TIMESCALE_JOB_LABEL_BYTES) && label(&self.name, MAX_TIMESCALE_JOB_LABEL_BYTES)
     }
@@ -92,6 +105,7 @@ pub struct TimescaleJobStatistics {
     pub reported_job_state: Option<TimescaleReportedJobState>,
     pub last_run_status: Option<TimescaleJobLastRun>,
     pub last_run_started_at: Option<TimescaleJobTimestamp>,
+    pub last_run_finished_at: Option<TimescaleJobTimestamp>,
     pub last_successful_finish: Option<TimescaleJobTimestamp>,
     pub last_run_duration: Option<String>,
     pub next_start: Option<TimescaleJobTimestamp>,
@@ -103,7 +117,7 @@ impl TimescaleJobStatistics {
     fn is_valid(&self) -> bool {
         self.reported_job_state.as_ref().is_none_or(TimescaleReportedJobState::is_valid)
             && self.last_run_status.as_ref().is_none_or(TimescaleJobLastRun::is_valid)
-            && [&self.last_run_started_at, &self.last_successful_finish, &self.next_start]
+            && [&self.last_run_started_at, &self.last_run_finished_at, &self.last_successful_finish, &self.next_start]
                 .into_iter()
                 .flatten()
                 .all(TimescaleJobTimestamp::is_valid)
@@ -126,6 +140,8 @@ pub struct TimescaleJobState {
     pub job_id: String,
     pub procedure: TimescaleJobProcedure,
     pub owner: String,
+    /// Whether the login belongs to the owner. Only then does the server show it the runs of this job.
+    pub runs_shown: bool,
     pub scheduled: bool,
     pub schedule_interval: String,
     pub max_runtime: String,
@@ -253,9 +269,8 @@ impl TimescaleJobRun {
     pub fn completed_successfully(&self) -> Option<bool> {
         self.finished_at.as_ref().and(self.succeeded)
     }
-    pub fn failure_kind(&self) -> Option<PostgresFailureKind> {
-        (self.completed_successfully() == Some(false))
-            .then(|| self.sql_state.as_deref().map(PostgresFailureKind::from_sql_state))
-            .flatten()
+    /// The server's code for the error that ended this run.
+    pub fn failed_with(&self) -> Option<&str> {
+        self.sql_state.as_deref().filter(|_| self.completed_successfully() == Some(false))
     }
 }

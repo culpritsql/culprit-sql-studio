@@ -228,6 +228,7 @@ pub fn metadata_lock_context_result(
                             max_lookups: MAX_BLOCKING_LOOKUPS,
                             max_depth: 1,
                             max_participants: MAX_BLOCKING_PARTICIPANTS,
+                            missing: None,
                         },
                     },
                     cohort: rows.iter().map(|row| row.key.clone()).collect(),
@@ -286,6 +287,7 @@ fn actor(id: u32, idle: bool) -> ActivityObservation {
             last_statement_ms: None,
             unseen_owners: Default::default(),
             unnamed_waiters: None,
+            waiters: None,
         }))),
     }));
     actor.client = Some(ActivityClient {

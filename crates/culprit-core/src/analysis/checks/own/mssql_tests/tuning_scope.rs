@@ -215,15 +215,16 @@ fn explicit_hint_group_is_not_erased_by_unknown_plan_forcing_scope() {
         failures: 3.0,
         ..Default::default()
     });
-    let findings = findings(&snapshot);
-    assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].id, "tuning-advice:hint-failing:9:replica:8");
-    assert!(
-        crate::test_support::granted_fix(&snapshot, findings[0].fix.as_ref().unwrap())
-            .unwrap()
-            .contains("@replica_group_id = 8")
-    );
-    assert!(findings[0].queries.is_empty());
+    // SQL Server 2022 can't remove the hint of one group, so there the finding comes without a command.
+    for (version, can_remove) in [("16.0.4175.1", false), ("17.0.1000.7", true)] {
+        snapshot.server.version = version.into();
+        let findings = findings(&snapshot);
+        assert_eq!(findings.len(), 1, "{version}");
+        assert_eq!(findings[0].id, "tuning-advice:hint-failing:9:replica:8");
+        let command = crate::test_support::granted_fix(&snapshot, findings[0].fix.as_ref().unwrap());
+        assert_eq!(command.is_some_and(|sql| sql.contains("@replica_group_id = 8")), can_remove, "{version}");
+        assert!(findings[0].queries.is_empty());
+    }
 }
 
 fn index_recommendation(kind: &str) -> TuningRecommendation {
@@ -374,4 +375,43 @@ fn observed_window_group_keeps_positive_runtime_but_cannot_supply_plan_managemen
     assert!(scan.impact.db_time_share.is_some());
     assert!(scan.fix.as_ref().unwrap().sql.is_none());
     assert!(!scan.verify.iter().any(|line| line.contains("EXEC ")));
+}
+
+/// The usual SQL Server since 2022: its list of replicas is empty, and the rows of the window name the primary. The finding
+/// keeps its cost and its commands, and they name no group.
+#[test]
+fn a_server_without_secondaries_gets_the_forced_scan_with_commands_that_name_no_group() {
+    let mut snapshot = force_snapshot();
+    let of_the_window = |snapshot: &mut Snapshot, groups: &[&str]| {
+        let workload = snapshot.workload.as_mut().unwrap();
+        workload.population = Some(NativeIdentity::new("1"));
+        let at = |time: &Option<String>| culprit_model::UtcInstant::parse(time.as_ref().unwrap()).unwrap();
+        workload.population_catalog = Some(RuntimePopulationCatalog {
+            membership: culprit_model::workload::RuntimePopulationMembership::ObservedWindow {
+                from: at(&workload.window_start),
+                until: at(&workload.window_end),
+            },
+            source: culprit_mssql::read_sources::query_store::QUERY_STORE.id.into(),
+            partitioned: true,
+            requires_selection: groups.len() > 1,
+            populations: groups
+                .iter()
+                .map(|id| RuntimePopulation { identity: NativeIdentity::new(*id), label: Message::from(*id) })
+                .collect(),
+        });
+    };
+    let scan = |snapshot: &Snapshot| {
+        findings(snapshot).into_iter().find(|finding| finding.id == "tuning-advice:forced-scan:9").unwrap()
+    };
+    snapshot.mssql_mut().unwrap().tuning.as_mut().unwrap().plan_scope =
+        QueryStoreScope::ReplicaGroup { id: "1".into() };
+    of_the_window(&mut snapshot, &["1"]);
+    let found = scan(&snapshot);
+    assert!(found.impact.db_time_share.is_some());
+    let sql = crate::test_support::granted_fix(&snapshot, found.fix.as_ref().unwrap()).unwrap();
+    assert!(sql.contains("EXEC sp_query_store_unforce_plan @query_id = 9, @plan_id = 9;"), "{sql}");
+    assert!(found.verify.iter().any(|line| line.contains("EXEC sp_query_store_force_plan")));
+    // Rows of a second group contradict the empty list, so nobody knows whose plan a command would change.
+    of_the_window(&mut snapshot, &["1", "2"]);
+    assert!(scan(&snapshot).fix.as_ref().unwrap().sql.is_none());
 }

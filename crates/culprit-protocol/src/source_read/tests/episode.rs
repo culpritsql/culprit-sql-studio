@@ -1,19 +1,21 @@
 //! An incident of an engine that asks two follow-up questions of its own.
 use super::super::*;
 use crate::{
-    CollectionTarget, DatasetFields, DiagnosticEvidenceRef, NativeRecordIdentity, REPRESENTATION_VERSION,
-    TelemetryStream, batch_id,
+    CollectionTarget, DatasetFields, DiagnosticEvidenceRef, DiagnosticInputs, NativeRecordIdentity,
+    REPRESENTATION_VERSION, TelemetryStream, batch_id,
     custody::EvidenceOrigin,
-    derived_diagnosis::responsibility::Responsibility,
     diagnostic_revision::{
-        AfterRestart, DiagnosticInvestigationOutcome, DiagnosticReferences, FocusIntent, HistoryOf, OldMoment,
-        OriginalSpan, RecoveryBasis, ReportOrigin, RevisionEvidence, RevisionReport, RevisionSignal,
+        AfterRestart, DiagnosticInvestigationOutcome, DiagnosticReferences, DiagnosticReport, FocusIntent, HistoryOf,
+        NativeAnswer, OldMoment, OriginalSpan, RecoveryBasis, ReportOrigin, RevisionEvidence, RevisionReport,
+        RevisionSignal, TroubleOf,
     },
     diagnostic_scope::{DiagnosticPeriod, DiagnosticSource},
-    replication_pressure::ReplicationMeasurement,
+    own_focus::SeenByRead,
+    replication_pressure::{ReplicationMeasurement, ReplicationPressurePoint, ReplicationPressureTrigger},
 };
 use culprit_model::{
-    CaptureIdentity, CaptureRevision, DatabaseIdentity, Digest, EngineId, i18n::Message, workload::family::StatementId,
+    ActivityKey, CaptureIdentity, CaptureRevision, Counter, DatabaseIdentity, Digest, EngineId, NativeActivityIdentity,
+    NativeIdentity, i18n::Message, workload::family::StatementId,
 };
 use std::sync::LazyLock;
 
@@ -60,29 +62,50 @@ impl DiagnosticReferences for Never {
         std::iter::empty()
     }
 }
-impl ReplicationMeasurement for Never {
-    fn accepts_identity(self, _: &NativeRecordIdentity) -> bool {
-        match self {}
+/// How far a replica is behind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Lag;
+impl ReplicationMeasurement for Lag {
+    fn accepts_identity(self, identity: &NativeRecordIdentity) -> bool {
+        identity == &*TASK
     }
     fn accepts_empty_subject(self) -> bool {
-        match self {}
+        false
     }
     fn minimum_growth(self) -> u64 {
-        match self {}
+        1
     }
     fn change(self, _: &str, _: u64, _: u64) -> Message {
-        match self {}
+        self.verification()
     }
     fn verification(self) -> Message {
-        match self {}
+        culprit_model::message!("view.synthesis.verify")
     }
-    fn responsible(self) -> Responsibility {
-        match self {}
+    fn missing(self) -> fn() -> Message {
+        || Lag.verification()
     }
 }
-impl ReadAnswer for Never {
+
+/// What the server said, and whether the request was still there when it was asked.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(crate) struct Answer {
+    capture: DiagnosticCaptureRef,
+    request_was_gone: bool,
+}
+
+impl Answer {
+    pub(crate) fn new(request_was_gone: bool) -> Self {
+        Self { capture: evidence("answer").capture_ref(), request_was_gone }
+    }
+}
+impl DiagnosticReferences for Answer {
+    fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
+        std::iter::empty()
+    }
+}
+impl ReadAnswer for Answer {
     fn capture(&self) -> &DiagnosticCaptureRef {
-        match *self {}
+        &self.capture
     }
 }
 
@@ -103,6 +126,7 @@ impl ReadQuestion for Question {
         QuestionDefinition::Activity(ReadPolicy {
             order: self as usize,
             authority: ReadAuthority::Local,
+            needs_same: SameAs::Run,
             source: ReadSource::Collection,
             needs_live_episode: self == Self::Live,
             prompt: None,
@@ -121,7 +145,12 @@ pub(crate) struct Asked(Question, DiagnosticEvidenceRef, CollectionTarget);
 
 impl Asked {
     pub(crate) fn new(question: Question) -> Self {
-        Self(question, evidence("first"), database())
+        Self::about(question, "first")
+    }
+
+    /// The same question about the request that this observation shows.
+    pub(crate) fn about(question: Question, observation: &str) -> Self {
+        Self(question, evidence(observation), database())
     }
 }
 impl DiagnosticReferences for Asked {
@@ -152,7 +181,7 @@ impl SelectedRead for Asked {
         match *scope {}
     }
 }
-impl ReadFocus<Never> for Asked {
+impl ReadFocus<Answer> for Asked {
     type Episode = Episode;
     const STAGE_LIMIT: usize = 2;
     fn observation_ordinal(&self) -> ObservationOrdinal {
@@ -161,14 +190,17 @@ impl ReadFocus<Never> for Asked {
     fn stage_key(&self, episode_id: &str) -> Result<String> {
         Ok(format!("{episode_id}/{:?}", self.0))
     }
-    fn follows(&self, _: &SourceReadStages<Self, Never>) -> bool {
+    fn follows(&self, _: &SourceReadStages<Self, Answer>) -> bool {
         true
     }
-    fn accepts_answer(&self, answer: &Never) -> bool {
-        match *answer {}
+    fn accepts_answer(&self, _: &Answer) -> bool {
+        true
     }
-    fn shares_answer(&self, _: &Self, answer: &Never) -> bool {
-        match *answer {}
+    fn shares_answer(&self, asked: &Self, _: &Answer) -> bool {
+        self == asked
+    }
+    fn came_too_late(&self, answer: &Answer) -> bool {
+        answer.request_was_gone
     }
     fn matches_prerequisite(&self, _: &Episode) -> bool {
         true
@@ -181,8 +213,8 @@ impl ReadFocus<Never> for Asked {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub(crate) enum Signal {
     Waits,
-    /// Every capture is an incident of its own.
-    OneCapture,
+    /// Only a later read shows it, for a request that a poll had seen.
+    SeenByRead,
     /// Something that happened once.
     Moment,
     /// The same, and only its incident tells about it.
@@ -191,36 +223,78 @@ pub(crate) enum Signal {
     Listed,
     /// A state that only two reads together show.
     Compared,
+    /// A replica of the whole server that falls behind.
+    Behind,
 }
+/// So long nothing may be seen of it.
+pub(crate) const QUIET: std::time::Duration = std::time::Duration::from_secs(900);
+/// The request in its poll. The two reads have different scopes.
+pub(crate) static REQUEST: LazyLock<DiagnosticEvidenceRef> = LazyLock::new(|| DiagnosticEvidenceRef {
+    source_scope_id: Digest::sha256(b"requests").into_string(),
+    ..evidence("poll")
+});
+static FIRST: LazyLock<DiagnosticEvidenceRef> = LazyLock::new(|| evidence("first"));
+static WHO: LazyLock<ActivityKey> = LazyLock::new(|| ActivityKey {
+    session: NativeActivityIdentity { id: "42".into(), generation: "login".into() },
+    request: None,
+    transaction: None,
+});
 /// The row in which every read shows it.
 pub(crate) static TASK: LazyLock<NativeRecordIdentity> = LazyLock::new(|| evidence("first").native_key);
+/// It was at 10 before it fell behind.
+static BEHIND: LazyLock<ReplicationPressureTrigger<Lag>> = LazyLock::new(|| {
+    let point = |read, value| ReplicationPressurePoint { reference: evidence(read), value: Counter::new(value) };
+    ReplicationPressureTrigger {
+        gauge: Lag,
+        binding: NativeIdentity::new("cluster"),
+        subject: "replica".into(),
+        database_writable: Some(true),
+        baseline: point("before", 10),
+        increase: point("rise", 20),
+        confirmation: point("first", 30),
+    }
+});
 impl DiagnosticReferences for Signal {
     fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         std::iter::empty()
     }
 }
 impl RevisionSignal for Signal {
-    type Gauge = Never;
-    fn recovery_basis(&self) -> RecoveryBasis<'_, Never> {
+    type Gauge = Lag;
+    fn recovery_basis(&self) -> RecoveryBasis<'_, Lag> {
         match self {
             Self::Waits => RecoveryBasis::Population { quiet_for: std::time::Duration::ZERO, whole_at: Some(3) },
-            Self::OneCapture | Self::Moment | Self::LostMoment => RecoveryBasis::PointOnly,
+            Self::SeenByRead => RecoveryBasis::Population { quiet_for: QUIET, whole_at: None },
+            Self::Moment | Self::LostMoment => RecoveryBasis::PointOnly,
             Self::Listed => RecoveryBasis::Listed(&TASK),
             Self::Compared => RecoveryBasis::Compared,
+            Self::Behind => RecoveryBasis::Replication(&BEHIND),
         }
     }
     fn after_restart(&self) -> Option<AfterRestart> {
         match self {
-            Self::Waits => Some(AfterRestart::Over),
-            Self::Listed | Self::Compared => Some(AfterRestart::GoesOn),
-            Self::OneCapture | Self::Moment | Self::LostMoment => None,
+            Self::Waits | Self::SeenByRead => Some(AfterRestart::Over),
+            Self::Listed | Self::Compared | Self::Behind => Some(AfterRestart::GoesOn),
+            Self::Moment | Self::LostMoment => None,
         }
+    }
+    fn seen_by_read(&self) -> Option<SeenByRead<'_>> {
+        matches!(self, Self::SeenByRead).then(|| SeenByRead {
+            request: &REQUEST,
+            row: &FIRST,
+            key: &WHO,
+            waited: None,
+            observed_at: "2026-10-01T10:00:00Z",
+        })
+    }
+    fn follows_a_session(&self) -> bool {
+        false
     }
     fn old_moment(&self) -> Option<OldMoment> {
         match self {
-            Self::Moment => Some(OldMoment::ShownElsewhere),
+            Self::Moment => Some(OldMoment::ShownElsewhere(())),
             Self::LostMoment => Some(OldMoment::OnlyInAnIncident),
-            Self::Waits | Self::OneCapture | Self::Listed | Self::Compared => None,
+            Self::Waits | Self::SeenByRead | Self::Listed | Self::Compared | Self::Behind => None,
         }
     }
     fn failed_run(&self) -> Option<&'static str> {
@@ -233,13 +307,16 @@ impl RevisionSignal for Signal {
         matches!(self, Self::Listed | Self::Compared).then_some(OriginalSpan::Current)
     }
     fn key(&self) -> Result<String> {
-        Ok("waits".into())
+        Ok(Digest::sha256(b"waits").into_string())
     }
     fn statement(&self) -> Option<&StatementId> {
         None
     }
     fn opened_by(&self) -> &'static str {
         "MadeUp"
+    }
+    fn trouble_of(&self) -> TroubleOf {
+        if matches!(self, Self::Behind) { TroubleOf::Server } else { TroubleOf::Database }
     }
     fn is_same_trouble(&self, other: &Self) -> bool {
         self == other
@@ -248,19 +325,31 @@ impl RevisionSignal for Signal {
 
 /// The analysis has its own evidence.
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub(crate) struct Report(pub(crate) DiagnosticEvidenceRef);
+pub(crate) struct Analysis(DiagnosticEvidenceRef);
 
-impl DiagnosticReferences for Report {
-    fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
-        std::iter::once(&self.0)
+impl NativeAnswer for Analysis {
+    fn inputs(&self) -> DiagnosticInputs<'_> {
+        DiagnosticInputs::from_observation(&self.0, &[])
+    }
+    fn roles_are_valid(&self) -> bool {
+        true
+    }
+    fn came_in_time(&self) -> bool {
+        true
     }
 }
+
+pub(crate) type Report = DiagnosticReport<(), Analysis>;
+pub(crate) fn report(row: DiagnosticEvidenceRef) -> Report {
+    Analysis(row).into()
+}
+
 impl RevisionReport<Signal> for Report {
     fn evidence(&self) -> &DiagnosticEvidenceRef {
-        &self.0
+        Self::evidence(self)
     }
     fn origin_for(&self, _: &Signal) -> Option<ReportOrigin> {
-        Some(ReportOrigin::Analysis)
+        Some(if matches!(self, Self::Native(_)) { ReportOrigin::Analysis } else { ReportOrigin::Original })
     }
 }
 
@@ -318,7 +407,7 @@ impl RevisionEpisode for Episode {
     type Signal = Signal;
     type Report = Report;
     type Focus = Asked;
-    type Answer = Never;
+    type Answer = Answer;
     fn is_valid(&self) -> bool {
         true
     }
@@ -332,7 +421,7 @@ impl RevisionEpisode for Episode {
         &mut self.0
     }
     fn accepts_read_transition(&self, next: &Self) -> bool {
-        let progress = |episode| ReadProgress::<Asked, Never> { question: EpisodeQuestion::Primary, episode };
+        let progress = |episode| ReadProgress::<Asked, Answer> { question: EpisodeQuestion::Primary, episode };
         progress(self).accepts_transition(&progress(next))
     }
     fn has_reusable_context(&self, _: &Asked) -> bool {

@@ -9,11 +9,11 @@ use crate::telemetry::{
 use culprit_model::error::Result;
 use culprit_model::plan::{DefinitionPayload, REDACTION_VERSION};
 use culprit_model::{CaptureIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::request_work::page_waits::{
     MappedPageIdentity, PageWaitRelation, PageWaitRequestState, focus, holders::PageTaskHolderRelation,
     writers::PageWriterTargetState,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionSubject;
 use culprit_protocol::{CollectionBudget, NativeRecordIdentity, SourcePartition};
 
@@ -189,7 +189,7 @@ fn logical_recipe_names_do_not_replace_the_declared_native_page_and_holder_sourc
         panic!("native holder row")
     };
     point.page.as_mut().unwrap().source = undeclared.source.to_string();
-    assert!(undeclared.is_valid(), "the row is independently valid but absent from native coverage");
+    assert!(!undeclared.is_valid(), "a holder row counts only under the source that its read declares");
     assert!(
         ExportedRecord::new_in(
             &holder_source,
@@ -238,7 +238,7 @@ fn logical_recipe_names_do_not_replace_the_declared_native_page_and_holder_sourc
     };
     page.source = undeclared.source.to_string();
     undeclared.key = page.key().unwrap();
-    assert!(undeclared.is_valid(), "a well-formed row still needs native coverage membership");
+    assert!(!undeclared.is_valid(), "a page row counts only under the source that its read declares");
     assert!(
         ExportedRecord::new_in(
             &page_source,

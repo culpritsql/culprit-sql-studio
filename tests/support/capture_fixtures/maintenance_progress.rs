@@ -222,7 +222,7 @@ fn original_focus(source: &CollectionDescription) -> ActivityRequestFocus {
         partition: source.partition.clone(),
         database_writable: role(source.target.engine()),
         source: source.source.clone(),
-        epoch: "private-maintenance-process-epoch".into(),
+        epoch: Some("private-maintenance-process-epoch".into()),
         original_observed_at: "2020-01-01T12:00:00Z".into(),
         statement_identity: actor.statement_identity.clone(),
         original: *actor,

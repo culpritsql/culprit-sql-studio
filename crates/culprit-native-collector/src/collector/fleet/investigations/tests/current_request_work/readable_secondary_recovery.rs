@@ -68,6 +68,8 @@ async fn unqualified_readonly_context_keeps_its_own_stage_without_suppressing_an
 #[tokio::test]
 async fn a_general_question_beside_a_follow_up_says_why_it_has_no_answer() {
     let mut runtime = runtime(false).await;
+    // PostgreSQL is asked for the statement of a long request before anything else.
+    super::super::page_tasks::also_asks(&mut runtime.fixture, FocusedRecipeKind::Blocking);
     let before = episode(&runtime).await;
     assert_eq!(before.issue, Some(DiagnosticAnalysisIssue::Queued));
     runtime.fixture.backend.accept = false;
@@ -78,8 +80,6 @@ async fn a_general_question_beside_a_follow_up_says_why_it_has_no_answer() {
 
     runtime.fixture.backend.accept = true;
     runtime.fixture.backend.focus_refusal = Some(culprit_model::ErrorCode::PermissionDenied);
-    // The server refuses before it answers, so any frame will do.
-    runtime.fixture.backend.current_work = Some(runtime.fixture.backend.activity.clone());
     assert!(runtime.enroll().await);
     let job = runtime.take_focus().await;
     let result = runtime.execute(&job).await;

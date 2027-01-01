@@ -6,7 +6,7 @@ use culprit_protocol::{
 };
 mod activity;
 mod backup_history;
-mod blocking;
+pub(super) mod blocking;
 mod cache_entry_memory;
 mod change_capture;
 mod cleanup;
@@ -17,9 +17,10 @@ mod pool_settings;
 mod query_history;
 mod query_plan;
 mod readable_secondary_recovery;
+pub(super) mod recorded;
 mod request_memory;
 mod resources;
-mod scheduled;
+pub(super) mod scheduled;
 mod state;
 mod task_space;
 mod worker_starvation;
@@ -128,7 +129,8 @@ pub(super) fn scheduled_source(
     request: &CollectionRequest,
     profile: &SourceProfileAdmission,
 ) -> culprit_model::Result<Box<TelemetrySource>> {
-    assert!(crate::mssql::declaration().profile_selectors.contains(&profile.selector()));
+    let declared = crate::mssql::declaration().recipes;
+    assert!(declared.iter().any(|read| read.is_approved_baseline() && read.selector == profile.selector()));
     let source = provider.telemetry_source(TelemetryRequest::Profiled { request, profile })?;
     Ok(profile.watch_source(source))
 }
@@ -259,7 +261,7 @@ async fn activity_focus(
         partition: description.partition.clone(),
         database_writable: activity.database_writable,
         source: description.source.clone(),
-        epoch: activity.epoch.clone().unwrap(),
+        epoch: activity.epoch.clone(),
         original_observed_at: activity.at.clone(),
         statement_identity: original.statement_identity.clone(),
         original: *original,

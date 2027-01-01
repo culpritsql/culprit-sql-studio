@@ -273,8 +273,11 @@ async fn a_view_keeps_its_sessions_and_who_blocks_whom_if_nobody_can_name_the_lo
         let f = fixture_in(tag, Ok(live), Err(error), culprit_portable_roster::builtin_roster());
         let seen = f.ws.execution().live(&f.ws.connections().select("replayed").unwrap()).await.unwrap().into_live();
         assert_eq!(seen.sessions.len(), sessions);
-        assert!(!seen.blocking.as_ref().unwrap().chains.is_empty());
-        assert_eq!(seen.notes.iter().map(|note| note.as_str()).collect::<Vec<_>>(), [says]);
+        let blocking = seen.blocking.as_ref().unwrap();
+        assert!(!blocking.chains.is_empty());
+        assert_eq!(blocking.note.as_ref().unwrap().as_str(), says, "above the chains, not among the limitations");
+        assert_eq!(seen.all_notes().count(), 1);
+        assert!(!seen.finished.blocking_incomplete, "the sessions say who waits for whom");
     }
 }
 

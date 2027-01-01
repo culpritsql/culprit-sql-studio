@@ -56,6 +56,8 @@ pub struct IncidentHistoryEntry {
     /// The existing canonical target ID preserves database/shared identity without exposing endpoints or paths.
     pub target_id: String,
     pub target_scope: MeasurementScope,
+    /// A server can have an incident about a request in one of its databases. None of the others has that trouble.
+    pub trouble_of: crate::diagnostic_revision::TroubleOf,
     pub scope_id: String,
     pub source: String,
     pub scope: MeasurementScope,
@@ -77,6 +79,10 @@ pub struct IncidentHistoryEntry {
     /// instead, if the server says that in UTC.
     pub first_seen_at: culprit_model::UtcInstant,
     pub last_seen_at: culprit_model::UtcInstant,
+    /// The incident that follows this trouble from here on. This one is over, and the trouble isn't.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub goes_on_in: Option<crate::blocking::CaseLink>,
     /// Collector analysis time, never an invented native recovery or event timestamp.
     pub recorded_at: culprit_model::UtcInstant,
     pub original: Option<DiagnosticEvidenceRef>,

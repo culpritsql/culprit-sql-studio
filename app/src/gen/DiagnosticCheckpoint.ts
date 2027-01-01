@@ -2,14 +2,14 @@
 import type { CollectionTarget } from "./CollectionTarget";
 import type { DiagnosticCaptureRef } from "./DiagnosticCaptureRef";
 import type { EndedStatement } from "./EndedStatement";
-import type { PollWatch } from "./PollWatch";
+import type { PollWatches } from "./PollWatches";
 import type { Recorded } from "./Recorded";
 
 export type DiagnosticCheckpoint<Episode> = { controller_version: number, target: CollectionTarget, input: DiagnosticCaptureRef, 
 /**
- * `None` before the first activity poll.
+ * Empty before the first activity poll.
  */
-watch: PollWatch | null, 
+watches: PollWatches, 
 /**
  * The statements whose incident ended last, the newest at the end.
  */

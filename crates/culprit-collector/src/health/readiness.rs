@@ -70,6 +70,7 @@ reason_codes! {
     IncidentNotFollowed, "incident-not-followed", false;
     IncidentWithoutRoom, "incident-without-room", false;
     IncidentForgotten, "incident-forgotten", false;
+    ServerForgotten, "server-forgotten", false;
     AnalysisFailed, "analysis-failed", false;
     AnalysisWaits, "analysis-waits", false;
     WorkFailing, "work-failing", false;
@@ -223,17 +224,23 @@ impl State {
             return Some(CollectionStop::SourceChanged);
         }
         let busy = self.busy_databases.get(target).or_else(|| self.busy.get(&schedule.group))?;
-        // What was read since then doesn't have to wait.
-        schedule.last_complete.is_none_or(|complete| complete < busy.since).then_some(busy.stopped)
+        // What found room since then doesn't have to wait.
+        let found_room = !schedule.past_load && schedule.last_complete.is_some_and(|complete| complete >= busy.since);
+        (!found_room).then_some(busy.stopped)
     }
 
-    /// The schedules that nothing holds, each with its target.
+    /// The schedules that nothing holds and that their server offers, each with its target.
     pub(super) fn readable(&self) -> impl Iterator<Item = (&str, &Schedule)> {
         let held = self.waits.values().map(|reported| reported.wait.group.as_str()).collect::<BTreeSet<_>>();
-        let schedules = self.schedules.iter().map(|((target, _), schedule)| (target.as_str(), schedule));
-        schedules.filter(move |(target, schedule)| {
+        self.offered().filter(move |(target, schedule)| {
             !held.contains(schedule.group.as_str()) && !self.changed.contains_key(*target)
         })
+    }
+
+    /// What a server doesn't have isn't missing. Each schedule has its target.
+    pub(super) fn offered(&self) -> impl Iterator<Item = (&str, &Schedule)> {
+        let schedules = self.schedules.iter().map(|((target, _), schedule)| (target.as_str(), schedule));
+        schedules.filter(|(_, schedule)| !schedule.not_offered)
     }
 
     fn held_groups(&self, now: Instant) -> Vec<Reason> {

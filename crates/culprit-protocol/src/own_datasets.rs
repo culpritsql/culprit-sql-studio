@@ -29,6 +29,9 @@ pub trait OwnDatasets: FactOwner {
     /// Which history its points belong to. `None` if nobody reads them over time.
     fn retained_point_family(dataset: Self::Dataset) -> Option<RetainedPointFamily>;
 
+    /// How many seconds pass until a collector reads it again by itself. `None` leaves the time to the collector.
+    fn repeats_every(dataset: Self::Dataset) -> Option<u32>;
+
     /// Whether one of its captures can be the original of an incident.
     fn admits_incident_original(dataset: Self::Dataset) -> bool;
 
@@ -88,10 +91,12 @@ pub trait OwnIncidentDatasets<Row: crate::own_rows::HostRow>: FactOwner {
     /// Validate that `point` is a well-formed incident row of `dataset`.
     fn validate_incident_row(dataset: Self::Dataset, point: Option<&Row>) -> Result<()>;
 
-    /// Explain `point` using the saved report of one of this engine's report kinds.
+    /// Explain `point` using the saved report of one of this engine's report kinds. `opened` is the row that opened the
+    /// incident, if `point` is a later one and somebody can still read the first.
     fn explain_incident_row(
         dataset: Self::Dataset,
         point: Option<&Row>,
+        opened: Option<&Row>,
         receipt: &crate::DiagnosticEvidenceRef,
         explain_report: impl FnOnce(Self::ReportKind) -> Result<Self::Report>,
     ) -> Result<crate::derived_diagnosis::explanation::IncidentExplanation>;

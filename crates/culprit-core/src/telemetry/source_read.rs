@@ -7,12 +7,13 @@ use super::{
     TelemetryRecord, diagnostic_original_source_kind,
 };
 use crate::facts::EngineFact;
+use culprit_checks::work_share::incident::HourIncident;
 use culprit_model::{SourceState, error_detail::CollectionStop, i18n::Message};
 use culprit_protocol::{
     ActivityCondition, CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, QueryIdGeneration,
     own_followups::{
         AnswersQuestion, AskedSessions, FollowupCapture, FollowupCause, FollowupHost, FollowupIncident, FollowupRecord,
-        FoundRequest, ShowsIncident, ShowsSignal, StartsFrom,
+        FoundRequest, RecordsIncident, ShowsIncident, ShowsSignal, StartsFrom,
     },
     own_rows::Lends,
     secondary_recovery::SecondaryRecovery,
@@ -156,6 +157,19 @@ where
     }
 }
 
+impl<Own: Clone + 'static> RecordsIncident<Own, TelemetryRecord> for CollectionDescription
+where
+    for<'a> Option<&'a Own>: From<&'a EngineIncident>,
+{
+    fn recorded_incident(&self, record: &TelemetryRecord) -> Option<Own> {
+        let condition = DiagnosticOriginalCondition::from_record(self, record)?;
+        let DiagnosticOriginalCondition::Provider { incident: ProviderIncident::Engine(incident) } = &condition else {
+            return None;
+        };
+        Option::<&Own>::from(incident).cloned()
+    }
+}
+
 impl DiagnosticEpisode {
     /// What the original rows show, once the incident has them.
     fn observed_condition(&self) -> Option<&DiagnosticOriginalCondition> {
@@ -193,7 +207,8 @@ impl FollowupIncident<IncidentJournal> for DiagnosticEpisode {
                     ..
                 },
                 Some(DiagnosticReport::OriginalObservation { .. }),
-            ) if opened.is_about_failures() => FollowupCause::FailedRuns {
+            ) => FollowupCause::StatementHour {
+                trigger: HourIncident::of(opened).trigger,
                 query: opened.queries.first()?,
                 query_ids: QueryIdGeneration::of_scope(&self.scope),
             },

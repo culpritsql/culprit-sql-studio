@@ -252,3 +252,24 @@ fn a_native_limit_witness_stays_partial_while_a_drained_empty_population_is_empt
         assert_eq!(reader.queries.len(), 9);
     });
 }
+
+/// The server counts the memory, and it doesn't say what the sessions run.
+#[test]
+fn a_collected_read_is_partial_as_long_as_the_server_keeps_no_statements() {
+    crate::reads::testing::complete(async {
+        for keeps_statements in [true, false] {
+            let consumers = || Ok(native_rows::consumer_rows(true, true, keeps_statements));
+            let mut before = frame();
+            let mut after = before.split_off(6);
+            (before[3], after[3]) = (consumers(), consumers());
+            if !keeps_statements {
+                before.pop();
+            }
+            before.extend(after);
+            let captured = capture(&mut Read::with(before), native_memory::MAX_ROWS, None).await.unwrap();
+            assert_eq!(captured.snapshot.observations.len(), 1);
+            let why = (!keeps_statements).then_some(WhyPartial::FilteredLog);
+            assert_eq!(captured.source_coverage().why_partial, why);
+        }
+    });
+}

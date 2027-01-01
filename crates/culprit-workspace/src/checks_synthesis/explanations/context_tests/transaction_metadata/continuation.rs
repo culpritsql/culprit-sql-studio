@@ -1,6 +1,7 @@
 //! Authenticated warehouse handles feed the unchanged pure owner; second points never replace first actor context.
 
-use culprit_postgres_knowledge::transaction_metadata::{PostgresAnswer, TransactionMetadataWait};
+use culprit_postgres_knowledge::source_question::PostgresAnswer;
+use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
 
 use super::*;
 use crate::capture_fixtures::transaction_metadata::continuation::{

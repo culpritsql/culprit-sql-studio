@@ -5,12 +5,12 @@ use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_pgwire_host::{NativeRead, QueryRead, ReadSession};
 use culprit_postgres_host::native::recipes::Route;
 use culprit_postgres_knowledge::timescale::jobs::evidence::{
-    TIMESCALE_JOB_RUNS_SOURCE, TimescaleJobRun, TimescaleJobState, TimescaleJobsSnapshot,
+    TIMESCALE_JOB_RUNS_SOURCE, TimescaleContinuousAggregate, TimescaleJobRun, TimescaleJobState, TimescaleJobsSnapshot,
 };
 use culprit_postgres_provider::native_test_support::case;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::text_query::MeteredQuery as _;
-use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use futures_util::{FutureExt, future::LocalBoxFuture};
 use std::{collections::BTreeMap, panic::AssertUnwindSafe, time::Duration};
 use tokio_util::sync::CancellationToken;
@@ -133,8 +133,8 @@ pub(super) async fn capture_with_cancellation(
     let snapshot = *snapshot;
     assert!(snapshot.is_valid());
     assert_eq!(snapshot.context.target, source.target);
-    assert_eq!(snapshot.context.partition, SourcePartition::Target);
-    assert!(!snapshot.context.has_qualified_local_owner());
+    assert_eq!(snapshot.context.partition, source.partition);
+    assert!(snapshot.context.has_qualified_local_owner());
     assert_eq!(source.continuity, SourceContinuity::Unverified);
     assert_eq!(snapshot.sources, source.observation.snapshot().unwrap().sources);
     Captured { manifest: captured.manifest, snapshot }
@@ -175,6 +175,17 @@ pub(super) fn runs<'a>(
         .collect()
 }
 
+pub(super) fn aggregates(
+    snapshot: &TimescaleJobsSnapshot<culprit_core::Observation>,
+) -> impl Iterator<Item = &TimescaleContinuousAggregate> {
+    snapshot.observations.iter().filter_map(|row| match &row.body {
+        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+            culprit_postgres_knowledge::facts::PostgresFact::TimescaleContinuousAggregate(point),
+        )) => Some(point.as_ref()),
+        _ => None,
+    })
+}
+
 pub(super) fn coverage<'a>(
     snapshot: &'a TimescaleJobsSnapshot<culprit_core::Observation>,
     source: &str,
@@ -182,8 +193,18 @@ pub(super) fn coverage<'a>(
     snapshot.sources.iter().find(|entry| entry.source == source).expect("original native source coverage")
 }
 
-pub(super) fn assert_runs_are_partial(snapshot: &TimescaleJobsSnapshot<culprit_core::Observation>) {
-    let scope = coverage(snapshot, TIMESCALE_JOB_RUNS_SOURCE);
-    assert_eq!(scope.state, SourceState::Partial);
-    assert!(!scope.complete_scope, "retained public history is not complete absence evidence");
+/// What was tried here is what a schedule sends: this version of the read, approved for the release of the fixture.
+pub(super) fn assert_approved() {
+    const RECIPE: &str = "postgres.timescale-jobs";
+    let recipe = crate::postgres::recipes::declarations().into_iter().find(|recipe| recipe.id == RECIPE).unwrap();
+    let RecipeAdmission::BuiltinSafety(policy) = recipe.admission else { panic!("nobody has approved {RECIPE}") };
+    let approval = (policy.id.as_str(), policy.version, policy.recipe_version);
+    assert_eq!(approval, ("postgres.timescale-jobs.native-safety", 3, 6));
+    crate::postgres::builtin_safety::verify_native(&policy, 170_011).unwrap();
+}
+
+/// The owner of the database sees the runs of every job.
+pub(super) fn assert_every_run_is_shown(snapshot: &TimescaleJobsSnapshot<culprit_core::Observation>) {
+    let runs = coverage(snapshot, TIMESCALE_JOB_RUNS_SOURCE);
+    assert_eq!((runs.state, runs.complete_scope, &runs.missing_right), (SourceState::Collected, true, &None));
 }

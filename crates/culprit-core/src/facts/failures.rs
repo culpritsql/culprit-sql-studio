@@ -25,6 +25,11 @@ impl FailureHistory {
             LazyLock::new(|| culprit_knowledge_roster::each_engine!(failures, [EngineFact], failures_of).into());
         ENGINES.iter().find(|history| history.engine == *engine)
     }
+
+    /// Whether a capture of this target from this source can hold failures of its engine.
+    pub(crate) fn is_recorded_on(target: &CollectionTarget, source: &str) -> bool {
+        Self::for_engine(&target.engine()).is_some_and(|own| (own.recorded_on)(target, source))
+    }
 }
 
 #[cfg(engine_answers = "failures")]
@@ -53,7 +58,7 @@ impl<'a> NativeFailureRead<'a> {
     pub fn bind(source: &'a CollectionDescription) -> Option<Self> {
         let acquisition = SourceObservation::failure_acquisition(source)?;
         let history = FailureHistory::for_engine(acquisition.engine())?;
-        (history.recorded_on)(&source.target, &source.source).then_some(Self { history, acquisition })
+        FailureHistory::is_recorded_on(&source.target, &source.source).then_some(Self { history, acquisition })
     }
 
     pub(crate) fn accepts(&self, row: &Observation) -> bool {

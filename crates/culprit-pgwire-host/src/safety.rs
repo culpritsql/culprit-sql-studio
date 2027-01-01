@@ -1,5 +1,5 @@
 //! What an approval of a scheduled read signs besides its statements: the drivers, the setup of its session and what the
-//! wire adds to each statement.
+//! wire adds to each statement. What it puts in front of one is a part of that setup.
 mod drivers;
 use crate::WirePolicy;
 use culprit_protocol::{CollectionBudget, declared_read_fingerprint};

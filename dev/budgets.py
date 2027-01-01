@@ -28,6 +28,8 @@ GUARD = re.compile(r"dev/(?:(?:check-boundaries|boundary_\w+|warehouse-read-boun
                    r"|rule_mutation|\w+_trial|seventh_engine_touchpoints))\.py")
 # How far this count may stay below its limit. A deleted guard leaves so much room for the next one.
 ROOM = {"guard-lines": 300}
+# How a declaration says that its read was approved without numbers. After it comes the reason.
+UNMEASURED = r"\bCost::(?:ApprovedUnmeasured|UnmeasuredButWritesNoLog)\(\s*+"
 NAME_LOOKUP = re.compile(r'\.(?:optional_)?saved_route\((?!")')
 # Characters of a text may be cut: that hides no case.
 CUT_LIST = re.compile(r"\.truncate\(|(?<!chars\(\))\.take\((?:\d+|[A-Z][A-Z_]+)\)")
@@ -58,6 +60,9 @@ OWN_TOOLS = re.compile(r"\b(?:rusqlite|SQLITE_\w+|SqliteFailure)\b")
 ROSTER = "app/src/gen/engines.json"
 ONE_ENGINE_PARTS = {"Query Store", "DocDB", "InnoDB"}
 SECRET = "crates/culprit-model/src/secret.rs"
+UNPROVEN = "crates/culprit-workspace/src/source_host/tests/startup/acceptance/every_trouble/without_a_proof.rs"
+UNPROVEN_SHARED = "crates/culprit-workspace/src/source_host/tests/startup/acceptance/every_trouble/shared_without_a_proof.rs"
+UNSCHEDULED = "crates/culprit-workspace/src/source_host/tests/monitoring/opens_by_itself/not_scheduled.rs"
 # The methods of `Secret`, also ones added later. All but `is_empty` hand out or copy what it holds.
 OPENS = re.compile(r"\bfn\s+(?!is_empty\b)(\w+)[^;{(]*\(\s*(?:&\s*)?(?:mut\s+)?self\b")
 # Field names that only a credential has. "token" is also a cursor or a lease, so there the type has to say it.
@@ -154,12 +159,8 @@ def clock_files(root):
     return sum(bool(CLOCK.search(text)) for text in production(root, "crates", "app/src-tauri"))
 
 
-def name_lookups(root):
-    return sum(len(NAME_LOOKUP.findall(text)) for text in production(root, "crates/culprit-workspace", "crates/culprit-native-collector"))
-
-
-def cut_lists(root):
-    return sum(len(CUT_LIST.findall(text)) for text in production(root, "crates") if "Diagnosis for" in text)
+def said(pattern, *paths, within=""):
+    return lambda root: sum(len(pattern.findall(text)) for text in production(root, *paths) if within in text)
 
 
 def engines(root):
@@ -367,14 +368,22 @@ def one_engine_settings(root):
     return found
 
 
-COUNTS = {"borrowed-texts": borrowed_texts, "check-names-as-text": check_names_as_text, "clock-files": clock_files,
-          "credentials-outside-secret": credentials_outside_secret, "cut-lists": cut_lists,
-          "engine-lines": engine_lines, "engine-packages": engine_packages, "engine-texts": engine_texts,
-          "guard-lines": guard_lines,
-          "name-lookups": name_lookups, "neutral-names": neutral_names,
-          "one-engine-code": one_engine_code,
-          "one-engine-questions": one_engine_questions, "one-engine-settings": one_engine_settings,
-          "secret-openings": secret_openings}
+def listed(pattern):
+    """The names in the lists of what is still missing. Each reason there has a list of names."""
+    return lambda root: sum(len(re.findall(r'"[\w.-]+"', names)) for path in root.glob(pattern)
+                            for names in re.findall(r"&\[([^][]*)\]", path.read_text(encoding="utf-8")))
+
+
+COUNTS = {"approvals-only-azure-can-measure": said(re.compile(UNMEASURED + r"ONLY_AZURE\b"), "crates/engines"),
+          "approvals-without-numbers": said(re.compile(UNMEASURED + r"(?!ONLY_AZURE\b|[a-z_])"), "crates/engines"), "borrowed-texts": borrowed_texts,
+          "check-names-as-text": check_names_as_text, "clock-files": clock_files, "credentials-outside-secret": credentials_outside_secret,
+          "cut-lists": said(CUT_LIST, "crates", within="Diagnosis for"), "engine-lines": engine_lines, "engine-packages": engine_packages,
+          "engine-texts": engine_texts, "guard-lines": guard_lines,
+          "name-lookups": said(NAME_LOOKUP, "crates/culprit-workspace", "crates/culprit-native-collector"), "neutral-names": neutral_names,
+          "one-engine-code": one_engine_code, "one-engine-questions": one_engine_questions, "one-engine-settings": one_engine_settings,
+          "secret-openings": secret_openings, "unnamed-culprits": said(re.compile(r"\bUnnamed\s*\{\s*missing:\s*\|\|"), "crates"),
+          "unproven-incidents": listed(UNPROVEN), "unproven-shared-incidents": listed(UNPROVEN_SHARED),
+          "unscheduled-incidents": listed(UNSCHEDULED)}
 
 
 def flat(counts):

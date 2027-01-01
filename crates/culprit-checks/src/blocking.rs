@@ -6,6 +6,7 @@ mod crowds;
 mod earlier_texts;
 mod focus;
 mod graph;
+pub mod incidents;
 mod inner_lock;
 mod last_request;
 mod lasting;
@@ -14,6 +15,7 @@ mod long_runs;
 pub(crate) mod made_up_engine;
 mod missing_texts;
 mod most_often;
+mod one_target;
 mod output;
 mod participants;
 mod queue;
@@ -40,18 +42,20 @@ pub use long_runs::{
     EarlierRuns, OpenRuns, RunLimits, SameWork, asks_about_another_run, ended_runs, how_long, known_limit_ms,
     long_requests, running_limit_ms, runs_are_over, runs_to_look_up, same_work, too_long_again,
 };
-pub use missing_texts::{about_gaps, about_poll, about_query_memory, with_missing_parts};
+pub use missing_texts::{about_gaps, about_missing_part, about_poll, about_query_memory, with_missing_parts};
 pub use most_often::hit_most_often;
+pub use one_target::{OnThisServer, OtherTarget};
 pub use output::output_blocking;
 pub(crate) use participants::{around_the_waiter, came_to_every_end};
 pub use queue::metadata_queue;
 pub use recurring::{
-    SharedWait, asks_again, how_often, is_over, is_same_trouble, may_ask_again, names_the_first, nobody_waits_for,
-    quiet_before_the_end, seen_again, shared_waits, watched,
+    SharedWait, asks_again, came_too_late, how_often, is_over, is_same_trouble, is_time_to_ask_again, may_ask_again,
+    names_the_first, nobody_waits_for, quiet_before_the_end, seen_again, shared_waits, watched,
 };
 pub use rounds::{is_long_at_work, watch_pauses};
 pub use seen::{MAX_THINGS_OF_AN_HOUR, seen_in_hour, short_waits};
 pub use spoken_for::{LockCase, case_of, goes_on_in, speak_for};
+pub use standing_still::{AllAlong, client_says_why};
 pub(crate) use status::blocking_status;
 pub(crate) use taking_part::largest_that_fits;
 pub use taking_part::{SeenAt, has_most_of, rest_of_the_chain, taking_part};

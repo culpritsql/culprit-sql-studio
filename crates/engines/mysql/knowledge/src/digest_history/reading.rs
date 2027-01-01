@@ -84,6 +84,15 @@ impl DigestDefinition {
     }
 }
 
+/// The SQL of the digests that lead a read of the counters, as the record beside them.
+pub fn shown(
+    digests: Vec<DigestDefinition>,
+    source: &impl culprit_protocol::query_definitions::DefinitionSource,
+) -> Result<culprit_protocol::ShownStatements> {
+    let definitions = digests.into_iter().map(|digest| digest.bind(source)).collect::<Result<_>>()?;
+    Ok(culprit_protocol::ShownStatements { scope: culprit_model::MeasurementScope::Database, definitions })
+}
+
 /// Projection, choice and replay must agree on every identity and unit.
 #[derive(Clone, Copy)]
 pub(super) enum DigestCounter {
@@ -93,6 +102,9 @@ pub(super) enum DigestCounter {
     RowsExamined,
     RowsAffected,
     SortMergePasses,
+    LockPicoseconds,
+    CpuPicoseconds,
+    Errors,
 }
 
 impl DigestCounter {
@@ -106,6 +118,9 @@ impl DigestCounter {
             Self::RowsExamined => (Key::Native(super::ROWS_EXAMINED_KEY.into()), Count),
             Self::RowsAffected => (Key::Native(ROWS_AFFECTED_KEY.into()), Count),
             Self::SortMergePasses => (Key::SortMergePasses, Count),
+            Self::LockPicoseconds => (Key::Native(LOCK_TIME_METRIC.into()), Picoseconds),
+            Self::CpuPicoseconds => (Key::CpuTime, Picoseconds),
+            Self::Errors => (Key::Errors, Count),
         }
     }
 
@@ -124,14 +139,14 @@ impl DigestCounter {
 
 fn project_totals(measured: &DigestRow) -> Vec<StatementCounter> {
     use RuntimeMetricKey as Key;
-    use RuntimeMetricUnit::{Count, Picoseconds};
+    use RuntimeMetricUnit::Count;
 
     [
         DigestCounter::Executions.measured(Some(measured.calls)),
         DigestCounter::ElapsedPicoseconds.measured(Some(measured.total_ps)),
-        (Key::CpuTime, Picoseconds, measured.cpu_time_ps),
+        DigestCounter::CpuPicoseconds.measured(measured.cpu_time_ps),
         (Key::Rows, Count, measured.rows_sent),
-        (Key::Native(LOCK_TIME_METRIC.into()), Picoseconds, measured.lock_time_ps),
+        DigestCounter::LockPicoseconds.measured(measured.lock_time_ps),
         DigestCounter::RowsExamined.measured(measured.rows_examined),
         DigestCounter::RowsAffected.measured(measured.rows_affected),
         (Key::Native("mysql.full-joins".into()), Count, measured.full_joins),
@@ -139,7 +154,7 @@ fn project_totals(measured: &DigestRow) -> Vec<StatementCounter> {
         (Key::Native("mysql.sorted-rows".into()), Count, measured.sorted_rows),
         (Key::Native("mysql.no-index-used".into()), Count, measured.no_index_used),
         (Key::Native("mysql.no-good-index-used".into()), Count, measured.no_good_index_used),
-        (Key::Errors, Count, measured.errors),
+        DigestCounter::Errors.measured(measured.errors),
         (Key::Warnings, Count, measured.warnings),
         (Key::TemporaryTables, Count, measured.temp_tables),
         DigestCounter::DiskTables.measured(measured.disk_temp_tables),

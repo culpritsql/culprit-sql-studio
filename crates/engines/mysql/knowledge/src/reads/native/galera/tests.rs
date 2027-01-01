@@ -18,6 +18,7 @@ pub fn context_rows(at: &str) -> Vec<Result<Vec<Rec>>> {
         Ok(vec![Rec::from_values(vec![
             ("server_uid", Value::from(UID)),
             ("wsrep_on", Value::from("ON")),
+            ("node_name", Value::from("db-2")),
             ("observed_at", Value::from(at)),
         ])]),
         Ok(vec![instances::process(10000, 100)]),
@@ -65,6 +66,7 @@ fn native_mariadb_owner_uses_published_uid_and_process_without_performance_schem
         assert_eq!(reader.queries.len(), 3);
         assert!(reader.queries[1].0.contains("information_schema.GLOBAL_VARIABLES"));
         assert!(reader.queries[1].0.contains("WSREP_ON"));
+        assert_eq!(context.node_name.as_deref(), Some("db-2"));
         assert!(!reader.queries[1].0.contains("SESSION_VARIABLES"));
         assert!(reader.queries[2].0.contains("information_schema.GLOBAL_STATUS"));
         assert!(reader.queries.iter().all(|(sql, _, _)| !sql.contains("server_uuid")));
@@ -96,7 +98,8 @@ fn one_fixed_status_read_keeps_exact_gauges_totals_native_null_and_missing_disti
         rows.retain(|row| row.text("variable_name").as_deref() != Some("wsrep_local_send_queue"));
         let mut reader = Read::with(vec![Ok(rows)]);
         let status = capture_status(&mut reader).await.unwrap();
-        let point = status.point("2026-11-13T10:00:00Z", "2026-11-13T10:00:01Z").unwrap();
+        let point = status.point("2026-11-13T10:00:00Z", "2026-11-13T10:00:01Z", Some(String::new())).unwrap();
+        assert_eq!((point.node_name.as_ref(), point.pauses_sent), (None, Some(Counter::new(3))));
         assert_eq!(point.certification_failures, Some(Counter::new(9_007_199_254_740_993)));
         assert_eq!(point.local_commits, Some(Counter::new(u64::MAX)));
         assert_eq!(point.ready, None);
@@ -109,7 +112,7 @@ fn one_fixed_status_read_keeps_exact_gauges_totals_native_null_and_missing_disti
         assert_eq!(sql, &GaleraRead::Selected.query());
         assert!(sql.starts_with("SHOW GLOBAL STATUS WHERE Variable_name IN ("));
         assert!(parameters.is_empty());
-        assert_eq!(*bound, 18);
+        assert_eq!(*bound, 19);
         for forbidden in [
             "FLUSH",
             "wsrep_provider_options",
@@ -127,6 +130,7 @@ fn duplicate_unexpected_malformed_fraction_negative_and_overflow_status_do_not_p
     for (name, value) in [
         ("wsrep_local_recv_queue", "-1"),
         ("wsrep_local_commits", "18446744073709551616"),
+        ("wsrep_flow_control_sent", "-1"),
         ("wsrep_flow_control_paused", "NaN"),
         ("wsrep_flow_control_paused", "1.1"),
         ("wsrep_ready", "maybe"),
@@ -134,7 +138,7 @@ fn duplicate_unexpected_malformed_fraction_negative_and_overflow_status_do_not_p
     ] {
         let rows = vec![Rec::from_values(vec![("variable_name", Value::from(name)), ("value", Value::from(value))])];
         let status = Status::decode(rows, GaleraRead::Selected).unwrap();
-        assert!(status.point("2026-11-13T10:00:00Z", "2026-11-13T10:00:01Z").is_err(), "{name}:{value}");
+        assert!(status.point("2026-11-13T10:00:00Z", "2026-11-13T10:00:01Z", None).is_err(), "{name}:{value}");
     }
     for name in ["wsrep_ready", "foreign"] {
         let rows = (0..2)

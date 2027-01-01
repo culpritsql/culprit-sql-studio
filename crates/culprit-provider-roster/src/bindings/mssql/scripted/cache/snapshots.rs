@@ -1,5 +1,4 @@
 use super::*;
-use CacheRead::{Definitions as CachedDefinitions, RetainedPlans, Runtime as CachedRuntime};
 use culprit_model::Counter;
 use culprit_model::{
     CaptureIdentity,
@@ -16,7 +15,7 @@ struct CatalogReplies {
     final_proof: Replies,
 }
 fn cache_source(
-    read: CacheRead,
+    read: Cache,
     row: NativeRow,
     budget: CollectionBudget,
     reads: CatalogReplies,
@@ -37,15 +36,15 @@ fn cache_source(
     };
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(cache_dataset(read)),
+        selection: CollectionSelection::plain_snapshot(dataset(read)),
         budget,
     };
-    bind(read, &request, script)
+    bind(&request, script)
 }
 
 fn cached_definitions(row: NativeRow) -> (Source, Arc<ReadTrace>) {
     let layout = vec![Ok(native::ranking(&row))];
-    cache_source(CachedDefinitions, row, Default::default(), CatalogReplies { layout, final_proof: vec![] })
+    cache_source(DEFINITIONS, row, Default::default(), CatalogReplies { layout, final_proof: vec![] })
 }
 
 #[tokio::test]
@@ -53,12 +52,12 @@ async fn cached_runtime_uses_the_shared_identity_and_exports_only_qualified_nati
     let roster = culprit_portable_roster::builtin_roster();
     for measured in [true, false] {
         let row = if measured {
-            native::frame(CachedRuntime, None)
+            native::frame(RUNTIME, None)
         } else {
-            replace(&native::frame(CachedRuntime, None), &[("plan_handle", Val::Bytes(vec![0; 64]))])
+            replace(&native::frame(RUNTIME, None), &[("plan_handle", Val::Bytes(vec![0; 64]))])
         };
         let (mut source, trace) = cache_source(
-            CachedRuntime,
+            RUNTIME,
             row,
             Default::default(),
             CatalogReplies { layout: vec![Ok(native::spill_columns())], final_proof: vec![] },
@@ -99,7 +98,7 @@ async fn cached_runtime_uses_the_shared_identity_and_exports_only_qualified_nati
 #[tokio::test]
 async fn cached_definitions_export_two_bounded_payloads_without_duplicating_the_native_read() {
     let roster = culprit_portable_roster::builtin_roster();
-    let row = native::frame(CachedDefinitions, None);
+    let row = native::frame(DEFINITIONS, None);
     let (mut source, trace) = cached_definitions(row);
     let initial = source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor } =
@@ -202,8 +201,8 @@ async fn an_input_is_bound_to_the_original_stream_and_only_to_a_plan_of_its_own_
 async fn an_uncertain_post_stream_proof_fails_closed_before_identity_and_close_stays_owned() {
     for stop in [CollectionStop::TimedOut, CollectionStop::CancellationUnconfirmed, CollectionStop::ByteLimit] {
         let (mut source, trace) = cache_source(
-            RetainedPlans,
-            native::frame(RetainedPlans, None),
+            RETAINED,
+            native::frame(RETAINED, None),
             Default::default(),
             CatalogReplies {
                 layout: vec![Ok(vec![native::feature(1, 1)]), Ok(vec![NativeRow::of(&[("value", Val::Int(1))])])],
@@ -227,12 +226,12 @@ async fn an_uncertain_post_stream_proof_fails_closed_before_identity_and_close_s
 #[tokio::test]
 async fn retained_plan_payloads_require_the_same_independent_post_stream_module_binding() {
     for unchanged in [true, false] {
-        let row = native::frame(CachedDefinitions, None);
+        let row = native::frame(DEFINITIONS, None);
         let context = native::statement_context(row.clone());
         let binding = native::binding_row(row.clone());
         let proof = if unchanged { binding } else { replace(&binding, &[("sql_handle", Val::Text("0x9999".into()))]) };
         let (mut source, trace) = cache_source(
-            RetainedPlans,
+            RETAINED,
             row,
             Default::default(),
             CatalogReplies {
@@ -278,9 +277,9 @@ async fn retained_plan_payloads_require_the_same_independent_post_stream_module_
 
 #[tokio::test]
 async fn unqualified_retained_plan_tokens_keep_raw_counters_with_partial_scope_and_no_extra_proof_sql() {
-    let row = replace(&native::frame(CachedDefinitions, None), &[("sql_handle", Val::Text("0x0000".into()))]);
+    let row = replace(&native::frame(DEFINITIONS, None), &[("sql_handle", Val::Text("0x0000".into()))]);
     let (mut source, trace) = cache_source(
-        RetainedPlans,
+        RETAINED,
         row,
         Default::default(),
         CatalogReplies {

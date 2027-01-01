@@ -8,7 +8,6 @@ use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::resources::pool::settings::PoolSettingsFrame;
 use culprit_mssql::resources::reads::history::pool::settings::capture::PoolSettingsRequest;
-use culprit_protocol::SourcePartition;
 
 impl CaptureBinding for PoolSettingsRequest {
     type Frame = PoolSettingsFrame;
@@ -41,7 +40,7 @@ fn bind_frame(frame: PoolSettingsFrame) -> Result<FrozenObservation> {
         records,
         description: CollectionDescription::of_read(
             frame.target,
-            SourcePartition::Target,
+            frame.membership.partition.clone(),
             MSSQL_POOL_SETTINGS_SOURCE,
             SourceObservation::engine_snapshot(
                 snapshot,

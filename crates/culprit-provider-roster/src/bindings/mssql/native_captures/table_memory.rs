@@ -1,8 +1,9 @@
 //! Compare two original table-memory observations across the nonce-owned table's recreation.
 
+use culprit_mssql::catalog::reads::table_memory::TableMemory;
 use culprit_mssql::operations::table_memory::{self, MssqlTableMemory, TableMemoryCoverage};
 
-use super::{Captured, OwnedCaptures};
+use super::{Captured, OwnedCaptures, smaller_login::tells_a_smaller_login};
 use crate::mssql::telemetry::*;
 use culprit_model::error::{Error, Result};
 use culprit_model::error_detail::CollectionStop;
@@ -18,7 +19,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
-#[ignore = "requires a fresh nonce-owned disposable boxed SQL2022+ fixture with XTP; creates one two-row SCHEMA_ONLY table and owned memory filegroup; no cost qualification"]
+#[ignore = "requires a fresh nonce-owned disposable boxed SQL2017+ fixture with XTP; creates one two-row SCHEMA_ONLY table and owned memory filegroup; no cost qualification"]
 async fn owned_selected_table_memory_is_real_factory_data_and_old_object_identity_cannot_attach_after_recreation() {
     let fixture = OwnedSourceFixture::open("culprit").await.unwrap();
     assert!(std::env::var_os("CULPRIT_MSSQL_REPLICATION_EXPECT_ROLE").is_none());
@@ -29,13 +30,13 @@ async fn owned_selected_table_memory_is_real_factory_data_and_old_object_identit
     let transfer = AssertUnwindSafe(async {
         let target = command.create(&cancellation).await?;
         let original = capture(&mut captures, &cancellation, &target).await?;
+        tells_a_smaller_login("mssql.table-memory", &mut captures, &original).await?;
         let replacement = command.recreate(&cancellation).await?;
         if replacement == target {
             return Err(invalid_data());
         }
-        let refused = captures
-            .capture(crate::mssql::selections::table_memory_selection(Box::new(target.clone())), &cancellation)
-            .await;
+        let refused =
+            captures.capture(crate::mssql::selections::about::<TableMemory>(target.clone()), &cancellation).await;
         if !matches!(refused, Err(ref error) if matches!(
             CollectionStop::from_error(error), CollectionStop::SourceChanged | CollectionStop::SourceUnavailable
         )) {
@@ -107,14 +108,14 @@ async fn owned_selected_table_memory_is_real_factory_data_and_old_object_identit
         )
         .unwrap();
     }
-    // SQL2022 cannot remove the last XTP container. The same disposable supervisor destroys this owned artifact.
+    // No release can remove the last XTP container. The same disposable supervisor destroys this owned artifact.
 }
 async fn capture(
     captures: &mut OwnedCaptures,
     cancellation: &CancellationToken,
     target: &MssqlObjectIdentity,
 ) -> Result<Captured> {
-    captures.capture(crate::mssql::selections::table_memory_selection(Box::new(target.clone())), cancellation).await
+    captures.capture(crate::mssql::selections::about::<TableMemory>(target.clone()), cancellation).await
 }
 fn point(capture: &Captured) -> &MssqlTableMemory {
     let source = capture.source().unwrap();

@@ -43,7 +43,7 @@ fn hint(number: u64) -> IncidentCandidateHint {
     IncidentCandidateHint::from_values(json!({
         "EpisodeId":digest(b"one native episode"), "ControllerVersion":1, "Revision":number.to_string(),
         "RangeId":digest(b"one derived range"),"BatchId":digest(b"one derived batch"),"RowOrdinal":number,
-        "RevisionId":digest(number.to_string().as_bytes()),"DatabaseSelector":request.selection.database().key(),
+        "RevisionId":digest(number.to_string().as_bytes()),"DatabaseSelector":request.selection.database().unwrap().key(),
         "OriginalReference":original(),"OriginalObservedFrom":"2020-01-01T12:00:01Z","OriginalObservedUntil":"2020-01-01T12:00:02Z",
         "RecordedAt":"2020-01-01T12:20:00Z","OriginalIntervalId":null,"OriginalIntervalFrom":null,"OriginalIntervalUntil":null
     }).as_object().unwrap()).unwrap()
@@ -136,7 +136,7 @@ fn discovery_validates_window_page_and_required_lookahead_before_any_native_stor
     assert!(request.validate_budget(EvidenceReadBudget { max_rows: 3, ..Default::default() }).is_ok());
     let mut malformed = request.clone();
     malformed.selection = IncidentCandidateSelection::Around {
-        database: request.selection.database().clone(),
+        database: request.selection.database().unwrap().clone(),
         from: "2020-01-01T00:00:00Z".into(),
         until: "2020-01-03T00:00:00Z".into(),
     };
@@ -144,4 +144,17 @@ fn discovery_validates_window_page_and_required_lookahead_before_any_native_stor
     let empty = page(&request, Listed::of(vec![], 2)).unwrap();
     assert!(empty.candidates.is_empty() && empty.next.is_none());
     assert_eq!(empty.charged_candidate_rows, 0, "empty candidate search supplies no native population verdict");
+}
+
+#[test]
+fn a_question_about_open_incidents_names_the_databases_of_one_page_and_their_servers_and_a_time() {
+    let ask = |targets: u32, from: &str| {
+        let target = |number: u32| IncidentDatabaseSelector::from_key(&digest(&number.to_be_bytes())).unwrap();
+        let targets = (0..targets).map(target).collect();
+        IncidentCandidateSelection::Open { targets, any_server: false, from: from.into() }.validate()
+    };
+    let (time, page) = ("2020-01-01T12:00:00Z", MAX_WAREHOUSE_FLEET_PAGE_ROWS);
+    assert!(ask(1, time).is_ok() && ask(2 * page, time).is_ok());
+    assert!(ask(0, time).is_err() && ask(2 * page + 1, time).is_err());
+    assert!(ask(1, "yesterday").is_err());
 }

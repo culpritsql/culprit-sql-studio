@@ -3,7 +3,7 @@
 use crate::family::{QuotedRelation, iso_micros};
 use crate::instance::{Metadata, endpoint, endpoint_json_sql};
 use crate::memory::{self, Access as MemoryAccess};
-use crate::replication_errors::PostgresReplicationError;
+use crate::replication_errors::{PostgresReplicationError, SYNC_ERRORS_APART, sync_errors_sql};
 use crate::row_helpers::{invalid, json_oid, text};
 use culprit_model::{
     MeasurementScope, NativeIdentity, Profile, ResetMarker, Result,
@@ -152,7 +152,14 @@ pub fn selected_query(
         .filter(|name| *name != memory::SOURCE_NAME || memory_access == MemoryAccess::Available)
         .map(|name| branch(name, meta, profile))
         .collect::<Result<Vec<_>>>()?;
-    let query = format!("SELECT * FROM ({}) native_health LIMIT {limit}", branches.join(" UNION ALL "));
+    // Every other source has a fixed number of rows. The subscriptions come last, and those with the most errors first.
+    let errors = |name: &str| format!("coalesce((native_values::jsonb->>'{name}')::numeric,0)");
+    let query = format!(
+        "SELECT * FROM ({}) native_health ORDER BY CASE WHEN native_source='{SUBSCRIPTIONS_SOURCE}' THEN {}+{} END DESC NULLS FIRST LIMIT {limit}",
+        branches.join(" UNION ALL "),
+        errors("apply_error_count"),
+        errors("sync_error_count")
+    );
     if matches!(selection, Selection::Database) {
         let member =
             if meta.counter_member_access { endpoint_json_sql() } else { "SELECT NULL::jsonb AS member".into() };
@@ -170,7 +177,7 @@ fn branch(name: &str, meta: &Metadata, profile: &Profile) -> Result<String> {
         "pg_database" => "pg_catalog.jsonb_build_object('datname',s.datname,'xid_age',pg_catalog.age(s.datfrozenxid),'mxid_age',pg_catalog.mxid_age(s.datminmxid))".into(),
         SESSIONS_SOURCE => sessions_values_sql("s"),
         CONFLICTS_SOURCE => conflict_values(meta.version),
-        SUBSCRIPTIONS_SOURCE => subscription_values(),
+        SUBSCRIPTIONS_SOURCE => subscription_values(meta.version),
         _ => "pg_catalog.to_jsonb(s)".into(),
     };
     let filter = match name {
@@ -191,9 +198,11 @@ fn branch(name: &str, meta: &Metadata, profile: &Profile) -> Result<String> {
     Ok(format!("SELECT '{name}'::text AS native_source, ({values})::text AS native_values FROM {relation} s{filter}"))
 }
 
-fn subscription_values() -> String {
+fn subscription_values(version: u32) -> String {
     // The native composite contains both error totals and their subscription-specific reset.
-    format!("pg_catalog.to_jsonb(s) || {}", sampling_context())
+    let sum = (version >= SYNC_ERRORS_APART)
+        .then(|| format!("pg_catalog.jsonb_build_object('sync_error_count',{}) || ", sync_errors_sql(version, "s")));
+    format!("pg_catalog.to_jsonb(s) || {}{}", sum.unwrap_or_default(), sampling_context())
 }
 
 fn conflict_values(version: u32) -> String {

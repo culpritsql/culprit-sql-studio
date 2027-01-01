@@ -8,7 +8,7 @@ use culprit_model::{ActivityKey, error::Result, identity::NativeIdentity};
 use culprit_postgres_host::native::capture::TransactionRequest;
 #[cfg(test)]
 use culprit_postgres_host::native::capture::{FocusedReader, ReadEndpoint};
-use culprit_postgres_knowledge::transaction_metadata::prerequisite::PostgresPrerequisite;
+use culprit_postgres_knowledge::source_question::PostgresPrerequisite;
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_read::{FrozenSource, bind_profiled_source};
 
@@ -54,7 +54,7 @@ fn question(request: &CollectionRequest) -> Result<(&SourceReadFocus, &SourceRea
 }
 fn participant(focus: &SourceReadFocus) -> Result<(&ActivityKey, &NativeIdentity)> {
     let SourceReadPrerequisite::Postgres(proof) = &focus.prerequisite else { return Err(invalid()) };
-    let (key, statement_identity, _) = proof.participant();
+    let (key, statement_identity, _) = proof.participant().ok_or_else(invalid)?;
     let pid = key.session.id.parse::<u32>().map_err(|_| invalid())?;
     if pid == 0 || pid > i32::MAX as u32 || pid.to_string() != key.session.id {
         return Err(invalid());

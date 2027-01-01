@@ -1,5 +1,6 @@
 use super::super::{MssqlReport, page_waits};
 use super::redacted_policy;
+use crate::dataset::MssqlDataset;
 use crate::{
     activity::MssqlActivityPoint,
     diagnostic_report::MssqlDiagnosticReport,
@@ -19,7 +20,7 @@ use culprit_model::{
     plan::{ActivityClient, DefinitionPayload},
     request_code::{CodeContent, CodeIdentity, CodePhase, RequestCode},
 };
-use culprit_mssql_portable::{PROFILE, capture::MssqlDataset, reports::focus::FocusSourceState};
+use culprit_mssql_portable::{PROFILE, reports::focus::FocusSourceState};
 use culprit_protocol::{
     DatasetFields, NativeRecordIdentity,
     activity::{ACTIVITY_SESSIONS_SOURCE, ActivityFrameEvidence},

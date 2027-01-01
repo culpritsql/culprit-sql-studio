@@ -1,6 +1,7 @@
 //! Native coordinates selected from a blocking parent and the completed bounded follow-up.
 use super::MssqlActivityPoint;
 use culprit_model::Result;
+use culprit_protocol::collector_fleet::MissingIdentity;
 use culprit_protocol::{CollectionStop, CollectionTarget, SourcePartition, activity::ACTIVITY_SESSIONS_SOURCE};
 
 mod lookup;
@@ -10,7 +11,9 @@ pub(crate) use statements::{accepts, accepts_focus};
 
 pub const SOURCE: &str = "mssql-blocking";
 
-/// Blocking lookups require a qualified writable SQL Server sessions focus with session-generation authority.
+/// A chain needs a server that is known, and sessions that can be told apart. The poll was about one of its databases, or
+/// about the whole server. A database can be on a copy that only can be read: there the queries hold up the thread that
+/// applies the changes of the primary. A server that hides its start has the right that is missing named by the read.
 pub fn validate_blocking_focus(
     has_others_to_ask_about: bool,
     source: &str,
@@ -23,8 +26,10 @@ pub fn validate_blocking_focus(
         || source != ACTIVITY_SESSIONS_SOURCE
         || target.engine() != crate::ID
         || !has_session_generation_authority
-        || database_writable != Some(true)
-        || !partition.is_qualified()
+        || database_writable.is_some() != target.database().is_some()
+        || matches!(target, CollectionTarget::ConfiguredConnection(_))
+        || !(partition.is_qualified()
+            || target.database().is_some() && partition.hidden_part() == Some(MissingIdentity::Epoch))
     {
         return Err(CollectionStop::InvalidPage.error());
     }
@@ -39,7 +44,7 @@ mod tests {
     use culprit_model::{DatabaseIdentity, EngineId, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 
     #[test]
-    fn blocking_focus_requires_writable_qualified_mssql_sessions_with_generation_authority() {
+    fn a_chain_needs_a_known_server_and_says_whether_it_takes_writes() {
         let mssql_target =
             CollectionTarget::Database(DatabaseIdentity::server(crate::ID, "app", "fixture.invalid", 1433, None));
         let other_target = CollectionTarget::Database(DatabaseIdentity::server(
@@ -59,21 +64,23 @@ mod tests {
         let missing_member = SourcePartition::InstanceLocal { member: None, epoch: Some("ep1".into()) };
         let missing_epoch = SourcePartition::InstanceLocal { member: Some(member), epoch: None };
 
-        for partition in [&qualified, &SourcePartition::Target] {
-            assert!(
-                validate_blocking_focus(true, ACTIVITY_SESSIONS_SOURCE, &mssql_target, true, Some(true), partition)
-                    .is_ok()
-            );
+        // Without the start the read refuses the question itself, because only the read knows the missing right.
+        for partition in [&qualified, &missing_epoch, &SourcePartition::Target] {
+            for writable in [true, false] {
+                let read = (ACTIVITY_SESSIONS_SOURCE, Some(writable), partition);
+                assert!(
+                    validate_blocking_focus(true, read.0, &mssql_target, true, read.1, read.2).is_ok(),
+                    "{writable}"
+                );
+            }
         }
         for err in [
             validate_blocking_focus(false, ACTIVITY_SESSIONS_SOURCE, &mssql_target, true, Some(true), &qualified),
             validate_blocking_focus(true, "other-source", &mssql_target, true, Some(true), &qualified),
             validate_blocking_focus(true, ACTIVITY_SESSIONS_SOURCE, &other_target, true, Some(true), &qualified),
             validate_blocking_focus(true, ACTIVITY_SESSIONS_SOURCE, &mssql_target, false, Some(true), &qualified),
-            validate_blocking_focus(true, ACTIVITY_SESSIONS_SOURCE, &mssql_target, true, Some(false), &qualified),
             validate_blocking_focus(true, ACTIVITY_SESSIONS_SOURCE, &mssql_target, true, None, &qualified),
             validate_blocking_focus(true, ACTIVITY_SESSIONS_SOURCE, &mssql_target, true, Some(true), &missing_member),
-            validate_blocking_focus(true, ACTIVITY_SESSIONS_SOURCE, &mssql_target, true, Some(true), &missing_epoch),
         ] {
             assert_eq!(CollectionStop::from_error(&err.unwrap_err()), CollectionStop::InvalidPage);
         }

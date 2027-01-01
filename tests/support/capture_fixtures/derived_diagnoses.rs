@@ -329,7 +329,7 @@ fn from_history(
         },
     };
     description.analysis_id = description.expected_analysis_id().unwrap();
-    let database = source.target.database().map(IncidentDatabaseSelector::from_route).transpose().unwrap();
+    let database = IncidentDatabaseSelector::of(&source.target).unwrap();
     let entry = culprit_checks::views::incident_history::explain(
         &[culprit_checks::views::incident_history::HistoryRevision { revision, original: Some(&revision_reference) }],
         culprit_protocol::reports::incident_history_report::IncidentHistoryProvenance::AuthenticatedCapture,
@@ -389,6 +389,7 @@ fn from_history(
         display: display.clone(),
         entry,
         original_interval: None,
+        trouble: None,
         revision_reference,
         victim_summary: messages.victim_summary.render(),
         case: DerivedCase::new(unestablished(Confidence::Low), vec![], participants),

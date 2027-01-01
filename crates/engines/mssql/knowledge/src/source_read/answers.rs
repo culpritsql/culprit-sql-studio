@@ -27,6 +27,11 @@ culprit_protocol::own_answers! {
         StatementDefinitions(StatementDefinitionsAnswer) => StatementDefinitions,
     }
     {
+        /// What waits for a page asks its general question again. A further question is about that one request alone.
+        fn came_too_late(&self) -> bool {
+            false
+        }
+
         fn next_step(&self) -> Option<Message> {
             matches!(self, Self::TemporaryResources(_)).then(temporary_resource_followup)
         }

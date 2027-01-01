@@ -17,6 +17,7 @@ use culprit_model::{
     plan::{DefinitionPayload, digest},
     time::SourceContinuity,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::{
     operations::queues::{QueueKind, QueueSample},
     request_work::{
@@ -24,7 +25,6 @@ use culprit_mssql::{
         workers::{MssqlWorkerBinding, MssqlWorkerTask, MssqlWorkerWait, WorkerStarvationEvidence},
     },
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     ActivityWaitClass, ActivityWaitOwner, DiagnosticEvidenceRef, NativeReadContext, SourcePartition,

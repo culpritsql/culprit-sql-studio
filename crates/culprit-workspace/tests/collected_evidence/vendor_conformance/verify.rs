@@ -938,8 +938,11 @@ async fn watcher_59_datasets_map_to_registered_recipes_sources_and_canonical_pro
         let builtin = matches!(
             spec.recipe_id,
             "mssql.activity"
+                | "mssql.agent-jobs"
                 | "mssql.blocking"
+                | "mssql.database-native-failures"
                 | "mssql.indexes"
+                | "mssql.instance-activity"
                 | "mssql.instance-wait-counters"
                 | "mssql.memory-failures"
                 | "mssql.missing-indexes"
@@ -1173,6 +1176,7 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
             unavailable_sources: vec![],
             cut_lists: vec![],
             untracked_sessions: None,
+            hidden_start: None,
             resting_definitions: None,
             capture: None,
             error_code: None,
@@ -1181,6 +1185,7 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
             gap: None,
             refused_followup: None,
             followup_delay_ms: None,
+            past_load: false,
             times: Default::default(),
         })
         .unwrap();

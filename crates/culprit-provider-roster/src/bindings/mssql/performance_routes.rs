@@ -48,6 +48,7 @@ fn instance_counter_row(at: &str) -> NativeRow {
         ("rg_pool_id".to_owned(), Val::Null),
         ("rg_name".to_owned(), Val::Null),
         ("rg_statistics_started_without_offset".to_owned(), Val::Null),
+        ("rg_left_out".to_owned(), Val::Int(0)),
     ]);
     for row in [instance_metadata(), instance_epoch(100)] {
         values.extend(row.columns().map(|(key, value)| (key.to_owned(), value.clone())));
@@ -68,8 +69,8 @@ async fn capture_instance_counters(rows: Vec<NativeRow>) -> (CollectionDescripti
         unsupported(),
         unsupported(),
         unsupported(),
-        Ok(rows),
         unsupported(),
+        Ok(rows),
         unsupported(),
         Ok(vec![clock("2020-01-01T06:02:01Z")]),
         Ok(vec![instance_metadata()]),

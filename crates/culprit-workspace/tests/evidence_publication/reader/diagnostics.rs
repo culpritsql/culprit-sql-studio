@@ -6,6 +6,7 @@ use culprit_core::telemetry::{
 };
 use culprit_evidence::delivery::evidence::RowReceipt;
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest, valid_digest};
+use culprit_mssql::diagnostic_signal::LogWriteLimit;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     ActivityWaitClass, DiagnosticEvidenceRef, TelemetryStream, collector_fleet::DiagnosticAnalysisIssue,
@@ -16,6 +17,7 @@ use serde_json::{Map, Value, json};
 async fn diagnostic_warehouse_details_restore_only_authenticated_scopes_and_match_exact_native_receipts() {
     let roster = culprit_portable_roster::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
+    let mut seen = Vec::new();
     for (source, records) in crate::capture_fixtures::diagnostics::diagnostic_evidence_cases() {
         let recovery = crate::capture_fixtures::Recovery::capture(
             "fixture:test",
@@ -42,8 +44,10 @@ async fn diagnostic_warehouse_details_restore_only_authenticated_scopes_and_matc
             .zip(schema.project(&input).unwrap())
             .map(|(field, value)| (field.name.into(), value))
             .collect();
-        assert!(values["Details"]["episode"]["scope"].get("target").is_none());
-        assert_eq!(values["Details"]["episode"]["scope"].as_object().unwrap().len(), 1);
+        let mut scope = values["Details"]["episode"]["scope"].as_object().unwrap().clone();
+        assert!(scope.remove("key").is_some());
+        seen.extend(scope.remove("seen"));
+        assert!(scope.is_empty(), "nothing else of the scope is in the row: {scope:?}");
         assert!(!serde_json::to_string(&input).unwrap().contains("private-diagnostic"));
         let decode::Decoded::Record(decoded) = decode::record(&range, batch.stream, &values, &batch.rows[0]).unwrap()
         else {
@@ -60,6 +64,7 @@ async fn diagnostic_warehouse_details_restore_only_authenticated_scopes_and_matc
             );
         }
     }
+    assert_eq!(seen, [json!({"only_writer": true})], "what one poll found out is in the row of its own incident");
 }
 
 #[test]
@@ -246,6 +251,7 @@ fn every_existing_pointer_stage_is_curated_without_publishing_its_original_targe
                 key: actor.key.clone(),
                 statement_identity: actor.statement_identity.clone(),
                 code: None,
+                limit: LogWriteLimit::Database,
             })),
             culprit_model::UtcInstant::parse(&source.observation.activity().unwrap().at).unwrap(),
             focus.basis.as_ref().clone(),

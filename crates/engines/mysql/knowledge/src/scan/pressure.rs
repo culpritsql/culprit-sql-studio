@@ -6,9 +6,11 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::{
     activity::wait_category,
+    connection_clients::peak,
     innodb_transactions::{
         gaps::{self, ListGap},
         lists::{self, InnodbLists, TRANSACTIONS},
+        read_views::can_keep_one,
         waits_for_a_row,
     },
     operations::measured_metadata_locks,
@@ -71,19 +73,18 @@ pub const STATUS_NAMES: &[&str] = &[
 
 pub const MAX_USED_CONNECTIONS_TIME_SQL: &str = "SHOW GLOBAL STATUS LIKE 'Max_used_connections_time'";
 
-/// Bind the time that `MAX_USED_CONNECTIONS_TIME_SQL` showed. MySQL shows it in the zone of the session, MariaDB by the
-/// server's own clock.
+/// Bind the time that `MAX_USED_CONNECTIONS_TIME_SQL` showed. See [`peak`] for the clock that it's by.
 pub fn peak_age_sql(flavor: Flavor) -> String {
     let age = match flavor {
-        Flavor::Mysql => "TIMESTAMPDIFF(SECOND,p.at,UTC_TIMESTAMP())".to_owned(),
+        Flavor::Mysql => format!("TIMESTAMPDIFF(SECOND,{},UTC_TIMESTAMP())", peak(flavor, "p.at")),
         Flavor::Mariadb => server_clock::age("SECOND", "p.at"),
     };
     format!("SELECT {age} AS ago FROM (SELECT CAST(? AS DATETIME) AS at) p")
 }
 
-pub const OWN_SESSIONS_NAMED_SQL: &str =
-    "SELECT COUNT(DISTINCT PROCESSLIST_ID) AS n FROM performance_schema.session_connect_attrs
-                  WHERE ATTR_NAME = 'program_name' AND ATTR_VALUE = 'culprit'";
+/// Bind the variable that Culprit's sessions set. MySQL has this table since 5.7, MariaDB since 10.5.
+pub const OWN_SESSIONS_MARKED_SQL: &str =
+    "SELECT COUNT(*) AS n FROM performance_schema.user_variables_by_thread WHERE VARIABLE_NAME = ?";
 
 pub const OWN_SESSIONS_TAGGED_SQL: &str =
     "SELECT COUNT(*) AS n FROM information_schema.PROCESSLIST WHERE ID = CONNECTION_ID() OR INFO LIKE ?";
@@ -348,9 +349,7 @@ impl Sampled {
 }
 
 /// The oldest transaction that holds InnoDB's purge back, with the connecting program's name when performance_schema
-/// has it. Purge is the whole server's, so a transaction in any database counts; what holds it is a read view, which a
-/// REPEATABLE READ or SERIALIZABLE transaction keeps until it ends and a READ COMMITTED one only while a statement
-/// runs. A READ COMMITTED transaction sitting idle holds no read view, so it isn't the one.
+/// has it. Purge is the whole server's, so a transaction in any database counts; what holds it is a read view.
 ///
 /// Both joined lists are read once. With 3,000 open transactions it took 122 to 762 ms while it joined the tables
 /// themselves, and takes 8 to 10 ms this way.
@@ -367,12 +366,9 @@ pub fn oldest_sql(lists: InnodbLists, with_program: bool) -> String {
     };
     let columns = "trx_id, trx_mysql_thread_id, trx_started, trx_rows_modified, trx_isolation_level";
     let transactions = format!("({} LIMIT 100000) t", lists.select(columns, TRANSACTIONS, None));
-    let (from, only) = lists.told(
-        &transactions,
-        "t.trx_id",
-        "t.trx_mysql_thread_id <> CONNECTION_ID()
-            AND (t.trx_isolation_level IN ('REPEATABLE READ', 'SERIALIZABLE') OR p.COMMAND <> 'Sleep')",
-    );
+    let can_be_it =
+        format!("t.trx_mysql_thread_id <> CONNECTION_ID() AND {}", can_keep_one("t.trx_isolation_level", "p.COMMAND"));
+    let (from, only) = lists.told(&transactions, "t.trx_id", &can_be_it);
     format!(
         "SELECT CAST(t.trx_mysql_thread_id AS CHAR) AS session, {age} AS seconds,
                 p.COMMAND AS command, p.DB AS db, t.trx_rows_modified AS modified, {column}{waiting}

@@ -18,6 +18,7 @@ use crate::{
     invalid_page,
     own_datasets::OwnQuestions,
     own_rows::Lends,
+    recipes::SharedTrigger,
     source_read::{FollowupOrigin, SnapshotReceipts, SourceReadExecutionScope},
 };
 use culprit_model::{
@@ -104,6 +105,11 @@ pub trait ShowsIncident<Own> {
     fn own_incident(&self) -> Option<&Own>;
 }
 
+/// A capture with a row that shows by itself an incident which an engine finds.
+pub trait RecordsIncident<Own, Record> {
+    fn recorded_incident(&self, record: &Record) -> Option<Own>;
+}
+
 pub trait FollowupIncident<Host: FollowupHost> {
     /// The row that opened it.
     fn first(&self) -> &DiagnosticEvidenceRef;
@@ -140,27 +146,20 @@ pub enum FollowupCause<'a> {
     CurrentWork(&'a DiagnosticEvidenceRef),
     /// A request has run for long, and nobody has seen yet what it's at work on. It can end before anybody looks.
     UnseenWork(&'a ActivityKey),
-    /// Many more runs of a query fail than usual. Its ID means this query only in that history.
-    FailedRuns { query: &'a NativeQueryIdentity, query_ids: QueryIdGeneration },
+    /// A statement did far more in an hour than it usually does, or failed far more often. The engine says for each kind of
+    /// such an hour in its `questions.rs` whether it asks. The ID means this query only in that history.
+    StatementHour { trigger: SharedTrigger, query: &'a NativeQueryIdentity, query_ids: QueryIdGeneration },
 }
 
 /// What an engine still has to ask about a trouble that every engine can have.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CauseQuestions<Question: 'static> {
-    /// If the host has no general question about it, the first one explains the incident.
     Asks(&'static [Question]),
     /// The engine knows nothing more that it could read about it.
     NoQuestion,
 }
 
 impl<Question: Copy + PartialEq> CauseQuestions<Question> {
-    pub fn first(self) -> Option<Question> {
-        match self {
-            Self::Asks(questions) => questions.first().copied(),
-            Self::NoQuestion => None,
-        }
-    }
-
     pub fn includes(self, question: Question) -> bool {
         matches!(self, Self::Asks(questions) if questions.contains(&question))
     }
@@ -226,6 +225,10 @@ pub trait RecordedAnswer<Host: FollowupHost> {
 
     fn response(&self) -> ReadResponse<'_>;
 
+    /// Whether it says nothing because the request that it's about had ended before the read. If others still wait for
+    /// the same, [`OwnAnswers::continues`] can then ask about the next one.
+    fn came_too_late(&self) -> bool;
+
     /// What a report recommends next because of it.
     fn next_step(&self) -> Option<Message>;
 
@@ -257,6 +260,10 @@ impl<Host: FollowupHost, Answer: RecordedAnswer<Host>> RecordedAnswer<Host> for 
         self.as_ref().response()
     }
 
+    fn came_too_late(&self) -> bool {
+        self.as_ref().came_too_late()
+    }
+
     fn next_step(&self) -> Option<Message> {
         self.as_ref().next_step()
     }
@@ -282,6 +289,12 @@ pub struct FreshRead<'a, Host: FollowupHost> {
     pub source: &'a Host::Capture,
     pub original: &'a Host::Record,
     pub read: VerifiedRead<'a, Host>,
+}
+
+/// Compares a saved answer with the same one from the rows that can still be read. If they differ, somebody changed one of
+/// them, and neither counts.
+pub fn says_the_same<Answer: PartialEq>(saved: &Answer, read_again: &Answer) -> Result<()> {
+    (saved == read_again).then_some(()).ok_or_else(|| culprit_model::locate_error!(invalid_page()))
 }
 
 /// One row of an answer, as the kind of fact that its question asks for.
@@ -457,8 +470,9 @@ pub trait OwnAnswers<Host: FollowupHost>: OwnFollowups<Host> {
         complete: bool,
     ) -> Result<()>;
 
-    /// The proof for asking the same question again, from a later row of the incident. `None` if the row or the earlier
-    /// answers don't call for it.
+    /// The proof for asking the same question again, from a later row of the incident: a second look at the same
+    /// request, or the first one at the next request if the answer came too late. `None` if the row or the earlier answers
+    /// don't call for it.
     fn continues(
         question: Self::Question,
         earlier: &[(&Self::Proof, &Self::Answer)],
@@ -487,8 +501,8 @@ pub fn earlier_input<'a, Host: FollowupHost, Own: OwnAnswers<Host>>(
     earlier: &'a Own::Answer,
 ) -> Option<&'a DiagnosticEvidenceRef> {
     let (original, read_in) = earlier.original();
-    let authority = Own::definition(Own::answered(earlier)).policy().authority;
-    let answered_in = SourceReadExecutionScope::under(authority, earlier.response().context);
+    let policy = Own::definition(Own::answered(earlier)).policy();
+    let answered_in = SourceReadExecutionScope::under(policy, earlier.response().context);
     let is_same_server = answered_in.is_ok_and(|scope| scope.matches_original_context(read_in));
     (original == basis && is_same_server).then(|| Own::input_from(proof, earlier)).flatten()
 }
@@ -543,4 +557,16 @@ macro_rules! own_answers {
             $($rest)*
         }
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_answer_counts_only_as_long_as_its_rows_say_the_same() {
+        assert!(says_the_same(&"the import", &"the import").is_ok());
+        let changed = says_the_same(&"the import", &"nobody").unwrap_err();
+        assert_eq!(changed.code, invalid_page().code);
+    }
 }

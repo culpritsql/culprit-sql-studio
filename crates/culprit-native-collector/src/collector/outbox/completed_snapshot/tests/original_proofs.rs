@@ -3,6 +3,7 @@
 use super::*;
 use culprit_model::Counter;
 use culprit_model::plan::digest;
+use culprit_mssql::reads::ReadRow as _;
 use culprit_protocol::OutboxCaptureState;
 
 fn change_counter(snapshot: &mut CompletedSnapshot) {

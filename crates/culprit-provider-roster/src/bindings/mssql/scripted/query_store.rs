@@ -2,7 +2,7 @@
 
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::Counter;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_protocol::settings::{SettingDefaultSource, SettingObservation};
 
 use super::*;
@@ -126,6 +126,7 @@ fn query_store_options_row(wait_capture: bool, capture_policy: bool) -> NativeRo
         ("tempdb", Val::Int(1)),
         ("log_bytes", Val::Int(1)),
         ("replicas", Val::Int(0)),
+        ("no_secondary", Val::Int(0)),
         ("waits", Val::Int(i64::from(wait_capture))),
         ("metadata_visibility", Val::Int(1)),
         ("variants", Val::Int(1)),
@@ -197,7 +198,6 @@ async fn tuning_capture_redacts_driver_decoded_query_hints_through_binding() {
         Ok(vec![clock_row(true, "2020-01-01T06:00:00Z")]),
         Ok(vec![instance_pressure()]),
         Ok(vec![NativeRow::of(&[
-            ("metadata_visibility", Val::Bool(true)),
             ("automatic_tuning", Val::Int(1)),
             ("recommendations", Val::Int(1)),
             ("query_store", Val::Int(1)),
@@ -206,6 +206,7 @@ async fn tuning_capture_redacts_driver_decoded_query_hints_through_binding() {
             ("hints", Val::Int(1)),
             ("hint_replica", Val::Int(1)),
             ("hint_source", Val::Int(1)),
+            ("no_secondary", Val::Int(0)),
         ])]),
         Ok(vec![instance_pressure()]),
         Ok(vec![NativeRow::of(&[
@@ -288,6 +289,7 @@ async fn query_store_history_streams_runtime_and_wait_fragments_through_binding(
         ("tempdb", Val::Int(1)),
         ("log_bytes", Val::Int(1)),
         ("replicas", Val::Int(1)),
+        ("no_secondary", Val::Int(0)),
         ("waits", Val::Int(1)),
         ("metadata_visibility", Val::Int(1)),
         ("actual_state_desc", Val::Text("READ_WRITE".into())),

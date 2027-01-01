@@ -2,11 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use culprit_model::{Capability, Error, ErrorCode, Result, ServerInfo, t};
+use culprit_model::{Capability, Error, ErrorCode, Result, ServerInfo, i18n::Message, message, t};
 use culprit_protocol::{CollectionStop, GenericExplain, NativeRow};
 
 use crate::activity::node_id;
 use crate::family::generic_explain_mode;
+use crate::own_node::OwnNode;
 
 pub const ALL_STATS: &str = "(EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper) OR pg_has_role(current_user,'pg_read_all_stats','USAGE'))";
 
@@ -32,9 +33,6 @@ const STATEMENT_INFO: &str = "EXISTS(
       AND pg_catalog.has_table_privilege(c.oid,'SELECT')
       AND pg_catalog.has_function_privilege(p.oid,'EXECUTE'))";
 
-pub const LOCAL_NODE_SQL: &str = "SELECT yb_get_local_tserver_uuid()::text AS node";
-/// Names this node over a restart, for a lost read. A node keeps its ID, and it runs one YSQL server at a time.
-pub const SAME_SERVER: &str = "CAST(pg_catalog.yb_get_local_tserver_uuid() AS pg_catalog.text)";
 /// Two servers don't start in the same microsecond, and a node has another start after a restart.
 pub fn started_sql() -> String {
     format!("SELECT {} AS started", timestamp("pg_postmaster_start_time()"))
@@ -72,8 +70,9 @@ pub fn require_all_stats_sql() -> String {
     format!("SELECT {ALL_STATS} AS allowed")
 }
 
-pub fn nodes_sql() -> String {
-    format!("SELECT uuid::text AS node FROM pg_catalog.yb_servers() LIMIT {}", MAX_FANOUT_NODES + 1)
+/// One more than so many nodes, always the same ones.
+pub fn nodes_sql(most: usize) -> String {
+    format!("SELECT uuid::text AS node FROM pg_catalog.yb_servers() ORDER BY uuid LIMIT {}", most + 1)
 }
 
 /// Older releases have a session history with fewer columns.
@@ -103,10 +102,11 @@ fn identity_columns() -> String {
 /// All that a poll of the sessions has to know about its server, in one question. The probe also asks which views and
 /// extensions there are. In a new session, and a poll always has a new one, that costs more than the poll itself, because
 /// each catalog is read for the first time.
-pub fn identity_sql() -> String {
+pub fn identity_sql(node: OwnNode) -> String {
     format!(
-        "SELECT {}, yb_get_local_tserver_uuid()::text AS node, pg_catalog.pg_backend_pid()::text AS backend",
-        identity_columns()
+        "SELECT {}, {}::text AS node, pg_catalog.pg_backend_pid()::text AS backend",
+        identity_columns(),
+        node.measured()
     )
 }
 
@@ -124,6 +124,26 @@ pub fn probe_sql() -> String {
         identity_columns(),
         history_has(&["root_request_id", "top_level_node_id"]),
         history_has(&["pid"])
+    )
+}
+
+/// Whether there is a view of all nodes' samples, whether this session shows it already, and whether the login may turn it
+/// on. The server writes each refused attempt into its log, so nobody tries without the right.
+pub const MAY_ASK_ALL_NODES_SQL: &str = "SELECT pg_catalog.to_regclass('pg_catalog.\"gv$yb_active_session_history\"') IS NOT NULL AS has_view, \
+    COALESCE(pg_catalog.current_setting('yb_enable_global_views',true),'')='on' AS is_on, \
+    pg_catalog.has_parameter_privilege('yb_enable_global_views','SET') AS may_set";
+/// The first release line whose PostgreSQL has rights for a single setting. Older ones have no view of all nodes' samples.
+const HAS_RIGHTS_FOR_SETTINGS: u32 = 150_000;
+
+pub fn may_ask_all_nodes_sql(compatibility: u32) -> Option<&'static str> {
+    (compatibility >= HAS_RIGHTS_FOR_SETTINGS).then_some(MAY_ASK_ALL_NODES_SQL)
+}
+
+/// For this session alone.
+pub fn show_all_nodes_sql(on: bool) -> String {
+    format!(
+        "SELECT pg_catalog.set_config('yb_enable_global_views','{}',false) AS all_nodes",
+        if on { "on" } else { "off" }
     )
 }
 
@@ -160,13 +180,22 @@ pub struct Identity {
     pub statement_role: Option<u32>,
 }
 
+impl Identity {
+    pub fn own_node(&self) -> OwnNode {
+        OwnNode::of(&self.version)
+    }
+}
+
 /// The server, and which of the instruments that Culprit reads it has.
 #[derive(Clone)]
 pub struct Probe {
     pub identity: Identity,
     pub node: Option<String>,
     pub cluster: bool,
+    /// The login has switched on the views of the whole cluster.
     pub global: bool,
+    /// An older release has no such views.
+    pub has_global_views: bool,
     pub statements: bool,
     pub statement_schema: Option<String>,
     pub statement_info: bool,
@@ -189,6 +218,16 @@ impl std::ops::Deref for Probe {
 }
 
 impl Probe {
+    /// The node that the interactive reads are about, or `None` if they read the whole cluster.
+    pub fn only_node(&self) -> Option<OwnNode> {
+        (!self.global).then(|| self.own_node())
+    }
+
+    /// What a read of one node adds if nobody can switch on the others.
+    pub fn no_global_views(&self) -> Option<Message> {
+        (!self.has_global_views).then(|| message!("provider.yugabyte.coverage.no_global_views"))
+    }
+
     pub fn server(&self) -> ServerInfo {
         ServerInfo {
             engine: culprit_yugabyte_portable::ID,
@@ -256,6 +295,7 @@ pub fn decode_probe(row: &impl NativeRow, node: Option<String>) -> Result<Probe>
         node,
         cluster: global && flag(row, "cluster_statements"),
         global,
+        has_global_views: row.value("global_views").flatten().is_some(),
         statements: statement_schema.is_some(),
         statement_schema,
         statement_info,
@@ -321,7 +361,7 @@ mod tests {
             assert!(sql.contains(guard), "missing guard {guard}");
         }
         assert!(CONFIGURED_GLOBAL_VIEW_SQL.contains("($1::text[])[1]"));
-        assert!(nodes_sql().ends_with("LIMIT 17"));
+        assert!(nodes_sql(MAX_FANOUT_NODES).ends_with("LIMIT 17"));
     }
 
     #[test]

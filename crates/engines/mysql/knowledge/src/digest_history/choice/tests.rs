@@ -37,16 +37,18 @@ fn the_time_of_all_digests_may_pass_64_bits_and_a_count_may_not() {
 fn a_server_without_a_column_has_no_places_for_its_work() {
     let few = columns(&["SCHEMA_NAME", "DIGEST", "COUNT_STAR", "SUM_TIMER_WAIT", SORT_MERGE_PASSES]);
     let ranks = LeastWork::sql(&few, 10);
-    assert!(ranks.contains("SUM_TIMER_WAIT AS w0,COUNT_STAR AS w1,0 AS w2,0 AS w3,SUM_SORT_MERGE_PASSES AS w4"));
-    assert!(ranks.contains("MAX(IF(p0=7,w0,NULL)) AS w0,MAX(IF(p1=2,w1,NULL)) AS w1"), "{ranks}");
-    let least = LeastWork([Some(9), Some(8), Some(0), Some(0), None]);
+    assert!(
+        ranks.contains("SUM_TIMER_WAIT AS w0,COUNT_STAR AS w1,0 AS w2,0 AS w3,SUM_SORT_MERGE_PASSES AS w4,0 AS w5")
+    );
+    assert!(ranks.contains("MAX(IF(p0=6,w0,NULL)) AS w0,MAX(IF(p1=2,w1,NULL)) AS w1"), "{ranks}");
+    let least = LeastWork([Some(9), Some(8), Some(0), Some(0), None, Some(7)]);
     assert_eq!(
         DigestList::Above(least.clone()).clause(&few, 10),
-        " AND (SUM_TIMER_WAIT>9 OR COUNT_STAR>8 OR 0>0 OR 0>0 OR TRUE) LIMIT 10"
+        " AND (SUM_TIMER_WAIT>9 OR COUNT_STAR>8 OR 0>0 OR 0>0 OR TRUE OR 0>7) LIMIT 10"
     );
     assert_eq!(
         DigestList::AboveEarlier(least).clause(&known_digest_columns(), 10),
-        " AND (SUM_TIMER_WAIT>9 OR COUNT_STAR>8 OR SUM_ROWS_EXAMINED>0 OR SUM_ROWS_AFFECTED>0 OR TRUE) \
+        " AND (SUM_TIMER_WAIT>9 OR COUNT_STAR>8 OR SUM_ROWS_EXAMINED>0 OR SUM_ROWS_AFFECTED>0 OR TRUE OR SUM_ERRORS>7) \
          ORDER BY SUM_TIMER_WAIT DESC LIMIT 10"
     );
     let overview = DigestOverview::sql(&few);
@@ -86,7 +88,8 @@ fn an_entry_is_its_digest_and_every_kind_of_work_has_places() {
         total(DigestCounter::ElapsedPicoseconds, 1),
         total(DigestCounter::RowsExamined, 3),
         total(DigestCounter::Executions, 2),
+        total(DigestCounter::Errors, 6),
     ]);
-    assert_eq!(work, [1.0, 2.0, 3.0, 0.0, 9.0]);
-    assert_eq!(LIMITS.places, [520, 20, 20, 20, 20], "one for each kind of work, and most of them for time");
+    assert_eq!(work, [1.0, 2.0, 3.0, 0.0, 9.0, 6.0]);
+    assert_eq!(LIMITS.places, [500, 20, 20, 20, 20, 20], "one for each kind of work, and most of them for time");
 }

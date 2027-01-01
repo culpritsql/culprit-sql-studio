@@ -13,7 +13,8 @@
       "queries.verify.rewritten": "110e011b7b7fabc49651cd5270eed459fc4de540f26ab2dc32f3370a594abffb",
       "queries.verify.running_totals": "b07dc7ead5a21d2e60d4a5860d5e206425854ec86dddf7d75b8a5115ea98a8bf",
       "queries.verify.this_query": "57a6224769b1ffb40ad94fa269d635ea5fd581f2c23c0b73a5fd6fb973e6d201",
-      "queries.verify.what_changed": "672bc59485182455fd4f37d0b8a45cd36c17429ba28d2e266a33b38f9a72d9d4"
+      "queries.verify.what_changed": "672bc59485182455fd4f37d0b8a45cd36c17429ba28d2e266a33b38f9a72d9d4",
+      "query_helpers.operator.alert.incident_note": "8da8296c6d1e4973d394e6158ae8dca90d457356046732512b7565975dd0f764"
     }
   },
   "queries.impact.slow_log_share": "{share} do tempo das execuções registradas",
@@ -28,5 +29,6 @@
   "queries.verify.rewritten": "Uma instrução reescrita vira uma nova entrada com seu próprio ID, e esta passa a aparecer como tendo parado de executar.",
   "queries.verify.running_totals": "{source} mantém totais acumulados, portanto as execuções, proporções e médias de uma varredura posterior para {queries} ainda incluem todas as execuções anteriores à mudança.",
   "queries.verify.this_query": "esta consulta",
-  "queries.verify.what_changed": "Faça uma varredura quando a mudança entrar em produção e outra um dia ou mais depois; em seguida, compare as duas em O que mudou, com Desde no horário da implantação (`{command}`): lá, {between}."
+  "queries.verify.what_changed": "Faça uma varredura quando a mudança entrar em produção e outra um dia ou mais depois; em seguida, compare as duas em O que mudou, com Desde no horário da implantação (`{command}`): lá, {between}.",
+  "query_helpers.operator.alert.incident_note": "Um incidente chegou ao warehouse pela primeira vez nos últimos {minutes} minutos. O alerta segue a chegada, e não a hora do incidente; por isso, o que uma interrupção atrasou é avisado quando chega, mesmo que o incidente já tenha acabado. Se ele começou mais de {late} minutos antes de chegar, o alerta informa os dois horários. Algo que acabou em um instante, como um deadlock ou um job com falha, não gera alerta se tiver mais de {hours} horas quando chegar. Regras mais novas, registros posteriores e uma segunda entrega do mesmo incidente não geram nada. Os {count} piores incidentes têm um alerta cada, e mais um alerta conta os outros. O painel vinculado mostra a causa, a instrução, quem foi afetado e desde quando o incidente continua. Um alerta termina {minutes} minutos depois da chegada do seu incidente, tenha o incidente acabado ou não. Se o seu sistema de alertas disser “resolvido” nesse momento, isso não significa que tudo voltou ao normal: `culprit collect notify` informa quando um incidente acaba. Se um incidente continuar no do servidor dele, o alerta também termina, e o incidente do servidor tem um alerta próprio."
 }

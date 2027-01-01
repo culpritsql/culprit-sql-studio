@@ -12,6 +12,10 @@ pub struct TimescaleRelationLabel {
     pub name: String,
 }
 impl TimescaleRelationLabel {
+    pub fn qualified(&self) -> String {
+        format!("{}.{}", self.schema, self.name)
+    }
+
     pub fn is_valid(&self) -> bool {
         label(&self.schema, MAX_TIMESCALE_JOB_LABEL_BYTES) && label(&self.name, MAX_TIMESCALE_JOB_LABEL_BYTES)
     }
@@ -88,6 +92,15 @@ pub struct TimescaleContinuousAggregate {
     pub materialization: Option<TimescaleMaterialization>,
 }
 impl TimescaleContinuousAggregate {
+    /// The list of the jobs names the view itself, and in older versions the table that holds its rows.
+    /// https://github.com/timescale/timescaledb/blob/main/sql/views.sql
+    pub fn is_refreshed_by(&self, job: &TimescaleJobState) -> bool {
+        let is_about = |relation: &TimescaleRelationLabel| {
+            job.hypertable.as_ref().is_some_and(|on| on.schema == relation.schema && on.name == relation.name)
+        };
+        job.procedure.is_refresh() && (is_about(&self.view) || is_about(&self.materialization_hypertable))
+    }
+
     pub fn is_valid(&self) -> bool {
         self.position > 0
             && self.position <= MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS

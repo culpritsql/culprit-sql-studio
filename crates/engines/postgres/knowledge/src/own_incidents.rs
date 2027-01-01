@@ -6,6 +6,7 @@ use crate::{
     incident_history::{
         PostgresIncidentFamily as Family,
         counter_events::{FailurePopulation, archives_again, qualified_sequence, recorded_failure},
+        last_numbers::LastNumbers,
     },
     replication::slot::{PostgresSlotLoss, slot_is_usable},
     retention::cleanup::{CleanupCapture, CleanupRow, holder_database},
@@ -23,7 +24,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DatasetFields,
-    diagnostic_revision::{Moment, WorkRow},
+    diagnostic_revision::WorkRow,
     own_rows::{RowSource, RowView, SharedBody, StoredRow},
     scheduler::SchedulerOriginal,
 };
@@ -73,9 +74,12 @@ where
 
     fn families(read: &IncidentRead<'_, Self, Source>) -> &'static [Family] {
         match (&read.recorded, &read.dataset) {
-            (Recorded::Nothing, DatasetFields::Cleanup) => &[Family::Cleanup],
-            (Recorded::Nothing, DatasetFields::Sequences) => &[Family::Sequences],
-            (Recorded::Nothing, DatasetFields::Operational) => &[Family::Database, Family::Archiver],
+            // A read with an approval also records which server answered. That changes nothing about its rows.
+            (Recorded::Nothing | Recorded::Acquisition, DatasetFields::Cleanup) => &[Family::Cleanup],
+            (Recorded::Nothing | Recorded::Acquisition, DatasetFields::Sequences) => &[Family::Sequences],
+            (Recorded::Nothing | Recorded::Acquisition, DatasetFields::Operational) => {
+                &[Family::Database, Family::Archiver]
+            }
             (Recorded::Acquisition, DatasetFields::Replication) => &[Family::Slots],
             (Recorded::Scope(_), _) if jobs(read).is_some() => &[Family::TimescaleJobs],
             _ => &[],
@@ -98,14 +102,15 @@ where
         };
         let sample = row.row.sample();
         match (family, row.row.shared_body()) {
-            (Family::TimescaleJobs, _) => PostgresDiagnosticIncident::from_scheduler(jobs(read)?.incident(row.row)?),
+            (Family::TimescaleJobs, _) => jobs(read)?.incident(row.row)?.kept(),
             (Family::Sequences, Some(SharedBody::Catalog(point))) => {
                 let sequence = qualified_sequence(sample.source, point)?;
                 let steps = capacity_steps(sample.key, point, &sequence)?;
-                Some(PostgresDiagnosticIncident::SequenceBoundary {
+                let remaining_steps = NonZeroU16::new(steps);
+                Some(PostgresDiagnosticIncident::SequenceBoundary(LastNumbers {
                     sequence: sequence.name,
-                    remaining_steps: NonZeroU16::new(steps),
-                })
+                    remaining_steps,
+                }))
             }
             (Family::Database | Family::Archiver, Some(SharedBody::Counters(point))) => {
                 if point.key().ok()? != sample.key {
@@ -116,8 +121,7 @@ where
                     Family::Database => FailurePopulation::Database(&target.database()?.database),
                     _ => FailurePopulation::Archiver,
                 };
-                let failure = recorded_failure(population, sample.source, point, &snapshot.observed_until)?;
-                PostgresDiagnosticIncident::from_failure(failure)
+                recorded_failure(population, sample.source, point, &snapshot.observed_until)
             }
             // The oldest transaction shows only among all of them.
             (Family::Cleanup, _) => None,
@@ -130,8 +134,13 @@ where
         read: &IncidentRead<'_, Self, Source>,
         rows: &[Option<RowView<'_, Self, Row>>],
     ) -> Option<Vec<(usize, PostgresDiagnosticIncident)>> {
-        if family != Family::Cleanup {
-            return None;
+        match family {
+            Family::Cleanup => {}
+            Family::TimescaleJobs => {
+                let rows = rows.iter().enumerate().filter_map(|(place, row)| Some((place, row.as_ref()?.row)));
+                return Some(jobs(read)?.incidents(rows));
+            }
+            Family::Database | Family::Sequences | Family::Archiver | Family::Slots => return None,
         }
         let holders = || rows.iter().map(|row| cleanup_row(row.as_ref()?));
         // Without the whole roster nobody is the oldest.
@@ -155,12 +164,8 @@ where
         Some(cleanup(read).zip(cleanup_row(row)).is_some_and(|(capture, holder)| capture.matches_pin(holder, pin)))
     }
 
-    fn moment(
-        incident: &PostgresDiagnosticIncident,
-        _: &IncidentRead<'_, Self, Source>,
-        _: &IncidentRow<'_, Self, Row>,
-    ) -> Option<Moment> {
-        incident.moment()
+    fn dated_row<'a>(_: &IncidentRead<'_, Self, Source>, _: &IncidentRow<'a, Self, Row>) -> Option<&'a Infallible> {
+        None
     }
 
     fn work(
@@ -207,17 +212,15 @@ where
         read: &IncidentRead<'_, Self, Source>,
         row: &IncidentRow<'_, Self, Row>,
     ) -> Option<Message> {
-        let PostgresDiagnosticIncident::TimescaleMaterializationLate { view, max_lag_minutes } = incident else {
-            return None;
-        };
+        let PostgresDiagnosticIncident::TimescaleMaterializationLate(late) = incident else { return None };
         let IncidentRow::Operational(row) = row else { return None };
         let original = jobs(read)?;
         let point = original.freshness(row.row)?;
-        let same = &point.view == view && point.objective()?.max_lag_minutes == *max_lag_minutes;
+        let same = point.view == late.view && point.objective()?.max_lag_minutes == late.max_lag_minutes;
         (same && point.behind_objective()?).then(|| point.freshness_description()).flatten()
     }
 
-    fn extent(_: &IncidentRead<'_, Self, Source>, _: &RowView<'_, Self, Row>) -> Option<Extent> {
+    fn extent(_: &IncidentRead<'_, Self, Source>, _: &IncidentRow<'_, Self, Row>) -> Option<Extent> {
         None
     }
 

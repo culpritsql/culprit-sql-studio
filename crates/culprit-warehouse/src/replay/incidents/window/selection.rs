@@ -13,6 +13,7 @@ use culprit_evidence::reader_contract::archive::ArchiveSource;
 use culprit_protocol::{
     DiagnosticCaptureRef, EvidenceGap, EvidenceGapReason, PublishedResourceGap, PublishedResourcePosition,
 };
+use std::iter;
 
 /// One page of analyses in the order in which they are read, and what the warehouse says about the whole window.
 pub(super) struct Listing {
@@ -47,7 +48,8 @@ pub(super) async fn answers<D: ArchiveDomain>(
     request: &WarehouseWindowQuery,
     gaps: &mut Vec<WarehouseWindowGap>,
 ) -> Result<Listing> {
-    let (mut page, selection_key) = assembly.session.window_analyses(request).await?;
+    let servers = assembly.servers();
+    let (mut page, selection_key) = assembly.session.window_analyses(request, &servers).await?;
     assembly.damaged.append(&mut page.damaged);
     let is_first = request.after.is_none();
     let counted = (is_first || !page.listed.is_empty()).then_some(page.counted);
@@ -75,11 +77,13 @@ pub(super) async fn warnings<D: ArchiveDomain>(
     request: &WarehouseWindowQuery,
     gaps: &mut Vec<WarehouseWindowGap>,
 ) -> Result<Listing> {
+    let servers = assembly.servers();
+    let databases = iter::once(request.resource.database.clone()).chain(servers.clone()).collect();
     let SelectedPublications { selection_key, report, metadata, mut damaged } = assembly
         .session
         .selected_resources(
             &selection_of(request),
-            Some(request.resource.database.clone()),
+            databases,
             PublishedResourceClock::NativeWindowCandidates,
             PublishedResourceContent::EarlyWarnings,
         )
@@ -99,7 +103,7 @@ pub(super) async fn warnings<D: ArchiveDomain>(
     if request.after.is_none() {
         // No warning is good news only if somebody looked at the window, and if everything that was found has arrived.
         let window = WarehouseWindowQuery { page_rows: 1, ..request.clone() };
-        let counted = assembly.session.window_analyses(&window).await?.0.counted;
+        let counted = assembly.session.window_analyses(&window, &servers).await?.0.counted;
         note_arrival(assembly, request, Some(counted), gaps).await?;
     }
     Ok(Listing { analyses, has_more: report.next.is_some(), complete, counted: None, selection_key })
@@ -191,7 +195,7 @@ async fn discover_histories<D: ArchiveDomain>(
             .session
             .selected_resources(
                 &selection,
-                Some(request.resource.database.clone()),
+                vec![request.resource.database.clone()],
                 PublishedResourceClock::NativeWindowCandidates,
                 PublishedResourceContent::QueryHistory,
             )

@@ -110,7 +110,7 @@ impl MssqlPoolNativeScope {
     }
 
     pub fn is_valid_for(&self, anchor: &MssqlPoolCurrentPoint) -> bool {
-        if !anchor.is_valid_for_operational() {
+        if !anchor.is_valid() {
             return false;
         }
         match self {

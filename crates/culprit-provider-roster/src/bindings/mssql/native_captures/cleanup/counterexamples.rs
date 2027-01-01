@@ -5,7 +5,7 @@ use super::*;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::{cleanup_report::CleanupMechanism, coverage::SourceState};
 use culprit_model::{cleanup_report::CleanupReport, coverage::SourceOutcome, error::Result};
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
 use culprit_protocol::CollectionStatus;
 

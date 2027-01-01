@@ -1,10 +1,9 @@
 //! Source-neutral native acceptance reuses the SAME Outbox/archive EOF and installed Gold synthesis owners.
 use super::*;
 use crate::{NewConnection, secrets::Memory};
+use culprit_collector_host::fleet::enrollment::SEQUENCES_PERIOD_SECONDS;
 use culprit_model::{AuthKind, Environment};
-use culprit_protocol::{
-    CollectionBudget, FleetCollectionEvent, collector_fleet::MonitoringPolicy, connection::ConnectionSpec,
-};
+use culprit_protocol::{FleetCollectionEvent, collector_fleet::MonitoringPolicy, connection::ConnectionSpec};
 use std::{path::Path, sync::Arc, time::Duration};
 pub(super) mod archive;
 pub(super) mod clock;
@@ -23,7 +22,7 @@ pub(super) fn configured_workspace(
 ) -> (CollectorConfig, Workspace) {
     let mut config = super::super::config_without_connection(directory);
     config.source_credentials.clear();
-    config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
+    config.monitoring = MonitoringPolicy::default();
     let target = &mut config.inventory.targets[0];
     target.id = connection.into();
     target.connection = connection.into();
@@ -61,6 +60,7 @@ pub(super) fn default_period(schedule: &str) -> u32 {
     match schedule.split_once('.') {
         Some((_, "activity" | "deadlock-history")) => MIN_ACTIVITY_POLL_SECONDS,
         Some((_, "tables" | "indexes")) => CATALOG_PERIOD_SECONDS,
+        Some((_, "sequences")) => SEQUENCES_PERIOD_SECONDS,
         _ => STANDARD_PERIOD_SECONDS,
     }
 }

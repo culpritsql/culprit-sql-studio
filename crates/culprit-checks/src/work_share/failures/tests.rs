@@ -37,8 +37,14 @@ fn opened(work: HeavyWork) -> HeavyStatement {
     }
 }
 
+/// An incident with a sentence that doesn't fit its recipe is refused.
 fn english(said: impl IntoIterator<Item = Message>) -> Vec<String> {
-    said.into_iter().map(|message| message.render()).collect()
+    let checked = said.into_iter().map(|message| {
+        let said = message.render();
+        assert!(message.matches_rendering(&said), "{message:?}");
+        said
+    });
+    checked.collect()
 }
 
 #[test]

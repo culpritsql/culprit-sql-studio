@@ -29,8 +29,9 @@ const APPLICATION: &str = "page-fixture-shared-tempdb-scope";
 const READY_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_READINESS_OBSERVATIONS: usize = 4;
 const READINESS_POLL_INTERVAL: Duration = Duration::from_millis(25);
-/// Three looks at the server and at `tempdb`, with four questions each, and the headers of the pages twice.
-const MAPPING_QUERIES: u32 = 3 * 4 + 2;
+/// The first look at the server and at `tempdb` has four questions, the two later ones have one each. The headers of the
+/// pages are read twice.
+const MAPPING_QUERIES: u32 = 4 + 2 + 2;
 const MAPS: [(u32, PageWaitTargetKind); 3] =
     [(1, PageWaitTargetKind::Pfs), (2, PageWaitTargetKind::Gam), (3, PageWaitTargetKind::Sgam)];
 const ACTOR_SETUP_SQL: &str = r#"

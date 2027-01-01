@@ -12,6 +12,7 @@ use crate::row::{
 use crate::session::{ReadError, SqlServerSession, one};
 use crate::sql_parameter::SqlParameter;
 use crate::sql_time::native_time;
+use culprit_model::coverage::{SourcePart, WhyPartial};
 use culprit_model::native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet};
 use culprit_model::time::canonical_time;
 use culprit_model::{Error, ErrorCode, MeasurementScope, NativeIdentity, ObservationBounds, Result, SourceFailure, t};
@@ -45,7 +46,8 @@ pub const CONSUMERS: &str = r#"DECLARE /* culprit */ @observed_at varchar(40)=CO
 
 pub struct Read {
     pub counters: Vec<NativeCounterSet>,
-    pub complete_scope: bool,
+    /// Why the list isn't whole, unless a refusal is the reason.
+    pub part: Option<SourcePart>,
     pub failure: Option<SourceFailure>,
 }
 
@@ -81,19 +83,21 @@ pub async fn read<R: SqlServerSession>(
     let enabled = optional_boolean(&row, "metadata_enabled")?;
     let feature = feature(&layout, owner, enabled)?;
     if enabled != Some(true) {
-        return Ok(Some(Read { counters: vec![feature], complete_scope: enabled == Some(false), failure: None }));
+        let part = enabled.is_none().then_some(SourcePart::Because(WhyPartial::LeftOut));
+        return Ok(Some(Read { counters: vec![feature], part, failure: None }));
     }
     let failure = if !boolean(&row, "permission")? {
-        Some(SourceFailure::missing(crate::rights::INSTANCE_STATE))
+        Some(SourceFailure::missing(crate::rights::INSTANCE_STATE.named))
     } else if !boolean(&row, "metadata_visible")? {
-        Some(SourceFailure::missing(crate::rights::DEFINITION))
+        Some(SourceFailure::missing(crate::rights::TEMPDB_DEFINITION.named))
     } else if integer(&row, "columns_present")? != REQUIRED_COLUMNS {
         Some(ErrorCode::Unsupported.into())
     } else {
         None
     };
     if failure.is_some() || limit == 1 {
-        return Ok(Some(Read { counters: vec![feature], complete_scope: false, failure }));
+        let part = failure.is_none().then_some(SourcePart::FirstRows { of: None });
+        return Ok(Some(Read { counters: vec![feature], part, failure }));
     }
     let limit = (limit - 1).min(MAX_MSSQL_TEMPDB_METADATA_CONSUMERS);
     let mut rows = reader
@@ -103,7 +107,7 @@ pub async fn read<R: SqlServerSession>(
     if rows.len() > limit + 1 {
         return Err(CollectionStop::RowLimit.error());
     }
-    let complete_scope = rows.len() <= limit;
+    let part = (rows.len() > limit).then_some(SourcePart::FirstRows { of: None });
     rows.truncate(limit);
     let mut identities = BTreeSet::new();
     let mut observed_at = None;
@@ -122,7 +126,7 @@ pub async fn read<R: SqlServerSession>(
         })
         .collect::<Result<Vec<_>>>()?;
     counters.insert(0, feature);
-    Ok(Some(Read { counters, complete_scope, failure: None }))
+    Ok(Some(Read { counters, part, failure: None }))
 }
 
 // This fixed context change belongs only to the nested statement. It cannot leave a pooled reader in tempdb.

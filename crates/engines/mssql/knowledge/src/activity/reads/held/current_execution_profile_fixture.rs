@@ -1,5 +1,7 @@
 use super::current_request_work_fixture as work;
 use crate::instance::fixture::{epoch, metadata};
+use crate::plan_cache::reads::cache_entry_memory::fixture::AT;
+use crate::reads::{Answers, CUSTOMER_VALUE};
 use crate::request_work::execution_profile::NativeExecutionFocus;
 use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadResult;
@@ -12,6 +14,9 @@ use culprit_protocol::{
 pub const SELECTED_SQL: &str = "SELECT id FROM dbo.items WHERE secret='private-profile-literal'";
 
 pub const XML: &str = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT id FROM dbo.items WHERE secret='private-profile-literal'" QueryHash="0x0123456789ABCDEF" QueryPlanHash="0x0123456789ABCDEF"><QueryPlan><RelOp NodeId="0" PhysicalOp="Table Scan" LogicalOp="Table Scan" Parallel="true" EstimateRows="100" EstimatedTotalSubtreeCost="1"><RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="999" ActualExecutions="1" ActualCPUms="987" /></RunTimeInformation><TableScan><Object Database="[shop]" Schema="[dbo]" Table="[items]"/><Predicate><ScalarOperator ScalarString="[secret]='private-profile-literal'"/></Predicate></TableScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
+
+/// A seek for the same value.
+const SEEK: &str = r#"<SeekPredicates><SeekPredicateNew><SeekKeys><Prefix ScanType="EQ"><RangeColumns><ColumnReference Column="secret"/></RangeColumns><RangeExpressions><ScalarOperator ScalarString="'private-profile-literal'"/></RangeExpressions></Prefix></SeekKeys></SeekPredicateNew></SeekPredicates>"#;
 
 pub fn cache(at: &str, generation: i64) -> NativeRow {
     let row = replace(
@@ -145,6 +150,26 @@ pub fn profile(thread: i64, rows: i64) -> NativeRow {
         ("index_id", Val::Int(0)),
     ])
 }
+/// The poll that finds the running statement, the answer about its work, and this one.
+pub fn recordings() -> Vec<Answers> {
+    let ran = |text: &str| text.replace("private-profile-literal", CUSTOMER_VALUE);
+    let xml = XML.replace("</Predicate>", &format!("</Predicate>{SEEK}"));
+    let plan = work::with_texts(&cache(AT, 4), &ran(SELECTED_SQL), &ran(&xml));
+    let context = crate::plan_cache::reads::cached_statements::context(&plan).unwrap();
+    let module = crate::plan_cache::reads::relational_inputs::fixture::binding_row(&context);
+    let mut answers = work::running("READ_WRITE");
+    answers.extend([
+        (&["AS metadata_visibility"] as &[_], vec![layout(true, true)]),
+        (&["FROM sys.dm_exec_query_profiles p"], vec![profile(1, 1), profile(2, 9), guard()]),
+        (&["worker.worker_address=task.worker_address"], vec![task(AT, 1), task(AT, 2)]),
+        (&["sys.dm_exec_text_query_plan"], vec![work::text_only(&plan)]),
+        (&["sys.dm_exec_query_stats"], work::runs_in(&plan)),
+        (&["@plans xml"], vec![module]),
+        (&["work_elapsed_ms"], vec![work::point(AT)]),
+    ]);
+    vec![answers]
+}
+
 pub fn replies() -> Vec<ReadResult<Vec<NativeRow>>> {
     vec![
         Ok(vec![metadata()]),
@@ -153,11 +178,12 @@ pub fn replies() -> Vec<ReadResult<Vec<NativeRow>>> {
         Ok(vec![work::point("2020-01-01T06:00:00.1Z")]),
         Ok(vec![task("2020-01-01T06:00:00.15Z", 1), task("2020-01-01T06:00:00.15Z", 2)]),
         Ok(vec![layout(true, true)]),
-        Ok(vec![cache("2020-01-01T06:00:00.2Z", 4)]),
+        Ok(vec![work::text_only(&cache("2020-01-01T06:00:00.2Z", 4))]),
         Ok(vec![profile(1, 1), profile(2, 9007199254740993), guard()]),
         Ok(vec![task("2020-01-01T06:00:00.6Z", 1), task("2020-01-01T06:00:00.6Z", 2)]),
-        Ok(vec![cache("2020-01-01T06:00:00.7Z", 4)]),
+        Ok(vec![work::text_only(&cache("2020-01-01T06:00:00.7Z", 4))]),
         Ok(vec![work::point("2020-01-01T06:00:00.8Z")]),
+        Ok(work::runs_in(&cache("2020-01-01T06:00:00.7Z", 4))),
         Ok(vec![crate::plan_cache::reads::relational_inputs::fixture::binding_row(
             &crate::plan_cache::reads::cached_statements::context(&cache("2020-01-01T06:00:00.7Z", 4)).unwrap(),
         )]),

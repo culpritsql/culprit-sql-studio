@@ -9,10 +9,10 @@ use culprit_model::{
     CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
 use culprit_model::{coverage::SourceState, identity::DatabaseIdentity};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::replication::hyperscale::{
     MSSQL_HYPERSCALE_REPLICAS_SOURCE, MssqlHyperscaleReplica, MssqlReplicationScope,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition};
 const LOCAL: &str = "91487244-730d-4b83-8e49-d482241c7288";
 const REMOTE: &str = "11111111-1111-1111-1111-111111111111";
@@ -174,7 +174,7 @@ fn topology_body_cannot_lend_native_database_replica_role_or_clock_to_the_origin
 }
 #[test]
 fn topology_original_requires_qualified_native_header_not_a_generic_row_derived_or_display_scope() {
-    for change in ["generic", "member", "namespace", "epoch", "engine", "database", "scope", "dataset", "complete"] {
+    for change in ["generic", "member", "namespace", "engine", "database", "scope", "dataset", "complete"] {
         let mut original = source();
         match change {
             "generic" => {
@@ -192,10 +192,6 @@ fn topology_original_requires_qualified_native_header_not_a_generic_row_derived_
                     panic!()
                 };
                 member.namespace.id = "foreign-logical-database".into();
-            }
-            "epoch" => {
-                let SourcePartition::InstanceLocal { epoch, .. } = &mut original.partition else { panic!() };
-                *epoch = None;
             }
             "engine" => {
                 let CollectionTarget::Database(database) = &mut original.target else { panic!() };
@@ -243,6 +239,16 @@ fn topology_original_requires_qualified_native_header_not_a_generic_row_derived_
         assert!(!row(point()).fits_source(&original), "{change}");
         assert!(ReplicationSnapshot::from_source(&original, vec![row(point())]).is_err(), "{change}");
     }
+}
+/// The replica names itself in its own row, so the list of the others needs no start of its server.
+#[test]
+fn topology_of_a_replica_that_hides_its_start_keeps_its_place() {
+    let mut original = source();
+    let SourcePartition::InstanceLocal { epoch, .. } = &mut original.partition else { panic!() };
+    *epoch = None;
+    assert!(original.partition_is_consistent() && row(point()).fits_source(&original));
+    let read = ReplicationSnapshot::from_source(&original, vec![row(point())]).unwrap();
+    assert_eq!(read.context.member(), source().answering_member().unwrap());
 }
 #[test]
 fn partial_missing_and_unavailable_topology_keep_original_counts_without_empty_health_or_native_invention() {

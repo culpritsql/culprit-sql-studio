@@ -8,7 +8,6 @@ use culprit_model::Counter;
 use culprit_model::native_counters::{CounterNature, CounterUnit, NativeCounterSet};
 use culprit_model::{EngineId, MeasurementScope, NativeIdentity, SourceContinuity, StateSourceCoverage, i18n::Message};
 use culprit_protocol::DatasetFields;
-use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::replication_pressure::{ReplicationGaugeSample, ReplicationMeasurement};
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, SourcePartition,
@@ -16,12 +15,12 @@ use culprit_protocol::{
 };
 
 use crate::{
+    diagnostic_incident::MysqlDiagnosticIncident,
     galera::{MARIADB_GALERA_SOURCE, MariadbGaleraMetadata, MariadbGaleraPoint},
     group_replication::{
-        GroupMemberName, MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint,
-        MysqlGroupStatistics,
+        MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint, MysqlGroupStatistics,
     },
-    incidents::{self, GaleraFailure, GroupMemberFailure},
+    incidents,
     member_history::{self, ReplicationMemberReading},
     member_loss::ListedMember,
 };
@@ -117,14 +116,13 @@ impl ReplicationMeasurement for MysqlReplicationGauge {
         }
     }
 
-    /// Who or what can hold up the replica, and what shows that.
-    fn responsible(self) -> Responsibility {
+    fn missing(self) -> fn() -> Message {
         match self {
             Self::ChannelLag
             | Self::CertificationQueue
             | Self::ApplierQueue
             | Self::GaleraReceiveQueue
-            | Self::GaleraSendQueue => culprit_check_kit::who::REPLICA,
+            | Self::GaleraSendQueue => culprit_check_kit::who::unnamed_writer,
         }
     }
 }
@@ -211,7 +209,7 @@ fn gauges(
 }
 
 pub(crate) fn galera_member(point: &MariadbGaleraPoint) -> Option<(&str, &str)> {
-    if !crate::incidents::galera_recovered(point) || point.local_state.as_deref() != Some("4") {
+    if !crate::incidents::galera::recovered(point) || point.local_state.as_deref() != Some("4") {
         return None;
     }
     let node = point.node_uuid.as_deref()?;
@@ -239,16 +237,6 @@ enum ReplicationMemberPoint<'a> {
         members: Option<u32>,
     },
     Galera(&'a MariadbGaleraPoint),
-}
-
-pub enum ReplicationMemberFailure {
-    /// `members` is how many the whole list has, with this one. `None` if the read doesn't have all of it.
-    Group {
-        member: GroupMemberName,
-        failure: GroupMemberFailure,
-        members: Option<u32>,
-    },
-    Galera(GaleraFailure),
 }
 
 impl ReplicationCaptureScope<'_> {
@@ -390,21 +378,15 @@ impl<'a> RecordedReplicationMember<'a> {
         self.canonical_key.then(row)
     }
 
-    pub fn failure(&self) -> Option<ReplicationMemberFailure> {
+    pub fn failure(&self) -> Option<MysqlDiagnosticIncident> {
         if !self.canonical_key {
             return None;
         }
         match self.point {
             ReplicationMemberPoint::Group { point: MysqlGroupReplicationPoint::Member(member), members, .. } => {
-                Some(ReplicationMemberFailure::Group {
-                    member: member.name(),
-                    failure: incidents::group_failure(member)?,
-                    members,
-                })
+                incidents::group_member::failure(member, members)
             }
-            ReplicationMemberPoint::Galera(point) => {
-                incidents::galera_failure(point).map(ReplicationMemberFailure::Galera)
-            }
+            ReplicationMemberPoint::Galera(point) => incidents::galera::failure(point),
             ReplicationMemberPoint::Group { .. } => None,
         }
     }
@@ -413,11 +395,11 @@ impl<'a> RecordedReplicationMember<'a> {
     pub fn healthy(&self) -> Option<incidents::MysqlIncidentFamily> {
         match self.point {
             ReplicationMemberPoint::Group { point: MysqlGroupReplicationPoint::Member(member), .. }
-                if incidents::group_recovered(member) =>
+                if incidents::group_member::recovered(member) =>
             {
                 Some(incidents::MysqlIncidentFamily::Group)
             }
-            ReplicationMemberPoint::Galera(point) if incidents::galera_recovered(point) => {
+            ReplicationMemberPoint::Galera(point) if incidents::galera::recovered(point) => {
                 Some(incidents::MysqlIncidentFamily::Galera)
             }
             _ => None,
@@ -555,6 +537,20 @@ mod tests {
                 _ => None,
             }
         }
+    }
+
+    #[test]
+    fn only_a_synced_node_that_serves_supplies_its_queues() {
+        let uuid = || Some("0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0".into());
+        let served = |local_state: &str, ready| MariadbGaleraPoint {
+            local_state: Some(local_state.into()),
+            node_uuid: uuid(),
+            cluster_state_uuid: uuid(),
+            ..crate::saved_cluster::tests::node("12:00", 0, ready)
+        };
+        assert!(galera_member(&served("4", true)).is_some());
+        assert!(galera_member(&served("2", true)).is_none(), "it gives another node its data");
+        assert!(galera_member(&served("4", false)).is_none(), "it serves nobody");
     }
 
     #[test]

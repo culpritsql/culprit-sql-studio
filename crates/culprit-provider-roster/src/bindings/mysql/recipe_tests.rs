@@ -1,11 +1,14 @@
 use super::*;
-use crate::mysql::captures::{member_log_tests::member_log_question, own_proof};
+use crate::mysql::captures::{
+    conflict_losers_tests::conflict_losers_question, member_log_tests::member_log_question, own_proof,
+    replica_writers_tests::replica_writers_question,
+};
 use culprit_core::telemetry::SnapshotInput;
 use culprit_core::telemetry::*;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{EngineId, error::ErrorCode};
 use culprit_mysql_knowledge::{
-    capture_dataset::MysqlCaptureDataset as MysqlDataset, reads::capture::recipes::DECLARED,
+    capture_dataset::MysqlCaptureDataset as MysqlDataset, reads::Flavor, reads::capture::recipes::DECLARED,
     source_question::MysqlQuestion,
 };
 use culprit_portable_roster::engine_ids;
@@ -66,6 +69,12 @@ fn request(recipe: &RecipeDescriptor) -> CollectionRequest {
     if recipe.selector == SourceReadQuestion::Mysql(MysqlQuestion::GroupMemberLog).selector() {
         return CollectionRequest { budget: CollectionBudget::default(), ..member_log_question() };
     }
+    if recipe.selector == SourceReadQuestion::Mysql(MysqlQuestion::ConflictLosers).selector() {
+        return CollectionRequest { budget: CollectionBudget::default(), ..conflict_losers_question(Flavor::Mysql) };
+    }
+    if recipe.selector == SourceReadQuestion::Mysql(MysqlQuestion::ReplicaWriters).selector() {
+        return CollectionRequest { budget: CollectionBudget::default(), ..replica_writers_question() };
+    }
     let selection = match &recipe.selector {
         RecipeSelector::Focused(FocusedRecipeKind::Blocking) => CollectionSelection::focused_blocking(original_focus()),
         RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork) => {
@@ -85,14 +94,6 @@ fn request(recipe: &RecipeDescriptor) -> CollectionRequest {
     };
     CollectionRequest {
         subject: match recipe.subjects.as_slice() {
-            [RecipeSubject::Shared(SharedResourceKind::Instance)] if recipe.id == "mariadb.thread-pool" => {
-                let resource = culprit_mysql_knowledge::instance::resource(
-                    culprit_mysql_knowledge::reads::Flavor::Mariadb,
-                    "q83hHHfky00d9QAi5bwmy+JVlfE=",
-                )
-                .unwrap();
-                CollectionSubject::Shared { resource }
-            }
             [RecipeSubject::Database] => CollectionSubject::Database,
             [RecipeSubject::Shared(kind)] => CollectionSubject::Shared { resource: resource(*kind, engine_ids::MYSQL) },
             _ => panic!("unexpected recipe subject"),
@@ -172,6 +173,9 @@ fn baseline_and_investigation_meaning_is_explicit_without_qualifying_native_cost
         "mysql.group-replication",
         "mysql.tables",
         "mysql.indexes",
+        "mysql.sequences",
+        "mariadb.galera",
+        "mariadb.thread-pool",
     ] {
         assert_eq!(declarations.iter().find(|recipe| recipe.id == id).unwrap().purpose, RecipePurpose::Baseline);
     }
@@ -179,7 +183,6 @@ fn baseline_and_investigation_meaning_is_explicit_without_qualifying_native_cost
         "mysql.blocking",
         "mysql.metadata-lock-context",
         "mysql.session-memory",
-        "mariadb.galera",
         "mysql.runtime-distributions",
         "mysql.statement-definitions",
         "mysql.current-request-work",
@@ -222,9 +225,10 @@ fn profiles_reuse_native_caps_and_preserve_every_stricter_caller_dimension() {
         assert_eq!(request.budget.intersection(&registration.budget), strict, "{}", registration.id);
     }
     let activity = declarations().into_iter().find(|recipe| recipe.id == "mysql.activity").unwrap();
-    // A poll sends 17, and up to 21 where the first answers lack something. Only if somebody waits, 1 more asks for whom
-    // about tables and 4 more about rows.
-    assert_eq!((activity.budget.max_queries, activity.budget.max_snapshot_rows), (26, 500));
+    // A poll sends 16, and up to 19 where the first answers lack something. Only if somebody waits, 1 more asks for whom
+    // about tables and 4 more about rows. If a request has run for long, 2 at most ask whether it waits for its client.
+    assert_eq!(activity.budget.max_queries, 26);
+    assert_eq!(activity.budget.max_snapshot_rows, culprit_protocol::activity::MOST_SESSIONS);
     assert_eq!((activity.budget.statement_timeout_ms, activity.budget.total_timeout_ms), (1000, 5000));
     let blocking = declarations().into_iter().find(|recipe| recipe.id == "mysql.blocking").unwrap();
     assert_eq!(blocking.selector, RecipeSelector::Focused(FocusedRecipeKind::Blocking));
@@ -244,6 +248,12 @@ fn profiles_reuse_native_caps_and_preserve_every_stricter_caller_dimension() {
     assert!(matches!(log.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!((log.budget.max_queries, log.budget.max_snapshot_rows), (24, 16));
     assert_eq!((log.budget.statement_timeout_ms, log.budget.total_timeout_ms), (1000, 5000));
+    let losers = declarations().into_iter().find(|recipe| recipe.id == "mysql.conflict-losers").unwrap();
+    assert_eq!((losers.budget.max_queries, losers.budget.max_snapshot_rows), (18, 8));
+    assert_eq!((losers.budget.statement_timeout_ms, losers.budget.total_timeout_ms), (500, 5000));
+    let writers = declarations().into_iter().find(|recipe| recipe.id == "mysql.replica-writers").unwrap();
+    assert_eq!((writers.budget.max_queries, writers.budget.max_snapshot_rows), (20, 8));
+    assert_eq!((writers.budget.statement_timeout_ms, writers.budget.total_timeout_ms), (500, 5000));
     let group = declarations().into_iter().find(|recipe| recipe.id == "mysql.group-replication").unwrap();
     assert!(matches!(group.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!((group.budget.max_queries, group.budget.max_snapshot_rows), (23, 256));
@@ -255,7 +265,7 @@ fn profiles_reuse_native_caps_and_preserve_every_stricter_caller_dimension() {
 }
 
 #[test]
-fn a_read_without_limits_of_its_own_keeps_a_larger_budget() {
+fn a_read_that_only_an_operator_schedules_keeps_a_larger_budget() {
     let defaults = CollectionBudget::default();
     let larger = CollectionBudget {
         max_snapshot_rows: defaults.max_snapshot_rows + 1,
@@ -265,7 +275,7 @@ fn a_read_without_limits_of_its_own_keeps_a_larger_budget() {
         ..defaults
     };
     larger.validate().unwrap();
-    for id in ["mysql.operational", "mysql.statement-counters"] {
+    for id in ["mysql.cleanup", "mysql.statement-definitions"] {
         let registration = declarations().into_iter().find(|recipe| recipe.id == id).unwrap();
         let mut request = request(&registration);
         request.budget = larger.clone();
@@ -289,12 +299,6 @@ fn shared_native_sources_never_fall_through_to_database_or_other_resource_routes
             }
         };
         assert!(!registration.accepts(&wrong));
-        if registration.id == "mariadb.thread-pool" {
-            let owners: Vec<_> =
-                declarations.iter().filter(|candidate| candidate.accepts(&wrong)).map(|r| r.id.as_str()).collect();
-            assert_eq!(owners, ["mysql.operational"]);
-            continue;
-        }
         assert!(provider().telemetry_source(TelemetryRequest::Ordinary(&wrong)).is_err(), "{}", registration.id);
     }
     let registration = declarations.iter().find(|recipe| recipe.id == "mysql.native-failures").unwrap();
@@ -399,10 +403,9 @@ fn current_request_work_requires_its_database_subject_and_exact_source_statement
 }
 
 #[test]
-fn galera_is_an_explicit_shared_investigation_with_one_original_point_and_no_cost_or_default_approval() {
+fn galera_is_an_approved_baseline_of_an_instance_with_one_original_point() {
     let recipe = declarations().into_iter().find(|recipe| recipe.id == "mariadb.galera").unwrap();
-    assert_eq!(recipe.purpose, RecipePurpose::Investigation);
-    assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
+    assert!(recipe.is_approved_baseline());
     assert_eq!(recipe.subjects, [RecipeSubject::Shared(SharedResourceKind::Instance)]);
     assert_eq!((recipe.budget.max_queries, recipe.budget.max_snapshot_rows), (17, 1));
     for wrong in [
@@ -454,17 +457,29 @@ fn guarded_settings_is_a_baseline_without_enabling_statement_definitions() {
         &recipes.iter().find(|recipe| recipe.id == "mysql.settings").unwrap().admission,
         RecipeAdmission::BuiltinSafety(policy) if verify_builtin_safety(policy).unwrap()
     ));
+    let approved = recipes.iter().filter(|recipe| recipe.is_approved_baseline());
     assert_eq!(
-        declaration().profile_selectors,
+        approved.map(|recipe| recipe.selector.clone()).collect::<Vec<_>>(),
         vec![
             RecipeSelector::Collection(TelemetryCollection::Activity),
             RecipeSelector::Collection(TelemetryCollection::DeadlockHistory),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::StatementCounters)),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Operational)),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Replication)),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings)),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures)),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mysql(
                 MysqlDataset::GroupReplication,
             )))),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mysql(
+                MysqlDataset::Galera,
+            )))),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mysql(
+                MysqlDataset::ThreadPool,
+            )))),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Tables)),
             RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Indexes)),
+            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Sequences)),
         ]
     );
 }

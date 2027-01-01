@@ -6,7 +6,7 @@ use crate::collector::outbox::{
 };
 use culprit_checks::ledger::{self as rules, DAYS_KEPT, DaysBefore, HoursBefore, LedgerPages, PageSize, Saving, Taken};
 use culprit_core::{
-    retained_synthesis::collected_evidence::{other_members, server_of},
+    retained_synthesis::collected_evidence::{other_members, series_of, server_of},
     telemetry::{CollectionDescription, ExportedRecord, SourceObservation, TelemetryRecord},
 };
 use culprit_model::{
@@ -68,7 +68,16 @@ pub(crate) fn to_compare(
     let scopes = saved::scope_names(conn)?;
     let mut own = scopes.iter().map(String::as_str).filter(|scope| rules::is_history_of(&database, scope));
     if let Some(from) = source.recorded_from(rows.iter().map(|row| &row.record)) {
-        return rules::read_earlier(&SavedPages(conn), own, UtcHour::containing(&from));
+        let mut earlier = rules::read_earlier(&SavedPages(conn), own, UtcHour::containing(&from))?;
+        if let Some(((log, _), report)) = source.logged_parts().zip(source.observation.snapshot()) {
+            // The report has other numbers beside those of the log, and they have pages of their own.
+            earlier.hours.retain(|page| page.source == log);
+            earlier.older.retain(|hours| hours.source == log);
+            let reported = of_same_source(conn, source, &report.observed_until)?;
+            earlier.hours.extend(reported.hours);
+            earlier.days.extend(reported.days);
+        }
+        return Ok(earlier);
     }
     if let Some(snapshot) = source.observation.snapshot() {
         return of_same_source(conn, source, &snapshot.observed_until);
@@ -94,7 +103,7 @@ pub(crate) fn to_compare(
 /// none, and then nothing is read.
 fn of_same_source(conn: &JournalRead<'_>, source: &CollectionDescription, until: &str) -> Result<EarlierPages> {
     let scope = source.target.telemetry_id()?;
-    let own = source.partition.logical_source_id(&source.target, &source.source)?;
+    let own = series_of(source)?;
     let counts_itself = other_members(source).is_some();
     if !counts_itself && !saved::saved_hours(conn, &scope)?.iter().any(|page| page.source == own) {
         return Ok(EarlierPages::default());
@@ -117,7 +126,7 @@ fn of_polls(conn: &JournalRead<'_>, source: &CollectionDescription, at: &str) ->
     let at = UtcInstant::parse(at).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
     let window = rules::hours_for_crowds(&at);
     let database = source.target.telemetry_id()?;
-    let own = source.partition.logical_source_id(&source.target, &source.source)?;
+    let own = series_of(source)?;
     let mut hours = Vec::new();
     if saved::saved_hours(conn, &database)?.iter().any(|page| page.source == own) {
         hours.extend(SavedPages(conn).hours(&database, window)?);

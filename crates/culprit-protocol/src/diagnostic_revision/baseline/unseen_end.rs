@@ -20,7 +20,7 @@ fn next(before: &Episode, minute: u32, miss: Option<fn() -> Miss>) -> Option<Epi
         controller_version: 1,
         target: history.scope.target.clone(),
         input: evidence("earlier").capture_ref(),
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![before.clone()],
@@ -121,7 +121,7 @@ fn an_incident_whose_server_nobody_reads_ends_with_that_reason_and_not_as_over()
     let proof = crate::DiagnosticRecoveryProof::CompleteScope { capture: evidence("over").capture_ref() };
     over.0.mark_absent(Miss::Over(proof), &at(1), |_, _| false).unwrap();
     assert_eq!(lost(&over, 2, 6), over, "its end is known");
-    let moment = Episode(incident(Signal::OneCapture));
+    let moment = Episode(incident(Signal::Moment));
     assert_eq!(lost(&moment, 2, 6), moment);
 
     // No read can say it of an open incident.

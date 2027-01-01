@@ -24,7 +24,10 @@ use crate::{
 };
 use culprit_check_kit::incident_limit::WaitLimit;
 use culprit_model::{
-    Result, SourceState, UtcInstant, coverage::UnreadAnswer, derived_diagnosis::DerivedUnseen, time::canonical_time,
+    Result, UtcInstant,
+    coverage::{SourcePart, UnreadAnswer},
+    derived_diagnosis::DerivedUnseen,
+    time::canonical_time,
 };
 use culprit_postgres_portable::PROFILE;
 use culprit_protocol::{
@@ -212,9 +215,7 @@ impl Polled {
                 rows.remove(at);
             }
             added.truncate(self.limit.saturating_sub(rows.len()));
-            snapshot.coverage.stopped = Some(CollectionStop::RowLimit);
-            snapshot.coverage.complete_scope = false;
-            snapshot.coverage.state = SourceState::Partial;
+            snapshot.coverage = snapshot.coverage.clone().with_part(Some(SourcePart::FirstRows { of: None }));
         }
         rows.append(&mut added);
         snapshot.observations = rows.len() as u32;

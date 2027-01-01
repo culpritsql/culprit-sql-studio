@@ -9,7 +9,7 @@ use culprit_evidence::analytical::evidence::CollectedEvidenceMetrics;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::FleetResourceQuery;
-use culprit_evidence::analytical::evidence::PublishedResourceHint;
+use culprit_evidence::analytical::evidence::{PublishedResourceContent, PublishedResourceHint};
 use culprit_evidence::analytical::evidence::{intact, resource_namespace_id};
 use culprit_evidence::analytical::publication::PublishedSource;
 use culprit_evidence::delivery::recovery::RecoveryRead;
@@ -37,6 +37,8 @@ use culprit_protocol::{
 use futures_util::future::join_all;
 use std::collections::BTreeMap;
 use tokio_util::sync::CancellationToken;
+
+mod open_incidents;
 
 const MAX_PARALLEL_MANIFESTS: usize = 4;
 
@@ -150,6 +152,7 @@ async fn evaluate_fleet<D: ArchiveDomain>(
     let query = FleetResourceQuery {
         selection: selection.clone(),
         recovery_store_id: recovery.id().into(),
+        content: PublishedResourceContent::All,
         name: None,
         rules: D::current_rules(),
     };
@@ -236,10 +239,31 @@ async fn evaluate_fleet<D: ArchiveDomain>(
     if page.next.is_some() {
         gaps.push(WarehouseFleetGap::MoreCandidates);
     }
+    let listed = originals.iter().map(|(hint, selector, _)| open_incidents::Listed {
+        resource_id: &hint.position.resource_id,
+        database: &selector.database,
+        range_id: &hint.position.range_id,
+    });
+    let lookup = open_incidents::Lookup {
+        archive,
+        recovery: &recovery,
+        accounting: &accounting,
+        query: &query,
+        budget,
+        fence: &fence,
+    };
+    let mut open = lookup.read(&listed.collect::<Vec<_>>(), &mut usage).await?;
+    damaged.append(&mut open.damaged);
+    if !open.is_complete {
+        gaps.push(WarehouseFleetGap::OpenIncidentsNotRead);
+    }
     let damaged = damaged.told();
     usage.include_metadata(accounting.work()?.bytes)?;
 
     let mut owners = OriginalOwners::default();
+    for capture in &open.captures {
+        owners.include(capture.source(), capture.records().iter().map(|record| record.row()))?;
+    }
     for (_, _, original) in &originals {
         fence.check()?;
         original.inspect(&mut owners)?;
@@ -249,10 +273,15 @@ async fn evaluate_fleet<D: ArchiveDomain>(
         .iter()
         .map(|(hint, selector, original)| {
             fence.check()?;
-            match original {
-                FleetOriginal::Derived(capture) => project_derived(hint, capture, selector.clone(), selection),
-                FleetOriginal::Raw(metadata) => project_raw(hint, metadata, selector.clone(), selection),
-            }
+            let resource_id = &hint.position.resource_id;
+            let elsewhere = open.of(resource_id);
+            let facts = match original {
+                FleetOriginal::Derived(capture) => {
+                    project_derived(hint, capture, elsewhere, selector.clone(), selection)
+                }
+                FleetOriginal::Raw(metadata) => project_raw(hint, metadata, elsewhere, selector.clone(), selection),
+            }?;
+            Ok(WarehouseFleetRowFacts { at_the_server: open.at_the_server_of(resource_id), ..facts }.into_row())
         })
         .collect::<Result<Vec<_>>>()?;
     let summary = summarize(&verified_rows);
@@ -260,8 +289,11 @@ async fn evaluate_fleet<D: ArchiveDomain>(
     sort_rows(&mut rows, selection.sort);
 
     let mut qualifications = vec![t!("fleet.reader.scope")];
-    if !gaps.is_empty() {
+    if gaps.iter().any(|gap| *gap != WarehouseFleetGap::OpenIncidentsNotRead) {
         qualifications.push(t!("fleet.reader.partial"));
+    }
+    if !open.is_complete {
+        qualifications.push(t!("fleet.reader.open_left_out"));
     }
     gaps.extend(damaged.map(|damaged| WarehouseFleetGap::DamagedRows { damaged }));
     let report = WarehouseFleetReport {
@@ -284,17 +316,38 @@ async fn evaluate_fleet<D: ArchiveDomain>(
     Ok((report, usage))
 }
 
+/// The newest state of each incident.
+#[derive(Default)]
+struct Incidents<'a>(BTreeMap<(&'a str, u32), &'a IncidentHistoryEntry>);
+
+impl<'a> Incidents<'a> {
+    fn add(&mut self, entry: &'a IncidentHistoryEntry) {
+        let newest = self.0.entry((entry.episode_id.as_str(), entry.controller_version)).or_insert(entry);
+        if newest.revision < entry.revision {
+            *newest = entry;
+        }
+    }
+
+    /// How many are active, and how many are open without anybody knowing whether they go on.
+    fn open(&self) -> (u32, u32) {
+        let count = |lifecycle| self.0.values().filter(|entry| entry.lifecycle == lifecycle).count() as u32;
+        (count(DiagnosticLifecycle::Active), count(DiagnosticLifecycle::Uncertain))
+    }
+}
+
 fn project_derived<D: ArchiveDomain>(
     hint: &PublishedResourceHint,
     capture: &EvidenceCapture<D>,
+    elsewhere: &[IncidentHistoryEntry],
     selector: PublishedResourceSelector,
     selection: &WarehouseFleetRequest,
-) -> Result<WarehouseFleetRow> {
+) -> Result<WarehouseFleetRowFacts> {
     let source = capture.source();
     let database = target::<D>(source)?.database().ok_or_else(invalid)?;
     let description = capture.source().observation_envelope().diagnosis().ok_or_else(invalid)?;
 
-    let mut episode_heads: BTreeMap<(&str, u32), &IncidentHistoryEntry> = BTreeMap::new();
+    let mut incidents = Incidents::default();
+    elsewhere.iter().for_each(|entry| incidents.add(entry));
     let mut high_findings = 0u32;
     let mut actionable_findings = 0u32;
     let mut recent_changes = 0u32;
@@ -303,11 +356,7 @@ fn project_derived<D: ArchiveDomain>(
     for record in capture.records() {
         match D::published(&record.row().record).ok_or_else(invalid)? {
             ArchivedRow::Incident(incident) => {
-                let entry = incident.entry();
-                let key = (entry.episode_id.as_str(), entry.controller_version);
-                if episode_heads.get(&key).is_none_or(|prior| prior.revision < entry.revision) {
-                    episode_heads.insert(key, entry);
-                }
+                incidents.add(incident.entry());
                 if shared_group.is_none()
                     && let Some((member_kind, member_id)) = incident.shared_member()
                 {
@@ -334,18 +383,7 @@ fn project_derived<D: ArchiveDomain>(
             }
         }
     }
-    let mut active_incidents = 0u32;
-    let mut uncertain_incidents = 0u32;
-    for entry in episode_heads.values() {
-        match entry.lifecycle {
-            DiagnosticLifecycle::Active => active_incidents = active_incidents.saturating_add(1),
-            DiagnosticLifecycle::Uncertain => uncertain_incidents = uncertain_incidents.saturating_add(1),
-            DiagnosticLifecycle::Resolved
-            | DiagnosticLifecycle::NoLongerObserved
-            | DiagnosticLifecycle::NotFollowed
-            | DiagnosticLifecycle::Happened => {}
-        }
-    }
+    let (active_incidents, uncertain_incidents) = incidents.open();
 
     let freshness = derived_freshness(
         &description.observed_until,
@@ -382,20 +420,24 @@ fn project_derived<D: ArchiveDomain>(
         output_coverage: Some(description.output_coverage.clone()),
         left_out: description.left_out.clone(),
         limitations,
+        at_the_server: None,
         telemetry: None,
-    }
-    .into_row())
+    })
 }
 
 fn project_raw<D: ArchiveDomain>(
     hint: &PublishedResourceHint,
     metadata: &EvidenceCaptureMetadata<D>,
+    elsewhere: &[IncidentHistoryEntry],
     selector: PublishedResourceSelector,
     selection: &WarehouseFleetRequest,
-) -> Result<WarehouseFleetRow> {
+) -> Result<WarehouseFleetRowFacts> {
     let source = metadata.source();
     let database = target::<D>(source)?.database().ok_or_else(invalid)?;
     let (observed_from, observed_until) = native_bounds::<D>(source).unzip();
+    let mut incidents = Incidents::default();
+    elsewhere.iter().for_each(|entry| incidents.add(entry));
+    let (active_incidents, uncertain_incidents) = incidents.open();
     let freshness = match (utc_time(&selection.as_of), utc_time(metadata.collected_until())) {
         (Some(as_of), Some(until)) if until > as_of => WarehouseFleetFreshness::ClockBoundary,
         (Some(as_of), Some(until))
@@ -419,8 +461,8 @@ fn project_raw<D: ArchiveDomain>(
         latest_collected_until: metadata.collected_until().into(),
         latest_observed_from: observed_from,
         latest_observed_until: observed_until,
-        active_incidents: 0,
-        uncertain_incidents: 0,
+        active_incidents,
+        uncertain_incidents,
         high_findings: 0,
         actionable_findings: 0,
         recent_regressions: 0,
@@ -429,9 +471,9 @@ fn project_raw<D: ArchiveDomain>(
         output_coverage: None,
         left_out: None,
         limitations: vec![t!("fleet.reader.no_derived")],
+        at_the_server: None,
         telemetry: None,
-    }
-    .into_row())
+    })
 }
 
 fn partition_shared_group(partition: &SourcePartition) -> Result<Option<WarehouseFleetSharedGroup>> {
@@ -536,6 +578,7 @@ fn sort_rows(rows: &mut [WarehouseFleetRow], sort: WarehouseFleetSort) {
                 .needs_attention()
                 .cmp(&left.needs_attention())
                 .then_with(|| right.active_incidents.cmp(&left.active_incidents))
+                .then_with(|| right.at_the_server.is_some().cmp(&left.at_the_server.is_some()))
                 .then_with(|| right.high_findings.cmp(&left.high_findings))
                 .then_with(|| right.uncertain_incidents.cmp(&left.uncertain_incidents))
                 .then_with(|| right.recent_regressions.cmp(&left.recent_regressions))

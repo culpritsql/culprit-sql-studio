@@ -5,10 +5,10 @@ use crate::telemetry::{CollectionRequest, SourceObservation, StateSnapshotDescri
 use crate::telemetry::{CollectionSelection, WaitCounterSnapshot};
 use culprit_model::{MeasurementScope, coverage::SourceState, identity::SharedResourceKind, time::ResetMarker};
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::resources::pool::{
     MSSQL_POOL_CURRENT_SOURCE, MssqlPoolCurrentAuthority, MssqlPoolCurrentPoint, MssqlPoolScopeQualification,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionSubject;
 use culprit_protocol::wait_semantics::WaitCounterObservation;
 use culprit_protocol::{CollectionTarget, ObservationReadContext, SourcePartition};
@@ -52,6 +52,7 @@ fn source() -> CollectionDescription {
                     before,
                     after: point("2026-11-21T00:00:02Z"),
                     native: None,
+                    process: None,
                 }),
             }),
         ),

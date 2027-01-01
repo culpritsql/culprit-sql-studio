@@ -54,6 +54,8 @@ pub(super) struct PreparedInvestigation {
     pub piece: String,
     /// None if its incident doesn't say that it waits for its turn.
     pub note: Option<QuestionNote>,
+    /// It had a try without an answer, and a lookup beside it has had none yet.
+    gives_way: bool,
 }
 
 /// Where an incident says why nobody asks one of its questions.
@@ -67,6 +69,23 @@ impl QuestionNote {
     pub async fn say(&self, outbox: &mut Outbox, issue: DiagnosticAnalysisIssue) -> Result<bool> {
         leave_unasked(outbox, &self.sample, &self.episode, self.followup.as_ref(), issue).await
     }
+}
+
+/// Whether a lookup goes beside this question that the connection offers and that has had no turn yet.
+pub(super) async fn owes_a_lookup(
+    backend: &dyn FleetBackend<BuiltinCaptureFiles>,
+    journal: &FleetJournal,
+    (target, binding): (&FleetTarget, &RouteBinding),
+    intent: &DiagnosticInvestigationIntent,
+    episode: &DiagnosticEpisode,
+) -> Result<bool> {
+    for (lookup, stage) in intent.lookups(episode)? {
+        let is_offered = select_route(backend, target, &binding.revision, &lookup).is_ok();
+        if is_offered && journal.focused_stage(&stage).await?.is_none() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Why nobody asks a question now.
@@ -408,16 +427,14 @@ impl<'a> Questions<'a> {
             available.iter().take(done).filter(lasts).filter_map(EpisodeQuestion::reason_for).collect::<Vec<_>>();
         let (targets, bindings) = (self.targets, self.bindings);
         let mut selected_resources = BTreeSet::new();
-        let mut refused_before = None;
+        let mut goes_last = None;
         // An earlier part of this search found a way there.
         let mut is_reached = resume_target > 0 || resume_question.is_some();
         for (target_index, target) in targets.iter().enumerate().skip(resume_target) {
             if self.is_over() {
                 return Ok(false);
             }
-            let Some(binding) =
-                bindings.get(&target.id).filter(|binding| binding.observed_after(episode.last_seen_at.as_str()))
-            else {
+            let Some(binding) = bindings.get(&target.id).filter(|binding| binding.observed_after(episode)) else {
                 continue;
             };
             if !binding.matches_episode(episode) {
@@ -477,8 +494,8 @@ impl<'a> Questions<'a> {
                 };
                 match asked {
                     // An incident has one question in work at a time, so its others go first.
-                    Ok(candidate) if candidate.job.refused_before => {
-                        refused_before = refused_before.or(Some(candidate))
+                    Ok(candidate) if candidate.job.refused_before || candidate.gives_way => {
+                        goes_last = goes_last.or(Some(candidate))
                     }
                     Ok(mut candidate) => {
                         candidate.note = question.note(sample, episode);
@@ -521,7 +538,7 @@ impl<'a> Questions<'a> {
             }
             // One saved route owns each physical resource question. Refusal never probes its aliases.
         }
-        if let Some(candidate) = refused_before {
+        if let Some(candidate) = goes_last {
             self.prepared.push(candidate);
             self.evidence.round.finished_one();
         }
@@ -543,7 +560,7 @@ impl<'a> Questions<'a> {
     ) -> Result<bool> {
         let Ok(current) = binding.source.diagnostic_scope() else { return Ok(false) };
         if episode.signal.activity_key().is_none()
-            || !current.partition.is_qualified()
+            || !current.follows_sessions()
             || !current.target.same_resource(&episode.scope.target)
         {
             return Ok(false);
@@ -620,7 +637,13 @@ impl<'a> Questions<'a> {
         if self.bindings.was_refused(&job) {
             job = job.asked_again_after_a_refusal();
         }
-        Ok(PreparedInvestigation { intent, job, route_revision: route.revision, piece: piece.to_owned(), note: None })
+        let gives_way = owes_a_lookup(self.evidence.backend, journal, (target, binding), &intent, episode).await?
+            && matches!(
+                journal.focused_stage(&intent.episode_stage_key().map_err(Rejected::Rule)?).await?,
+                Some(FocusedStage::Cancelled { .. })
+            );
+        let (route_revision, piece) = (route.revision, piece.to_owned());
+        Ok(PreparedInvestigation { intent, job, route_revision, piece, note: None, gives_way })
     }
 
     /// Says once in a search why this connection can't ask the question.
@@ -771,7 +794,7 @@ fn select_route(
     let (unapproved, mut approved): (Vec<_>, Vec<_>) = recipes
         .into_iter()
         .filter(|recipe| {
-            recipe.purpose == RecipePurpose::Investigation
+            recipe.purpose.serves(RecipePurpose::Investigation)
                 && recipe.selector == *selector
                 && recipe.subjects.iter().any(|subject| subject.accepts(&target.subject))
         })
@@ -857,7 +880,7 @@ impl EvidencePlanner<'_> {
                 &route.component,
                 &budget,
             )
-        } else if let Some(owner) = &binding.shared_owner {
+        } else if let Some(owner) = binding.owner_for(episode) {
             let (owner_source, owner_row) = self.original(outbox, target, owner).await?;
             if owner_source != binding.source {
                 return Err(rule_broken!(DeliveryProblem::Integrity.error()).into());

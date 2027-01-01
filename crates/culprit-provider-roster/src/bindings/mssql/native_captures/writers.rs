@@ -10,9 +10,9 @@ use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 
 use culprit_mssql_portable::reports::page_waits::PageWaitTargetKind;
 
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
-use super::{Captured, OwnedCaptures, require_readable_capture};
+use super::{Captured, OwnedCaptures, require_readable_capture, smaller_login::SmallerLogin};
 use crate::mssql::assertions::page_writer::focused_role_matches;
 use crate::mssql::telemetry::*;
 use culprit_model::time::ObservationBounds;
@@ -60,6 +60,7 @@ async fn accept_native_writers(fixture: &mut PageFixture<'_>) -> Result<()> {
     fixture.start_other_target_gate().await?;
     fixture.begin_index_measurement(QUALIFICATION_DEADLINE + LAST_ATTEMPT).await?;
     let mut captures = OwnedCaptures::new(fixture.provider()?)?;
+    let login = SmallerLogin::in_its_database(fixture).await?;
     let mut started = fixture.start_writer_workload().await?;
     let deadline = started + QUALIFICATION_DEADLINE;
     let cancellation = CancellationToken::new();
@@ -141,6 +142,7 @@ async fn accept_native_writers(fixture: &mut PageFixture<'_>) -> Result<()> {
         report_phase(started, "roles-checked", attempt, &outcomes);
         if qualified? {
             require_reuse_refusals(&original, &page_capture, &focus)?;
+            login.is_told("mssql.focused-page-wait-writers", &mut captures, &captured).await?;
             positive = Some((original, page_capture, captured, focus));
             break;
         }
@@ -286,7 +288,7 @@ fn original_waiter(captured: &Captured) -> Result<Option<ActivityWaitFocus>> {
                     parent: captured.reference(ordinal)?,
                     target: context.target.clone(),
                     source: source.source.clone(),
-                    epoch: native.epoch.clone().ok_or_else(|| invalid("native original process epoch absent"))?,
+                    epoch: Some(native.epoch.clone().ok_or_else(|| invalid("native original process epoch absent"))?),
                     original_observed_at: native.at.clone(),
                     statement_identity: row.statement_identity.clone(),
                     original: row.as_ref().clone(),

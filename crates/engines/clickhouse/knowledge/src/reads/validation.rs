@@ -289,9 +289,11 @@ fn operational_accepts(read: &Read, scope: &ReadScope) -> bool {
     use super::Use;
     match scope {
         ReadScope::Database => {
-            matches!(read.usage, Use::Operational(_) | Use::OperationalAndNode(_) | Use::QueryFamilies)
+            let of_a_database =
+                matches!(read.usage, Use::Operational(_) | Use::OperationalTrouble | Use::QueryFamilies);
+            of_a_database || matches!(read.usage, Use::OperationalAndNode(_))
         }
-        ReadScope::Node => matches!(read.usage, Use::NodeHealth | Use::OperationalAndNode(_)),
+        ReadScope::Node => matches!(read.usage, Use::NodeHealth | Use::OperationalAndNode(_) | Use::NodeTrouble),
         ReadScope::RecordedRequest { .. } => matches!(read.usage, Use::Recorded),
         ReadScope::ProcessList { .. } => false,
     }
@@ -356,6 +358,7 @@ impl NativeRow for ClickHouseObservation {
                 && match self {
                     Self::WorkerPoolWindow(row) => row.fits_capture(from),
                     Self::NodePressure(row) => row.fits_capture(from),
+                    Self::NodeStatement(row) | Self::RunningStatement(row) => row.fits_capture(from, until),
                     Self::NodeMinute(row) => minute_precedes(row.minute, from),
                     _ => false,
                 };
@@ -367,7 +370,7 @@ impl NativeRow for ClickHouseObservation {
             return false;
         }
         match (&description.scope, self) {
-            (ReadScope::RecordedRequest { focus }, Self::Execution(row)) => focus.request == row.focus,
+            (ReadScope::RecordedRequest { focus }, Self::Execution(row)) => focus.is_about(&row.focus),
             (ReadScope::RecordedRequest { focus }, Self::PlanComparison(row)) => {
                 focus.request == row.recent && focus.earlier_request.as_ref() == Some(&row.earlier)
             }
@@ -382,8 +385,8 @@ impl NativeRow for ClickHouseObservation {
                         .contains(&row.occurred_us)
             }
             (ReadScope::RecordedRequest { focus }, Self::QuerySample(row)) => {
-                focus.request.query_id == row.query_id
-                    && (focus.request.started_us..=focus.request.ended_us).contains(&row.sampled_us)
+                let [began, ended] = focus.times();
+                focus.request.query_id == row.query_id && (*began.start()..=*ended.end()).contains(&row.sampled_us)
             }
             (ReadScope::Database, Self::ExecutionPressure(row)) => {
                 culprit_model::parse_utc_instant(from).is_ok_and(|clock| {
@@ -394,6 +397,9 @@ impl NativeRow for ClickHouseObservation {
             }
             (ReadScope::Database, Self::DistributedRegression(row)) => {
                 culprit_model::parse_utc_instant(from).is_ok_and(|clock| clock.timestamp_micros() == row.until_us)
+            }
+            (ReadScope::Database, Self::SendingStop(row)) => {
+                culprit_model::parse_utc_instant(from).is_ok_and(|clock| row.ended_us < clock.timestamp_micros())
             }
             (ReadScope::Database, Self::QueryFamily(row)) => row.until == from,
             (ReadScope::Database, Self::NodeMinute(row)) => minute_precedes(row.minute, from),
@@ -434,7 +440,8 @@ fn check_populations<'a>(families: impl Iterator<Item = &'a ClickHouseQueryFamil
     let mut seen = BTreeSet::new();
     for family in families {
         let population = (family.from.as_str(), family.until.as_str(), &family.population);
-        if *totals.get_or_insert(population) != population || !seen.insert(family.family.as_str()) {
+        let has_parts = family.parts.len() == family.population.parts.len();
+        if !has_parts || *totals.get_or_insert(population) != population || !seen.insert(family.family.as_str()) {
             return Err(invalid_page());
         }
     }
@@ -474,6 +481,7 @@ macro_rules! observation_rows {
 observation_rows! {
     ClickHouseNodeMinute => NodeMinute,
     ClickHouseWorkerPoolWindow => WorkerPoolWindow,
+    ClickHouseNodeStatement => NodeStatement,
     ClickHouseActivityMinute => ActivityMinute,
     ClickHouseDiskSpace => DiskSpace,
     ClickHousePartsMinute => PartsMinute,
@@ -489,6 +497,7 @@ observation_rows! {
     ClickHouseReplica => Replica,
     ClickHouseReplicationTask => ReplicationTask,
     ClickHouseDistributedQueue => DistributedQueue,
+    ClickHouseSendingStop => SendingStop,
     ClickHouseAsyncInsert => AsyncInsert,
     ClickHouseExecution => Execution,
     ClickHouseQuerySample => QuerySample,

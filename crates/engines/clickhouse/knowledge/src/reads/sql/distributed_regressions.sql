@@ -9,13 +9,14 @@ SELECT hostName() AS node, currentDatabase() AS database, toString(normalized_qu
     countIf(event_time_microseconds < boundary) AS earlier_runs, countIf(event_time_microseconds >= boundary) AS recent_runs,
     sumIf(query_duration_ms, event_time_microseconds < boundary) AS earlier_ms,
     sumIf(query_duration_ms, event_time_microseconds >= boundary) AS recent_ms,
+    sumIf(read_rows, event_time_microseconds < boundary) AS earlier_rows, sumIf(read_rows, event_time_microseconds >= boundary) AS recent_rows,
     tuple(earlier_witness.3, earlier_witness.4, earlier_witness.2) AS earlier_example,
     tuple(recent_witness.3, recent_witness.4, recent_witness.2) AS example
 FROM system.query_log
 PREWHERE event_date BETWEEN toDate(lower, timezone()) AND toDate(upper, timezone())
     AND event_time >= toDateTime(lower) AND event_time <= toDateTime(upper)
     AND event_time_microseconds >= lower AND event_time_microseconds < upper
-    AND is_initial_query = 1 AND type = 'QueryFinish' AND databases = [currentDatabase()]
+    AND is_initial_query = 1 AND type = 'QueryFinish' AND has(databases, currentDatabase()) AND length(databases) = 1 + has(databases, '_table_function')
     AND (hasAny(used_table_functions, ['remote','remoteSecure','cluster','clusterAllReplicas'])
         OR hasAny(tables, (SELECT groupArray(concat(database, '.', name)) FROM system.tables WHERE database = currentDatabase() AND engine = 'Distributed')))
 WHERE NOT match(query_id, {culprit_id_pattern:String}) AND NOT startsWith(query, '/* culprit */')

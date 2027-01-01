@@ -107,13 +107,12 @@ async fn mi_current_settings_preserve_database_and_server_scopes_in_eighteen_tot
 }
 
 #[tokio::test]
-async fn mi_missing_recovery_process_or_known_primary_role_refuses_before_any_setting_batch() {
+async fn mi_missing_recovery_process_or_unknown_role_refuses_before_any_setting_batch() {
     for (field, value) in [
         ("database_guid", Val::Null),
         ("recovery_fork_guid", Val::Null),
         ("database_file_guid", Val::Null),
         ("updateability", Val::Null),
-        ("updateability", Val::Text("READ_ONLY".into())),
     ] {
         let mut rows = responses(12);
         replace_response(&mut rows, 3, &[(field, value)]);

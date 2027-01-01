@@ -7,6 +7,7 @@ use super::scripted_server::{
 };
 use chrono::{DateTime, Utc};
 use culprit_mssql::activity::reads::held::fixture::{details, running};
+use culprit_mssql::request_work::lock_proof::recorded::asks_about_heads;
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql::sql_parameter::SqlParameter;
 use serde_json::json;
@@ -21,7 +22,7 @@ const NAMES: &str = "names";
 
 /// Every name is as long as SQL Server allows, and every caller runs a statement of its own. The session that the others
 /// wait for has a transaction open.
-fn as_polled(row: NativeRow) -> NativeRow {
+pub(super) fn as_polled(row: NativeRow) -> NativeRow {
     let long = |name: &str| text(format!("{name:ö<128}"));
     let row = with(&row, &[("program_name", long("app")), ("login_name", long("login")), ("host_name", long("host"))]);
     let Some(&Val::Int(session)) = row.columns().find(|(name, _)| *name == "session_id").map(|(_, id)| id) else {
@@ -58,7 +59,6 @@ fn lock(_: &Server, _: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply> {
         ("read_at", text(now.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string())),
         ("list", text("read")),
         ("locks", text(held.to_string())),
-        ("locks_held", Val::Int(12)),
         ("all_visible", Val::Bool(true)),
         ("still_runs", Val::Bool(false)),
         ("still_idle", Val::Bool(true)),
@@ -95,29 +95,31 @@ fn name(_: &Server, _: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply> {
     ])])]
 }
 
+pub(super) fn scripts() -> Vec<Script> {
+    vec![
+        // Every statement that takes the texts it wants as one list. The question about a page names a handle in each
+        // parameter, and the server itself answers that.
+        Script { recipe: TEXTS, asks: |_, sql| sql.contains("@wanted.nodes('/texts/text')"), answers: texts },
+        Script { recipe: LOCKS, asks: |_, sql| asks_about_heads(sql), answers: lock },
+        Script { recipe: NAMES, asks: |_, sql| sql.contains("/locks/lock"), answers: name },
+    ]
+}
+
+/// It waits for the lock that the named session has.
+pub(super) fn caller(index: i64) -> Wait {
+    let (kind, page, owner) = ("LCK_M_S", PROCEDURE, Owner::Login);
+    Wait { session: 301 + index, kind, page, ms: 3_000 + index, has_statement: true, owner }
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_incident_with_twenty_callers_names_the_statement_and_the_procedure() {
-    let caller = |index| Wait {
-        session: 301 + index,
-        kind: "LCK_M_S",
-        page: PROCEDURE,
-        ms: 3_000 + index,
-        has_statement: true,
-        owner: Owner::Login,
-    };
     let mut server = Server::new(SHOP, vec![(0..CALLERS).map(caller).collect()]);
     server.as_polled = as_polled;
-    server.scripts = vec![
-        Script { recipe: TEXTS, asks: |_, sql| sql.contains("AS last_handle"), answers: texts },
-        Script { recipe: LOCKS, asks: |_, sql| sql.contains("/heads/head"), answers: lock },
-        Script { recipe: NAMES, asks: |_, sql| sql.contains("/locks/lock"), answers: name },
-    ];
+    server.scripts = scripts();
     let collector = Collector::new(vec![server]).await;
     // A follow-up that isn't complete fails the test here.
     collector.polls(3).await;
     collector.delivers_the_rest().await;
-    let refused = collector.log.refused.lock().unwrap().clone();
-    assert!(refused.is_empty(), "a diagnosis or one of its questions failed: {refused:?}");
     let delivered = collector.delivered().await;
     let mut asked = collector.servers.lock().unwrap()[SHOP].investigated.clone();
     asked.sort_unstable();

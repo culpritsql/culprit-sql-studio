@@ -148,10 +148,13 @@ ORDER BY r.plan_id{group_order},r.execution_type,r.wait_category OPTION(MAXDOP 1
 pub mod definitions;
 
 /// Query Store's queries behind the database's missing-index requests: the optimizer's request groups name the
-/// query_hash of each query that asked (SQL Server 2019+, Azure SQL). DMVs and Query Store's catalog only.
+/// query_hash of each query that asked. SQL Server 2019 is the first one that knows them, and an older one answers with a row
+/// that names nothing. DMVs and Query Store's catalog only.
 pub const MISSING_INDEX_ASKERS_SQL: &str = concat!(
     crate::catalog::sql::database_missing_index_groups!(),
-    "SELECT /* culprit */ TOP (@P1) qsq.query_id FROM sys.query_store_query qsq JOIN (SELECT DISTINCT q.query_hash
+    "IF OBJECT_ID(N'sys.dm_db_missing_index_group_stats_query') IS NULL
+    SELECT /* culprit */ CAST(NULL AS bigint) AS query_id
+    ELSE SELECT /* culprit */ TOP (@P1) qsq.query_id FROM sys.query_store_query qsq JOIN (SELECT DISTINCT q.query_hash
     FROM sys.dm_db_missing_index_group_stats_query q JOIN @groups mig ON mig.group_handle=q.group_handle
     ) requests ON requests.query_hash = qsq.query_hash
     ORDER BY qsq.last_execution_time DESC, qsq.query_id ASC OPTION(MAXDOP 1)"
@@ -168,7 +171,8 @@ pub fn edition(detail: crate::database_identity::GovernanceProjection) -> String
     match detail {
         crate::database_identity::GovernanceProjection::Identity => EDITION.to_owned(),
         crate::database_identity::GovernanceProjection::ConfiguredLogRates => format!(
-            "SELECT /* culprit */ native.edition,{} AS configured_log_rate_capability FROM ({}) native",
+            "SELECT /* culprit */ native.edition,{} AS configured_log_rate_capability FROM ({}) native \
+             OPTION(MAXDOP 1)",
             crate::resources::log_rates::CAPABILITY,
             EDITION
         ),

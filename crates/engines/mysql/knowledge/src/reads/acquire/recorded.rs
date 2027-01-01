@@ -10,7 +10,8 @@ use crate::catalog::{
 use crate::grants::Grants;
 use crate::reads::{
     Flavor,
-    session::{Rec, VERSION_SQL, Value, query, query_with, read_version},
+    native::metadata::connection_context,
+    session::{Rec, Target, Value, query_with},
     sources,
 };
 use culprit_model::{
@@ -23,24 +24,25 @@ use culprit_model::{
 };
 use std::collections::HashSet;
 
-/// Changes to `database` since `since`. The session has no default database, so these reads never count as the
+/// Changes to the database of `target` since `since`. The session has no default database, so these reads never count as the
 /// application's workload where the server keeps no statement text to tell them apart (MySQL 5.7, MariaDB).
 pub async fn changes(
     conn: &mut impl crate::reads::session::QueryRead,
-    database: &str,
+    target: Target<'_>,
     since: &str,
 ) -> Result<Vec<CatalogChangeEvent>> {
     // The session runs in UTC, so TIMESTAMP columns compare and print in UTC.
     let Some(since_utc) = sql_timestamp(since) else { return Ok(Vec::new()) };
-    let schema_since = || vec![Value::from(database), Value::from(since_utc.as_str())];
-    let version = read_version(&query(conn, VERSION_SQL).await?)?;
-    let flavor = Flavor::of_version(&version);
-    let grants = Grants::read(conn, database).await?;
+    // The server's own name for the database, which somebody may have typed in another case.
+    let server = connection_context(conn, target).await?;
+    let (names, flavor, version) = (server.names(), server.flavor, server.version.as_str());
+    let schema_since = |database: &str| vec![Value::from(database), Value::from(since_utc.as_str())];
+    let grants = Grants::read(conn, names).await?;
     let hidden = |source: &Source| {
         let rows = HiddenRows::of(source.needs, flavor.platforms(), |right| grants.held(right));
         rows.map(|rows| rows.message(source))
     };
-    let rows = query_with(conn, RECORDED_TABLES_SQL, schema_since()).await?;
+    let rows = query_with(conn, RECORDED_TABLES_SQL, schema_since(names.database)).await?;
     let mut out = newest("tables", rows, decode_table_change, since);
     if let Some(reason) = hidden(&sources::TABLES) {
         let title = message!("provider.mysql.change.unread.tables");
@@ -56,7 +58,13 @@ pub async fn changes(
         };
         out.extend(gap.map(|reason| CatalogChangeEvent::unread(list, since.into(), title, reason)));
     };
-    let rows = query_with(conn, RECORDED_ROUTINES_SQL, schema_since()).await;
+    let rows = match names.of_programs() {
+        Ok(database) => query_with(conn, RECORDED_ROUTINES_SQL, schema_since(database)).await.and_then(|mut rows| {
+            names.as_in_the_catalog(&mut rows, &["s"])?;
+            Ok(rows)
+        }),
+        Err(unknown) => Err(unknown),
+    };
     dated(
         "routines",
         rows,
@@ -64,7 +72,7 @@ pub async fn changes(
         hidden(&sources::ROUTINES),
         message!("provider.mysql.change.unread.routines"),
     );
-    let rows = query_with(conn, RECORDED_TRIGGERS_SQL, schema_since()).await;
+    let rows = query_with(conn, RECORDED_TRIGGERS_SQL, schema_since(names.database)).await;
     dated(
         "triggers",
         rows,
@@ -73,7 +81,7 @@ pub async fn changes(
         message!("provider.mysql.change.unread.triggers"),
     );
     // MySQL 8 dates every runtime SET. In a scan these only date the changes that it saw itself.
-    if flavor == Flavor::Mysql && Flavor::Mysql.version_at_least(&version, [8, 0, 0]) {
+    if flavor == Flavor::Mysql && Flavor::Mysql.version_at_least(version, [8, 0, 0]) {
         let rows = query_with(conn, RECORDED_SETTINGS_SQL, vec![Value::from(since_utc.as_str()); 2]).await;
         let unsure = rows.iter().flatten().filter(|row| is_unsure(*row)).map(|row| row.string("n")).collect();
         dated("settings", rows, decode_setting_change, None, message!("provider.mysql.change.unread.settings"));
@@ -147,8 +155,10 @@ mod tests {
         events::{ChangeEvent, EventKind},
     };
 
+    /// What the server says about itself first.
     fn version(text: &str) -> Result<Vec<Rec>> {
-        Ok(vec![Rec::from_values(vec![("version", text.into())])])
+        crate::reads::capture::progress::test_support::bound("2026-10-12T12:00:00Z", text, None, false, 100, false)
+            .remove(0)
     }
 
     fn denied() -> Result<Vec<Rec>> {
@@ -165,7 +175,12 @@ mod tests {
         let grants = Rec::from_values(vec![("Grants for small@localhost", grant.into())]);
         replies.splice(..0, [version, Ok(vec![grants])]);
         let mut reader = Read::with(replies);
-        let found = complete(changes(&mut reader, "shop", "2026-10-11T12:00:00Z")).unwrap();
+        let found = complete(changes(
+            &mut reader,
+            crate::reads::native::scheduled_events::test_support::target(),
+            "2026-10-11T12:00:00Z",
+        ))
+        .unwrap();
         assert!(reader.replies.is_empty(), "every scripted read is sent");
         found.into_iter().map(ChangeEvent::from_catalog_change).collect()
     }

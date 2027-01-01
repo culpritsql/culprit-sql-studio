@@ -69,8 +69,18 @@ pub struct DatabasePropertyCode {
     pub description: Option<String>,
 }
 impl DatabasePropertyCode {
-    fn is_valid(&self) -> bool {
+    pub(crate) fn is_valid(&self) -> bool {
         self.description.as_deref().is_none_or(valid_native_text)
+    }
+
+    /// How SQL Server notices a page that isn't as it was written.
+    pub(crate) fn page_verify(&self) -> Option<DatabasePropertyState> {
+        match self.code? {
+            0 => Some(DatabasePropertyState::NoVerification),
+            1 => Some(DatabasePropertyState::TornPageDetection),
+            2 => Some(DatabasePropertyState::Checksum),
+            _ => None,
+        }
     }
 }
 
@@ -286,6 +296,12 @@ impl DatabasePropertiesObservation {
         }
     }
 
+    /// A database that is only set to read-only, or a snapshot, can't be written to either. The catalog says so, and a
+    /// replica has the catalog of its primary.
+    pub fn is_readable_replica(&self) -> bool {
+        self.writable() == Some(false) && self.catalog_read_only == Some(false)
+    }
+
     pub fn state(&self, kind: DatabasePropertyCodeKind) -> Option<DatabasePropertyState> {
         use DatabasePropertyCodeKind as K;
         use DatabasePropertyState as S;
@@ -317,12 +333,7 @@ impl DatabasePropertiesObservation {
                 3 => Some(S::TransitionToOn),
                 _ => None,
             },
-            K::PageVerify => match self.page_verify.code? {
-                0 => Some(S::NoVerification),
-                1 => Some(S::TornPageDetection),
-                2 => Some(S::Checksum),
-                _ => None,
-            },
+            K::PageVerify => self.page_verify.page_verify(),
             K::DelayedDurability => match self.delayed_durability.code? {
                 0 => Some(S::Off),
                 1 => Some(S::Allowed),

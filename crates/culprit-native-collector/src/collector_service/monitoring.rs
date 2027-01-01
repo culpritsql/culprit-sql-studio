@@ -16,7 +16,6 @@ use culprit_model::{
     locate_error,
     plan::digest,
 };
-use culprit_protocol::RecipePurpose;
 use culprit_protocol::recipes::{Asks, Trigger};
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason,
@@ -115,26 +114,28 @@ impl Enrollment {
             followup_budgets: BTreeMap::new(),
             unusable: std::mem::take(&mut known.unusable),
         };
-        let budget = match &config.monitoring {
+        let configured = match &config.monitoring {
             MonitoringPolicy::Explicit => {
                 result.inventory = Some(config.inventory.clone());
                 result.name_unusable(config)?;
+                result.name_unread_logs(host, config);
                 return Ok(result);
             }
-            MonitoringPolicy::Standard { budget } => budget,
+            MonitoringPolicy::Standard { budget } => budget.as_ref(),
         };
         let mut candidates = Vec::new();
         for target in &targets {
             if !result.unusable.contains_key(&target.connection)
-                && let Err(error) = result.select(host, target, budget, stage, &mut selected, &mut candidates)
+                && let Err(error) = result.select(host, target, configured, stage, &mut selected, &mut candidates)
             {
                 result.unusable.insert(target.connection.clone(), error);
             }
         }
         drop(selected);
         result.name_unusable(config)?;
-        result.keep_saved(&targets, budget, &known, &mut candidates);
+        result.keep_saved(&targets, configured, &known, &mut candidates);
         result.schedule(&mut targets, candidates)?;
+        result.name_unread_logs(host, config);
         targets.retain(|target| !target.schedules.is_empty());
         if !targets.is_empty() {
             let inventory = FleetInventory { targets };
@@ -176,13 +177,33 @@ impl Enrollment {
         }
     }
 
+    /// Once for each server, however many of its databases are read. They share an admission group.
+    fn name_unread_logs(&mut self, host: &impl SourceHost, config: &CollectorConfig) {
+        let targets = &config.inventory.targets;
+        let is_followed = |target: &&FleetTarget| config.file_feeds.iter().any(|feed| feed.target == target.id);
+        let followed = targets.iter().filter(is_followed);
+        let mut told: BTreeSet<_> = followed.map(|target| target.admission_group.as_str()).collect();
+        for target in targets.iter().filter(|target| target.shard == config.shard) {
+            if self.unusable.contains_key(&target.connection) || told.contains(target.admission_group.as_str()) {
+                continue;
+            }
+            // Another gap or the first read says what is wrong with a connection that has no declaration.
+            let Ok(source) = host.declared(&target.connection) else { continue };
+            told.insert(&target.admission_group);
+            if let Some(says) = source.only_in_its_log() {
+                let (reason, cause) = (MonitoringGapReason::LogNotRead, Some(says.render()));
+                self.record(MonitoringGap { target: target.id.clone(), recipe_id: None, reason, cause });
+            }
+        }
+    }
+
     /// The reads of an unusable connection keep their place among the others. So neither the others nor their periods
     /// change while it is set aside, and none of its progress is lost. Of several routes to the same data, the one that
     /// has read it so far goes on.
     fn keep_saved(
         &self,
         targets: &[FleetTarget],
-        budget: &CollectionBudget,
+        configured: Option<&CollectionBudget>,
         known: &Known,
         candidates: &mut Vec<Candidate>,
     ) {
@@ -195,7 +216,8 @@ impl Enrollment {
                 let every_seconds = enrollment::preferred_period(&saved.collection, &saved.budget);
                 let schedule = FleetSchedule { every_seconds, ..saved.clone() };
                 let target = target.id.clone();
-                candidates.push(Candidate { target, schedule, profile: None, followup_budget: budget.clone() });
+                let followup_budget = configured.cloned().unwrap_or_default();
+                candidates.push(Candidate { target, schedule, profile: None, followup_budget });
             }
         }
         candidates.sort_by_key(|Candidate { target, schedule, .. }| {
@@ -207,7 +229,7 @@ impl Enrollment {
         &mut self,
         host: &'h H,
         target: &'h FleetTarget,
-        budget: &CollectionBudget,
+        configured: Option<&CollectionBudget>,
         stage: PlanningStage,
         selected: &mut BTreeMap<&'h str, H::Selected<'h>>,
         candidates: &mut Vec<Candidate>,
@@ -219,14 +241,8 @@ impl Enrollment {
                 host.enrollable(selected)?
             }
         };
-        let eligible = source
-            .recipes()
-            .iter()
-            .filter(|recipe| {
-                recipe.purpose == RecipePurpose::Baseline
-                    && recipe.subjects.iter().any(|subject| subject.accepts(&target.subject))
-            })
-            .collect::<Vec<_>>();
+        let eligible =
+            source.recipes().iter().filter(|recipe| recipe.is_scheduled_for(&target.subject)).collect::<Vec<_>>();
         if eligible.is_empty() {
             self.gap(&target.id, None, MonitoringGapReason::Undeclared);
             return Ok(());
@@ -247,8 +263,9 @@ impl Enrollment {
                 continue;
             };
             // Preserve the caller ceiling once; a baseline envelope cannot pay or forbid a distinct question.
-            let followup_budget = budget.clone();
-            let budget = budget.intersection(&recipe.budget);
+            let followup_budget = configured.cloned().unwrap_or_default();
+            let standard = || collection.collection().standard_budget();
+            let budget = configured.cloned().unwrap_or_else(standard).intersection(&recipe.budget);
             let profile = match &recipe.admission {
                 RecipeAdmission::Unqualified => {
                     self.gap(&target.id, Some(&recipe.id), MonitoringGapReason::Unqualified);
@@ -679,6 +696,10 @@ impl<H: SourceHost> FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_, H>
             }
             _ => (),
         }
-        self.host.capture(connection, request, outbox, cancellation, admission).await
+        let outcome = self.host.capture(connection, request, outbox, cancellation, admission).await;
+        if let Ok(manifest) = &outcome.result {
+            self.file_feeds.heard(connection, manifest);
+        }
+        outcome
     }
 }

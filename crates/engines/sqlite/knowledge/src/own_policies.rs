@@ -26,6 +26,7 @@ pub static ENGINE: OwnEngine = OwnEngine {
         counters: CounterPolicy { owns: None, admits: None, sharing: CounterSharing::Known(|_| false) },
         statement_error: None,
         statement_member: None,
+        only_in_its_log: None,
         replication: None,
         settings: SettingPolicy { plain: Some(selected::saved_setting), proves: is_named_after },
         requests: None,

@@ -1199,7 +1199,7 @@ async fn forged_quarantine_rows_are_validated_and_distinct_rule_counts_are_bound
 fn a_new_controller_version_comes_with_a_new_journal_version() {
     use repository::JOURNAL_VERSION;
     // The version of the controller and of the journal. Add a line for each change of one of them.
-    const TOGETHER: &[(u32, i64)] = &[(25, 46), (25, 47), (25, 48)];
+    const TOGETHER: &[(u32, i64)] = &[(25, 46), (25, 47), (25, 48), (25, 49)];
     let told =
         "DIAGNOSTIC_CONTROLLER_VERSION may only change together with JOURNAL_VERSION, or what waits is never diagnosed";
     assert_eq!(TOGETHER.last(), Some(&(DIAGNOSTIC_CONTROLLER_VERSION, JOURNAL_VERSION)), "{told}. Add both here");
@@ -1250,8 +1250,8 @@ async fn the_previous_journal_format_is_refused_before_any_capture_read() {
 fn an_unsupported_capture_manifest_never_decodes_the_capture_body() {
     let directory = tempfile::tempdir().unwrap();
     for (header, expected) in [
-        (br#"{"format_version":98}"#.as_slice(), OutboxProblem::UnsupportedFormat),
-        (br#"{"format_version":99}"#.as_slice(), OutboxProblem::Integrity),
+        (br#"{"format_version":100}"#.as_slice(), OutboxProblem::UnsupportedFormat),
+        (br#"{"format_version":101}"#.as_slice(), OutboxProblem::Integrity),
     ] {
         fs::write(directory.path().join("manifest.json"), header).unwrap();
         let error = artifacts::manifest_observed(directory.path(), &mut artifacts::NoObservation)

@@ -27,9 +27,10 @@ pub(crate) fn open_declared<D: HeldRequest + 'static>(
     port: u16,
     profile: Option<NativeProfileGuard>,
 ) -> Result<DeclaredCapture<D>> {
+    let asks_for_a_replica = pool.asks_for_a_replica();
     let (io, budget) = ReadSession::declared(pool, read, requested, profile)?;
     let options = ReadOptions { budget, identity: IdentityDetail::Endpoint };
-    let reader = ActivityReader::new(io, options, host, port);
+    let reader = ActivityReader::new(io, options, host, port).asking_for_a_replica(asks_for_a_replica);
     Ok(Box::new(Reader::new(reader, request)))
 }
 

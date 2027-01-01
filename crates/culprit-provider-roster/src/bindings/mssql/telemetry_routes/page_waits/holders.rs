@@ -6,10 +6,10 @@ use culprit_model::{
     CaptureIdentity, CaptureRevision, SourceFailure, coverage::SourceState, error::ErrorCode,
     error_detail::CollectionStop, plan::digest,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::request_work::page_waits::{
     PageWaitRelation, holders::PageTaskHolderRelation, writers::PageWriterTargetState,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourceShutdown, TelemetryStream};
 
 fn task_row() -> NativeRow {
@@ -142,7 +142,7 @@ async fn holder_request() -> CollectionRequest {
         page: page_ref,
         address: page.observed_address.unwrap(),
         task: page.task_wait.clone().unwrap(),
-        target: page.target.clone().unwrap(),
+        target: page.target.clone(),
         original_observed_until: page.observed_until.clone(),
     };
     assert!(focus.is_valid());
@@ -280,7 +280,7 @@ async fn denied_task_visibility_is_unavailable_not_disappearance_and_performs_no
     let description = source.describe().await.unwrap();
     let snapshot = description.observation.snapshot().unwrap();
     assert_eq!(snapshot.sources[0].stopped, Some(CollectionStop::SourceUnavailable));
-    let hidden = SourceFailure::missing(culprit_mssql::rights::SERVER_STATE);
+    let hidden = SourceFailure::missing(culprit_mssql::rights::SERVER_STATE.named);
     assert_eq!(snapshot.sources[0].failure(), Some(hidden), "it names the right that would show the task");
     assert_eq!(snapshot.records, 1);
     assert_eq!(source.query_count(), 6);

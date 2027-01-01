@@ -33,6 +33,7 @@ mod tests {
     };
     pub(super) fn observation() -> MssqlQueryCompilation {
         MssqlQueryCompilation {
+            query_ids: culprit_protocol::QueryIdGeneration::InTarget,
             statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
             origin: StatementOrigin::Unknown,
             identity: NativeQueryIdentity {
@@ -172,7 +173,7 @@ mod tests {
 
     fn captured() -> CompilationSnapshot {
         let native = observation();
-        let source = "query compilations";
+        let source = culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id;
         CompilationSnapshot {
             context: None,
             source: source.into(),
@@ -194,15 +195,13 @@ mod tests {
             compiler_admission, query_compilation, set_compiler_admission, set_query_compilation,
         };
 
-        const NATIVE: &str = "native_compilation_source";
+        const NATIVE: &str = culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id;
         let roster = culprit_portable_roster::builtin_roster();
         let mut original: crate::SnapshotDraft =
             serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
                 .unwrap();
         let mut read = captured();
-        read.source = NATIVE.to_owned();
         let key = read.observations[0].key.clone();
-        read.observations[0].source = NATIVE.into();
         let coverage = culprit_model::coverage::SourceOutcome {
             source: culprit_model::SourceId::parse(NATIVE).unwrap(),
             state: culprit_model::coverage::SourceState::Partial,
@@ -211,7 +210,6 @@ mod tests {
         original.sources.push(coverage.clone());
         read.observations[0].coverage = Some(coverage);
         assert!(read.is_valid());
-        // Query compilation permits provider labels. Compiler admission has one registered source.
         let gateway = super::super::compiler_admission::tests::gateway("2", 7);
         let admission = crate::telemetry::CompilerAdmissionSnapshot {
             source: gateway.source.to_string(),
@@ -315,7 +313,7 @@ mod tests {
         let value = captured();
         let mut changed = value.clone();
         changed.observations[0].source = "different source".into();
-        assert!(changed.observations[0].is_valid());
+        assert!(!changed.observations[0].is_valid(), "a row counts only under the source that its read declares");
         assert!(!changed.is_valid());
         changed = value.clone();
         changed.observations[0].key = digest(b"foreign native key");

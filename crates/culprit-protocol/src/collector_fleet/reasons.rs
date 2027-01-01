@@ -5,7 +5,7 @@
 //! is here, and all of them read it.
 use super::DiagnosticAnalysisIssue;
 use crate::DiagnosticAnalysisStatus;
-use culprit_model::ErrorCode;
+use culprit_model::{ErrorCode, UtcInstant, error::SourceRefusal};
 
 #[cfg(test)]
 mod tests;
@@ -17,7 +17,8 @@ impl DiagnosticAnalysisIssue {
     /// here.
     pub fn may_be_asked_again(&self) -> bool {
         match self {
-            Self::Refused { .. } | Self::NotPlanned { .. } | Self::PutOff { .. } => true,
+            Self::Refused { refusal } => !refusal.is_final(),
+            Self::NotPlanned { .. } | Self::PutOff { .. } => true,
             Self::SourceUnavailable { code, .. } => {
                 matches!(code, Some(ErrorCode::PermissionDenied | ErrorCode::Unsupported))
             }
@@ -51,6 +52,23 @@ impl DiagnosticAnalysisIssue {
     /// Whether the collector itself asks again after a pause. The reason changes once it gives up.
     fn is_tried_again(&self) -> bool {
         matches!(self, Self::NotPlanned { .. } | Self::PutOff { .. })
+    }
+
+    /// When the trouble was last seen, if nobody knows whether the server has run through since then. The same question has
+    /// an answer that counts only after the trouble was seen again.
+    pub fn waits_for_a_look_after(&self) -> Option<&UtcInstant> {
+        match self {
+            Self::Refused { refusal: SourceRefusal::UnprovenRun { seen_at, .. } } => Some(seen_at),
+            _ => None,
+        }
+    }
+
+    /// How many answers to the question didn't count, because nobody knows whether they are from the run of the trouble.
+    pub fn unproven_answers(&self) -> u32 {
+        match self {
+            Self::Refused { refusal } => refusal.unproven_answers(),
+            _ => 0,
+        }
     }
 
     /// Whether the question goes on after its incident is over. That is so only if its tries are counted, because then
@@ -93,6 +111,7 @@ impl DiagnosticAnalysisIssue {
     pub fn repeats(&self, earlier: &Self) -> bool {
         match (self, earlier) {
             (Self::PutOff { load }, Self::PutOff { load: before }) => load.repeats(before),
+            (Self::Refused { refusal }, Self::Refused { refusal: before }) => refusal.repeats(before),
             (now, before) => now == before,
         }
     }
@@ -128,8 +147,9 @@ impl DiagnosticAnalysisIssue {
             | Self::NoRoute
             | Self::AskedByAnother
             | Self::GivenUp { .. }
+            | Self::Refused { .. }
             | Self::Capacity => true,
-            Self::Refused { .. } | Self::SourceUnavailable { .. } => self.may_be_asked_again(),
+            Self::SourceUnavailable { .. } => self.may_be_asked_again(),
             Self::Queued
             | Self::NoGapBetweenPolls
             | Self::PoolRests { .. }

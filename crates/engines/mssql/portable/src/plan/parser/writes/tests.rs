@@ -6,7 +6,8 @@ const WRITE: &str = r#"<RelOp NodeId="10" PhysicalOp="Clustered Index Insert" Lo
 const READ: &str = r#"<RelOp NodeId="1" PhysicalOp="Index Seek" LogicalOp="Index Seek"><IndexScan/></RelOp>"#;
 
 fn target() -> WriteTarget<'static> {
-    WriteTarget { database: "shop", schema: "sales", table: "order.items", index: Some("PK]items") }
+    let object = WrittenObject { schema: "sales", table: "order.items", index: Some("PK]items") };
+    WriteTarget { database: "shop", object: Some(object) }
 }
 
 fn plan(kind: &str, operators: &str) -> String {
@@ -40,6 +41,32 @@ fn read_only_and_different_targets_require_positive_native_evidence() {
         let xml = plan("INSERT", &WRITE.replace(other, "other"));
         assert_eq!(planned_writes(&xml, "submitted", target(), 1), Some(PlannedWrites::OtherTarget));
     }
+}
+
+#[test]
+fn a_write_to_an_index_of_a_table_without_a_clustered_one_is_no_write_to_its_rows() {
+    let classified = |operator: &str| {
+        let rows = WrittenObject { schema: "sales", table: "order.items", index: None };
+        planned_writes(&plan("INSERT", operator), "submitted", WriteTarget { database: "shop", object: Some(rows) }, 1)
+    };
+    let to_the_rows = WRITE.replace("Clustered Index Insert", "Table Insert").replace(" Index=\"[PK]]items]\"", "");
+    let own = MssqlPageWriteAccess { node_id: 10, operation: PageWriteOperation::Insert };
+    assert_eq!(classified(&to_the_rows), Some(PlannedWrites::Target(vec![own])));
+    let to_an_index = WRITE.replace("Clustered Index Insert", "Index Insert");
+    assert_eq!(classified(&to_an_index), Some(PlannedWrites::OtherTarget));
+}
+
+#[test]
+fn a_plan_still_tells_whether_it_writes_to_the_database_of_a_target_without_a_name() {
+    let classified = |kind, operators: &str| {
+        planned_writes(&plan(kind, operators), "submitted", WriteTarget { object: None, ..target() }, 1)
+    };
+    let elsewhere = WRITE.replace("[shop]", "[tempdb]").replace("10", "2");
+    assert_eq!(classified("INSERT", WRITE), Some(PlannedWrites::Unnamed));
+    assert_eq!(classified("INSERT", &format!("{elsewhere}{WRITE}")), Some(PlannedWrites::Unnamed));
+    assert_eq!(classified("INSERT", &elsewhere), Some(PlannedWrites::OtherTarget));
+    assert_eq!(classified("SELECT", READ), Some(PlannedWrites::ReadOnly));
+    assert_eq!(classified("INSERT", READ), None);
 }
 
 #[test]

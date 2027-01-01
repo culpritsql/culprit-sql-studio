@@ -3,7 +3,7 @@
 use crate::{
     blocking_capture::BlockingDetail,
     paged_capture::MysqlSnapshotKind,
-    reads::capture::{member_log::MemberLog, profile::Releases, recipes::Server},
+    reads::capture::{conflict_losers::ConflictLosersRead, member_log::MemberLog, profile::Approved, recipes::Server},
     resource_discovery::InstanceRead,
 };
 use culprit_model::{ActivityKey, NativeIdentity, Result, SharedResourceIdentity};
@@ -22,6 +22,8 @@ pub enum ReadKind {
     Jobs,
     Instance(InstanceRead),
     GroupMemberLog,
+    ConflictLosers,
+    ReplicaWriters,
     CurrentRequestWork,
     Snapshot(MysqlSnapshotKind),
 }
@@ -45,8 +47,8 @@ pub struct ReadDeclaration {
     pub version: u32,
     pub purpose: culprit_protocol::RecipePurpose,
     pub kind: ReadKind,
-    /// The releases on which the built-in safety policy covers this read. It signs the statements of each of them.
-    pub approved: Releases,
+    /// The releases on which the built-in safety policy covers this read. It signs the statements of each one that is known.
+    pub approved: Approved,
     pub(crate) limit: fn(&CollectionBudget) -> CollectionBudget,
     /// What the login needs. A refusal names it.
     pub rights: &'static [culprit_model::error::DeclaredRight],
@@ -55,7 +57,7 @@ pub struct ReadDeclaration {
 
 impl ReadDeclaration {
     pub fn is_profiled_baseline(&self) -> bool {
-        self.purpose == culprit_protocol::RecipePurpose::Baseline && self.is_guarded()
+        self.purpose.serves(culprit_protocol::RecipePurpose::Baseline) && self.is_guarded()
     }
 
     /// The largest budget that a host can register for this read.
@@ -84,6 +86,8 @@ pub enum CaptureSelection {
     Jobs,
     Instance { identity: SharedResourceIdentity, read: InstanceRead },
     GroupMemberLog(Box<MemberLog>),
+    ConflictLosers(Box<ConflictLosersRead>),
+    ReplicaWriters,
     Paged(MysqlSnapshotKind),
 }
 
@@ -94,11 +98,13 @@ impl CaptureSelection {
         let server = match self {
             Self::Instance { identity, .. } => identity,
             Self::GroupMemberLog(read) => &read.server,
+            Self::ConflictLosers(read) => &read.server,
             Self::Activity
             | Self::DeadlockHistory { .. }
             | Self::Blocking(_)
             | Self::CurrentRequestWork(_)
             | Self::RuntimeDistributions
+            | Self::ReplicaWriters
             | Self::Jobs
             | Self::Paged(_) => return target.requested_database().map(drop),
         };
@@ -111,7 +117,7 @@ impl CaptureSelection {
     }
 
     /// The releases that a built-in profile may read this on. None if no profile covers it.
-    pub fn approved(&self) -> Releases {
+    pub fn approved(&self) -> Approved {
         self.kind().declared().approved
     }
 
@@ -125,6 +131,8 @@ impl CaptureSelection {
             Self::Jobs => ReadKind::Jobs,
             Self::Instance { read, .. } => ReadKind::Instance(*read),
             Self::GroupMemberLog(_) => ReadKind::GroupMemberLog,
+            Self::ConflictLosers(_) => ReadKind::ConflictLosers,
+            Self::ReplicaWriters => ReadKind::ReplicaWriters,
             Self::Paged(kind) => ReadKind::Snapshot(*kind),
         }
     }

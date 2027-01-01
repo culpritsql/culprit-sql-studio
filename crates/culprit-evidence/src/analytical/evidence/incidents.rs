@@ -8,23 +8,42 @@ use culprit_model::{
     time::{ObservationBounds, TelemetryInterval},
     valid_digest,
 };
-use culprit_protocol::{DiagnosticEvidenceRef, IncidentDatabaseSelector};
+use culprit_protocol::{DiagnosticEvidenceRef, IncidentDatabaseSelector, MAX_WAREHOUSE_FLEET_PAGE_ROWS};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 pub const MAX_INCIDENT_CANDIDATE_PAGE_ROWS: u32 = 32;
+/// Every database on a page of the list can run on another server.
+const MAX_OPEN_INCIDENT_TARGETS: usize = 2 * MAX_WAREHOUSE_FLEET_PAGE_ROWS as usize;
 const MAX_INCIDENT_WINDOW_SECONDS: i64 = 24 * 60 * 60;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum IncidentCandidateSelection {
-    Around { database: IncidentDatabaseSelector, from: String, until: String },
-    Episode { database: IncidentDatabaseSelector, episode_id: String, controller_version: u32 },
+    Around {
+        database: IncidentDatabaseSelector,
+        from: String,
+        until: String,
+    },
+    Episode {
+        database: IncidentDatabaseSelector,
+        episode_id: String,
+        controller_version: u32,
+    },
+    /// Every incident of these databases and servers that nothing after its last revision ended, once and with that
+    /// revision. It also has news since `from`. With `any_server` those of every other server count too.
+    Open {
+        targets: Vec<IncidentDatabaseSelector>,
+        any_server: bool,
+        from: String,
+    },
 }
 impl IncidentCandidateSelection {
-    pub fn database(&self) -> &IncidentDatabaseSelector {
+    /// `None` for a question about several of them.
+    pub fn database(&self) -> Option<&IncidentDatabaseSelector> {
         match self {
-            Self::Around { database, .. } | Self::Episode { database, .. } => database,
+            Self::Around { database, .. } | Self::Episode { database, .. } => Some(database),
+            Self::Open { .. } => None,
         }
     }
     pub fn validate(&self) -> Result<()> {
@@ -44,6 +63,11 @@ impl IncidentCandidateSelection {
             }
             Self::Episode { episode_id, controller_version, .. } => {
                 if !valid_digest(episode_id) || *controller_version == 0 {
+                    return Err(locate_error!(invalid()));
+                }
+            }
+            Self::Open { targets, from, .. } => {
+                if !utc(from) || !(1..=MAX_OPEN_INCIDENT_TARGETS).contains(&targets.len()) {
                     return Err(locate_error!(invalid()));
                 }
             }
@@ -217,7 +241,7 @@ pub(super) fn page(
     let mut previous = request.after.as_ref().map(|cursor| &cursor.position);
     for candidate in &candidates {
         if !matches_selection(request, candidate)?
-            || candidate.database != *request.selection.database()
+            || request.selection.database().is_some_and(|database| candidate.database != *database)
             || matches!(&request.selection, IncidentCandidateSelection::Episode {episode_id,controller_version,..}
                 if candidate.position.episode_id != *episode_id || candidate.position.controller_version != *controller_version)
             || previous.is_some_and(|before| order(before, &candidate.position) != std::cmp::Ordering::Less)

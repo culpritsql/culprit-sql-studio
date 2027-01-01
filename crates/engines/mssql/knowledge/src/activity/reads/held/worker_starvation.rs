@@ -1,10 +1,11 @@
 //! Finite worker-resource questions use the held Activity reader and its source/participant/SQL owners.
 //! An error in one of its questions stops this source, except in the one for the texts, which only add to the answer.
 //! A missing request never means ended/recovered under filtered visibility.
-use super::participants::{Check, RequestState, checks_in_a_batch};
+use super::participants::{Check, RequestState, checks_in_a_batch, withhold_conflicting_locators};
 use super::{
     ActivityContext, ActivityFrame, ActivityReader, ActivityRecord, NativeStatement, rows, visibility::refused,
 };
+use crate::local_source::HiddenServer;
 use crate::request_work::execution_profile::MssqlSelectedWorkerPoint;
 use crate::request_work::task_space::{TaskRequestCheck, TaskRequestContext, TaskRequestState};
 use crate::request_work::workers::{
@@ -19,16 +20,20 @@ use culprit_model::plan::PayloadUnavailable;
 use culprit_model::{ActivityKey, Error, ErrorCode, ObservationBounds, Result, SharedResourceKind, t};
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 use std::collections::{BTreeMap, BTreeSet};
+mod declared;
 pub mod decode;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
 pub mod sql;
+pub use declared::WorkerStarvation;
 
 struct Population {
     at: String,
     tasks: Vec<MssqlWorkerTask>,
     waits: Vec<MssqlWorkerWait>,
     frame: ActivityFrame,
+    /// The requests that went on to another statement while their tasks were listed.
+    went_on: BTreeSet<ActivityKey>,
     tasks_limited: bool,
     waits_limited: bool,
     partly_visible: bool,
@@ -52,27 +57,30 @@ impl<R: SqlServerSession> ActivityReader<R> {
     pub async fn capture_worker_starvation(
         &mut self,
         expected: &WorkerReadScope,
-    ) -> Result<NativeWorkerStarvationPoint> {
+    ) -> Result<(NativeWorkerStarvationPoint, HiddenServer)> {
         if self.observed || !expected.is_valid() {
             return Err(invalid_data());
         }
         self.observed = true;
         let owner = super::database_context::initial(self).await?;
-        owner.require_server()?;
-        if !owner.is_qualified() || owner.connection_generation().is_none_or(|generation| generation == 0) {
+        if let WorkerReadScope::Local(asked) = expected {
+            owner.require_place(asked)?;
+        }
+        owner.require_sessions()?;
+        if owner.connection_generation().is_none_or(|generation| generation == 0) {
             return Err(CollectionStop::SourceUnavailable.error());
         }
         if !owner.activity.version()?.supports_worker_starvation() {
             return Err(Error::new(ErrorCode::Unsupported, t!("collection.unsupported")));
         }
-        let initial = execution_context(&owner, &owner, expected)?;
-        if !expected.matches_context(&initial) {
-            return Err(CollectionStop::SourceChanged.error());
-        }
+        execution_context(&owner, &owner, expected)?;
         self.admit_investigation(&owner).await?;
         self.options.identity = super::IdentityDetail::for_native_edition(owner.activity.edition);
         let Answer { mut population, before, after, owner: final_owner } = self.worker_answer(&owner).await?;
         let context = execution_context(&owner, &final_owner, expected)?;
+        let sessions = population.frame.records.iter().map(|record| &record.facts.key.session);
+        let hidden = owner.hides(&final_owner, &sessions.collect::<Vec<_>>(), &context.partition)?;
+        expected.check_answer(&context, hidden.start())?;
         let selected = population
             .frame
             .records
@@ -108,7 +116,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if !point.is_valid() {
             return Err(invalid_data());
         }
-        Ok(point)
+        Ok((point, hidden))
     }
     async fn worker_answer(&mut self, owner: &crate::local_source::Context) -> Result<Answer> {
         let cap = self.worker_cap(2)?;
@@ -143,6 +151,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
             .map_err(ReadError::into_error)
             .map_err(refused)?;
         let population = self.worker_population(owner, cap, &native)?;
+        // This answer is about one statement, and some of these tasks can have run another one.
+        if population.went_on.contains(key) {
+            return Err(CollectionStop::SourceChanged.error());
+        }
         Ok(MssqlSelectedWorkerPoint {
             observed_at: population.at,
             tasks: population.tasks,
@@ -172,7 +184,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let mut tasks = Vec::new();
         let mut waits = Vec::new();
         let mut seen_wait_tasks = BTreeSet::new();
-        let mut requests = BTreeMap::<ActivityKey, ActivityRecord>::new();
+        let mut named: Vec<ActivityRecord> = Vec::new();
         let mut task_rows = 0;
         let mut wait_rows = 0;
         for row in native {
@@ -201,15 +213,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             }
             let (row, unread) = decode_row(row, |row| decode::row(row, kind))?;
             self.unread.extend(unread);
-            if let Some(request) = row.request {
-                if let Some(previous) = requests.get(&request.facts.key) {
-                    if previous.facts.work() != request.facts.work() {
-                        return Err(CollectionStop::SourceChanged.error());
-                    }
-                } else {
-                    requests.insert(request.facts.key.clone(), request);
-                }
-            }
+            named.extend(row.request);
             tasks.extend(row.task);
             if let Some(wait) = row.wait
                 && seen_wait_tasks.insert(wait.task_address.clone())
@@ -221,6 +225,11 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if !documented && task_rows + wait_rows == 0 {
             return Err(refused(Error::new(ErrorCode::PermissionDenied, t!("provider.mssql.workers.visibility"))));
         }
+        let went_on = withhold_conflicting_locators(&mut named);
+        let mut requests = BTreeMap::new();
+        for request in named {
+            requests.entry(request.facts.key.clone()).or_insert(request);
+        }
         let frame = ActivityFrame { context: context.clone(), records: requests.into_values().collect() };
         frame.validate()?;
         Ok(Population {
@@ -228,6 +237,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             tasks,
             waits,
             frame,
+            went_on,
             tasks_limited: task_rows > cap,
             waits_limited: wait_rows > cap,
             partly_visible: !documented,
@@ -263,7 +273,7 @@ fn execution_context(
         context.partition = partition;
         context.database_writable = None;
     }
-    if !expected.matches_context(&context) {
+    if !expected.is_place_of(&context) {
         return Err(CollectionStop::SourceChanged.error());
     }
     Ok(context)

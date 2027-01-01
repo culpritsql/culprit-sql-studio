@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     facts::snapshot::SnapshotSample,
     plan_cache::runtime::{CachedCounterDistribution, CachedStatementIdentity, read::CachedRuntimeReadOrigin},
+    reads::ReadRow as _,
 };
 use culprit_check_kit::test_support::{assert_reports, findings};
 use culprit_model::{Counter, ResetMarker, finding::Finding, workload::StatementOrigin};

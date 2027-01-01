@@ -6,7 +6,7 @@ use crate::resources::test_support::refusal;
 use crate::resources::test_support::{FakeRead, replace};
 use crate::value::{Rec, Val};
 use culprit_model::Counter;
-use culprit_mssql_knowledge::operations::reads::fixture::{file_row, space_row};
+use culprit_mssql_knowledge::operations::reads::fixture::files;
 use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 use culprit_mssql_knowledge::{operations::storage::OperationalRows, resources::files::StorageFileSizeBasis};
 use std::future::Future;
@@ -16,11 +16,11 @@ const UNTIL: &str = "2020-01-01T06:02:01Z";
 const FINAL: &str = "2020-01-01T06:03:00Z";
 const FILE_ADMISSION: usize = 7;
 const FILE_READ: usize = 8;
-const CLOSING_CLOCK: usize = 15;
-const FINAL_PLATFORM: usize = 16;
-const FINAL_EPOCH: usize = 17;
-const FINAL_AUTHORITY: usize = 18;
-const READER_QUERIES: u32 = 19;
+const CLOSING_CLOCK: usize = 17;
+const FINAL_PLATFORM: usize = 18;
+const FINAL_EPOCH: usize = 19;
+const FINAL_AUTHORITY: usize = 20;
+const READER_QUERIES: u32 = 21;
 mod families;
 
 fn budget() -> CollectionBudget {
@@ -38,23 +38,19 @@ fn authority(edition: i64, at: &str, writable: bool) -> Rec {
 fn platform(edition: i64) -> Rec {
     metadata_of(edition)
 }
-fn file_rows() -> Vec<Rec> {
-    let group = replace(&space_row(), &[("database_name", Val::Text("shop".into()))]);
-    let data = replace(&file_row(), &[("database_name", Val::Text("shop".into())), ("database_id", Val::Int(7))]);
-    let log = replace(
-        &data,
-        &[
-            ("native_id", Val::Int(2)),
-            ("name", Val::Text("shop-log".into())),
-            ("file_type", Val::Int(1)),
-            ("file_type_desc", Val::Text("LOG".into())),
-            ("data_space_id", Val::Int(0)),
-            ("filegroup_read_only", Val::Null),
-            ("size_pages", Val::Int(32)),
-            ("used_pages", Val::Null),
-        ],
-    );
-    vec![group, data, log]
+/// The properties of the database and its clock. With an `error` the server gave only the clock.
+fn properties(edition: i64, error: i64) -> Rec {
+    let (name, id) = (Val::Text("shop".into()), Val::Int(7));
+    let values = [
+        ("property_error_number", Val::Int(error)),
+        ("database_name", name.clone()),
+        ("selected_database", name),
+        ("selected_database_id", id.clone()),
+        ("catalog_database_id", id.clone()),
+        ("local_role_catalog_id", id),
+        ("native_engine_edition", Val::Int(edition)),
+    ];
+    replace(&super::super::tests::property_clock(true, FROM), &values)
 }
 fn replies(edition: i64, writable: bool) -> Vec<ReadResult<Vec<Rec>>> {
     vec![
@@ -62,11 +58,13 @@ fn replies(edition: i64, writable: bool) -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![platform(edition)]),
         Ok(vec![epoch(100)]),
         Ok(vec![authority(edition, "2020-01-01T06:00:00Z", writable)]),
-        Ok(vec![super::super::tests::clock(true, FROM)]),
+        Ok(vec![properties(edition, 208)]),
         Ok(vec![replace(&instance_pressure_row(), &[("observed_at", Val::Text(FROM.into()))])]),
         unsupported_family(),
         Ok(vec![replace(&instance_pressure_row(), &[("observed_at", Val::Text(FROM.into()))])]),
-        Ok(file_rows()),
+        Ok(files("shop", 7)),
+        Ok(vec![replace(&instance_pressure_row(), &[("observed_at", Val::Text(FROM.into()))])]),
+        unsupported_family(),
         Ok(vec![replace(&instance_pressure_row(), &[("observed_at", Val::Text(FROM.into()))])]),
         unsupported_family(),
         Ok(vec![replace(&instance_pressure_row(), &[("observed_at", Val::Text(FROM.into()))])]),
@@ -78,9 +76,6 @@ fn replies(edition: i64, writable: bool) -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![epoch(100)]),
         Ok(vec![authority(edition, FINAL, writable)]),
     ]
-}
-pub(in crate::telemetry) fn replies_of_every_family() -> Vec<ReadResult<Vec<Rec>>> {
-    families::full_replies(3, true)
 }
 fn unsupported_family() -> ReadResult<Vec<Rec>> {
     Err(refusal(ErrorCode::Unsupported, 40515))
@@ -108,7 +103,7 @@ async fn boxed_and_managed_instance_files_keep_local_only_owner_and_one_existing
         assert!(frame.sources.iter().filter(|source| source.source != crate::sources::FILE_CAPACITY.name).all(
             |source| source.state == SourceState::Unavailable && source.error_code == Some(ErrorCode::Unsupported)
         ));
-        let mut baseline = FakeRead::new(vec![Ok(file_rows())]);
+        let mut baseline = FakeRead::new(vec![Ok(files("shop", 7))]);
         let OperationalRows::Files { spaces: expected_spaces, files: expected_files, .. } =
             crate::operations::native::read(&mut baseline, crate::operations::native::Kind::Filegroups, 500)
                 .await
@@ -131,7 +126,8 @@ async fn boxed_and_managed_instance_files_keep_local_only_owner_and_one_existing
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(source.trace.close_count(), 1);
         assert_eq!(source.trace.calls()[FILE_READ].sql, baseline.calls[0].sql);
-        assert_eq!(source.trace.calls()[FILE_READ].limit, 501);
+        let most = native_budget(&CollectionSubject::Database, &budget()).max_snapshot_rows as usize;
+        assert_eq!(source.trace.calls()[FILE_READ].limit, most + 1);
         // This fake records templates before dispatch. The shared ReadQuery owner marks every buffered and
         // streaming monitoring batch; its fixture_dispatch_tests pin the actual wire provenance.
         assert!(source.trace.calls().iter().all(|call| !call.sql.contains("sys.master_files")
@@ -186,7 +182,7 @@ async fn foreign_database_file_or_group_never_survives_the_original_source_guard
         (1, ("database_name", Val::Text("foreign".into())), CollectionStop::SourceChanged),
         (2, ("native_id", Val::Int(1)), CollectionStop::InvalidPage),
     ] {
-        let mut native = file_rows();
+        let mut native = files("shop", 7);
         native[index] = replace(&native[index], &[change]);
         let mut rows = replies(3, true);
         rows[FILE_READ] = Ok(native);
@@ -251,7 +247,7 @@ async fn native_permission_gap_and_null_quantities_do_not_become_complete_zero_c
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
     let mut rows = replies(3, true);
-    let mut files = file_rows();
+    let mut files = files("shop", 7);
     files[1] = replace(&files[1], &[("used_pages", Val::Null), ("database_is_snapshot", Val::Null)]);
     rows[FILE_READ] = Ok(files);
     let mut source = file_source(rows, &budget());
@@ -352,8 +348,10 @@ async fn cancellation_during_file_read_keeps_original_close_ownership() {
 #[tokio::test]
 async fn public_file_metadata_does_not_borrow_view_definition_or_foreign_engine_authority() {
     let mut rows = replies(3, true);
-    rows[4] = Ok(vec![super::super::tests::clock(false, FROM)]);
+    rows[4] = Ok(vec![replace(&properties(3, 208), &[("metadata_visibility", Val::Int(0))])]);
     rows[CLOSING_CLOCK] = Ok(vec![super::super::tests::clock(false, UNTIL)]);
+    // Sequences need the right that this login lacks, so nobody asks for them.
+    rows.drain(FILE_READ + 1..=FILE_READ + 2);
     let mut source = file_source(rows, &budget());
     let frame = source.observe().await.unwrap();
     assert_eq!((coverage(&frame).state, coverage(&frame).complete_scope), (SourceState::Collected, true));

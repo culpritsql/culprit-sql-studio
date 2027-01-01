@@ -9,10 +9,7 @@
 //!
 //! The list of locks shows whose lock it is. Without it, the session can also hold the lock through an open cursor.
 use super::{decode_statement_identity, mssql_module_of_handle};
-use crate::activity::locks::{
-    MssqlObjectLockMode,
-    list::{LockList, MAX_LISTED_LOCKS},
-};
+use crate::activity::locks::{MssqlObjectLockMode, list::LockList};
 use crate::row::{
     NativeRow, boolean, integer, invalid_data, only, optional_boolean, optional_integer, optional_text, text,
 };
@@ -25,7 +22,7 @@ use std::collections::BTreeSet;
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod recorded;
-mod sql;
+pub(crate) mod sql;
 #[cfg(test)]
 mod tests;
 
@@ -38,7 +35,6 @@ pub struct LockTakers {
     pub takers: Vec<LockTaker>,
     /// The lock of each head that is in the way of the one that the waiting request asked for, if SQL Server listed it.
     pub held: Vec<Option<MssqlObjectLockMode>>,
-    pub list: LockList,
     /// When SQL Server gave these answers, by its own clock. `None` if it gave none.
     pub read_at: Option<String>,
     /// Why there is no answer for any of them.
@@ -48,7 +44,7 @@ pub struct LockTakers {
 impl LockTakers {
     pub fn unread(heads: usize, reason: UnknownTaker) -> Self {
         let takers = vec![LockTaker::Unknown(reason); heads];
-        Self { takers, held: vec![None; heads], list: LockList::Unknown, read_at: None, failed: None }
+        Self { takers, held: vec![None; heads], read_at: None, failed: None }
     }
 }
 
@@ -175,28 +171,43 @@ impl LockHead {
         })
     }
 
-    fn selector(&self, ordinal: usize) -> Result<String> {
-        let mut xml = format!(
-            "<head ordinal=\"{ordinal}\" session=\"{}\" login=\"{}\" transaction=\"{}\"",
-            self.session, self.login, self.transaction
-        );
-        match &self.seen {
+    /// What the statement asks about this head, in the order of [`sql::HEAD`].
+    fn parameters(&self, ordinal: usize) -> Result<[SqlParameter; sql::HEAD.len()]> {
+        let number = |value: Option<i64>| value.map_or(SqlParameter::NullInteger, SqlParameter::Integer);
+        let some = |value: &str| SqlParameter::Text(value.to_owned());
+        let text = |value: Option<&str>| value.map_or(SqlParameter::NullText, some);
+        let (running, last_started) = match &self.seen {
             Seen::Running { request, statement } => {
                 let statement = decode_statement_identity(statement).ok_or_else(invalid_data)?;
-                let handle = statement.handle.for_the_server().ok_or_else(invalid_data)?;
-                xml.push_str(&format!(
-                    " request=\"{request}\" handle=\"{handle}\" begin=\"{}\" end=\"{}\"",
-                    statement.start, statement.end
-                ));
-                if let Some((database, object)) = mssql_module_of_handle(handle) {
-                    xml.push_str(&format!(" module_database=\"{database}\" module=\"{object}\""));
-                }
+                let handle = statement.handle.for_the_server().ok_or_else(invalid_data)?.to_owned();
+                (Some((i64::from(*request), handle, statement)), None)
             }
-            Seen::Idle { last_started } => xml.push_str(&format!(" last_started=\"{last_started}\"")),
-        }
-        xml.push_str(&self.wanted.attributes());
-        xml.push_str("/>");
-        Ok(xml)
+            Seen::Idle { last_started } => (None, Some(last_started.as_str())),
+        };
+        let running = running.as_ref();
+        let handle = running.map(|(_, handle, _)| handle.as_str());
+        let module = handle.and_then(mssql_module_of_handle);
+        let WantedLock { mode: _, kind, database, entity, partition, description, wait_type, resource } = &self.wanted;
+        Ok([
+            number(Some(self.session.into())),
+            number(Some(i64::try_from(ordinal).map_err(|_| invalid_data())?)),
+            some(&self.login),
+            number(running.map(|(request, ..)| *request)),
+            number(Some(self.transaction)),
+            text(handle),
+            number(running.map(|(.., statement)| statement.start.into())),
+            number(running.map(|(.., statement)| statement.end.into())),
+            number(module.map(|(database, _)| database.into())),
+            number(module.map(|(_, object)| object.into())),
+            some(kind),
+            number(Some(*database)),
+            number(*entity),
+            number(*partition),
+            some(description),
+            some(wait_type),
+            some(resource),
+            text(last_started),
+        ])
     }
 }
 
@@ -221,7 +232,7 @@ impl WantedLock {
         if kind == "APPLICATION" {
             return Err(UnknownTaker::HeldBySession);
         }
-        // These are the characters of the resources below. None of them needs an escape in XML.
+        // These are the characters of the resources below.
         if !rest.bytes().all(|byte| byte.is_ascii_alphanumeric() || b" :()".contains(&byte)) {
             return Err(UnknownTaker::NotTried(NotTried::LockedResource));
         }
@@ -278,20 +289,6 @@ impl WantedLock {
         }
         Some(())
     }
-
-    fn attributes(&self) -> String {
-        let number = |name, value: Option<i64>| value.map_or(String::new(), |value| format!(" {name}=\"{value}\""));
-        format!(
-            " kind=\"{}\" database=\"{}\"{}{} description=\"{}\" wait_type=\"{}\" waits_for=\"{}\"",
-            self.kind,
-            self.database,
-            number("entity", self.entity),
-            number("partition", self.partition),
-            self.description,
-            self.wait_type,
-            self.resource
-        )
-    }
 }
 
 fn numbers<const COUNT: usize>(text: &str) -> Option<[i64; COUNT]> {
@@ -308,11 +305,12 @@ pub async fn lock_takers<R: SqlServerSession>(reader: &mut R, heads: &[LockHead]
     if asked.is_empty() {
         return Ok(found);
     }
-    let selectors = asked.iter().map(|index| heads[*index].selector(*index)).collect::<Result<String>>()?;
-    let parameters = vec![
-        SqlParameter::Text(format!("<heads>{selectors}</heads>")),
-        SqlParameter::Integer(i64::try_from(MAX_LISTED_LOCKS).map_err(|_| invalid_data())?),
-    ];
+    let mut parameters = Vec::with_capacity(MAX_LOCK_HEADS * sql::HEAD.len());
+    for index in &asked {
+        parameters.extend(heads[*index].parameters(*index)?);
+    }
+    let nobody = sql::HEAD.map(|(.., missing)| missing);
+    parameters.extend((asked.len()..MAX_LOCK_HEADS).flat_map(|_| nobody.clone()));
     let rows = match reader.query(&sql::query(), parameters, asked.len() + 1).await.map_err(ReadError::into_error) {
         Ok(rows) => rows,
         Err(error) => {
@@ -330,7 +328,6 @@ pub async fn lock_takers<R: SqlServerSession>(reader: &mut R, heads: &[LockHead]
         let rows = rows.iter().filter(of_head).cloned().collect::<Vec<_>>();
         found.takers[index] = match only(&rows).and_then(Look::read) {
             Ok(look) => {
-                found.list = look.list;
                 found.held[index] = look.in_the_way(&heads[index]);
                 let taker = look.taker(&heads[index]).unwrap_or_else(LockTaker::Unknown);
                 found.read_at = Some(look.at);

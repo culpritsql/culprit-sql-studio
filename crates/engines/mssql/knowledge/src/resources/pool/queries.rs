@@ -46,7 +46,7 @@ const SETTINGS_COLUMNS: &str = ",DB_ID() AS selected_database_id,g.database_id,g
 // https://learn.microsoft.com/sql/relational-databases/system-catalog-views/sys-database-service-objectives-azure-sql-database
 fn settings_query(extra_columns: &str) -> String {
     let assignment = crate::sql_parameter::nested_sql(&format!(
-        "SELECT /* culprit */ @rows=COUNT(*),@pool=MAX(native.elastic_pool_name) FROM (SELECT TOP(2) s.elastic_pool_name {MEMBERSHIP_FROM}) native"
+        "SELECT /* culprit */ @rows=COUNT(*),@pool=MAX(native.elastic_pool_name) FROM (SELECT TOP(2) s.elastic_pool_name {MEMBERSHIP_FROM}) native OPTION(MAXDOP 1)"
     ));
     let projection = identity_projection(
         &format!(",g.database_name,@culprit_membership_visibility AS elastic_pool_visibility{extra_columns}"),

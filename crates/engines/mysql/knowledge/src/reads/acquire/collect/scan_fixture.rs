@@ -30,6 +30,7 @@ impl crate::reads::session::QueryRead for ScanReader {
         if sql.contains("@@version_comment AS comment") {
             return Ok(vec![Rec::from_values(vec![
                 ("database_name", Value::from("shop")),
+                ("names_case", Value::from(0u64)),
                 ("version", Value::from("8.4.11")),
                 ("now", Value::from("2026-03-04T12:00:00Z")),
                 ("log_output", Value::from("FILE")),

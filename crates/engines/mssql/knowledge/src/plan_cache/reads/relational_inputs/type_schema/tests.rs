@@ -32,9 +32,10 @@ fn current_schema_keeps_native_type_ids_units_nullable_collation_and_hash_key_ze
 #[test]
 fn restricted_uncollected_and_changed_metadata_never_publish_partial_success() {
     let row = row();
-    for visible in [Val::Int(0), Val::Null] {
+    for (visible, right) in [(Val::Int(0), Some("VIEW DEFINITION")), (Val::Null, None)] {
         let schema = read(&replace(&row, &[("current_type_visibility", visible)]));
         assert_eq!(schema.status, MssqlCurrentTypeSchemaStatus::Restricted);
+        assert_eq!(schema.missing_right.as_deref(), right, "the right, only if the server says that it's missing");
         assert!(schema.types.is_empty());
     }
     let context = crate::plan_cache::reads::cached_statements::context(&row).unwrap();

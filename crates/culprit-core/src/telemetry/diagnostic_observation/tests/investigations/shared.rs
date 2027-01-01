@@ -16,7 +16,7 @@ use crate::telemetry::{
     DiagnosticInvestigationOutcome, DiagnosticRecoveryProof, DiagnosticRevision, DiagnosticSharedOwner,
     analyze_diagnostic_own_answer,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, SourceWorkState};
 
@@ -188,7 +188,7 @@ fn shared_cost_scope_retains_native_owner_without_inventing_activity_population_
     assert!(intent.qualification.scope().as_activity().is_none());
     assert_ne!(
         intent.qualification.scope().native_epoch(),
-        Some(intent.focus.activity_participant().unwrap().epoch.as_str())
+        intent.focus.activity_participant().unwrap().epoch.as_deref()
     );
     assert_eq!(intent.focus.target(), &shared.scenario.episode.scope.target);
     assert_eq!(intent.subject(), CollectionSubject::Shared { resource: shared.member });
@@ -496,6 +496,19 @@ fn shared_result_cannot_change_the_database_incident_without_exact_admitted_inte
             );
         }
     }
+}
+
+/// A database saw the request, and its server answers about it. Only whoever asked knows which incident that belongs to.
+#[test]
+fn what_a_server_answers_about_the_request_of_a_database_counts_only_for_whoever_asked() {
+    use crate::telemetry::diagnostic_custody::eligible_source;
+
+    let shared = shared_scenario();
+    let intent = shared.intent();
+    let (source, _) = result(&shared, &intent);
+    let lineage = DiagnosticInvestigationLineage::from_intent(&intent).unwrap();
+    assert!(eligible_source(&source, Some(&lineage)).unwrap());
+    assert!(!eligible_source(&source, None).unwrap());
 }
 
 #[test]

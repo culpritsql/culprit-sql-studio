@@ -1,10 +1,13 @@
-use crate::agent_jobs::reads::fixture::{layout_rows, replies};
+use crate::agent_jobs::reads::fixture::{context_row, layout_rows, replies};
 use crate::agent_jobs::reads::{bounded_budget, layout};
+use crate::agent_jobs::report::present_report;
 use crate::agent_jobs::{MssqlAgentAccess, MssqlAgentMetadataRecheck, MssqlAgentObject, MssqlAgentVisibility};
+use crate::rights::SERVER_SERVICES;
 use crate::row::{NativeRow, Val, integer, replace};
 use crate::scan::areas::jobs::collect_from;
 use crate::session::SqlServerSession;
 use crate::session::scripted::FakeRead;
+use culprit_model::{SourceState, t};
 use culprit_protocol::CollectionBudget;
 
 fn native_layout(sysadmin: i64, server_permission: Val) -> Vec<NativeRow> {
@@ -141,6 +144,114 @@ async fn msdb_objects_still_require_both_native_table_select_and_database_access
                 assert_eq!(io.queries(), 1);
             }
         }
+    }
+}
+
+/// Agent hides the jobs of others in its procedures and in `sysjobs_view`. The read asks the tables, and those show every
+/// row to a login that may select from them.
+#[tokio::test]
+async fn a_login_that_may_read_the_tables_has_every_job_like_an_administrator() {
+    for sysadmin in [0, 1] {
+        let mut inputs = replies();
+        for layout in [3, 9] {
+            inputs[layout] = Ok(native_layout(sysadmin, Val::Int(1)));
+        }
+        let mut io = FakeRead::new(inputs);
+        let budget = bounded_budget(&CollectionBudget::upper_limits());
+        let (read, _) = collect_from(&mut io, &budget, "fixture.invalid", 1433).await;
+        let read = read.unwrap();
+        for source in &read.sources {
+            let whole = source.source != crate::sources::AGENT_HISTORY.name;
+            assert_eq!(source.complete_scope, whole, "sysadmin {sysadmin}, {}", source.source);
+        }
+        let limits = present_report(&read.metadata, 5, true, false, vec![]).limitations;
+        assert!(
+            !limits.contains(&t!("view.mssql_agent_jobs.limit.visibility").into()),
+            "sysadmin {sysadmin}: {limits:?}"
+        );
+    }
+}
+
+/// Without one of the tables nobody knows which jobs, steps or failures there are.
+#[tokio::test]
+async fn a_report_without_one_of_the_tables_says_that_missing_rows_prove_nothing() {
+    for (kind, hidden) in [(0, true), (1, true), (2, true), (3, false), (4, false)] {
+        let row = |row: &NativeRow| match integer(row, "kind").unwrap() {
+            of if of == kind => replace(row, &[("object_select", Val::Int(0))]),
+            _ => row.clone(),
+        };
+        let rows = native_layout(0, Val::Int(1)).iter().map(row).collect();
+        let metadata = layout::read(&mut FakeRead::new(vec![Ok(rows)]), 3, 16).await.unwrap();
+        let limits = present_report(&metadata, 5, true, false, vec![]).limitations;
+        assert_eq!(limits.contains(&t!("view.mssql_agent_jobs.limit.visibility").into()), hidden, "table {kind}");
+    }
+}
+
+/// The server shows the services for a right that the jobs don't need, so a login can have the jobs without them.
+#[tokio::test]
+async fn an_answer_without_the_services_keeps_the_jobs_and_names_the_right_that_shows_them() {
+    let unread = [("servicename", Val::Null), ("service_status", Val::Null), ("started_with_offset", Val::Null)];
+    let mut inputs = replies();
+    for layout in [3, 9] {
+        inputs[layout] = Ok(native_layout(1, Val::Int(0)));
+    }
+    for context in [5, 10] {
+        inputs[context] = Ok(vec![replace(&context_row(), &unread)]);
+    }
+    let mut io = FakeRead::new(inputs);
+    let (read, coverage) =
+        collect_from(&mut io, &bounded_budget(&CollectionBudget::upper_limits()), "fixture.invalid", 1433).await;
+    let read = read.unwrap();
+    assert!(io.calls.iter().all(|call| !call.sql.contains("FROM sys.dm_server_services WHERE")));
+    let [jobs, steps, _, context] = read.sources.as_slice() else { panic!("{:?}", read.sources) };
+    for whole in [jobs, steps] {
+        assert_eq!((whole.records, whole.complete_scope, &whole.missing_right), (1, true, &None), "{}", whole.source);
+    }
+    assert_eq!((context.state, context.records), (SourceState::Partial, 2), "when the service started is still there");
+    let why = context.missing_rows_message().unwrap().render();
+    assert_eq!(
+        why,
+        "The login doesn't have the right VIEW SERVER SECURITY STATE (SQL Server 2022+) or VIEW SERVER STATE (SQL Server \
+         2012-2019, Azure SQL Managed Instance), which this read needs."
+    );
+    let said = coverage.outcomes().into_iter().find(|source| *source.source == *context.source).unwrap();
+    assert!(said.reason_text().unwrap().ends_with(&why), "a scan says it too: {:?}", said.reason_text());
+    // The statement asks for the same rights as the gap names.
+    for (major, right) in [(16, &SERVER_SERVICES.named[0]), (15, &SERVER_SERVICES.named[1])] {
+        let name = right.right;
+        assert!(layout::query(major).contains(&format!("HAS_PERMS_BY_NAME(NULL,NULL,N'{name}')")), "{major}");
+    }
+}
+
+/// Without the activity nobody knows which jobs run. The jobs are there all the same, so their coverage names the right.
+#[tokio::test]
+async fn the_jobs_without_their_activity_name_the_right_that_shows_it() {
+    for (kind, table) in [(3, "msdb.dbo.sysjobactivity"), (4, "msdb.dbo.syssessions")] {
+        let hidden = |row: &NativeRow| match integer(row, "kind").unwrap() {
+            of if of == kind => replace(row, &[("object_select", Val::Int(0))]),
+            _ => row.clone(),
+        };
+        let mut inputs = replies();
+        for layout in [3, 9] {
+            inputs[layout] = Ok(native_layout(0, Val::Int(1)).iter().map(hidden).collect());
+        }
+        if kind == 4 {
+            let unread = [("session_id", Val::Null), ("agent_started_without_offset", Val::Null)];
+            for context in [5, 10] {
+                inputs[context] = Ok(vec![replace(&context_row(), &unread)]);
+            }
+        }
+        let mut io = FakeRead::new(inputs);
+        let budget = bounded_budget(&CollectionBudget::upper_limits());
+        let (read, _) = collect_from(&mut io, &budget, "fixture.invalid", 1433).await;
+        let read = read.unwrap();
+        assert!(io.calls.iter().all(|call| !call.sql.contains("JOIN msdb.dbo.sysjobactivity")), "{table}");
+        let jobs = &read.sources[0];
+        assert_eq!((jobs.state, jobs.records), (SourceState::Partial, 1), "{table}");
+        assert!(jobs.is_valid(), "{table}");
+        let why = jobs.missing_rows_message().unwrap().render();
+        assert!(why.contains(&format!("SELECT ON {table}")), "{why}");
+        assert_eq!(read.sources[1].missing_right, None, "the steps need another table");
     }
 }
 

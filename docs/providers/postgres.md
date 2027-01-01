@@ -48,12 +48,17 @@ GRANT pg_read_all_stats TO culprit_reader;
 GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO culprit_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO culprit_reader;
 
+-- Optional, for PostgreSQL 13 and 14: what the server uses its shared memory for
+GRANT SELECT ON pg_catalog.pg_shmem_allocations TO culprit_reader;
+GRANT EXECUTE ON FUNCTION pg_catalog.pg_get_shmem_allocations() TO culprit_reader;
+
 -- Run inside the target database for workload history and zero-cost virtual index testing:
 CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
 CREATE EXTENSION IF NOT EXISTS hypopg;
 ```
 
 - **What a login without these rights doesn't see**: PostgreSQL shows the value of a sequence only to a login that may read the sequence, and the column statistics of a table only to one that may read the table and all its rows. It raises no error for the others. Culprit asks once for each connection whether the login sees everything. If it doesn't, the report says so and names the right. With `SELECT` on a table the login can also read its rows, so leave out that grant if it mustn't. `BYPASSRLS` is needed only for tables with row policies. Both grants cover the objects that exist now, and `ALTER DEFAULT PRIVILEGES` covers later ones.
+- **Shared memory before PostgreSQL 15**: `pg_read_all_stats` includes the list of shared-memory allocations only since version 15. Before that, only a superuser sees it, so the login needs these two grants in the database that Culprit connects to. Without them only this list is missing, and the report names both.
 - **Recommended server settings**: Enable `track_io_timing = on` (data-file and temp I/O timings) and `pg_stat_statements.track_planning = on` (planner overhead) when permitted. On managed services such as RDS where `ALTER SYSTEM` is unavailable, Culprit emits safe database-scoped tuning advice (`ALTER DATABASE shop SET ...`) where applicable.
 - **Privilege-safe `EXPLAIN`**: Planning a query in PostgreSQL can invoke immutable/inlined SQL or PL/pgSQL functions. Culprit refuses elevated generic planning when untrusted roles' reachable functions could execute with the monitoring role's privileges, and always wraps plan checks in read-only transactions that roll back.
 
@@ -97,6 +102,7 @@ Catalog and statistics readers inspect tables, partitions, columns, constraints,
 
 - **PostgreSQL-native index advice**: Candidate indexes come from plan filter/join/sort operators, unindexed foreign keys and sequential-scan evidence—validated in milliseconds when `hypopg` is installed. DDL uses `CREATE INDEX CONCURRENTLY` and `DROP INDEX CONCURRENTLY` on ordinary tables, and distinguishes invalid (`!indisvalid`) remnants from active or disabled indexes.
 - **Storage, vacuum & wraparound health**: Evaluates dead-tuple bloat, autovacuum lag and per-table freeze/MultiXact age (`relfrozenxid`, `relminmxid`), with the day on which the IDs run out if their age goes on growing as in the last days, HOT update ratios blocked by indexed columns, sequence exhaustion (`pg_sequences`), replication slot `xmin` / `catalog_xmin` retention, WAL archiver failures (`pg_stat_archiver`), standby recovery conflicts and PostgreSQL 15+ logical subscription errors.
+- **Who writes to a subscription's tables**: If a subscription of PostgreSQL 18 or later stops at a row that is there already, the collector's incident asks which sessions and which other subscriptions write to the same tables, and names them with login, application, host and statement. The row itself comes from a transaction that has ended, and PostgreSQL doesn't keep whose it was. The question never reads how a subscription connects.
 - **Offline SQL migration linting**: `culprit lint-sql migrations/ --format sarif` catches non-concurrent index builds, volatile column defaults, missing `lock_timeout` guards, unvalidated `ADD CONSTRAINT` table scans and unsafe type rewrites before deployment.
 
 ## Limits and evidence
@@ -110,7 +116,7 @@ A normal PostgreSQL scan opens up to four sessions at once. The primary session 
 | Normal scan | Read-only sessions use a catalog search path, a 2-second lock timeout and a 20-second statement timeout. A standard result retains up to 10,000 rows and 8 MiB of data. |
 | Interactive observation | The interactive session uses a 10-second statement timeout. |
 | Background telemetry | Each capture uses its recipe’s query, byte and time limits. It disables parallel workers for its session. |
-| Cancellation | The driver retires an interrupted session. It drains the response to `ReadyForQuery` or marks shutdown as unconfirmed, which blocks subsequent background polls. |
+| Cancellation | The driver retires an interrupted session. The server's own answer proves that the statement has ended: its error, or `ReadyForQuery` after the rows. Without one, shutdown is unconfirmed, which blocks subsequent background polls. |
 
 ### Background telemetry (`culprit collect`)
 
@@ -120,6 +126,6 @@ The fleet collector exports **24 `postgres.*` telemetry recipes** to Azure Data 
 
 ## Verification
 
-Exercised across **PostgreSQL 15–18** (including Amazon RDS and saved PostgreSQL 18.6 fixtures). Reproduce workload, bloat, wraparound, foreign-key and lock-contention scenarios locally with [`dev/postgres/README.md`](../../dev/postgres/README.md).
+Exercised across **PostgreSQL 15–19** (including Amazon RDS and saved PostgreSQL 18.6 fixtures). Reproduce workload, bloat, wraparound, foreign-key and lock-contention scenarios locally with [`dev/postgres/README.md`](../../dev/postgres/README.md).
 
 All declared PostgreSQL sources live in [`culprit-postgres/src/sources.rs`](../../crates/engines/postgres/provider/src/sources.rs). References: [PostgreSQL routine vacuuming & MultiXacts](https://www.postgresql.org/docs/18/routine-vacuuming.html), [`pg_sequences`](https://www.postgresql.org/docs/18/view-pg-sequences.html), and [JSON/CSV structured logging](https://www.postgresql.org/docs/18/runtime-config-logging.html#RUNTIME-CONFIG-LOGGING-JSONLOG).

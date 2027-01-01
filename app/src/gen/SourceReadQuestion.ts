@@ -2,5 +2,6 @@
 import type { MssqlQuestion } from "./MssqlQuestion";
 import type { MysqlQuestion } from "./MysqlQuestion";
 import type { PostgresQuestion } from "./PostgresQuestion";
+import type { YugabyteQuestion } from "./YugabyteQuestion";
 
-export type SourceReadQuestion = "readable-secondary-recovery" | { "mssql": MssqlQuestion } | { "postgres": PostgresQuestion } | { "mysql": MysqlQuestion };
+export type SourceReadQuestion = "readable-secondary-recovery" | { "mssql": MssqlQuestion } | { "postgres": PostgresQuestion } | { "yugabyte": YugabyteQuestion } | { "mysql": MysqlQuestion };

@@ -10,6 +10,7 @@ pub struct Context {
 }
 
 pub struct Completion {
+    /// What the read began with, with a later end. A question that fitted the server then still does.
     pub context: NativeReadContext,
     pub full_visibility: bool,
 }

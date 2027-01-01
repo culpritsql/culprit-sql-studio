@@ -2,10 +2,10 @@
 use crate::database_identity::GovernanceProjection;
 use crate::session::clock as native_clock;
 use crate::session::{FrozenDeclaration, SqlServerSession};
-use crate::subject::{DatabaseAuthority, Identity};
+use crate::subject::{DatabaseAuthority, Identity, read_detail};
 use culprit_model::Result;
 use culprit_model::time::ObservationWindow;
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{CollectionStop, CollectionSubject};
 
 pub struct DatabaseObservation {
     pub owner: Identity,
@@ -50,7 +50,7 @@ impl ObservedDatabase {
                     self.owner.read_context(self.window.observed_from.as_str(), self.window.observed_until.as_str())?
                 }
             };
-            guard.verify_final(&context, reader.connection_generation())?;
+            guard.verify_server(&context, after.unplaced().as_ref(), reader.connection_generation())?;
         }
         Ok(true)
     }
@@ -61,6 +61,7 @@ impl ObservedDatabase {
 pub trait DatabasePoint: Send + Sync {
     type Rows: Send;
     type Frame: Send;
+    /// What proves a database. A server and an elastic pool prove themselves in one way only.
     fn authority(&self) -> DatabaseAuthority;
     fn require_owner(&self, _owner: &Identity) -> Result<()> {
         Ok(())
@@ -71,13 +72,14 @@ pub trait DatabasePoint: Send + Sync {
 
 pub struct PointCapture<D> {
     point: D,
+    subject: CollectionSubject,
     host: String,
     port: u16,
     observed: Option<ObservedDatabase>,
 }
 impl<D: DatabasePoint> PointCapture<D> {
-    pub fn new(point: D, host: String, port: u16) -> Self {
-        Self { point, host, port, observed: None }
+    pub fn new(point: D, subject: CollectionSubject, host: String, port: u16) -> Self {
+        Self { point, subject, host, port, observed: None }
     }
 }
 #[async_trait::async_trait]
@@ -88,8 +90,8 @@ impl<D: DatabasePoint> FrozenDeclaration for PointCapture<D> {
         if let Some(guard) = io.read_binding() {
             guard.ensure_active()?;
         }
-        let owner =
-            self.point.authority().read(io, &self.host, self.port, GovernanceProjection::Identity).await?.identity;
+        let (detail, authority) = (GovernanceProjection::Identity, self.point.authority());
+        let owner = read_detail(io, &self.subject, &self.host, self.port, detail, authority).await?.identity;
         self.point.require_owner(&owner)?;
         let started = DatabaseObservation::with_owner(owner, io).await?;
         if let Some(guard) = io.read_binding() {
@@ -97,7 +99,7 @@ impl<D: DatabasePoint> FrozenDeclaration for PointCapture<D> {
                 Identity::CatalogDatabase(owner) => owner.owner()?,
                 owner => owner.read_context(&started.from, &started.from)?,
             };
-            guard.bind_native(&context, io.connection_generation())?;
+            guard.bind_server(&context, started.owner.unplaced().as_ref(), io.connection_generation())?;
         }
         let rows = self.point.read(io, &started).await?;
         let observed = started.finish(io).await?;
@@ -135,7 +137,7 @@ impl<'a> HeldSubject<'a> {
             return Err(CollectionStop::SourceChanged.error());
         }
         match self.owner {
-            Identity::LocalDatabase(owner) => owner.check_transport(generation)?,
+            Identity::LocalDatabase(owner) | Identity::DatabaseOnServer(owner) => owner.check_transport(generation)?,
             Identity::PoolServed(pool) => pool.check_transport(io)?,
             _ => {}
         }

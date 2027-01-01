@@ -1,24 +1,31 @@
 use super::*;
-use crate::instance::test_support::metadata;
-use crate::read::ReadResult;
 use crate::read::SqlServerSession;
-use crate::read::integer;
 use crate::read::{FrozenReader, ReadSession};
-use crate::resources::test_support::{FakeRead, replace};
-use crate::value::Rec;
-use crate::value::Val;
+use crate::resources::test_support::FakeRead;
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SourceState};
-use culprit_mssql_knowledge::agent_jobs::MssqlAgentObject;
+use culprit_mssql_knowledge::agent_jobs::reads::MAX_SOURCE_QUERIES;
+use culprit_mssql_knowledge::agent_jobs::reads::fixture::{MSSQL_AGENT_HISTORY_SOURCE, replies};
 use culprit_mssql_knowledge::agent_jobs::reads::inventory::AgentJobsRequest;
-use culprit_mssql_knowledge::agent_jobs::reads::{MAX_SOURCE_QUERIES, layout};
 use culprit_mssql_knowledge::query_store::reads::history::fixture::opening;
 use culprit_mssql_knowledge::session::FrozenRequest;
 use culprit_protocol::CollectionTarget;
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 use culprit_read::NativeFrozenCapture;
-pub(crate) mod fixtures;
-use culprit_mssql_knowledge::agent_jobs::reads::fixture::{MSSQL_AGENT_HISTORY_SOURCE, replies};
-use fixtures::*;
+
+fn request() -> (CollectionSubject, CollectionBudget) {
+    (
+        CollectionSubject::Shared {
+            resource: SharedResourceIdentity {
+                engine: culprit_mssql_knowledge::ID,
+                kind: SharedResourceKind::Instance,
+                namespace: NativeIdentity::new("fixture-machine").qualified("kind", "sql-server-network-machine"),
+                native: NativeIdentity::new("fixture-machine\\NATIVE").qualified("kind", "sql-server-instance"),
+            },
+        },
+        bounded_budget(&CollectionBudget::upper_limits()),
+    )
+}
+
 #[tokio::test]
 async fn scan_and_snapshot_share_one_bounded_native_reader_with_independent_instance_and_agent_context() {
     let mut io = FakeRead::new(replies());

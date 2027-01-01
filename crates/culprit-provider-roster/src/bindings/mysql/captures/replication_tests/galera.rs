@@ -13,6 +13,7 @@ fn point() -> MariadbGaleraPoint {
         observed_from: "2020-01-01T00:00:00Z".into(),
         observed_until: "2020-01-01T00:00:01Z".into(),
         available_variables: MARIADB_GALERA_FIELDS.map(str::to_owned).into(),
+        node_name: Some("db-2".into()),
         ready: Some(true),
         connected: Some(true),
         component_status: Some("Primary".into()),
@@ -30,6 +31,7 @@ fn point() -> MariadbGaleraPoint {
         local_commits: Some(Counter::new(u64::MAX)),
         paused_fraction: Some("0.125000".into()),
         paused_nanoseconds: Some(Counter::new(123_456_789)),
+        pauses_sent: Some(Counter::new(5)),
     }
 }
 

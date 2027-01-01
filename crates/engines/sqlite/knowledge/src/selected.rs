@@ -10,18 +10,15 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CapturedRead, CapturedReadFields, CollectionBudget, CollectionDescriptionFields, CollectionStop, ObservationFrame,
-    Sample, SourcePartition,
+    Sample, SnapshotScope, SourcePartition,
 };
 
 use crate::{
-    catalog::{
-        self, SEQUENCES, SequenceRow, Stat1Row, column_row, field, foreign_key_row, index_row, schema_row, value,
-    },
-    file::{CLOCK_SQL, FileHealth, FilePragma, JournalMode, PragmaRow, PragmaValue},
-    invalid,
-    reads::{self, DeclaredRead, FILE_SOURCE, FileDataset, FileScope, ReadRows, SEQUENCE_SOURCE, STAT_SOURCE},
-    scan::{self, scalar},
-    session::{NativeRow, Session},
+    evidence::SqliteFact,
+    file::{CLOCK_SQL, FilePragma, PragmaRow},
+    reads::{self, DeclaredRead, FILE_SOURCE, FileDataset, FileScope, Listed, SEQUENCE_SOURCE, STAT_SOURCE},
+    scan::scalar,
+    session::FileSession,
 };
 
 pub struct SelectedHeader {
@@ -34,20 +31,29 @@ pub struct Selection {
     pub header: SelectedHeader,
     pub until: UtcInstant,
     pub rows: Vec<SelectedRow>,
-    pub scope: culprit_protocol::SnapshotScope,
+    pub scope: SnapshotScope,
 }
 
 pub enum SelectedRow {
     Setting(PragmaRow),
-    Counters { source: &'static str, counters: Box<NativeCounterSet> },
+    Counters {
+        source: &'static str,
+        counters: Box<NativeCounterSet>,
+    },
     Catalog(CatalogEvidence),
+    /// A row of a dataset that only SQLite has.
+    Own {
+        source: &'static str,
+        key: String,
+        fact: SqliteFact,
+    },
 }
 
-fn gauge(name: &str, count: Counter, unit: CounterUnit, source: &str, field: &str) -> NativeCounterSample {
+pub(crate) fn gauge(name: &str, count: Counter, unit: CounterUnit, source: &str, field: &str) -> NativeCounterSample {
     NativeCounterSample::gauge(name, count.get(), unit, MeasurementScope::Database, source, field)
 }
 
-fn counter_set(identity: NativeIdentity, counters: Vec<NativeCounterSample>) -> NativeCounterSet {
+pub(crate) fn counter_set(identity: NativeIdentity, counters: Vec<NativeCounterSample>) -> NativeCounterSet {
     NativeCounterSet {
         identity,
         scope: MeasurementScope::Database,
@@ -56,10 +62,6 @@ fn counter_set(identity: NativeIdentity, counters: Vec<NativeCounterSample>) -> 
         ratio_gaps: Vec::new(),
         properties: BTreeMap::new(),
     }
-}
-
-fn catalog_counters(catalog: NativeCatalogDefinition) -> SelectedRow {
-    SelectedRow::Catalog(catalog.measured(MeasurementScope::Database, vec![]))
 }
 
 pub const SETTINGS_NAMESPACE: &str = "main.file";
@@ -189,72 +191,61 @@ pub fn retained_wal(point: &NativeCounterSet) -> Option<crate::file::SqliteFileH
 impl reads::Read {
     pub fn capture(
         &'static self,
-        reader: &mut impl Session,
+        file: &mut impl FileSession,
         database: &DatabaseIdentity,
         budget: &CollectionBudget,
-        wal_bytes: impl FnOnce() -> Result<Counter>,
     ) -> Result<Selection> {
         budget.validate()?;
-        let from = UtcInstant::parse(&scalar(reader, CLOCK_SQL)?)?;
-        let mut rows = Vec::new();
-        let sampled = match self.dataset {
-            FileDataset::Settings => {
-                let pragmas = settings(reader)?;
-                rows.extend(pragmas.iter().cloned().map(SelectedRow::Setting));
-                ReadRows::Settings(Some(pragmas))
-            }
-            FileDataset::Operational => {
-                ReadRows::Operational(Some(vec![health(&settings(reader)?, wal_bytes, &mut rows)?]))
-            }
-            FileDataset::Statistics => ReadRows::Statistics(statistics(reader, &mut rows)?),
-            FileDataset::Sequences => ReadRows::Sequences(sequences(reader, &mut rows)?),
-            FileDataset::Tables
-            | FileDataset::Indexes
-            | FileDataset::Columns
-            | FileDataset::ForeignKeys
-            | FileDataset::Objects
-            | FileDataset::Triggers => schema(reader, self, budget, &mut rows)?,
-        };
-        let until = UtcInstant::parse(&scalar(reader, CLOCK_SQL)?)?;
-        let applicable =
-            sampled.validate(&FileObservation { database, start: from.as_str(), until: until.as_str(), budget })?;
-        let source = self.source;
-        let scope = if applicable {
-            culprit_protocol::SnapshotScope::complete(source)
-        } else {
-            culprit_protocol::SnapshotScope::NotApplicable { source: source.into() }
-        };
-        Ok(Selection {
-            header: SelectedHeader { database: database.clone(), read: self, observed_from: from },
-            until,
-            rows,
-            scope,
-        })
+        self.dataset.captured(file, database, budget)
     }
 }
 
-fn counter(source: &'static str, identity: NativeIdentity, gauges: Vec<NativeCounterSample>) -> SelectedRow {
+/// What one read found, and when the file's clock says that it began and ended. Every row is judged before one of them is
+/// published.
+pub(crate) fn captured<Read: Listed>(
+    file: &mut impl FileSession,
+    database: &DatabaseIdentity,
+    budget: &CollectionBudget,
+) -> Result<Selection> {
+    let read = Read::READ.dataset.read();
+    let observed_from = UtcInstant::parse(&scalar(file, CLOCK_SQL)?)?;
+    let rows = <Read as Listed>::rows(file)?;
+    let until = UtcInstant::parse(&scalar(file, CLOCK_SQL)?)?;
+    let observation = FileObservation { database, start: observed_from.as_str(), until: until.as_str(), budget };
+    let rows = observation.validate::<Read>(rows)?;
+    let scope = match rows {
+        Some(_) => SnapshotScope::complete(read.source),
+        None => SnapshotScope::NotApplicable { source: read.source.into() },
+    };
+    let mut published = Vec::new();
+    for row in rows.unwrap_or_default() {
+        Read::publish(row, &mut published)?;
+    }
+    let header = SelectedHeader { database: database.clone(), read, observed_from };
+    Ok(Selection { header, until, rows: published, scope })
+}
+
+pub(crate) fn counter(source: &'static str, identity: NativeIdentity, gauges: Vec<NativeCounterSample>) -> SelectedRow {
     SelectedRow::Counters { source, counters: Box::new(counter_set(identity, gauges)) }
 }
 
-fn properties(row: &NativeRow, fields: &[(usize, &str)]) -> BTreeMap<String, String> {
-    fields
-        .iter()
-        .filter_map(|(i, name)| row.get(*i).and_then(Clone::clone).map(|value| (name.to_string(), value)))
-        .collect()
+/// How SQLite writes yes and no.
+pub(crate) fn zero_or_one(yes: bool) -> String {
+    u8::from(yes).to_string()
 }
 
-fn definition(
-    kind: &str,
-    id: &str,
-    row: &NativeRow,
-    fields: &[(usize, &str)],
+/// An object of the file's catalog. A property without a value is left out.
+pub(crate) fn definition<const N: usize>(
+    object_type: &str,
+    id: String,
+    properties: [(&str, Option<String>); N],
     ddl: Option<&str>,
 ) -> NativeCatalogDefinition {
+    let properties = properties.into_iter().filter_map(|(name, value)| Some((name.to_owned(), value?)));
     NativeCatalogDefinition {
         identity: NativeIdentity::new(id).qualified("schema", "main"),
-        object_type: kind.into(),
-        properties: properties(row, fields),
+        object_type: object_type.into(),
+        properties: properties.collect(),
         definition: ddl.map(CatalogExpression::version_only),
         predicate: None,
         digests: Default::default(),
@@ -269,7 +260,9 @@ pub(crate) struct FileObservation<'a> {
 }
 
 impl FileObservation<'_> {
-    pub(crate) fn validate<E: DeclaredRead>(&self, rows: Option<Vec<E::Row>>) -> Result<()> {
+    /// The same rows, once they are known to be whole.
+    pub(crate) fn validate<E: DeclaredRead>(&self, rows: Option<Vec<E::Row>>) -> Result<Option<Vec<E::Row>>> {
+        let is_applicable = rows.is_some();
         let source = E::READ.source_id()?;
         let observed_from = UtcInstant::parse(self.start)?;
         let observed_until = UtcInstant::parse(self.until)?;
@@ -307,233 +300,32 @@ impl FileObservation<'_> {
                 .collect(),
             read_complete: true,
         };
-        E::validate(&read, self.budget)
+        E::validate(&read, self.budget)?;
+        Ok(is_applicable.then(|| read.rows.into_iter().map(|sample| sample.row).collect()))
     }
-}
-
-fn settings(reader: &mut impl Session) -> Result<Vec<PragmaRow>> {
-    FilePragma::ALL.into_iter().map(|pragma| Ok(PragmaRow { pragma, raw: scan::pragma(reader, pragma)? })).collect()
-}
-
-fn health(
-    rows: &[PragmaRow],
-    wal_bytes: impl FnOnce() -> Result<Counter>,
-    out: &mut Vec<SelectedRow>,
-) -> Result<FileHealth> {
-    let pragma_value = |key| rows.iter().find(|row| row.pragma == key).ok_or_else(invalid)?.value();
-    let PragmaValue::JournalMode(journal_mode) = pragma_value(FilePragma::JournalMode)? else { return Err(invalid()) };
-    let count = |key| match pragma_value(key)? {
-        PragmaValue::Count(count) => Ok(count),
-        _ => Err(invalid()),
-    };
-    let health = FileHealth {
-        journal_mode,
-        page_size: count(FilePragma::PageSize)?,
-        pages: count(FilePragma::PageCount)?,
-        free_pages: count(FilePragma::FreelistCount)?,
-        wal_bytes: (journal_mode == JournalMode::Wal).then(wal_bytes).transpose()?,
-    };
-    for (pragma, count, unit) in [
-        (FilePragma::PageSize, health.page_size, CounterUnit::Bytes),
-        (FilePragma::PageCount, health.pages, CounterUnit::Count),
-        (FilePragma::FreelistCount, health.free_pages, CounterUnit::Count),
-    ] {
-        let name = pragma.name();
-        out.push(counter(FILE_SOURCE, NativeIdentity::new(name), vec![gauge(name, count, unit, FILE_SOURCE, name)]));
-    }
-    if let Some(bytes) = health.wal_bytes {
-        out.push(counter(
-            FILE_SOURCE,
-            NativeIdentity::new("wal-file"),
-            vec![gauge("wal-file-bytes", bytes, CounterUnit::Bytes, "wal-file", "bytes")],
-        ));
-    }
-    Ok(health)
-}
-fn schema(
-    reader: &mut impl Session,
-    read: &reads::Read,
-    budget: &CollectionBudget,
-    out: &mut Vec<SelectedRow>,
-) -> Result<ReadRows> {
-    let dataset = read.dataset;
-    let statement = read.sql.first().ok_or_else(invalid)?;
-    let objects = reader.query(statement, &[])?;
-    let mut schema_rows = Vec::new();
-    let mut index_rows = Vec::new();
-    let mut column_rows = Vec::new();
-    let mut foreign_keys = Vec::new();
-    for row in &objects {
-        let kind = value(row, 0)?;
-        let name = value(row, 1)?;
-        let table = kind == "table";
-        let selected = match dataset {
-            FileDataset::Tables => table,
-            FileDataset::Indexes => false,
-            FileDataset::Triggers => kind == "trigger",
-            FileDataset::Objects => true,
-            _ => false,
-        };
-        if selected {
-            schema_rows.push(schema_row(row)?);
-            // CHECK clauses stay in the hashed table definition; evaluating/deparsing SQL is never part of a poll.
-            let mut catalog = definition(
-                kind,
-                name,
-                row,
-                &[(1, "name"), (3, "table_kind"), (4, "without_rowid"), (5, "table_name"), (6, "root_page")],
-                row[2].as_deref(),
-            );
-            if dataset == FileDataset::Tables {
-                match catalog::optional(row, 7)? {
-                    Some(key @ ("0" | "1")) => {
-                        catalog.properties.insert("has_primary_key".into(), key.into());
-                    }
-                    None if row[3].as_deref() == Some("virtual") => {}
-                    _ => return Err(invalid()),
-                }
-            }
-            out.push(if dataset == FileDataset::Tables {
-                catalog_counters(catalog)
-            } else {
-                SelectedRow::Catalog(CatalogEvidence::Definition(Box::new(catalog)))
-            });
-        }
-        if table && dataset == FileDataset::Indexes {
-            for index in reader.query(catalog::INDEXES, &[name])? {
-                let index_name = value(&index, 0)?;
-                let mut properties = properties(&index, &[(0, "name"), (1, "unique"), (2, "origin"), (3, "partial")]);
-                properties.insert("table_name".into(), name.into());
-                if let Some(without_rowid) = row[4].as_ref() {
-                    properties.insert("without_rowid".into(), without_rowid.clone());
-                }
-                let keys = reader.query(catalog::INDEX_KEYS, &[index_name])?;
-                index_rows.push(index_row(name, &index, &keys)?);
-                properties.insert("keys".into(), serde_json::to_string(&keys).map_err(|_| invalid())?);
-                let sql = objects
-                    .iter()
-                    .find(|row| row[0].as_deref() == Some("index") && row[1].as_deref() == Some(index_name))
-                    .and_then(|row| row[2].as_deref());
-                let catalog = NativeCatalogDefinition {
-                    identity: NativeIdentity::new(index_name).qualified("schema", "main"),
-                    object_type: "index".into(),
-                    properties,
-                    definition: sql.map(CatalogExpression::version_only),
-                    predicate: None,
-                    digests: Default::default(),
-                };
-                out.push(catalog_counters(catalog));
-            }
-        }
-        if table && matches!(dataset, FileDataset::Columns | FileDataset::ForeignKeys) {
-            if row[3].as_deref() == Some("virtual") {
-                return Err(CollectionStop::SourceUnavailable.error());
-            }
-            let (sql, fields, typ): (&str, &[(usize, &str)], &str) = if dataset == FileDataset::Columns {
-                (
-                    catalog::COLUMNS,
-                    &[
-                        (0, "ordinal"),
-                        (1, "name"),
-                        (2, "declared_type"),
-                        (3, "not_null"),
-                        (5, "primary_key_order"),
-                        (6, "hidden"),
-                    ],
-                    "column",
-                )
-            } else {
-                (
-                    catalog::FOREIGN_KEYS,
-                    &[
-                        (0, "id"),
-                        (1, "sequence"),
-                        (2, "parent_table"),
-                        (3, "column"),
-                        (4, "parent_column"),
-                        (5, "on_delete"),
-                        (6, "on_update"),
-                        (7, "match"),
-                    ],
-                    "foreign-key-column",
-                )
-            };
-            for item in reader.query(sql, &[name])? {
-                if dataset == FileDataset::Columns {
-                    column_rows.push(column_row(name, &item)?);
-                } else {
-                    foreign_keys.push(foreign_key_row(name, &item)?);
-                }
-                let id = serde_json::to_string(&(
-                    name,
-                    &item[0],
-                    if dataset == FileDataset::ForeignKeys { item.get(1) } else { None },
-                ))
-                .map_err(|_| invalid())?;
-                out.push(SelectedRow::Catalog(CatalogEvidence::Definition(Box::new(definition(
-                    typ, &id, &item, fields, None,
-                )))));
-            }
-        }
-        if out.len() > budget.max_snapshot_rows as usize {
-            return Err(CollectionStop::RowLimit.error());
-        }
-    }
-    Ok(match dataset {
-        FileDataset::Tables => ReadRows::Tables(Some(schema_rows)),
-        FileDataset::Objects => ReadRows::Objects(Some(schema_rows)),
-        FileDataset::Triggers => ReadRows::Triggers(Some(schema_rows)),
-        FileDataset::Indexes => ReadRows::Indexes(Some(index_rows)),
-        FileDataset::Columns => ReadRows::Columns(Some(column_rows)),
-        FileDataset::ForeignKeys => ReadRows::ForeignKeys(Some(foreign_keys)),
-        _ => return Err(invalid()),
-    })
-}
-fn statistics(reader: &mut impl Session, out: &mut Vec<SelectedRow>) -> Result<Option<Vec<Stat1Row>>> {
-    if !catalog::exists(reader, STAT_SOURCE)? {
-        return Ok(None);
-    }
-    let mut rows = Vec::new();
-    for row in reader.query(catalog::STATISTICS, &[])? {
-        let stats = Stat1Row::decode(value(&row, 0)?.into(), row[1].clone(), value(&row, 2)?)?;
-        let id = serde_json::to_string(&(&row[0], &row[1])).map_err(|_| invalid())?;
-        let counters = stats
-            .estimates
-            .iter()
-            .enumerate()
-            .map(|(i, n)| gauge(&format!("estimate-{i}"), *n, CounterUnit::Count, STAT_SOURCE, "stat"))
-            .collect();
-        out.push(counter(STAT_SOURCE, NativeIdentity::new(&id), counters));
-        rows.push(stats);
-    }
-    Ok(Some(rows))
-}
-fn sequences(reader: &mut impl Session, out: &mut Vec<SelectedRow>) -> Result<Option<Vec<SequenceRow>>> {
-    if !catalog::exists(reader, SEQUENCE_SOURCE)? {
-        return Ok(None);
-    }
-    let mut rows = Vec::new();
-    for row in reader.query(SEQUENCES, &[])? {
-        let name = value(&row, 0)?;
-        let last = field::<u64>(&row, 1)?;
-        rows.push(SequenceRow { table: name.into(), last_rowid: Counter::new(last) });
-        out.push(counter(
-            SEQUENCE_SOURCE,
-            NativeIdentity::new(name),
-            vec![gauge("last-rowid", Counter::new(last), CounterUnit::Count, SEQUENCE_SOURCE, "seq")],
-        ));
-    }
-    Ok(Some(rows))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::Answers;
     use culprit_model::native_counters::MeasurementValue;
-    use culprit_model::{
-        Digest,
-        plan::{DefinitionPayload, PayloadUnavailable},
-    };
+
+    #[test]
+    fn a_file_without_the_table_of_a_read_is_told_from_one_with_rows() {
+        let database = DatabaseIdentity::file(crate::ID, "orders", "/fixture/orders.db".into());
+        let clock = || vec![vec![Some("2026-03-01T10:00:00Z".to_owned())]];
+        let captured = |answers: Vec<_>| {
+            let read = FileDataset::Sequences.read();
+            read.capture(&mut Answers(answers), &database, &CollectionBudget::default()).unwrap()
+        };
+        let without = captured(vec![clock(), vec![], clock()]);
+        assert!(matches!(without.scope, SnapshotScope::NotApplicable { .. }) && without.rows.is_empty());
+        let there = vec![vec![Some("1".to_owned())]];
+        let rows = vec![vec![Some("orders".to_owned()), Some("41".to_owned())]];
+        let with = captured(vec![clock(), there, rows, clock()]);
+        assert!(with.scope.is_whole() && with.rows.len() == 1);
+    }
 
     fn retained(name: &str, value: &str, nature: SettingNature) -> SettingObservation {
         let row = PragmaRow { pragma: FilePragma::from_name(name).unwrap(), raw: value.into() };
@@ -625,21 +417,6 @@ mod tests {
         point.counters[0].unit = CounterUnit::Bytes;
         point.counters.push(point.counters[0].clone());
         assert!(retained_wal(&point).is_none());
-    }
-
-    #[test]
-    fn table_capture_binds_same_object_and_hash_without_carrying_ddl() {
-        let ddl = "CREATE TABLE orders (id INTEGER)";
-        let catalog = definition("table", "orders", &NativeRow::new(), &[], Some(ddl));
-        let SelectedRow::Catalog(CatalogEvidence::Counters(point)) = catalog_counters(catalog) else { panic!() };
-        assert!(point.is_valid());
-        assert_eq!(point.catalog.identity, point.counters.identity);
-        assert_eq!(point.catalog.identity.qualifiers["schema"], "main");
-        assert_eq!(point.counters.properties["object_type"], "table");
-        assert!(point.counters.counters.is_empty());
-        let expression = point.catalog.definition.unwrap();
-        assert_eq!(expression.native_sha256, Some(Digest::sha256(ddl.as_bytes()).into()));
-        assert_eq!(expression.payload, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
     }
 
     #[test]

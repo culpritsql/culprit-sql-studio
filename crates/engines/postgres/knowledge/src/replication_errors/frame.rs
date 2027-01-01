@@ -19,7 +19,10 @@ struct CounterOwner {
     row_key: String,
     member: String,
     subject: String,
-    reset_at: String,
+    /// The first reset gives the counter another owner, so nothing is compared across it. After the crash of one process, the
+    /// server counts from zero again and says nothing about it. If just as many errors came since then, or more, the increase
+    /// is too small, but each error in it is a new one.
+    reset_at: Option<String>,
     error: PostgresReplicationError,
 }
 
@@ -67,7 +70,7 @@ impl CounterOwner {
             row_key: key.clone(),
             member: sample.member.to_owned(),
             subject: sample.subject.to_owned(),
-            reset_at: sample.reset_at.to_owned(),
+            reset_at: sample.reset_at.map(str::to_owned),
             error,
         };
         let reading = PostgresErrorReading {

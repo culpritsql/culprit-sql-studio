@@ -36,7 +36,7 @@ pub(crate) fn native_lookup() -> GrantLookup {
             code: None,
         }
         .into_owned(),
-        epoch: context.epoch.unwrap(),
+        epoch: Some(context.epoch.unwrap()),
         execution: None,
         ran: None,
     }
@@ -80,7 +80,7 @@ async fn the_original_generation_and_statement_are_filtered_before_sql_enrichmen
     let [SqlParameter::Text(selectors), ..] = reader.session().calls[4].parameters.as_slice() else { panic!() };
     assert!(selectors.contains(&"AB".repeat(64)));
     assert!(!selectors.contains(&"EF".repeat(64)));
-    assert!(reader.verify_memory_context(&capture.owner).await.unwrap().has_qualified_local_owner());
+    assert!(reader.verify_memory_context(&capture.owner, &capture.scope).await.unwrap().has_qualified_local_owner());
     assert_eq!(reader.query_count(), 6, "same query count as the original snapshot reader");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
@@ -121,7 +121,7 @@ async fn a_recycled_request_changed_statement_or_unverified_handle_never_gets_re
         assert!(matches!(participants, GrantParticipants::Unverified));
         assert!(capture.observations.is_empty());
         assert_eq!(reader.query_count(), 4, "no SQL detail read for an unqualified replacement");
-        reader.verify_memory_context(&capture.owner).await.unwrap();
+        reader.verify_memory_context(&capture.owner, &capture.scope).await.unwrap();
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -240,7 +240,7 @@ async fn a_read_that_may_describe_one_request_describes_the_asked_one_and_counts
     let calls = &reader.session().calls;
     assert_eq!((calls[3].limit, calls[5].limit), (2, 2), "one native allowance plus its overflow sentinel");
     assert_eq!(calls[4].limit, 26, "the list is longer, and it ends too");
-    assert_eq!(calls[5].parameters[1], SqlParameter::Text(",42:0,".into()));
+    assert_eq!(calls[5].parameters[2], SqlParameter::Text(",42:0,".into()));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
@@ -258,7 +258,7 @@ async fn the_second_query_asks_for_those_who_were_chosen_and_one_who_has_ended_i
     let (capture, participants, _) = reader.capture_grant_participants(&with_two_others()).await.unwrap();
     let GrantParticipants::Observed { peers, resource, .. } = participants else { panic!() };
     assert_eq!((capture.observations.len(), peers), (3, 2));
-    let SqlParameter::Text(asked) = &reader.session().calls[5].parameters[1] else { panic!() };
+    let SqlParameter::Text(asked) = &reader.session().calls[5].parameters[2] else { panic!() };
     assert_eq!(asked, ",42:0,43:0,44:0,200:0,250:0,");
     // The list ends at 125 rows. Two of them were chosen, and sessions 43 and 44 aren't among them.
     let part = CostliestPart { read: 3, of: 3 + 123 };
@@ -313,4 +313,70 @@ async fn a_late_or_refused_text_costs_only_the_texts_and_never_the_grants() {
         assert!(texts.answers.iter().all(|answer| !answer.is_known()));
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
+}
+
+/// Two different things can be missing: who the server is, or a request that ended during the read. Whoever is told the wrong
+/// one asks the administrator for a right that is there, or waits for a request that was never gone.
+#[test]
+fn a_read_of_the_queue_says_whether_the_server_or_a_request_is_missing() {
+    let found = |id: &str| {
+        let mut row = crate::test_support::request_memory::observation(id, super::super::ExecutionGrantState::Waiting);
+        crate::test_support::request_memory::associated(&mut row);
+        row
+    };
+    let gone = crate::test_support::request_memory::observation("43", super::super::ExecutionGrantState::Waiting);
+    let why = |grants, complete_scope| {
+        let read = GrantRead {
+            context: crate::test_support::request_memory::context(),
+            complete_scope,
+            hidden: HiddenServer::default(),
+            participants: None,
+            choice: None,
+            grants,
+            unread_counts: vec![],
+            texts: None,
+        };
+        read.coverage().unwrap().why_partial
+    };
+    assert_eq!(why(vec![found("42"), gone], false), Some(WhyPartial::RequestsGone));
+    assert_eq!(why(vec![found("42"), found("44")], false), Some(WhyPartial::UnknownServer));
+    assert_eq!(why(vec![found("42")], true), None);
+}
+
+/// What a question about one request saves is only true if the last look at the server came after everything else.
+#[tokio::test]
+async fn an_answer_whose_server_was_checked_before_it_was_read_is_refused() {
+    use crate::activity::reads::held::telemetry::{HeldProof, HeldRequest, resources::GrantRequest};
+    use culprit_protocol::source_read::{ReadAuthority, SameAs};
+    let lookup = native_lookup();
+    let original = lookup.origin.as_origin();
+    let read = NativeReadContext {
+        target: original.target.clone(),
+        partition: original.partition.clone(),
+        observed_from: original.observed_at.into(),
+        observed_until: original.observed_at.into(),
+        database_writable: original.database_writable,
+    };
+    let execution = SourceReadExecutionScope::at(ReadAuthority::Local, SameAs::Request, &read).unwrap();
+    for (execution, is_true) in [(None, true), (Some(execution), false)] {
+        let mut answers = replies(vec![native_row()], true);
+        // The grants are from a later moment than both looks at the server.
+        let later = [("observed_at", Val::Text("2020-01-01T06:00:01Z".into()))];
+        answers[3] = Ok(vec![replace(&native_row(), &later)]);
+        let mut reader = reader_with_identity(answers, IdentityDetail::AzureDatabase);
+        let question = GrantRequest::About(Box::new(GrantLookup { execution, ..native_lookup() }));
+        let (_, proof) = question.observe(&mut reader).await.unwrap();
+        assert_eq!(HeldProof::verify(Some(&proof), &mut reader).await.unwrap(), is_true);
+    }
+}
+
+#[test]
+fn memory_is_asked_about_only_for_a_request_whose_place_is_known() {
+    let (writer, ..) = crate::test_support::page_waits::writer();
+    let mut focus = writer.waiter.participant;
+    focus.original.wait.as_mut().unwrap().class = Some(ActivityWaitClass::ExecutionGrant);
+    assert!(GrantLookup::for_request(&focus, None, None).is_ok());
+    focus.database_writable = None;
+    assert!(focus.is_valid(), "a poll can miss the role of its database");
+    assert!(GrantLookup::for_request(&focus, None, None).is_err());
 }

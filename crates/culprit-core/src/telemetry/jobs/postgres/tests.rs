@@ -15,7 +15,6 @@ use culprit_postgres_knowledge::timescale::jobs::evidence::{
     TimescaleJobTimestamp, TimescaleJobViewCapability, TimescaleJobViewKind, TimescaleJobViewState,
     TimescaleJobsMetadata, TimescaleJobsSnapshot, TimescaleReportedJobProcedure, TimescaleReportedJobState,
 };
-use culprit_postgres_portable::failure_kind::PostgresFailureKind;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition};
 mod continuous_aggregates;
 
@@ -89,7 +88,7 @@ fn source(rows: &[crate::Observation]) -> CollectionDescription {
             None,
         )
         .into(),
-        partition: SourcePartition::Target,
+        partition: SourcePartition::InstanceLocal { member: None, epoch: Some("run-of-the-server".into()) },
         source: TIMESCALE_JOBS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::engine_snapshot(
@@ -123,13 +122,13 @@ fn row(run: TimescaleJobRun) -> crate::Observation {
 fn unfinished_runs_and_null_pids_never_become_native_failure_or_worker_proof() {
     let original = run();
     assert!(original.is_valid());
-    assert_eq!(original.failure_kind(), None);
+    assert_eq!(original.failed_with(), None);
     let mut completed = original.clone();
     completed.finished_at = Some("2020-01-02T11:01:00Z".into());
     completed.succeeded = Some(false);
-    assert_eq!(completed.failure_kind(), Some(PostgresFailureKind::AllocationFailure));
+    assert_eq!(completed.failed_with(), Some("53200"));
     completed.succeeded = Some(true);
-    assert_eq!(completed.failure_kind(), None);
+    assert_eq!(completed.failed_with(), None);
     let row = row(original);
     let snapshot = timescale_jobs_from_source(&source(std::slice::from_ref(&row)), vec![row]).unwrap();
     assert!(snapshot.is_valid());
@@ -298,6 +297,7 @@ fn state() -> TimescaleJobState {
         job_id: "1000".into(),
         procedure: TimescaleJobProcedure { schema: "public".into(), name: "/private/job-procedure-canary".into() },
         owner: "private-job-owner-canary".into(),
+        runs_shown: true,
         scheduled: true,
         schedule_interval: "1 mon".into(),
         max_runtime: "01:00:00".into(),
@@ -316,6 +316,7 @@ fn state() -> TimescaleJobState {
             last_run_status: None,
             last_run_started_at: None,
             last_successful_finish: None,
+            last_run_finished_at: None,
             last_run_duration: None,
             next_start: None,
             total_runs: Some("9007199254740993".into()),

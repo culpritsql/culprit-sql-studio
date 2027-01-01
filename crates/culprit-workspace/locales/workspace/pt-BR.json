@@ -5,6 +5,7 @@
       "engine.connection.password_cleanup_warning": "f3c3f50623d0c1186e05359c66b4291d87ca57302b1af49938860c0af2604169",
       "engine.connection.removed_reports_hint": "5c0721fb7f551a0eb788bee4a2e6c100824e2ce4f68591c674d8b246ca0d61de",
       "engine.connstr.bad_port": "64caac7ee0623f04531333bdeb6132078263e0dfbd80a7183d623f906395abfd",
+      "engine.execution.missing_locks": "492ac057bf1a57935904fd020d9e3351b6b5351807bb6ea3c00dc7355cca832d",
       "engine.import.skipped.conflicting_auth_selector": "0df3f5977f9f1684b0abdb9fe99f30e2e2295251be9a22eb35b3ce36e51ff2fe",
       "engine.import.skipped.conflicting_url_engine": "8e00651af07538e389fe43fc8f57d5be70825131c43b97108f3e919cc0b5e88b",
       "engine.import.skipped.entra_host_not_allowed": "5439194d75f1f777ec42768c9249ce66c4c01707bffa1185c0c9b464baa0b11a",
@@ -22,6 +23,7 @@
       "service.cli.send_again": "f939727b70a92c2121d18fb337715f992111229e5a30bd87fae2ec7628cfd8c2",
       "service.cli.sent_again": "b4474d88f58dd2dac5820740f34585e20567347b59e8b6d863b25fcda850a09a",
       "service.cli.still_running": "268fa4a4918c211784ec868cab879f8a682d1f4655ee3aee05f28c06a00c8e6c",
+      "service.monitoring.log_not_read": "6c1536d03de9863409b6d265b3f0dcebfc41c4f63f1f4467428aa76c1bc82f7b",
       "service.synthesis.capture_refused": "fdb74cc6c98805f29ff97c70b85c13ae38238134d0b0f62dfd2adb19ce959fa6",
       "service.synthesis.evidence_refused": "187b4967b20c69801bcfb58e8726d458fd7cf9c41c623f9069948711a17657a1"
     }
@@ -30,6 +32,7 @@
   "engine.connection.password_cleanup_warning": "Uma senha pode permanecer no chaveiro do sistema para o serviço {service} e a conta {account}.",
   "engine.connection.removed_reports_hint": "A conexão foi removida. Não foi possível mover os relatórios salvos dessa conexão.",
   "engine.connstr.bad_port": "A porta do banco de dados deve ser um número entre 0 e 65535.",
+  "engine.execution.missing_locks": "Faltam aqui os dados dos bloqueios, e o Culprit os pedirá de novo em {rest}. {why}",
   "engine.import.skipped.conflicting_auth_selector": "Ignorada '{name}': configurações de autenticação conflitantes na string de conexão.",
   "engine.import.skipped.conflicting_url_engine": "Ignorado '{name}': o mecanismo '{url_engine}' da URL de conexão não corresponde a este perfil.",
   "engine.import.skipped.entra_host_not_allowed": "Ignorado '{name}': o Microsoft Entra ID só é suportado em hosts do Azure permitidos.",
@@ -47,6 +50,7 @@
   "service.cli.send_again": "Fazer com que a próxima inicialização envie novamente as capturas que a entrega deixou de lado. Pare o coletor antes.",
   "service.cli.sent_again": "Capturas que a próxima inicialização do coletor envia novamente: {count}.",
   "service.cli.still_running": "Um coletor ainda está usando este diretório de estado. Pare-o primeiro.",
+  "service.monitoring.log_not_read": "{target}: o log deste servidor não é lido. {cause}",
   "service.synthesis.capture_refused": "Uma análise é feita sem a captura salva {capture}, porque ela não pode ser usada. A verificação que encontrou isso: {rule}.",
   "service.synthesis.evidence_refused": "O incidente {incident} é explicado sem uma parte de suas evidências, porque uma de suas capturas não pode ser usada. A resposta nomeia a parte que falta. A verificação que encontrou isso: {rule}."
 }

@@ -27,7 +27,7 @@ fn a_new_source_is_named_with_lowercase_words_and_hyphens() {
         }
     }
     // Names that saved scans already hold, and native views such as pg_stat_activity.
-    assert_eq!(unusual.len(), 83, "{unusual:?}");
+    assert_eq!(unusual.len(), 86, "{unusual:?}");
 }
 
 #[test]

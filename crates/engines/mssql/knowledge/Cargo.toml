@@ -10,7 +10,7 @@ publish.workspace = true
 doctest = false
 
 [features]
-native-test-support = []
+native-test-support = ["culprit-protocol/native-test-support"]
 
 [dependencies]
 async-trait.workspace = true

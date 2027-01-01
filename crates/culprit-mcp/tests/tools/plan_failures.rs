@@ -314,6 +314,7 @@ async fn sql_server_native_deadlock_read_keeps_malformed_documents_out_of_the_st
             &[
                 ("observed_at", Text(at)),
                 ("event_session_id", Int(1)),
+                ("max_dispatch_latency", Int(120_000)),
                 ("target_id", Int(1)),
                 ("target_package", Text("package0")),
                 ("file_path_type", Text("nvarchar")),
@@ -324,13 +325,18 @@ async fn sql_server_native_deadlock_read_keeps_malformed_documents_out_of_the_st
             ],
         )
         .await;
-        rpc(&mut socket, "sys.fn_xe_file_target_read_file").await;
+        let file = "/var/opt/mssql/log/system_health_0_132223320000000000.xel";
+        rpc(&mut socket, "AS written_later").await;
+        row(&mut socket, &[("path", Text(file)), ("bytes", Int(1024 * 1024)), ("written_later", Int(0))]).await;
+        rpc(&mut socket, "object_name=N'xml_deadlock_report'").await;
         row(
             &mut socket,
             &[
-                ("file_name", Text(path)),
-                ("file_offset", Int(512)),
-                ("at", Text("2026-10-11T12:05:01Z")),
+                ("number", Int(1)),
+                ("file_name", Text(file)),
+                ("file_offset", Int(98_304)),
+                ("timestamp_utc", Text("2026-10-11T12:05:01Z")),
+                ("is_cut", Int(0)),
                 ("event_xml", Text(MALFORMED_DEADLOCK)),
             ],
         )
@@ -341,7 +347,7 @@ async fn sql_server_native_deadlock_read_keeps_malformed_documents_out_of_the_st
     assert!(!failed, "{body}");
     assert!(!body.to_string().contains("marker-plan"), "{body}");
     assert!(body["deadlocks"].as_array().unwrap().is_empty(), "{body}");
-    assert!(body["note"].as_str().unwrap().contains("couldn't read the event file"), "{body}");
+    assert!(body["note"].as_str().unwrap().contains("couldn't read SQL Server's system_health event files"), "{body}");
     tokio::time::timeout(Duration::from_secs(5), peer).await.unwrap().unwrap();
 }
 
@@ -640,6 +646,8 @@ mod mysql_progress_peer {
         let fields: &[(&str, Option<&str>)] = if sql.contains("AS database_name") {
             &[
                 ("database_name", Some("db")),
+                ("names_case", Some("0")),
+                ("folded_name", Some("db")),
                 ("server_id", Some("1")),
                 ("server_name", Some("fixture")),
                 ("connection_id", Some("1")),
@@ -688,6 +696,7 @@ mod mysql_progress_peer {
                 ("max_stage", None),
                 ("trx_ms", None),
                 ("thread_id", Some("107")),
+                ("statement_thread_id", Some("107")),
                 ("thread_type", Some("FOREGROUND")),
                 ("thread_name", Some("thread/sql/one_connection")),
                 ("instrumented", Some("YES")),
@@ -714,6 +723,7 @@ mod mysql_progress_peer {
             &[
                 ("id", Some("7")),
                 ("thread_id", Some("107")),
+                ("statement_thread_id", Some("107")),
                 ("thread_type", Some("FOREGROUND")),
                 ("thread_name", Some("thread/sql/one_connection")),
                 ("db", Some("db")),

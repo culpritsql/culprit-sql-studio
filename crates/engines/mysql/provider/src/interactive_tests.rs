@@ -4,7 +4,7 @@ use crate::{
     interruptions::{Behavior, Engine, Event, TABLE, interruptions},
     scripted_server::Server,
 };
-use culprit_model::{Result, error::ErrorCode, interactive::ExplainMode};
+use culprit_model::{Result, error::ErrorCode, interactive::ExplainMode, statement_end::LeftBehind};
 use culprit_protocol::{CollectionStop, SourceShutdown, connection::ConnectionSpec};
 use std::{sync::Arc, time::Duration};
 
@@ -34,6 +34,10 @@ impl Engine for Scripted {
     fn can_happen(behavior: Behavior, _call: Call) -> bool {
         // An older server can lack these settings, so a refusal is skipped. Culprit's own limit stops the statement.
         behavior != Behavior::RefuseLimits
+    }
+
+    fn leaves(call: Call) -> LeftBehind {
+        if matches!(call, Call::Execute) { LeftBehind::Unknown } else { LeftBehind::OnlyRead }
     }
 
     async fn start(behavior: Behavior) -> Self {

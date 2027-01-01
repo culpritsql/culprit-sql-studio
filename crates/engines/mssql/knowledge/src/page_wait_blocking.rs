@@ -1,6 +1,9 @@
 //! Select blocking contexts from a qualified original Activity frame.
-use crate::request_work::page_waits::report::{
-    PageWaitActivityReference, PageWaitBlockingBasis, PageWaitBlockingContext, PageWaitBlockingParticipation,
+use crate::request_work::{
+    page_waits::report::{
+        PageWaitActivityReference, PageWaitBlockingBasis, PageWaitBlockingContext, PageWaitBlockingParticipation,
+    },
+    participant::Place,
 };
 use culprit_model::{ActivityKey, MeasurementScope, Result, error_detail::CollectionStop};
 use culprit_mssql_portable::reports::page_waits::PageWaitBlockingIssue as Issue;
@@ -13,12 +16,13 @@ use std::collections::BTreeSet;
 /// Leave space for the original, peak, latest, result, admission and owner receipts in one revision.
 pub const MAX_PAGE_WAIT_BLOCKING_CONTEXTS: usize = 64;
 
-/// A point for a parallel task needs a database and an identified native member and generation.
+/// A point for a parallel task needs a database or a server, and an identified native member and generation.
 pub fn owns_task_population(target: &CollectionTarget, partition: &SourcePartition, scope: MeasurementScope) -> bool {
-    scope == MeasurementScope::Database
-        && target.database().is_some_and(|database| database.engine == crate::ID)
-        && matches!(partition, SourcePartition::InstanceLocal { .. })
-        && partition.is_qualified()
+    let of = Place::of(target).map(|place| match place {
+        Place::Database(_) => MeasurementScope::Database,
+        Place::Server => MeasurementScope::Server,
+    });
+    of == Some(scope) && matches!(partition, SourcePartition::InstanceLocal { .. }) && partition.is_qualified()
 }
 
 /// Positive owner evidence survives a partial read. Resolving a parallel task

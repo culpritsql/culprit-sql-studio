@@ -4,8 +4,10 @@ use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::error_detail::CollectionStop;
 use culprit_postgres_knowledge::timescale::jobs::evidence::{
-    MAX_TIMESCALE_JOB_OBSERVATIONS, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
+    MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS, MAX_TIMESCALE_JOB_OBSERVATIONS, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
+    TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
 };
+use culprit_postgres_provider::{PostgresProvider, native_test_support::inspection::held_connector};
 use culprit_protocol::{SourceShutdown, TelemetryStream};
 
 #[tokio::test]
@@ -33,9 +35,52 @@ async fn strict_row_cap_retains_partial_job_states_and_withholds_unread_run_hist
     assert_eq!(runs.records, 0);
     assert_eq!(runs.stopped, Some(CollectionStop::RowLimit));
     assert_eq!(
-        captured.manifest.source_queries, 6,
+        captured.manifest.source_queries, 8,
         "no history query is dispatched after its row allowance is exhausted"
     );
+}
+
+/// By name these views are the last ones, and only they can be late. Their schema comes behind the one of the other tests.
+#[tokio::test]
+#[ignore = "requires nonce-owned Timescale jobs fixture; see dev/timescale/jobs.md"]
+async fn views_with_an_objective_stay_in_a_list_that_has_no_room_for_all() {
+    let fixture = Fixture::open().await;
+    let provider = PostgresProvider::new(&fixture.admin).unwrap();
+    let admin = held_connector(&provider).connect_unconfigured().await.unwrap().into_fixture_client();
+    let late = ["zz_late_1", "zz_late_2", "zz_late_3"];
+    let others = (0..=MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS).map(|at| format!("view_{at}"));
+    let table = "CREATE SCHEMA zz_many; CREATE TABLE zz_many.readings(at timestamptz NOT NULL, value float8)";
+    let mut setup = vec![table.into(), "SELECT public.create_hypertable('zz_many.readings', 'at')".to_owned()];
+    setup.extend(others.chain(late.map(str::to_owned)).map(|name| {
+        format!(
+            "CREATE MATERIALIZED VIEW zz_many.{name} WITH (timescaledb.continuous) AS SELECT public.time_bucket('1 day', at) AS day, max(value) FROM zz_many.readings GROUP BY 1 WITH NO DATA"
+        )
+    }));
+    for sql in &setup {
+        admin.batch_execute(sql).await.unwrap();
+    }
+    for with_an_objective in [&late[2..], &late[..]] {
+        let objectives: Vec<_> = with_an_objective
+            .iter()
+            .map(|view| serde_json::json!({"schema": "zz_many", "view": view, "max_lag_minutes": 60}))
+            .collect();
+        let mut specification = fixture.admin.copy_with_credentials();
+        specification.options.insert("culprit_aggregate_freshness".into(), serde_json::to_string(&objectives).unwrap());
+        // With fewer rows in all, each of the three lists has fewer places.
+        let mut selected = request();
+        selected.budget.max_snapshot_rows = MAX_TIMESCALE_JOB_OBSERVATIONS as u32;
+        let captured = capture(&specification, selected).await;
+        let read = &captured.snapshot;
+        let shown = coverage(read, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE);
+        assert_eq!(
+            (shown.records, &shown.stopped),
+            (MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS, &Some(CollectionStop::RowLimit))
+        );
+        for view in with_an_objective {
+            assert!(aggregates(read).any(|point| point.view.name == *view), "{view}");
+        }
+    }
+    admin.batch_execute("DROP SCHEMA zz_many CASCADE").await.unwrap();
 }
 
 #[tokio::test]
@@ -81,7 +126,7 @@ async fn frozen_paging_finish_and_retirement_never_repeat_the_native_job_acquisi
     let mut source = provider.telemetry_source(TelemetryRequest::Ordinary(&selected)).unwrap();
     let description = source.describe().await.unwrap();
     let queries = source.query_count();
-    assert_eq!(queries, 8);
+    assert_eq!(queries, 10);
     let mut rows = Vec::new();
     let mut cursor = None;
     loop {

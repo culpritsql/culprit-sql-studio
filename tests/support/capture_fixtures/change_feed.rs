@@ -5,6 +5,7 @@ pub use culprit_core::telemetry::fixture::cases::ChangeFeedCase;
 use culprit_model::Counter;
 use culprit_model::ErrorCode;
 use culprit_model::{coverage::StateSourceCoverage, error_detail::CollectionStop, time::SourceContinuity};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::operations::change_capture::ChangeCaptureSource;
 use culprit_mssql::operations::change_feed::{
     MSSQL_CHANGE_FEED_ERRORS_SOURCE, MSSQL_CHANGE_FEED_SCANS_SOURCE, MSSQL_CHANGE_FEED_STATUS_SOURCE,
@@ -12,7 +13,6 @@ use culprit_mssql::operations::change_feed::{
     MssqlChangeFeedScanSession,
 };
 use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
-use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn change_feed_evidence(case: ChangeFeedCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let context = crate::capture_fixtures::change_capture::context(case != ChangeFeedCase::Secondary);

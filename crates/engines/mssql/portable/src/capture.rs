@@ -7,45 +7,6 @@ pub enum MssqlChangeCaptureFamily {
     Cdc,
     ChangeFeed,
 }
-/// Native acquisition identities, available before a provider has read its first row.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-#[ts(export)]
-pub enum MssqlDataset {
-    Cdc,
-    ChangeFeed,
-    BackupHistory,
-    ColumnstoreRowgroups,
-    TableMemory,
-    FullTextPopulations,
-    NumaNodes,
-    ProcessCpu,
-    DatabasePerformanceCounters,
-    SuspectPages,
-    HyperscaleLogComponents,
-    WaitCounters,
-    PlanCacheSummary,
-    CacheEntryMemory,
-    Tuning,
-    StatementGrants,
-    BlockingStatements,
-    CurrentRequestMemory,
-    PageWaitTargets,
-    PageWaitWriters,
-    PageTaskHolders,
-    TaskSpace,
-    MemoryFailures,
-    IndexOperations,
-    MissingIndexes,
-    QueryCompilation,
-    CompilerAdmission,
-    WorkerStarvation,
-    CurrentExecutionProfile,
-    CachedRuntime,
-    CachedDefinitions,
-}
 /// A section of labels and values whose saved capture a scan can carry beside what it read itself.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]

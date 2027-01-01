@@ -164,7 +164,7 @@ async fn verify_native_rows(io: &mut MeasuredRead, target: &CollectionTarget) ->
                     keys.push(key);
                 }
             }
-            Facts::Sequences(_) | Facts::SuspectPages(_) => return Err(invalid_data()),
+            Facts::Sequences { .. } | Facts::SuspectPages(_) => return Err(invalid_data()),
         }
         receipt.push(json!({ "source": kind.source().name, "records": facts.row_count(), "keys": keys }));
     }

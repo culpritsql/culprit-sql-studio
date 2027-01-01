@@ -5,7 +5,7 @@ use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDatase
 
 use culprit_mssql::request_work::page_waits::{PageTargetScope, focus};
 
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use crate::capture_fixtures::{
     Recovery, activity::activity_evidence_cases, activity_sample, assert_operational_capture,

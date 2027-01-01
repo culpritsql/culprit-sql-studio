@@ -5,6 +5,7 @@ use culprit_model::{
 };
 use culprit_protocol::{CollectionBudget, CollectionDescriptionFields, ObservationFrame, Sample, SourcePartition};
 
+use crate::catalog::HeldTables;
 use crate::{
     ID, catalog, checks, jobs, operations,
     reads::{self, Availability, AvailabilityRule, Flavor, ServerFeatures, session::Value},
@@ -103,8 +104,11 @@ fn availability_uses_the_native_product_and_version() {
 fn a_read_of_two_views_lists_the_tables_of_one_of_them_first() {
     let statements = [
         catalog::INNODB_LEAVES.into(),
-        catalog::AUTO_INCREMENT_QUERY.into(),
-        catalog::tables_query(),
+        catalog::auto_increment_query(Flavor::Mysql, "8.4.0", HeldTables::LeftOut),
+        catalog::auto_increment_query(Flavor::Mysql, "8.4.0", HeldTables::Asked),
+        catalog::auto_increment_query(Flavor::Mariadb, "11.8.0-MariaDB", HeldTables::LeftOut),
+        catalog::tables_query(Flavor::Mysql, "8.4.0", HeldTables::LeftOut),
+        catalog::tables_query(Flavor::Mariadb, "11.8.0-MariaDB", HeldTables::LeftOut),
         catalog::foreign_keys_query(),
     ];
     for sql in statements {
@@ -113,7 +117,7 @@ fn a_read_of_two_views_lists_the_tables_of_one_of_them_first() {
         assert_eq!(sql.matches("exact_name = CAST(").count(), 1, "{sql}");
         assert_eq!(catalog::schema_parameters(&sql, "Sales"), vec![Value::from("Sales"); 2], "{sql}");
     }
-    let one = catalog::Kind::Columns.query(Flavor::Mysql, "8.4.0", 7);
+    let one = catalog::Kind::Columns.query(Flavor::Mysql, "8.4.0", 7, HeldTables::LeftOut);
     assert_eq!(catalog::schema_parameters(&one, "Sales"), [Value::from("Sales")]);
 }
 
@@ -124,7 +128,7 @@ fn a_part_of_a_list_names_its_tables_in_each_view_and_binds_every_name() {
     let new = ["Orders".to_owned(), "a,b'?".to_owned()];
     for flavor in [Flavor::Mysql, Flavor::Mariadb] {
         for (kind, views) in [(Kind::Tables, 2), (Kind::Indexes, 1)] {
-            let every = kind.query(flavor, "10.6.19", 17);
+            let every = kind.query(flavor, "10.6.19", 17, HeldTables::LeftOut);
             for (of, condition, bound) in [
                 (OfTables::Every, "", vec![]),
                 (
@@ -150,10 +154,10 @@ fn a_part_of_a_list_names_its_tables_in_each_view_and_binds_every_name() {
 
 #[test]
 fn catalog_sql_keeps_values_bound() {
-    let sql = catalog::Kind::Indexes.query(Flavor::Mysql, "8.0.19", 17);
+    let sql = catalog::Kind::Indexes.query(Flavor::Mysql, "8.0.19", 17, HeldTables::LeftOut);
     assert!(sql.contains("IS_VISIBLE") && sql.contains("TABLE_SCHEMA=CAST(? AS BINARY)"));
     assert!(sql.ends_with("LIMIT 17") && !sql.contains("EXPRESSION"));
-    let mariadb = catalog::Kind::Indexes.query(Flavor::Mariadb, "10.11.9", 17);
+    let mariadb = catalog::Kind::Indexes.query(Flavor::Mariadb, "10.11.9", 17, HeldTables::LeftOut);
     assert!(mariadb.contains("IGNORED") && !mariadb.contains("IS_VISIBLE"));
 }
 
@@ -281,7 +285,7 @@ fn empty_digest_slots_do_not_count_toward_workload_or_its_start_time() {
         workload::summary_query(&columns, 128).unwrap(),
         crate::scan::signals::digest_errors_sql(2),
     ] {
-        assert!(sql.contains("SCHEMA_NAME=? AND DIGEST IS NOT NULL AND COUNT_STAR>0"), "{sql}");
+        assert!(sql.contains("SCHEMA_NAME=CAST(? AS BINARY) AND DIGEST IS NOT NULL AND COUNT_STAR>0"), "{sql}");
     }
     assert!(catalog::SERVER_SETS_SQL.contains("WHERE COUNT_STAR>0"));
 }
@@ -319,7 +323,7 @@ fn native_distribution_bounds_and_population_remain_exact_and_independent() {
     assert!(workload::histogram_observations(&[wrong_schema], "orders", &requested, 1).is_err());
     let sql = workload::histogram_query(&requested, 1).unwrap();
     assert!(!sql.contains(DIGEST));
-    assert!(sql.contains("SCHEMA_NAME=? AND DIGEST IN (?)") && sql.ends_with("LIMIT 2"));
+    assert!(sql.contains("SCHEMA_NAME=CAST(? AS BINARY) AND DIGEST IN (?)") && sql.ends_with("LIMIT 2"));
 }
 
 #[test]
@@ -496,14 +500,23 @@ fn a_list_with_a_limit_has_the_same_first_rows_each_time() {
             Histograms,
             Sequences,
         ] {
-            let sql = kind.query(flavor, version, 7);
+            let sql = kind.query(flavor, version, 7, HeldTables::LeftOut);
             assert!(sql.ends_with(" LIMIT 7") && sql.matches("ORDER BY ").count() == 1, "{sql}");
         }
+        let sequences = Sequences.query(flavor, version, 7, HeldTables::LeftOut);
+        let [begin, end] = match flavor {
+            Flavor::Mysql => {
+                [" ORDER BY IF(held.its_name IS NULL, t.AUTO_INCREMENT, NULL)/CASE ", " DESC, name LIMIT 7"]
+            }
+            // MariaDB is asked for some of its tables at a time, so the parts follow the order of the tables.
+            Flavor::Mariadb => [" ORDER BY CAST(t.TABLE_NAME AS BINARY)", " LIMIT 7"],
+        };
+        assert!(sequences.contains(begin) && sequences.ends_with(end), "{sequences}");
         for kind in [operational::Kind::Waits, operational::Kind::Files, operational::Kind::Tables] {
-            let sql = kind.query(flavor, version, 7);
+            let sql = kind.query(flavor, version, 7, operational::Way::Usual);
             assert!(sql.contains("SUM_TIMER_WAIT DESC") && sql.ends_with("_NAME LIMIT 7"), "{sql}");
         }
-        let transactions = operational::Kind::Transactions.query(flavor, version, 7);
+        let transactions = operational::Kind::Transactions.query(flavor, version, 7, operational::Way::Usual);
         assert!(transactions.ends_with("ORDER BY trx_started, trx_id LIMIT 7"), "the oldest ones: {transactions}");
     }
 }

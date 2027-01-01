@@ -2,7 +2,7 @@
 use crate::collector_fleet::MissingIdentity;
 use culprit_model::{
     CaptureIdentity, DatabaseIdentity, ErrorCode, Result, SourceState, StateSourceCoverage, UnplacedAnswer,
-    error::ErrorDiagnostic,
+    coverage::HiddenStart, error::ErrorDiagnostic,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -74,7 +74,8 @@ pub struct FleetCollectionEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub native_coverage: Option<SourceState>,
-    /// The sources of a complete capture that couldn't be read, each with its reason. The others have their rows.
+    /// The sources of a complete capture that couldn't be read, or only in part because the login lacks a right or because
+    /// a server writes its log in a way that Culprit can't use. Each has its reason. The others have their rows.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<StateSourceCoverage>>", optional)]
     pub unavailable_sources: Vec<StateSourceCoverage>,
@@ -88,6 +89,11 @@ pub struct FleetCollectionEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub untracked_sessions: Option<UntrackedSessions>,
+    /// The server hid only when it was started. The sessions of this activity poll are followed all the same, but a restart
+    /// between two polls can stay unseen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hidden_start: Option<Box<HiddenStart>>,
     /// How many query texts and plans the server didn't deliver in time although each was asked for alone. They rest before
     /// the next try. Only a query history knows it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -114,7 +120,19 @@ pub struct FleetCollectionEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub followup_delay_ms: Option<u64>,
+    /// It is complete because it had waited too long already, and its server is still too busy for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub past_load: bool,
     pub times: WorkTimes,
+}
+
+impl FleetCollectionEvent {
+    /// The server answered that it doesn't have what this read asks for. The read is complete with that, and nobody asks
+    /// again before the server has changed.
+    pub fn is_not_offered(&self) -> bool {
+        self.diagnostic.as_ref().is_some_and(ErrorDiagnostic::is_not_offered)
+    }
 }
 
 /// Where the time of one piece of scheduled work went, in milliseconds. The parts follow each other. One that the work
@@ -310,6 +328,8 @@ pub enum MonitoringGapReason {
     Capacity,
     /// The server was asked, and it is healthy, but this read isn't one that it answers.
     Refused,
+    /// Some troubles of this server are only in its log, and nobody has named the files of it.
+    LogNotRead,
 }
 
 /// Configured names, and why a connection can't be used. Native proof, SQL and credentials never enter enrollment
@@ -321,7 +341,7 @@ pub struct MonitoringGap {
     pub target: String,
     pub recipe_id: Option<String>,
     pub reason: MonitoringGapReason,
-    /// What is wrong with the saved connection, or why the server refuses this read.
+    /// What is wrong with the saved connection, why the server refuses this read, or what only the log of the server shows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub cause: Option<String>,

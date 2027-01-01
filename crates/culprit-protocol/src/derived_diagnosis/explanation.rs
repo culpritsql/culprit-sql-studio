@@ -188,6 +188,7 @@ impl IncidentExplanation {
             revision_reference,
             victim_summary: messages.victim_summary.render(),
             original_interval,
+            trouble: None,
             case: DerivedCase { machines: self.machines, ..DerivedCase::new(verdict, claims, self.participants) },
             earlier: None,
             developer_action: messages.developer_action.render(),

@@ -207,9 +207,7 @@ pub fn capture_context<D: RangeDomain<Source: PublishedSource>>(
         schema_digest: json!(manifest.contract.schema_digest()),
         resource_id: json!(target.telemetry_id()?),
         source_id: json!(captured.scope_id),
-        database_selector: json!(
-            target.database().map(culprit_protocol::IncidentDatabaseSelector::from_route).transpose()?
-        ),
+        database_selector: json!(culprit_protocol::IncidentDatabaseSelector::of(target)?),
         logical_source_id: json!(D::logical_source_id(source)?),
         source_name: json!(source.source_name()),
         engine: json!(target.engine()),

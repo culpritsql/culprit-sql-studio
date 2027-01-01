@@ -2,7 +2,7 @@ use super::fixture::{row, selection, target_row};
 use super::*;
 use crate::row::{Val, replace};
 use crate::session::scripted::FakeRead;
-use culprit_model::Counter;
+use culprit_model::{Counter, StateSourceCoverage};
 
 #[test]
 fn one_selected_metadata_relation_preserves_exact_ids_native_units_and_fixed_layout_witness() {
@@ -64,7 +64,7 @@ async fn native_wide_zero_and_each_null_are_independent_gauges_with_no_empty_row
         let row = column.map(|column| replace(&row(), &[(column, Val::Null)])).unwrap_or_else(row);
         let mut reader = FakeRead::new(vec![Ok(vec![row])]);
         let result = read(&mut reader, &selection(), &original, permission(16)).await.unwrap();
-        let point = result.point.unwrap();
+        let point = result.1.unwrap();
         assert!(point.is_valid());
         if column.is_none() {
             assert_eq!(point.allocated_table_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
@@ -88,7 +88,7 @@ async fn missing_native_memory_row_is_unknown_and_inconsistent_or_negative_popul
         ],
     );
     let mut reader = FakeRead::new(vec![Ok(vec![absent.clone()])]);
-    assert!(read(&mut reader, &selection(), &original, permission(16)).await.unwrap().point.is_none());
+    assert!(read(&mut reader, &selection(), &original, permission(16)).await.unwrap().1.is_none());
     for data in [
         vec![replace(&absent, &[("memory_used_by_table_kb", Val::Int(1))])],
         vec![replace(&row(), &[("row_present", Val::Null)])],
@@ -121,4 +121,53 @@ async fn same_batch_recreated_object_role_permission_layout_or_clock_changes_can
         let mut reader = FakeRead::new(vec![Ok(vec![replace(&row(), &[(name, value)])])]);
         assert!(read(&mut reader, &selection(), &original, permission(16)).await.is_err(), "{name}");
     }
+}
+
+#[tokio::test]
+async fn a_table_is_looked_at_after_its_server_and_in_the_same_role() {
+    let owner = crate::local_source::fixture::local_owner("2020-01-01T06:00:00Z").await;
+    let target = selection();
+    let asked = AskedAbout { target: &target, owner: &owner, limit: 1 };
+    for (name, value) in [("updateability", "READ_ONLY"), ("observed_at", "2020-01-01T05:59:59.9Z")] {
+        let mut io = FakeRead::new(vec![Ok(vec![replace(&target_row(), &[(name, Val::Text(value.into()))])])]);
+        let Err(refused) = TableMemory::look(&mut io, &asked).await else { panic!("{name}") };
+        assert_eq!(
+            (CollectionStop::from_error(&refused), io.calls.len()),
+            (CollectionStop::SourceChanged, 1),
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_answer_counts_the_row_that_it_has() {
+    let owner = crate::local_source::fixture::local_owner("2020-01-01T06:00:00Z").await;
+    let target = selection();
+    let asked = AskedAbout { target: &target, owner: &owner, limit: 1 };
+    let context = owner.completed(&owner).unwrap();
+    let looked = decode_target(&target_row(), &target).unwrap();
+    let mut io = FakeRead::new(vec![Ok(vec![row()])]);
+    let (selected, memory) = read(&mut io, &target, &looked, permission(16)).await.unwrap();
+    for (memory, records, state) in [(memory, 1, SourceState::Collected), (None, 0, SourceState::Empty)] {
+        let answer = TableMemory::answer(memory, &selected, &asked, &context).unwrap();
+        assert_eq!((answer.coverage.records, answer.rows.len()), (records, records as usize));
+        assert_eq!(answer.coverage.state, state);
+    }
+}
+
+#[test]
+fn a_table_that_could_not_be_measured_has_no_observed_answer() {
+    let mut seen = Box::new(decode_target(&target_row(), &selection()).unwrap().metadata);
+    seen.dmv_permission = Some(false);
+    let (from, until) = ("2020-01-01T06:00:00Z", "2020-01-01T06:00:01Z");
+    let fits = |seen: &<TableMemory as crate::reads::ListedAbout>::Seen, coverage: &StateSourceCoverage| {
+        let bounds = ObservationBounds::new(from, until).unwrap();
+        TableMemory::fits_capture(&Captured { target: &selection(), seen, coverage, bounds })
+    };
+    let refused = seen.coverage(0);
+    assert!(fits(&seen, &refused));
+    for state in [SourceState::Collected, SourceState::Empty] {
+        assert!(!fits(&seen, &StateSourceCoverage { state, ..refused.clone() }), "{state:?}");
+    }
+    assert!(!fits(&seen, &StateSourceCoverage { records: 1, ..refused }));
 }

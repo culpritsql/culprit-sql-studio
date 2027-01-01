@@ -11,7 +11,11 @@ use crate::{
     row::{NativeRow, integer, invalid_data},
     suspect_pages::SuspectPageSample,
 };
-use culprit_model::{Coverage, Result, Source, coverage::UnreadCount, resources::SequenceCapacity};
+use culprit_model::{
+    Coverage, Result, Source,
+    coverage::{ChosenBy, SourcePart, UnreadCount},
+    resources::SequenceCapacity,
+};
 mod scan;
 pub use scan::StorageScan;
 
@@ -24,8 +28,16 @@ pub struct SequenceReading {
 #[derive(Clone)]
 pub enum OperationalRows {
     Spaces(Vec<SpaceReading>),
-    Files { spaces: Vec<SpaceReading>, files: Vec<MssqlDatabaseFile>, unread_counts: Vec<UnreadCount> },
-    Sequences(Vec<SequenceReading>),
+    Files {
+        spaces: Vec<SpaceReading>,
+        files: Vec<MssqlDatabaseFile>,
+        unread_counts: Vec<UnreadCount>,
+    },
+    /// Those closest to their end, and how many there are.
+    Sequences {
+        rows: Vec<SequenceReading>,
+        all: u64,
+    },
     SuspectPages(SuspectPageSample),
 }
 
@@ -41,7 +53,7 @@ impl OperationalRows {
         let matches = match self {
             Self::Spaces(_) => source == LOG_CAPACITY.name || source == crate::sources::TEMP_CAPACITY.name,
             Self::Files { .. } => source == FILE_CAPACITY.name,
-            Self::Sequences(_) => source == crate::sources::SEQUENCE_CAPACITY.name,
+            Self::Sequences { .. } => source == crate::sources::SEQUENCE_CAPACITY.name,
             // The typed suspect-pages read retains history separately from measured capacity.
             Self::SuspectPages(_) => false,
         };
@@ -65,7 +77,7 @@ impl OperationalRows {
                     points.push(bind(OperationalRow::File { key: file.key()?, file }));
                 }
             }
-            Self::Sequences(rows) => {
+            Self::Sequences { rows, .. } => {
                 points.extend(rows.into_iter().map(|reading| bind(OperationalRow::Sequence(reading))));
             }
             Self::SuspectPages(_) => return Err(invalid_data()),
@@ -82,7 +94,7 @@ impl OperationalRows {
         let (spaces, files) = match self {
             Self::Spaces(spaces) => (spaces, Vec::new()),
             Self::Files { spaces, files, .. } => (spaces, files),
-            Self::Sequences(_) | Self::SuspectPages(_) => return Err(invalid_data()),
+            Self::Sequences { .. } | Self::SuspectPages(_) => return Err(invalid_data()),
         };
         let sample = |key, body| StorageSample { source: source.into(), key, body };
         let mut points: Vec<_> =
@@ -99,7 +111,18 @@ impl OperationalRows {
     pub fn unread_counts(&self) -> &[UnreadCount] {
         match self {
             Self::Files { unread_counts, .. } => unread_counts,
-            Self::Spaces(_) | Self::Sequences(_) | Self::SuspectPages(_) => &[],
+            Self::Spaces(_) | Self::Sequences { .. } | Self::SuspectPages(_) => &[],
+        }
+    }
+
+    /// What the answer lacks although nothing failed.
+    pub fn part(&self) -> Option<SourcePart> {
+        match self {
+            Self::Sequences { rows, all } if *all > rows.len() as u64 => {
+                Some(SourcePart::Chosen { of: *all, by: ChosenBy::ClosestToEnd })
+            }
+            Self::SuspectPages(point) => point.row.part(),
+            Self::Spaces(_) | Self::Files { .. } | Self::Sequences { .. } => None,
         }
     }
 
@@ -107,7 +130,7 @@ impl OperationalRows {
         match self {
             Self::Spaces(rows) => rows.len(),
             Self::Files { spaces, files, .. } => spaces.len() + files.len(),
-            Self::Sequences(rows) => rows.len(),
+            Self::Sequences { rows, .. } => rows.len(),
             Self::SuspectPages(_) => 1,
         }
     }
@@ -119,7 +142,7 @@ impl OperationalRows {
             Self::Files { spaces, files, .. } => {
                 spaces.iter().all(local) && files.iter().all(|file| file.database == database)
             }
-            Self::Sequences(_) => true,
+            Self::Sequences { .. } => true,
             Self::SuspectPages(point) => point.row.database == database,
         }
     }
@@ -152,13 +175,13 @@ pub const LOG_CAPACITY: Source = Source {
     name: crate::pressure_checks::allocation::LOG_CAPACITY_SOURCE,
     reads: culprit_model::key!("provider.mssql.source.log_capacity"),
     delivers: &[],
-    needs: crate::rights::STATE,
+    needs: crate::rights::SERVER_STATE.named,
 };
 pub const FILE_CAPACITY: Source = Source {
     name: crate::pressure_checks::allocation::FILE_CAPACITY_SOURCE,
     reads: culprit_model::key!("provider.mssql.source.file_capacity"),
     delivers: &[],
-    needs: crate::rights::OPEN,
+    needs: crate::rights::OPEN.named,
 };
 
 /// One query family after its connection has settled. Failures still own their source coverage.

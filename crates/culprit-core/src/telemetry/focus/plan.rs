@@ -30,6 +30,9 @@ pub enum QuestionStart<'a> {
     WholePoll(&'a DiagnosticEvidenceRef),
     /// The row of a later read, and the whole poll that this read was for. The read names that poll.
     LaterRow(&'a DiagnosticEvidenceRef),
+    /// The row that opened the incident, about an execution that the server wrote down. The same can have failed again
+    /// since, and that is another execution.
+    Record(&'a DiagnosticEvidenceRef),
 }
 
 /// What the engine makes out of a row of a later read. The caller authenticates that read and the poll that it was for.
@@ -56,16 +59,18 @@ impl DiagnosticEpisode {
         if let Some(selector) = self.signal.recorded_execution_selector() {
             return vec![selector];
         }
-        let shared = if self.signal.asks_about_those_involved() {
-            if !self.needs_blocking_statements() {
-                return vec![RecipeSelector::Focused(FocusedRecipeKind::Blocking)];
-            }
-            Some(FocusedRecipeKind::Blocking)
+        let own = || EngineFocus::next(&self.scope.target.engine(), self);
+        let questions = if self.signal.asks_about_those_involved() {
+            // Who has the lock is gone with the wait. The SQL that the poll recorded can be looked up later as well.
+            let recorded = if self.needs_blocking_statements() { own() } else { vec![] };
+            [FocusedRecipeKind::Blocking].into_iter().chain(recorded).collect::<Vec<_>>()
+        } else if self.signal.asks_about_its_work() {
+            let statement = self.needs_its_statement().then_some(FocusedRecipeKind::Blocking);
+            own().into_iter().chain(statement).chain([FocusedRecipeKind::CurrentRequestWork]).collect()
         } else {
-            self.signal.is_only_slow().then_some(FocusedRecipeKind::CurrentRequestWork)
+            own()
         };
-        let own = EngineFocus::next(&self.scope.target.engine(), self);
-        own.into_iter().chain(shared).map(RecipeSelector::Focused).collect()
+        questions.into_iter().map(RecipeSelector::Focused).collect()
     }
 
     /// A question about something that no poll shows, or one that follows from an answer, starts from that read. For any
@@ -73,6 +78,9 @@ impl DiagnosticEpisode {
     pub fn question_start(&self, selector: &RecipeSelector) -> QuestionStart<'_> {
         if let Some(row) = self.signal.seen_by_read().map(|seen| seen.row).or_else(|| self.leads_on_from()) {
             return QuestionStart::LaterRow(row);
+        }
+        if self.signal.recorded_execution_selector().as_ref() == Some(selector) {
+            return QuestionStart::Record(&self.first);
         }
         match selector.whole_poll() {
             Some(whole) => QuestionStart::WholePoll(self.row_in(whole)),
@@ -109,7 +117,7 @@ impl DiagnosticEpisode {
         if self.signal.asks_about_those_involved() {
             return self.plan_blocking_focus(source, original, reference);
         }
-        if matches!(self.signal, DiagnosticSignal::Activity { .. }) {
+        if self.signal.asks_about_its_work() {
             return self.plan_current_request_work_focus(source, original, reference);
         }
         self.plan_engine_question(source, original, reference, None)
@@ -136,7 +144,11 @@ impl DiagnosticEpisode {
         if seen.reference != Some(reference) {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let plan = if matches!(selector, RecipeSelector::Focused(FocusedRecipeKind::Blocking)) {
+        let asks_for_a_chain = matches!(selector, RecipeSelector::Focused(FocusedRecipeKind::Blocking));
+        if asks_for_a_chain && self.signal.asks_about_its_work() {
+            return self.plan_its_statement(poll.source(), seen.observation, reference);
+        }
+        let plan = if asks_for_a_chain {
             self.plan_blocking_focus(poll.source(), seen.observation, reference)?
         } else {
             self.plan_engine_question(poll.source(), seen.observation, reference, Some(poll))?

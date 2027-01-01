@@ -1,5 +1,6 @@
 //! Which statements a capture can rank, and how far it read their hour. A query history says both itself. For counters, the
-//! engine says whose they are, and the read says since when it counts.
+//! engine says whose they are, and the read says since when it counts. For a report with the end of a log, the engine says
+//! which parts of the hour it has.
 //!
 //! This is also the only place that says whether a capture belongs to an incident of such hours.
 use super::{
@@ -8,21 +9,24 @@ use super::{
 };
 use culprit_checks::ledger::hour_of;
 use culprit_model::{
-    Result, UtcInstant, derived_diagnosis::CollectedQueryPopulation, error_detail::CollectionStop, ledger::UtcHour,
-    locate_error,
+    Result, TelemetryInterval, UtcInstant, derived_diagnosis::CollectedQueryPopulation, error_detail::CollectionStop,
+    ledger::UtcHour, locate_error,
 };
 use culprit_protocol::{
-    CollectionTarget, CountedHistory, CountedSource, DiagnosticAncestryReference, DiagnosticAncestryRole,
-    DiagnosticEvidenceRef, IntervalRecording, QueryIdGeneration, SourcePartition, diagnostic_revision::RevisionEpisode,
+    CollectionTarget, CountedHistory, CountedNumbers, CountedSource, DiagnosticAncestryReference,
+    DiagnosticAncestryRole, DiagnosticEvidenceRef, IntervalRecording, QueryIdGeneration, SourcePartition,
+    diagnostic_revision::RevisionEpisode,
 };
 
-/// `None` if this isn't the name of statement counters whose hours can be ranked.
+/// `None` if this isn't the name of a read whose statements can be ranked by the hour.
 pub(in crate::telemetry) fn counted_source(target: &CollectionTarget, name: &str) -> Option<&'static CountedSource> {
     let source = crate::engines::builtin_analysis_policies().counted_source(&target.engine());
     source.filter(|source| source.name == name)
 }
 
 pub(crate) struct RecordedIn {
+    /// The ledger keeps the hours under this name.
+    pub source: String,
     pub query_ids: QueryIdGeneration,
     pub recording: IntervalRecording,
 }
@@ -70,6 +74,9 @@ impl<'a> CapturedHistory<'a> {
         if self.source.query_history().is_some() {
             return self.source.recorded_until().as_ref() == Some(at);
         }
+        if let Some((_, parts)) = self.source.logged_parts() {
+            return parts.iter().any(|part| UtcInstant::parse(&part.until).is_ok_and(|until| until == *at));
+        }
         let read = self.source.observation.snapshot();
         let Some((from, until)) = read.and_then(|read| {
             Some((UtcInstant::parse(&read.observed_from).ok()?, UtcInstant::parse(&read.observed_until).ok()?))
@@ -83,13 +90,15 @@ impl<'a> CapturedHistory<'a> {
 
     /// Whether this capture is about the time after that too.
     fn read_past(&self, at: &UtcInstant) -> bool {
-        match self.source.query_history() {
-            Some(_) => self.source.recorded_until().is_some_and(|until| *at <= until),
-            None => {
+        let read = match (self.source.query_history(), self.source.logged_parts()) {
+            (Some(_), _) => self.source.recorded_until(),
+            (None, Some((_, parts))) => parts.last().and_then(|part| UtcInstant::parse(&part.until).ok()),
+            (None, None) => {
                 let read = self.source.observation.snapshot();
-                read.and_then(|read| UtcInstant::parse(&read.observed_until).ok()).is_some_and(|until| *at <= until)
+                read.and_then(|read| UtcInstant::parse(&read.observed_until).ok())
             }
-        }
+        };
+        read.is_some_and(|until| *at <= until)
     }
 }
 
@@ -155,12 +164,31 @@ impl DiagnosticEpisode {
 }
 
 impl CollectionDescription {
-    /// `None` if this isn't a read of statement counters, or if nobody knows which server they are from.
+    /// `None` if this read doesn't have what every statement did, or if nobody knows which server it is from.
     pub(crate) fn counted_history(&self) -> Option<CountedHistory> {
-        if self.observation.snapshot()?.dataset != SnapshotDataset::StatementCounters {
-            return None;
-        }
-        (counted_source(&self.target, &self.source)?.history)(&self.partition).ok()
+        (self.counted_source()?.history)(&self.partition).ok()
+    }
+
+    fn counted_source(&self) -> Option<&'static CountedSource> {
+        let dataset = self.observation.snapshot()?.dataset;
+        let counted = counted_source(&self.target, &self.source)?;
+        let has_every_statement = match counted.numbers {
+            // The read of their texts can have the same name.
+            CountedNumbers::SinceReadBefore => dataset == SnapshotDataset::StatementCounters,
+            // So can the answer to a question about one of its rows.
+            CountedNumbers::InParts(_) => dataset == SnapshotDataset::Operational && self.own_scope().is_none(),
+        };
+        has_every_statement.then_some(counted)
+    }
+
+    /// The name of the log that a report has the end of, and the full parts of an hour that it has from there. `None` for
+    /// every other read.
+    pub fn logged_parts(&self) -> Option<(&'static str, Vec<TelemetryInterval>)> {
+        let CountedNumbers::InParts(logged) = self.counted_source()?.numbers else { return None };
+        let report = self.observation.snapshot()?;
+        let from = UtcInstant::parse(&report.observed_from).ok()?;
+        let read = report.sources.iter().find(|read| read.source == logged.log)?;
+        Some((logged.log, (logged.of_read)(&from, read)))
     }
 
     /// Whether the texts in this capture are those of the server whose hours an incident with this scope is about. A server
@@ -179,11 +207,17 @@ impl CollectionDescription {
     /// `None` if this capture has no statements of that history.
     pub(crate) fn recorded_in(&self, history: &CollectedQueryPopulation) -> Option<RecordedIn> {
         if let Some(history) = self.query_history() {
-            return Some(RecordedIn { query_ids: history.query_ids.clone(), recording: history.recording });
+            let (query_ids, recording) = (history.query_ids.clone(), history.recording);
+            return Some(RecordedIn { source: self.source.clone(), query_ids, recording });
         }
         let counted = self.counted_history().filter(|counted| counted.population == *history)?;
+        let source = match self.counted_source()?.numbers {
+            CountedNumbers::SinceReadBefore => &self.source,
+            CountedNumbers::InParts(logged) => logged.log,
+        };
         // Work that can be missing is marked in the numbers.
-        Some(RecordedIn { query_ids: counted.query_ids, recording: IntervalRecording::Throughout })
+        let recording = IntervalRecording::Throughout;
+        Some(RecordedIn { source: source.into(), query_ids: counted.query_ids, recording })
     }
 
     /// Since when these statements are counted.
@@ -192,6 +226,9 @@ impl CollectionDescription {
             return UtcInstant::parse(&history.interval.from).ok();
         }
         self.counted_history()?;
+        if let Some((_, parts)) = self.logged_parts() {
+            return UtcInstant::parse(&parts.first()?.from).ok();
+        }
         records.into_iter().find_map(|record| match record {
             TelemetryRecord::Operational(Observation { body: ObservationBody::StatementPopulation(all), .. }) => {
                 all.since.as_ref().map(|since| since.observed_at.clone())
@@ -220,6 +257,7 @@ impl CollectionDescription {
             measurement_scope,
             native_epoch,
             only_writer: false,
+            hidden_start: None,
         };
         scope.is_valid().then_some(scope).ok_or_else(invalid)
     }

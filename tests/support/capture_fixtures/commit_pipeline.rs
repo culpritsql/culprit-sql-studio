@@ -319,7 +319,7 @@ fn mutate_after(original: &mut CommitPipelineOriginalFixture, case: CommitPipeli
         }
         CommitPipelineCase::ChangedRole => {
             if let SourceObservation::Snapshot {
-                header: Some(SnapshotCaptureHeader::LocalResource { database_writable }),
+                header: Some(SnapshotCaptureHeader::LocalResource { database_writable, .. }),
                 ..
             } = &mut original.source.observation
             {
@@ -359,7 +359,7 @@ fn other_provider(case: CommitPipelineCase) -> CommitPipelineFixture {
         source: result.focus.source.clone(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
-            epoch: Some(result.focus.epoch.clone()),
+            epoch: result.focus.epoch.clone(),
             database_writable: Some(true),
             at: "2020-01-01T12:00:01Z".into(),
             observed_from: "2020-01-01T12:00:01Z".into(),

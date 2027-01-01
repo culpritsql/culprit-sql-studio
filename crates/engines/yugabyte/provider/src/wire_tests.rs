@@ -9,7 +9,12 @@ use culprit_protocol::{
     lost_read::{RecordedSessions, SessionJournal},
     text_query::{ArrayParameter, NoticeRead, Row},
 };
-use culprit_yugabyte_knowledge::family::settings::SettingsRead;
+use culprit_yugabyte_knowledge::{
+    docdb::{LongWaits, NodeId, Visibility, Window, long_waits_sql},
+    family::settings::SettingsRead,
+    long_waits::{NotAsked, OtherNodes, Sampled, WaitedFor, YsqlStorageOperation, long_waits},
+    probe::AshRequests,
+};
 use culprit_yugabyte_portable::ID;
 use lost_read::Login::{self, Admin, Limited};
 use std::time::Duration;
@@ -89,6 +94,285 @@ async fn live_ysql_cut_reads_end_at_the_limit_that_the_server_confirmed() {
 
 #[tokio::test]
 #[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
+async fn live_ysql_session_goes_on_after_a_statement_that_the_server_ended_at_the_limit_that_it_was_given() {
+    culprit_pgwire_host::read::native_acceptance::timeout_confirmed(&login(Admin, server())).await;
+}
+
+/// A session that changes the catalog of the server. When a statement fails after such a change, the server runs it again.
+struct Catalog(culprit_pgwire::ObservedSession);
+
+impl Catalog {
+    async fn open() -> Self {
+        let session = login(Admin, server()).connect_observed(culprit_pgwire_host::COLLECTOR).await.unwrap();
+        let catalog = Self(session);
+        // A test that failed leaves its table behind, and the next one has to show its own result.
+        for sql in [
+            "SET default_transaction_read_only = off",
+            "DROP TABLE IF EXISTS public.changes",
+            "CREATE TABLE public.changes(id int)",
+        ] {
+            catalog.run(sql).await;
+        }
+        catalog
+    }
+    async fn run(&self, sql: &str) {
+        let own = tagged(sql);
+        let sends = async || self.0.fixture_client().batch_execute(&own).await;
+        let mut sent = sends().await;
+        // Another session changed the catalog at the same moment. The server asks for a new try and has done nothing.
+        for _ in 0..5 {
+            if !matches!(&sent, Err(error) if culprit_pgwire_host::sql_state(error) == Some("40001")) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            sent = sends().await;
+        }
+        sent.unwrap_or_else(|error| panic!("{sql}: {error:?}"));
+    }
+    async fn count(&self, sql: &str) -> u64 {
+        query_one(self.0.fixture_client(), sql).await.unwrap().unwrap().text("count").unwrap().parse().unwrap()
+    }
+    async fn change(&self) {
+        const VERSION: &str = "SELECT sum(current_version) AS count FROM pg_catalog.pg_yb_catalog_version";
+        let before = self.count(VERSION).await;
+        self.run("ALTER TABLE public.changes ADD COLUMN more int").await;
+        self.run("ALTER TABLE public.changes DROP COLUMN more").await;
+        assert!(self.count(VERSION).await > before, "the catalog has to change, or the test shows nothing");
+    }
+    /// How many sessions run a statement with this text.
+    async fn running(&self, text: &str) -> u64 {
+        self.count(&format!(
+            "SELECT count(*) FROM pg_catalog.pg_stat_activity
+             WHERE state = 'active' AND pid <> pg_catalog.pg_backend_pid() AND query LIKE '%{text}%'"
+        ))
+        .await
+    }
+    async fn until_running(&self, texts: &[&str]) {
+        for text in texts {
+            let runs = async {
+                while self.running(text).await == 0 {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(20), runs).await.unwrap_or_else(|_| panic!("nobody runs {text}"));
+        }
+    }
+    async fn close(self) {
+        self.run("DROP TABLE public.changes").await;
+    }
+}
+
+/// Without the statement in front, the server runs each of them again, with a whole new limit. Our own stop ends that second
+/// run and with it the session.
+#[tokio::test]
+#[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
+async fn live_ysql_read_ends_at_its_limit_although_the_catalog_has_changed_meanwhile() {
+    let (catalog, connector) = (Catalog::open().await, login(Admin, server()));
+    let changes = async {
+        loop {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            catalog.change().await;
+        }
+    };
+    tokio::select! {
+        biased;
+        _ = culprit_pgwire_host::read::native_acceptance::timeout_confirmed(&connector) => (),
+        () = changes => unreachable!(),
+    }
+    catalog.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
+async fn live_ysql_statement_in_front_of_a_read_has_our_mark_and_takes_none_of_its_time() {
+    use culprit_model::workload::StatementOrigin;
+    let budget = CollectionBudget { statement_timeout_ms: 2_000, ..Default::default() };
+    let mut reader = ReadSession::new(login(Admin, server()), budget);
+    let observer = Catalog(login(Admin, server()).connect_observed(INTERACTIVE).await.unwrap());
+    reader.query("SELECT 1", 1).await.unwrap();
+    let read = reader.query("SELECT pg_catalog.pg_sleep(1.5) AS fronted", 1);
+    let shown = async {
+        observer.until_running(&["fronted"]).await;
+        let sql = "SELECT query FROM pg_catalog.pg_stat_activity
+                   WHERE state = 'active' AND pid <> pg_catalog.pg_backend_pid() AND query LIKE '%fronted%'";
+        query_one(observer.0.fixture_client(), sql).await.unwrap().unwrap().text("query").unwrap()
+    };
+    let (answer, shown) = tokio::join!(read, shown);
+    assert_eq!(answer.unwrap().len(), 1);
+    let origin = |text: &str| StatementOrigin::from_sql_for_grammar(text, crate::DRIVER.owner().grammar());
+    let template = culprit_model::Digest::sha256(b"SELECT pg_catalog.pg_sleep(1.5) AS fronted");
+    assert!(shown.starts_with("SET default_transaction_read_only = on"), "{shown}");
+    assert_eq!(origin(&shown), (StatementOrigin::CulpritMonitoring, Some(template)), "{shown}");
+    let setting = reader.query("SELECT pg_catalog.current_setting('default_transaction_read_only') AS own", 1).await;
+    assert_eq!(setting.unwrap()[0].text("own").as_deref(), Some("on"));
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+
+    let ours = "FROM pg_stat_statements WHERE query LIKE 'SET default_transaction_read_only = on%__YB_STAT_PLANS_SKIP%'
+                OR query LIKE '%AS fronted%culprit:monitor%'";
+    let kept =
+        culprit_pgwire_host::rows::checked_query(observer.0.fixture_client(), &format!("SELECT query {ours}"), 100)
+            .await
+            .unwrap();
+    let kept: Vec<_> = kept.iter().map(|row| row.text("query").unwrap()).collect();
+    println!("{kept:#?}");
+    assert!(kept.iter().any(|text| text.starts_with("SET")) && kept.iter().any(|text| text.contains("fronted")));
+    for text in &kept {
+        assert!(origin(text).0.is_culprit(), "{text}");
+        assert!(text.trim_end().ends_with(culprit_pgwire::rows::TAG), "a scan leaves it out by its end: {text}");
+    }
+}
+
+/// It names a table at its start and asks for its size later. By then the table is gone.
+#[tokio::test]
+#[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
+async fn live_ysql_read_of_a_table_that_was_dropped_meanwhile_is_sent_once_more() {
+    let catalog = Catalog::open().await;
+    let sql = "SELECT pg_table_size(c.oid) AS early, pg_sleep(2), pg_table_size(c.oid) AS late
+               FROM pg_class c WHERE c.relname = 'dropped_meanwhile'";
+    let limited = || ReadSession::new(login(Admin, server()), CollectionBudget::default());
+    for (mut reader, asked) in [(limited(), 2), (limited().continuing_after_a_stop(), 3)] {
+        catalog.run("CREATE TABLE public.dropped_meanwhile(id int)").await;
+        reader.query("SELECT 1", 1).await.unwrap();
+        let drops = async {
+            catalog.until_running(&["dropped_meanwhile"]).await;
+            catalog.run("DROP TABLE public.dropped_meanwhile").await;
+        };
+        let (answer, ()) = tokio::join!(reader.query_with_state(sql, 10), drops);
+        let answer = answer.map(|rows| rows.len()).map_err(|failure| {
+            println!("{:?}", failure.error);
+            (failure.sql_state.map(|state| state.code().to_owned()), failure.error.message.to_string())
+        });
+        println!("{answer:?}");
+        assert_eq!(culprit_protocol::text_query::MeteredQuery::queries(&reader), asked + 1, "{answer:?}");
+        match asked {
+            2 => assert_eq!(
+                answer.unwrap_err(),
+                (Some("XX000".into()), "Database operation failed: Other failure (code XX000)".into())
+            ),
+            _ => assert_eq!(answer.unwrap(), 0, "the table is gone"),
+        }
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+    catalog.close().await;
+}
+
+/// How a statement of a person ended.
+struct Told {
+    stop: Option<culprit_protocol::CollectionStop>,
+    words: String,
+    took: Duration,
+    rows: u64,
+}
+
+fn shown_error(error: &culprit_model::Error) -> String {
+    [Some(&error.message), error.hint.as_ref()].into_iter().flatten().cloned().collect::<Vec<_>>().join(" ")
+}
+
+/// Nothing goes in front of the statement of a person. A read of theirs runs in a block, where the server repeats nothing. It
+/// can run a change again that has failed, and what we say has to be true then, too.
+#[tokio::test]
+#[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
+async fn live_ysql_statement_of_a_person_is_told_as_it_ended_although_the_server_can_run_it_again() {
+    use culprit_protocol::CollectionStop;
+    use std::time::Instant;
+    let (catalog, provider) = (Catalog::open().await, YugabyteProvider::new(&local()).unwrap());
+    catalog.run("CREATE TABLE public.written(name text)").await;
+    // Only the first run of such a change sleeps for a minute. A sequence keeps its number when that run is rolled back.
+    let change = |name: &str, again: u32| {
+        format!(
+            "INSERT INTO public.written SELECT 'person_{name}'
+             WHERE pg_sleep(CASE WHEN nextval('public.runs_{name}') = 1 THEN 60 ELSE {again} END)::text = ''"
+        )
+    };
+    let changes = [("stopped", 60), ("ends_quickly", 0), ("late", 60)];
+    for (name, _) in changes {
+        catalog.run(&format!("CREATE SEQUENCE public.runs_{name}")).await;
+    }
+    let (changed, _) = tokio::sync::broadcast::channel::<()>(1);
+    let is_changed = || {
+        let mut changed = changed.subscribe();
+        async move { changed.recv().await.unwrap() }
+    };
+    // A read of a person goes through a cursor, and then the server shows only that.
+    let shown = |name: &str| if name == "read" { "FETCH FORWARD".into() } else { format!("person_{name}") };
+    let catalog = &catalog;
+    let provider = &provider;
+    let told = |name: &'static str, sql: String, stop: bool| {
+        let changed = is_changed();
+        async move {
+            let started = Instant::now();
+            let asked = async {
+                match stop {
+                    true => changed.await,
+                    false => std::future::pending().await,
+                }
+            };
+            let answer = culprit_read::stoppable(asked, async {
+                if name == "read" { provider.preview(&sql, 1).await } else { provider.execute(&sql, 1).await }
+            })
+            .await
+            .unwrap();
+            let took = started.elapsed();
+            // Nothing of it may go on when we say how it ended.
+            let runs = catalog.running(&shown(name)).await;
+            let rows =
+                catalog.count(&format!("SELECT count(*) FROM public.written WHERE name = 'person_{name}'")).await;
+            let words = match &answer {
+                Ok(result) => format!("{:?}", result.messages),
+                Err(error) => shown_error(error),
+            };
+            println!("{name}: after {took:?}, with {rows} rows written, the person reads: {words}");
+            assert_eq!(runs, 0, "{name}");
+            Told { stop: answer.err().map(|error| CollectionStop::from_error(&error)), words, took, rows }
+        }
+    };
+    let sql = |index: usize| change(changes[index].0, changes[index].1);
+    let read = "SELECT pg_sleep(60)".to_owned();
+    let alters = async {
+        let all = ["stopped", "ends_quickly", "late", "read"].map(shown);
+        catalog.until_running(&all.each_ref().map(String::as_str)).await;
+        catalog.change().await;
+        changed.send(()).unwrap();
+    };
+    let (stopped, quick, late, read, ()) = tokio::join!(
+        told("stopped", sql(0), true),
+        told("ends_quickly", sql(1), true),
+        told("late", sql(2), false),
+        told("read", read, false),
+        alters,
+    );
+    let (limit, preview) = (culprit_model::limits::QUERY_TIMEOUT, culprit_model::limits::PREVIEW_TIMEOUT);
+    // The answer "cancelled" can come after the storage has written a row, so nothing is said to be proven.
+    let check = "The change may have been made, all of it or a part. Check that before you run it again.";
+    let by_the_person = format!("The statement was stopped before it had finished. {check}");
+    let by_us = format!("The statement was still running after 30.0 s, so Culprit stopped it. {check}");
+    // The server itself ends the read at its limit, and a request to stop looks the same there.
+    let by_the_server = "The statement was still running after 5.0 s, so the server stopped it (code 57014). \
+                         Use a more selective query, or try again."
+        .to_owned();
+    // Our own stop comes one second after the server's limit, also when the server is in the second run by then.
+    for (told, stop, words, longest) in [
+        (&stopped, CollectionStop::Cancelled, by_the_person, Duration::from_secs(15)),
+        (&late, CollectionStop::TimedOut, by_us, limit + Duration::from_secs(5)),
+        (&read, CollectionStop::TimedOut, by_the_server, preview + Duration::from_secs(3)),
+    ] {
+        assert_eq!((told.stop, told.rows, &told.words), (Some(stop), 0, &words));
+        assert!(told.took < longest, "{stop:?} after {:?}", told.took);
+    }
+    assert!(late.took >= limit && read.took >= preview, "something else ended them");
+    // The request to stop ended its first run, and the second one was done before the next request. Then the person reads that
+    // it's committed.
+    let committed = culprit_model::t!("provider.pgwire.result.committed").to_string();
+    let is_told = (quick.stop.is_none(), quick.words.contains(&committed));
+    assert_eq!(is_told, (quick.rows == 1, quick.rows == 1), "{} with {} rows", quick.words, quick.rows);
+    for (name, _) in changes {
+        catalog.run(&format!("DROP SEQUENCE public.runs_{name}")).await;
+    }
+    catalog.run("DROP TABLE public.written").await;
+}
+
+#[tokio::test]
+#[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
 async fn live_ysql_question_about_a_cut_read_is_answered_for_a_login_without_extra_rights() {
     let read = async |port, journal| sleep(login(Limited, port), journal).await;
     let ask = async |sessions: &RecordedSessions| login(Limited, server()).check_lost_read(sessions).await;
@@ -109,6 +393,64 @@ async fn restarted_server_has_ended_a_cut_read() {
     let read = async |port, journal| sleep(login(Limited, port), journal).await;
     let ask = async |port, sessions: &RecordedSessions| login(Limited, port).check_lost_read(sessions).await;
     lost_read::a_restart_ends_a_read(server(), read, ask).await;
+}
+
+/// Recorded on a healthy server of 2026.1.2.0: `FOR i IN .. LOOP UPDATE .. SET changes = 5 WHERE id = ..; COMMIT; END LOOP`.
+/// One letter for what its session did in each second: it works, it commits, or it waits for the row to change. From the
+/// first of these waits to the last one it's 49 seconds.
+const A_LOOP: &str = "CACCACCWACACAAAWCCCAAWWCCWWCAWCCWWAWCCAWCWCWAACAAWAWACAAWCCC";
+
+/// The server looks for the long waits in samples that were recorded, so no test has to wait for them.
+async fn long_waits_in(sessions: &[(&str, &str)]) -> Vec<(YsqlStorageOperation, WaitedFor)> {
+    const SAMPLES: &str = "pg_catalog.yb_active_session_history(to_timestamp((($1::text[])[1])::float8),\
+                           to_timestamp((($1::text[])[2])::float8))";
+    let (begin, minutes) = (1_800_000_000.0, 5.0);
+    let window = Window::from_epoch_seconds(begin, begin + minutes * 60.0).unwrap();
+    let node = NodeId::parse(&"b".repeat(32)).unwrap();
+    let whose = LongWaits::OfThisNode(Some(&node));
+    let (sql, params) =
+        long_waits_sql(&whose, Visibility::AllStatistics, 1, &window, AshRequests::WithSession, 10).unwrap();
+    let seconds: Vec<_> = sessions
+        .iter()
+        .map(|(request, seconds)| {
+            assert!(seconds.bytes().all(|second| b"ACW".contains(&second)));
+            format!(
+                "SELECT to_timestamp({begin}+second) AS sample_time,'{request}'::uuid AS root_request_id,
+                (-42)::bigint AS query_id,'{}'::uuid AS top_level_node_id,4711 AS pid,0::bigint AS rpc_request_id,
+                'YSQL'::text AS wait_event_component,1::oid AS ysql_dbid,CASE substr('{seconds}',second,1)
+                    WHEN 'W' THEN 'TableWrite' WHEN 'C' THEN 'TransactionCommit' ELSE 'OnCpu_Active' END AS wait_event
+                FROM generate_series(1,{}) AS second",
+                node.as_str(),
+                seconds.len()
+            )
+        })
+        .collect();
+    let recorded = sql.replace(SAMPLES, &format!("({}) AS recorded", seconds.join(" UNION ALL ")));
+    assert_ne!(sql, recorded, "the statement reads the history of the server");
+    let mut reader = ReadSession::new(login(Admin, server()), CollectionBudget::default());
+    let rows = reader.query_array_rows(&recorded, ArrayParameter::Text(params), 11).await.unwrap();
+    let here = rows.iter().map(Sampled::decode).collect::<Result<Vec<_>>>().unwrap();
+    assert!(!matches!(reader.close().await, SourceShutdown::Unconfirmed));
+    let waits = long_waits(&node, 1, here, OtherNodes::NotAsked(NotAsked::NotAllowed));
+    waits.into_iter().map(|wait| (wait.operation.unwrap(), wait.waited_for)).collect()
+}
+
+/// The loop changes one row after the other, and each of them quickly. A single change that waits as long is a long wait, and
+/// the report says that nobody knows why.
+#[tokio::test]
+#[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
+async fn live_ysql_quick_changes_one_after_the_other_are_no_long_wait_and_a_single_slow_one_is() {
+    let [quick, slow] = ["00000001-1111-2222-3333-444444444444", "00000002-1111-2222-3333-444444444444"];
+    assert_eq!(long_waits_in(&[(quick, A_LOOP)]).await, []);
+    let held = format!("A{}C", "W".repeat(76));
+    let unknown = |waited_ms| {
+        let why = WaitedFor::Unknown { why: NotAsked::NotAllowed, waited_ms, slow_node: None };
+        (YsqlStorageOperation::Write, why)
+    };
+    assert_eq!(long_waits_in(&[(quick, A_LOOP), (slow, &held)]).await, [unknown(75_000)]);
+    // A loop in which one of the rows was held for a while. Only that time counts, also after the loop goes on.
+    let stops_once = format!("{A_LOOP}A{}A{A_LOOP}", "W".repeat(34));
+    assert_eq!(long_waits_in(&[(slow, &stops_once)]).await, [unknown(33_000)]);
 }
 
 /// The session of a real scan. Instead of one statement it sleeps, longer than a statement may run. The server

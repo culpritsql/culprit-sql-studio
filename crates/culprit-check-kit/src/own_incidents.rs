@@ -8,7 +8,7 @@ use culprit_model::{Result, i18n::Message, replication::NativeReplicationSample}
 use culprit_protocol::{
     DatasetFields, DiagnosticEvidenceRef,
     derived_diagnosis::explanation::IncidentExplanation,
-    diagnostic_revision::{Moment, NativeIncident, WorkRow},
+    diagnostic_revision::{NativeIncident, WorkRow},
     own_incidents::OwnIncident,
     own_rows::{FactOwner, OwnRows, RowView},
 };
@@ -93,12 +93,11 @@ pub trait OwnIncidents<Source, Row>: OwnRows<Source, Row> {
         row: &IncidentRow<'_, Self, Row>,
     ) -> Option<bool>;
 
-    /// When the row says that it happened. `None` for everything that lasts.
-    fn moment(
-        incident: &Self::Incident,
+    /// What the row says of the time of an incident, if its case doesn't keep that. `None` for every other row.
+    fn dated_row<'a>(
         read: &IncidentRead<'_, Self, Source>,
-        row: &IncidentRow<'_, Self, Row>,
-    ) -> Option<Moment>;
+        row: &IncidentRow<'a, Self, Row>,
+    ) -> Option<&'a <Self::Incident as OwnIncident>::DatedRow>;
 
     /// What the row says about work that starts again and again, such as a job, and the work itself as `happens_to` of its
     /// failures names it. `None` for a run that failed, which is an incident, and for every other row.
@@ -133,7 +132,7 @@ pub trait OwnIncidents<Source, Row>: OwnRows<Source, Row> {
     /// How far the trouble goes in a row whose own fact can't say it, because its source decides or because it holds plain
     /// counters. `None` for every other row. For a queue it is also what a row without anybody in it says, and a part that
     /// nobody could count has no number.
-    fn extent(read: &IncidentRead<'_, Self, Source>, row: &RowView<'_, Self, Row>) -> Option<Extent>;
+    fn extent(read: &IncidentRead<'_, Self, Source>, row: &IncidentRow<'_, Self, Row>) -> Option<Extent>;
 
     /// What the other rows of the same capture add to the words about its incidents, such as the step at which a run
     /// failed. `complete` says whether the host has every row. `None` if they add nothing.

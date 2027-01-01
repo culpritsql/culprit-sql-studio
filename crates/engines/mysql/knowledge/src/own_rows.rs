@@ -1,8 +1,13 @@
 //! Which rows a saved capture of MySQL or MariaDB may hold.
 
 use crate::{
-    capture_dataset::MysqlCaptureDataset, facts::MysqlFact, reads::native::operational::counter_set_fits,
-    session_memory::SessionMemorySnapshot, source_question::MysqlQuestion, synthesis::accepts_runtime_distribution,
+    capture_dataset::MysqlCaptureDataset,
+    facts::MysqlFact,
+    reads::native::operational::counter_set_fits,
+    session_memory::SessionMemorySnapshot,
+    source_question::MysqlQuestion,
+    synthesis::accepts_runtime_distribution,
+    thread_pool::{MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup},
 };
 use culprit_model::Result;
 use culprit_protocol::{
@@ -44,13 +49,23 @@ where
         let (target, _) = source.target_partition();
         let dataset = match rows {
             RowsOf::Dataset(dataset) => dataset,
-            RowsOf::Question(MysqlQuestion::GroupMemberLog, Answered { execution, single }) => {
-                let log = row.own.and_then(Self::member_log);
-                let fits = single.is_some() && *target == execution.target;
-                return Ok((fits && log.is_some_and(|log| log.matches_read(execution))).into());
+            RowsOf::Question(question, Answered { execution, single }) => {
+                let own = row.own;
+                let is_its_answer = match question {
+                    MysqlQuestion::GroupMemberLog => {
+                        own.and_then(Self::member_log).is_some_and(|log| log.matches_read(execution))
+                    }
+                    MysqlQuestion::ReplicaWriters => {
+                        own.and_then(Self::replica_writers).is_some_and(|found| found.matches_read(execution))
+                    }
+                    MysqlQuestion::ConflictLosers => {
+                        own.and_then(Self::conflict_losers).is_some_and(|found| found.matches_read(execution))
+                    }
+                    // Its answer is activity, which has rows of its own kind.
+                    MysqlQuestion::MetadataLockContext => false,
+                };
+                return Ok((is_its_answer && single.is_some() && *target == execution.target).into());
             }
-            // Its answer is activity, which has rows of its own kind.
-            RowsOf::Question(MysqlQuestion::MetadataLockContext, _) => return Ok(RowFits::No),
         };
         let (sample, body) = (row.row.sample(), row.row.shared_body());
         if let DatasetFields::Native(dataset) = dataset {
@@ -63,6 +78,11 @@ where
                 }
                 (MysqlCaptureDataset::RuntimeDistributions, _, Some(SharedBody::RuntimeDistribution(point))) => {
                     accepts_runtime_distribution(target, snapshot, point)
+                }
+                (MysqlCaptureDataset::ThreadPool, Some(Self::ThreadGroupSession(session)), _) => session.is_valid(),
+                (MysqlCaptureDataset::ThreadPool, _, Some(SharedBody::Counters(set))) => {
+                    sample.source.as_str() == MARIADB_THREAD_POOL_GROUPS
+                        && MariadbThreadGroup::recorded_in(set).is_some()
                 }
                 _ => false,
             }

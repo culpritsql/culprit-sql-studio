@@ -2,7 +2,7 @@
 //! cancellation and cleanup, and a declaration selects the query and decodes each field.
 
 use crate::CollectionBudget;
-use culprit_model::{Result, error_detail::CollectionStop};
+use culprit_model::{Result, coverage::UnplacedAnswer, error_detail::CollectionStop};
 
 /// Separator used by `string_agg` in catalog queries; it cannot appear in identifiers.
 pub const LIST_SEPARATOR: char = '\u{1f}';
@@ -88,6 +88,15 @@ pub trait QueryRead: Send {
     fn connection_ended(&self) -> bool {
         false
     }
+    /// What the server called its version when this session logged in, in its own words. It costs no statement, but it opens
+    /// the session. `None` if a session doesn't keep it.
+    async fn server_version(&mut self) -> Result<Option<String>> {
+        Ok(None)
+    }
+    /// While the server waits for other servers, it doesn't look at the limit of its statement. So it can say only after this
+    /// time that it has ended one of the next statements, and a session with a clock of its own waits for that. The server's
+    /// limit and the total time of the read stay as they are.
+    fn server_may_answer_after(&mut self, _most: std::time::Duration) {}
     async fn query(&mut self, sql: &str, row_limit: usize) -> Result<Vec<Row>>;
     async fn batch_execute(&mut self, sql: &str) -> Result<()> {
         self.query(sql, culprit_model::limits::MAX_RESULT_ROWS).await.map(|_| ())
@@ -107,8 +116,13 @@ pub trait MeteredQuery: QueryRead {
 
 /// A read whose later statements can get less time than the budget gives each of them.
 pub trait TimedQuery: QueryRead {
-    /// Never gives a statement more time than it had.
+    /// Never gives a statement more time than it had. Only this side stops a later one, and that ends the session.
     fn shorten_statements(&mut self, most: std::time::Duration);
+    /// The server has just got this limit for the rest of the session. So it ends a later statement itself, and the session
+    /// goes on.
+    fn server_stops_after(&mut self, most: std::time::Duration) {
+        self.shorten_statements(most);
+    }
 }
 
 /// Whether a statement that asks for one row more than `requested` left out rows. At the largest budget a declaration's
@@ -161,6 +175,27 @@ pub trait ReadBinding: Send + Sync {
     fn ensure_active(&self) -> Result<()>;
     /// The first held session fixes the generation for discovery, binding and final observation.
     fn check_connection(&self, generation: Option<u64>) -> Result<()>;
-    fn bind_native(&self, context: &crate::NativeReadContext, generation: Option<u64>) -> Result<()>;
-    fn verify_final(&self, context: &crate::NativeReadContext, generation: Option<u64>) -> Result<()>;
+    /// `hidden` is the part that the server didn't say about itself, with the reason. Without a reason such a part is
+    /// refused, because then nobody could tell the user what to do about it.
+    fn bind_server(
+        &self,
+        context: &crate::NativeReadContext,
+        hidden: Option<&UnplacedAnswer>,
+        generation: Option<u64>,
+    ) -> Result<()>;
+    /// Whether the same run of the same server still answers in the same role. It has to say as much about itself as it did
+    /// at the start of the read.
+    fn verify_server(
+        &self,
+        context: &crate::NativeReadContext,
+        hidden: Option<&UnplacedAnswer>,
+        generation: Option<u64>,
+    ) -> Result<()>;
+    /// For a server that says both what it is and since when it runs.
+    fn bind_native(&self, context: &crate::NativeReadContext, generation: Option<u64>) -> Result<()> {
+        self.bind_server(context, None, generation)
+    }
+    fn verify_final(&self, context: &crate::NativeReadContext, generation: Option<u64>) -> Result<()> {
+        self.verify_server(context, None, generation)
+    }
 }

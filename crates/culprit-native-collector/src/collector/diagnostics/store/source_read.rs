@@ -186,7 +186,7 @@ fn is_known(before: Option<&DiagnosticEpisode>, stage: &SourceReadStage) -> bool
 /// Whether the incident took over this stage from this other one. Only the one that asked passes its answer on.
 fn gave_answer(asker: &DiagnosticEpisode, taker: &DiagnosticEpisode, stage: &SourceReadStage) -> bool {
     let own = stage.asked_as.as_ref().and_then(|asked| asker.source_reads.get_focus(asked));
-    asker.scope == taker.scope && own.is_some_and(|own| own.asked_as.is_none() && own.state == stage.state)
+    asker.scope.same_scope(&taker.scope) && own.is_some_and(|own| own.asked_as.is_none() && own.state == stage.state)
 }
 
 fn stage_event<'a>(

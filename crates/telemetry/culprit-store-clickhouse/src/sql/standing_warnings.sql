@@ -1,6 +1,6 @@
 WITH Found AS (
     SELECT RangeId,CaseId,CheckId,OriginalObservedUntil,RecordedAt AS InterpretationRecordedAt,FindingId FROM CulpritFindingsV1
-    WHERE $STORED AND DatabaseSelector={database:String} AND NOT Inactive AND OriginalObservedUntil>=$WINDOW_FROM AND OriginalObservedUntil<=$WINDOW_UNTIL
+    WHERE $STORED AND DatabaseSelector IN ($DATABASES) AND NOT Inactive AND OriginalObservedUntil>=$WINDOW_FROM AND OriginalObservedUntil<=$WINDOW_UNTIL
         AND JSONExtractString(ifNull(Outlook,''),'kind')!='' AND RangeId IN (SELECT RangeId FROM $PUBLISHED) AND (RangeId,CaseId) NOT IN ($OVERRULED_FINDINGS)
     ORDER BY $JUDGED_LAST_FIRST LIMIT 1 BY CaseId
 ), Judged AS (

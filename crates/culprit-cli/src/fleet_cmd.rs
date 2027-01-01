@@ -88,11 +88,13 @@ fn event_line(event: &FleetCollectionEvent, format: Format) -> Result<String> {
         }
     }
     for source in &event.unavailable_sources {
-        line.push('\n');
-        line.push_str(&culprit_model::t!("evidence.named_source_unavailable", name = &source.source));
-        if let Some(answer) = &source.refused {
-            line.push(' ');
-            line.push_str(&answer.message().render());
+        let nothing = (source.state == culprit_model::SourceState::Unavailable)
+            .then(|| culprit_model::t!("evidence.named_source_unavailable", name = &source.source));
+        let why = source.missing_rows_message().map(|why| why.render());
+        let told = nothing.into_iter().chain(why).collect::<Vec<_>>().join(" ");
+        if !told.is_empty() {
+            line.push('\n');
+            line.push_str(&told);
         }
     }
     for reason in event.cut_lists.iter().filter_map(culprit_model::StateSourceCoverage::cut_message) {
@@ -107,6 +109,10 @@ fn event_line(event: &FleetCollectionEvent, format: Format) -> Result<String> {
             line.push(' ');
             line.push_str(&answer.message().render());
         }
+    }
+    if let Some(hidden) = &event.hidden_start {
+        line.push('\n');
+        line.push_str(&hidden.message().render());
     }
     for diagnostic in crate::output::diagnostic_lines(event.diagnostic.as_ref()) {
         line.push('\n');
@@ -164,8 +170,12 @@ fn description(event: &FleetCollectionEvent) -> String {
 
 #[cfg(test)]
 mod tests {
-    use culprit_model::error::{ExpectedValue, FoundValue, RefusedAnswer};
-    use culprit_model::{ErrorCode, StateSourceCoverage, UnplacedAnswer};
+    use culprit_model::error::{DeclaredRight, ExpectedValue, FoundValue, RefusedAnswer, SourceRefusal};
+    use culprit_model::{
+        ErrorCode, StateSourceCoverage, UnplacedAnswer,
+        coverage::{HiddenStart, SourceFailure},
+        coverage::{UnreadFiles, UnreadLog},
+    };
     use culprit_protocol::{CollectionStatus, FleetCollectionEvent, FleetWork, RefusedFollowup, UntrackedSessions};
 
     use super::*;
@@ -209,6 +219,7 @@ mod tests {
             unavailable_sources: vec![],
             cut_lists: vec![],
             untracked_sessions: None,
+            hidden_start: None,
             resting_definitions: None,
             capture: None,
             error_code: Some(failure.code),
@@ -217,6 +228,7 @@ mod tests {
             gap: None,
             refused_followup: None,
             followup_delay_ms: None,
+            past_load: false,
             times: Default::default(),
         };
         let prior = event_line(&event, Format::Text).unwrap();
@@ -247,6 +259,7 @@ mod tests {
             unavailable_sources: vec![],
             cut_lists: vec![],
             untracked_sessions: None,
+            hidden_start: None,
             resting_definitions: None,
             capture: None,
             error_code: Some(error.code),
@@ -255,6 +268,7 @@ mod tests {
             gap: None,
             refused_followup: None,
             followup_delay_ms: None,
+            past_load: false,
             times: Default::default(),
         };
         assert_eq!(
@@ -277,6 +291,7 @@ mod tests {
             unavailable_sources: vec![],
             cut_lists: vec![],
             untracked_sessions: None,
+            hidden_start: None,
             resting_definitions: None,
             capture: None,
             error_code: Some(error.code),
@@ -285,6 +300,7 @@ mod tests {
             gap: None,
             refused_followup: None,
             followup_delay_ms: None,
+            past_load: false,
             times: Default::default(),
         };
         assert_eq!(
@@ -310,6 +326,7 @@ mod tests {
             next_allowed_seconds: None,
             gap: None,
             untracked_sessions: None,
+            hidden_start: None,
             resting_definitions: None,
             refused_followup: Some(RefusedFollowup {
                 rest_hours: 1,
@@ -317,12 +334,28 @@ mod tests {
                 repeated: false,
             }),
             followup_delay_ms: None,
+            past_load: false,
             times: Default::default(),
         };
         assert_eq!(
             event_line(&event, Format::Text).unwrap(),
             "shop refused mssql.worker-starvation because the login lacks a right. The collector asks again in \
              1 h at the earliest.\nIt needs a role."
+        );
+        let start = culprit_model::UnplacedAnswer::new("ServerStartTime", None).needs("##MS_ServerStateReader##");
+        let hidden = culprit_model::error::SourceRefusal::hidden_server(&start).into_error();
+        let without_the_start = FleetCollectionEvent {
+            schedule: "mssql.blocking".into(),
+            error_code: Some(hidden.code),
+            diagnostic: hidden.diagnostic().cloned(),
+            refused_followup: Some(RefusedFollowup { rest_hours: 1, missing_right: None, repeated: false }),
+            ..event.clone()
+        };
+        assert_eq!(
+            event_line(&without_the_start, Format::Text).unwrap(),
+            "shop refused mssql.blocking because the login lacks a right. The collector asks again in 1 h at the \
+             earliest.\nFailure class: database.permission\nThe login doesn't have the right \
+             ##MS_ServerStateReader##, which this read needs."
         );
         let refusal = culprit_model::error::SourceRefusal::unapproved_release("MySQL 8.0.40", &["MySQL 8.4"]);
         let unsupported = FleetCollectionEvent {
@@ -367,12 +400,14 @@ mod tests {
                 unavailable_sources: vec![],
                 cut_lists: vec![],
                 untracked_sessions: None,
+                hidden_start: None,
                 resting_definitions: None,
                 capture: None,
                 error_code: Some(error.code),
                 diagnostic: error.diagnostic().cloned(),
                 next_allowed_seconds: Some(120),
                 followup_delay_ms: None,
+                past_load: false,
                 times: Default::default(),
                 gap: None,
                 refused_followup: None,
@@ -410,6 +445,7 @@ mod tests {
             unavailable_sources: vec![],
             cut_lists: vec![],
             untracked_sessions: None,
+            hidden_start: None,
             resting_definitions: None,
             capture: None,
             error_code: None,
@@ -418,6 +454,7 @@ mod tests {
             gap: None,
             refused_followup: None,
             followup_delay_ms: None,
+            past_load: false,
             times: Default::default(),
         };
         let complete = description(&event);
@@ -441,12 +478,21 @@ mod tests {
         let refused = CollectionStop::InvalidPage.error().with_refused_answer(answer.clone());
         let refused =
             StateSourceCoverage::unavailable("topology".into(), refused.code, None).with_refused_answer(&refused);
-        event.unavailable_sources = vec![missing, refused];
+        let role = SourceFailure::missing(&[DeclaredRight::everywhere("SEE THE LOG")]);
+        let hidden = StateSourceCoverage::unavailable("log".into(), role.clone(), None);
+        let half = StateSourceCoverage::observed("history".into(), 1, false).with_failure(Some(role));
+        let left_out = UnreadFiles { without_zone: 2, ..UnreadFiles::default() };
+        let logged = StateSourceCoverage::collected("native-failures".into(), 0)
+            .with_unread_log(Some(UnreadLog::Files(left_out)));
+        event.unavailable_sources = vec![missing, refused, hidden, half, logged];
+        let needs = "The login doesn't have the right SEE THE LOG, which this read needs.";
         assert_eq!(
             event_line(&event, Format::Text).unwrap(),
             format!(
-                "{complete}\nlocal-state was unavailable.\ntopology was unavailable. {}",
-                answer.message().render()
+                "{complete}\nlocal-state was unavailable.\ntopology was unavailable. {}\nlog was unavailable. {needs}\n{needs}\n{}",
+                answer.message().render(),
+                "The times of 2 entries in the server's log don't say how they relate to UTC, so the entries were left \
+                 out. Culprit can read them if the server writes the times of its log in UTC."
             )
         );
         let json = serde_json::to_value(&event).unwrap();
@@ -468,6 +514,25 @@ mod tests {
                 event_line(&event, Format::Text).unwrap(),
                 format!("{complete}\nSession incidents can't be tracked for shop, because {reason}")
             );
+        }
+        event.untracked_sessions = None;
+        let answer = UnplacedAnswer::new("started_at", Some("Shop Tier")).needs("SEE THE START");
+        event.hidden_start = Some(Box::new(HiddenStart { answer, ran_since: None }));
+        assert_eq!(
+            event_line(&event, Format::Text).unwrap(),
+            format!(
+                "{complete}\nThe server doesn't say when it was started, because the login lacks SEE THE START. Culprit \
+                 still follows the sessions, but it can't always tell whether the server was restarted between two reads."
+            )
+        );
+        event.hidden_start = None;
+        let refused =
+            SourceRefusal::missing_for_every_read("sys.first_view", &[DeclaredRight::everywhere("SEE THE VIEW")])
+                .into_error();
+        event.diagnostic = refused.diagnostic().cloned();
+        let lines = event_line(&event, Format::Text).unwrap();
+        for said in ["sys.first_view", "SEE THE VIEW", "nothing can be collected here"] {
+            assert!(lines.contains(said), "{lines}");
         }
     }
 }

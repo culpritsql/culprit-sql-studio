@@ -9,7 +9,7 @@ use culprit_mssql::request_work::memory::ExecutionGrantState;
 use culprit_mssql::test_support::statement;
 use culprit_mssql_portable::reports::focus::{FocusSourceState, RequestMemoryMembership};
 
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 

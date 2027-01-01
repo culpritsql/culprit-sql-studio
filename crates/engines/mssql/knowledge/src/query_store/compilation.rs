@@ -1,6 +1,6 @@
 //! Native query incarnation and compilation counters are scoped to one original logical database.
 use crate::query_store::identity::{
-    query_store_database_namespace, query_store_query_identity_is_complete, query_store_query_incarnation_key,
+    query_store_owner, query_store_query_identity_is_complete, query_store_query_incarnation_key,
 };
 use crate::row::{NativeRow, RowError, optional_count, optional_nonnegative_number};
 use culprit_check_kit::compiling::{AskedEachRun, CompileMemoryWords, CompilingWords};
@@ -11,7 +11,7 @@ use culprit_model::{
     time::{canonical_time, valid_reset},
     workload::StatementOrigin,
 };
-use culprit_protocol::{CollectionStop, NativeReadContext};
+use culprit_protocol::{CollectionStop, NativeReadContext, QueryIdGeneration, QueryIdOwner};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 pub mod baseline;
@@ -39,10 +39,10 @@ pub const WORDS: CompilingWords = CompilingWords {
     counts: catalog_key!("core.engines.mssql.query_store.first_compile"),
 };
 
-/// This source's durable namespace is Query Store's logical database. Neither a compute epoch, endpoint alias
-/// nor a selected runtime replica group can substitute for a missing native database incarnation.
-pub fn compilation_namespace(context: &NativeReadContext) -> Option<String> {
-    context.is_valid().then(|| query_store_database_namespace(&context.target, &context.partition)).flatten()
+/// Whose query IDs the counters of one read have. Neither the run of the server, another name for it nor a group of
+/// replicas can stand in for the state of the database.
+pub fn compilation_owner(context: &NativeReadContext, query_ids: &QueryIdGeneration) -> Option<QueryIdOwner> {
+    context.is_valid().then(|| query_store_owner(&context.target, &context.partition, query_ids)).flatten()
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
@@ -50,6 +50,8 @@ pub fn compilation_namespace(context: &NativeReadContext) -> Option<String> {
 pub struct MssqlQueryCompilation {
     /// Native references are scoped by the capture's database, not a different profile's definition ID.
     pub identity: NativeQueryIdentity,
+    /// Which state of that database the query ID belongs to. After a restore, another query can have the same ID.
+    pub query_ids: QueryIdGeneration,
     /// Complete bounded original definition, qualified against this exact query incarnation. It may have been
     /// read before these counters; availability is independent and a prefix cannot establish statement policy.
     pub statement: DefinitionPayload,
@@ -89,6 +91,7 @@ impl MssqlQueryCompilation {
     }
     pub fn is_valid(&self) -> bool {
         valid_identity(&self.identity)
+            && self.query_ids.is_valid()
             && self.statement.is_valid()
             && self.last_compile_at.len() <= 64
             && canonical_time(&self.last_compile_at).is_ok()

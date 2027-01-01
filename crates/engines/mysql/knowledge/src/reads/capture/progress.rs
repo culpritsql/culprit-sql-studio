@@ -30,6 +30,7 @@ use crate::request_work::{
 };
 use culprit_model::{
     Result, StateSourceCoverage,
+    coverage::{SourcePart, WhyPartial},
     identity::{ActivityScopeBasis, FocusedRequestBinding, FocusedRequestMembership},
 };
 use culprit_protocol::request_work::{FocusedRequestOutcome, FocusedRequestRead, RequestOrigin};
@@ -88,7 +89,7 @@ async fn capture_from<R: QueryRead>(
         match native::statement(
             reader,
             session,
-            &before.connection.database_name,
+            before.connection.names(),
             before.instrumented,
             budget.max_sql_bytes as usize,
             host.owner().grammar(),
@@ -157,7 +158,7 @@ async fn capture_from<R: QueryRead>(
         let rechecked = native::statement(
             reader,
             session,
-            &before.connection.database_name,
+            before.connection.names(),
             before.instrumented,
             budget.max_sql_bytes as usize,
             host.owner().grammar(),
@@ -197,18 +198,15 @@ async fn capture_from<R: QueryRead>(
     {
         point.observation.work.stage = MysqlStageObservation::Unavailable { reason };
     }
-    let complete = context.has_qualified_local_owner()
-        && membership == FocusedRequestMembership::Observed
-        && point.as_ref().is_some_and(|point| {
-            !matches!(
-                point.observation.work.stage,
-                MysqlStageObservation::Unavailable { .. } | MysqlStageObservation::Unlinked
-            ) && point.observation.scope == ActivityScopeBasis::RequestDatabase
-        });
-    let mut coverage = StateSourceCoverage::observed(SOURCE.into(), u32::from(point.is_some()), complete);
-    if !complete {
-        coverage.stopped = Some(CollectionStop::SourceUnavailable);
-    }
+    let why = match &point {
+        _ if !context.has_qualified_local_owner() => Some(WhyPartial::UnknownServer),
+        _ if membership == FocusedRequestMembership::NotObserved => Some(WhyPartial::RequestsGone),
+        Some(point) if membership == FocusedRequestMembership::Observed => why_partial(&point.observation),
+        _ => Some(WhyPartial::LeftOut),
+    };
+    let mut coverage = StateSourceCoverage::collected(SOURCE.into(), u32::from(point.is_some()))
+        .with_part(why.map(SourcePart::Because));
+    coverage.stopped = why.map(|_| CollectionStop::SourceUnavailable);
     let observations = point.iter().map(|point| point.observation.clone()).collect();
     let snapshot =
         FocusedRequestRead { context, coverage, outcome: FocusedRequestOutcome { binding, membership }, observations };
@@ -216,6 +214,17 @@ async fn capture_from<R: QueryRead>(
         return Err(source_native::invalid());
     }
     Ok(Captured { snapshot, point, plan, flavor: before.connection.flavor, running, session: independent_session })
+}
+
+fn why_partial(observation: &MysqlCurrentRequestWorkObservation) -> Option<WhyPartial> {
+    match observation.work.stage {
+        _ if observation.scope != ActivityScopeBasis::RequestDatabase => Some(WhyPartial::UnknownDatabase),
+        MysqlStageObservation::Unavailable { reason: MysqlStageUnavailable::InstrumentationDisabled } => {
+            Some(WhyPartial::FilteredLog)
+        }
+        MysqlStageObservation::Unavailable { .. } | MysqlStageObservation::Unlinked => Some(WhyPartial::LeftOut),
+        _ => None,
+    }
 }
 
 fn same_statement(before: &MysqlCurrentRequestWorkObservation, after: &MysqlCurrentRequestWorkObservation) -> bool {

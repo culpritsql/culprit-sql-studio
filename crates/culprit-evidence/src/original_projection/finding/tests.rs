@@ -97,7 +97,13 @@ fn a_finding_has_the_text_of_the_costliest_query_that_was_read() {
     let read = [("9", text("other")), ("3", text("third")), ("1", unread()), ("2", text("second"))];
     let definitions = read.map(|(id, sql)| DefinedQuery { identity: query(id), reference: link(0), sql });
     let named = |members: &[&str]| {
-        let member = |id: &&str| FamilyMember { query: query(id), object: None, plans: vec![], periods: vec![] };
+        let member = |id: &&str| FamilyMember {
+            query: query(id),
+            object: None,
+            object_lookup: None,
+            plans: vec![],
+            periods: vec![],
+        };
         let statement = StatementFamily {
             id: StatementId::HashOnly { hash: "0A".into(), schema: None },
             basis: FamilyBasis::QueryHashOnly,

@@ -3,7 +3,8 @@
 use culprit_core::telemetry::NativeDataset;
 use culprit_protocol::recipes::RecipeSubject;
 
-use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+use culprit_mssql::dataset::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlQuestion;
 
 use super::{MssqlBinding, MssqlProvider};
 use crate::mssql::telemetry::*;
@@ -48,14 +49,14 @@ fn readable_secondary_recovery_has_its_installed_recipe_contract() {
 fn current_request_work_has_its_installed_recipe_contract() {
     let recipe = installed_recipe("mssql.current-request-work");
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert_eq!(recipe.budget.max_queries, 11);
+    assert_eq!(recipe.budget.max_queries, 13);
 }
 
 #[test]
 fn execution_profile_has_its_installed_recipe_contract() {
     let recipe = installed_recipe("mssql.current-execution-profile");
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert_eq!(recipe.budget.max_queries, 16);
+    assert_eq!(recipe.budget.max_queries, 17);
 }
 
 #[test]
@@ -69,7 +70,7 @@ fn page_holders_has_its_installed_recipe_contract() {
     );
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert_eq!(recipe.subjects, [RecipeSubject::Database]);
+    assert_eq!(recipe.subjects, [RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)]);
     assert_eq!(recipe.budget.max_queries, 29, "twenty-eight reader queries and one possible session SET batch");
     assert_eq!(recipe.budget.statement_timeout_ms, 1000);
     assert_eq!(recipe.budget.total_timeout_ms, 5000);
@@ -100,7 +101,7 @@ fn page_tasks_has_its_installed_recipe_contract() {
     );
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert_eq!(recipe.subjects, [RecipeSubject::Database]);
+    assert_eq!(recipe.subjects, [RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)]);
 }
 
 #[test]
@@ -152,7 +153,7 @@ async fn the_provider_admits_only_its_supported_shared_route_without_opening_a_c
     assert_eq!(instance_waits.close().await, SourceShutdown::Quiescent);
     let recipe = installed_recipe("mssql.instance-wait-counters");
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert_eq!(recipe.budget.max_queries, 8);
+    assert_eq!(recipe.budget.max_queries, 9);
     let CollectionSubject::Shared { resource } = &mut wanted.subject else { unreachable!() };
     resource.kind = SharedResourceKind::Node;
     assert!(provider.telemetry_source(TelemetryRequest::Ordinary(&wanted)).is_err());
@@ -193,7 +194,7 @@ fn pool_operational_safety_is_restricted_to_explicit_pool_subjects() {
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!(recipe.subjects, [RecipeSubject::Shared(SharedResourceKind::Pool)]);
     assert_eq!(recipe.purpose, RecipePurpose::Baseline);
-    assert_eq!(recipe.budget.max_queries, 22);
+    assert_eq!(recipe.budget.max_queries, 23);
 }
 
 #[test]

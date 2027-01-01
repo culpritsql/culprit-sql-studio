@@ -37,6 +37,8 @@ pub struct Work {
     pub runs: i64,
     pub elapsed_ms: i64,
     pub lock_ms: i64,
+    /// What it wrote of the log. SQL Server says so since 2017, and a test that isn't about it leaves it out.
+    pub log_bytes: Option<i64>,
 }
 
 pub struct RecordedHours {
@@ -144,7 +146,14 @@ impl RecordedHours {
             ("max_duration", Val::Int(average.ceil() as i64)),
             ("avg_cpu_time", Val::Float(average / 10.0)),
         ];
-        self.measured(&replace(&identified_runtime(1, 1_000), &counted), work, hour)
+        let row = replace(&identified_runtime(1, 1_000), &counted);
+        let logged = work.log_bytes.map(|bytes| {
+            let each = Val::Int(bytes / work.runs);
+            let average = ("avg_log_bytes_used", Val::Float(bytes as f64 / work.runs as f64));
+            let [last, min, max] = ["last_log_bytes_used", "min_log_bytes_used", "max_log_bytes_used"];
+            [average, (last, each.clone()), (min, each.clone()), (max, each), ("stdev_log_bytes_used", Val::Float(0.0))]
+        });
+        self.measured(&logged.map_or(row.clone(), |logged| replace(&row, &logged)), work, hour)
     }
 
     fn waited(&self, work: &Work, hour: usize) -> NativeRow {

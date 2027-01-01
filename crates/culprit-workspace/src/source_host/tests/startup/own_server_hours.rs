@@ -14,11 +14,11 @@ use culprit_protocol::{CollectionStatus, DiagnosisRefusal};
 use std::collections::{BTreeMap, BTreeSet};
 
 const SHOP: &str = "shop";
-const SLOW: i64 = 3;
-const FAILS: i64 = 4;
+pub(super) const SLOW: i64 = 3;
+pub(super) const FAILS: i64 = 4;
 const USUAL: i64 = 5;
 /// In minutes. A new collector reads the hours that ended in the last two, and the first one here ended 105 minutes ago.
-const BEGINS_BEFORE: i64 = 15;
+pub(super) const BEGINS_BEFORE: i64 = 15;
 const QUERIES: [Query; 3] = [
     query(SLOW, "0000000000000003", "SELECT total FROM dbo.orders WHERE region=@region"),
     query(FAILS, "0000000000000004", "UPDATE dbo.basket SET items=items/@packs WHERE id=@id"),
@@ -30,7 +30,7 @@ const fn query(id: i64, hash: &'static str, sql: &'static str) -> Query {
 }
 
 /// `has_older`: Query Store has recorded for longer than these hours.
-fn recorded(first_ends: DateTime<Utc>, has_older: bool) -> RecordedHours {
+pub(super) fn recorded(first_ends: DateTime<Utc>, has_older: bool) -> RecordedHours {
     let queries = QUERIES.to_vec();
     RecordedHours { on_own_server: true, has_older, queries, first_ends, hours: hours(), shows_plans: true }
 }
@@ -38,7 +38,14 @@ fn recorded(first_ends: DateTime<Utc>, has_older: bool) -> RecordedHours {
 /// The hours that end before the first restart, before the second one, and after the restore. The first three show what
 /// is normal.
 fn hours() -> Vec<Vec<Work>> {
-    let runs = |query, runs, each_ms| Work { query, failed: false, runs, elapsed_ms: runs * each_ms, lock_ms: 0 };
+    let runs = |query, runs, each_ms| Work {
+        query,
+        failed: false,
+        runs,
+        elapsed_ms: runs * each_ms,
+        lock_ms: 0,
+        log_bytes: None,
+    };
     let usual = || runs(USUAL, 100, 6_000);
     let quiet = || vec![runs(SLOW, 10, 1_000), usual()];
     let heavy = || vec![runs(SLOW, 100, 30_000), usual()];
@@ -48,7 +55,7 @@ fn hours() -> Vec<Vec<Work>> {
 }
 
 #[derive(Default)]
-struct Log(Samples);
+pub(super) struct Log(Samples);
 
 impl ServiceReporter for Log {
     fn collection(&self, event: &FleetCollectionEvent) -> Result<()> {
@@ -76,7 +83,7 @@ impl Accepted for Log {
 }
 
 /// The latest revision of each incident, by its ID.
-fn incidents(delivered: &Delivered) -> BTreeMap<String, Row> {
+pub(super) fn incidents(delivered: &Delivered) -> BTreeMap<String, Row> {
     let mut latest = BTreeMap::<String, Row>::new();
     let revision = |row: &Row| string(row, "Revision").parse::<u32>().unwrap();
     for row in &delivered.incidents {
@@ -89,7 +96,7 @@ fn incidents(delivered: &Delivered) -> BTreeMap<String, Row> {
 }
 
 /// The one incident that names the text of this query.
-fn about(incidents: &BTreeMap<String, Row>, query: i64) -> (&String, &Row) {
+pub(super) fn about(incidents: &BTreeMap<String, Row>, query: i64) -> (&String, &Row) {
     let text = QUERIES.iter().find(|known| known.id == query).unwrap().sql;
     let table = text.split("dbo.").nth(1).unwrap().split(' ').next().unwrap();
     let names = |row: &Row| string(row, "Participants").contains(table);

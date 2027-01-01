@@ -1,6 +1,6 @@
 //! The Extended Events files that a person can supply.
 
-use crate::{facts::MssqlFact, native_failures::extended_events::decode_supplied, redact::redact_extended_events};
+use crate::{facts::MssqlFact, native_failures::extended_events::decode_supplied};
 use culprit_model::AdviceDisclosure;
 use culprit_mssql_portable::plan::{EVENT_XEL, EVENT_XML, ExtendedEventsFormat};
 use culprit_protocol::own_logs::{LogFormat, LogNames, OwnLogs};
@@ -42,7 +42,7 @@ where
             return false;
         }
         if !disclosure.allows_original() {
-            redact_extended_events(failures);
+            failures.redact_for_sharing();
         }
         true
     }

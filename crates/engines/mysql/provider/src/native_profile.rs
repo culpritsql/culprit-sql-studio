@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use culprit_model::{Result, error::SourceRefusal};
+use culprit_model::Result;
 use culprit_protocol::CollectionStop;
 use culprit_read::NativeProfileGuard;
 
@@ -14,16 +14,16 @@ type CompiledPolicyCheck = Arc<dyn Fn() -> Result<bool> + Send + Sync>;
 pub struct NativeProfile {
     pub(crate) guard: NativeProfileGuard,
     compiled_policy: Option<CompiledPolicyCheck>,
-    approved: Releases,
+    approved: Approved,
 }
 
 impl NativeProfile {
     pub(crate) fn new(guard: NativeProfileGuard, compiled_policy: Option<CompiledPolicyCheck>) -> Self {
-        Self { guard, compiled_policy, approved: measured::NONE }
+        Self { guard, compiled_policy, approved: Approved::NONE }
     }
 
     /// The releases that the policy covers for the read that this profile admits.
-    pub(crate) fn approved_for(self, approved: Releases) -> Self {
+    pub(crate) fn approved_for(self, approved: Approved) -> Self {
         Self { approved, ..self }
     }
 
@@ -48,19 +48,12 @@ impl NativeProfile {
     }
 
     pub(crate) fn verify_metadata(&self, metadata: &Metadata) -> Result<()> {
-        self.verify_version(metadata.connection.flavor, &metadata.connection.version)?;
-        // The current built-in policy was qualified on writable databases only.
-        if self.compiled_policy.is_some() && metadata.connection.read_only {
-            return Err(SourceRefusal::ReadOnly.into_error());
-        }
-        Ok(())
+        self.verify_version(metadata.connection.flavor, &metadata.connection.version)
     }
 }
 
 use crate::connect::Connector;
-use culprit_mysql_knowledge::reads::capture::profile::{
-    CaptureHost, CaptureProfile, Releases, check_release, measured,
-};
+use culprit_mysql_knowledge::reads::capture::profile::{Approved, CaptureHost, CaptureProfile, check_release};
 use culprit_protocol::NativeReadContext;
 
 impl CaptureProfile for NativeProfile {
@@ -116,8 +109,8 @@ mod tests {
             profile.verify_version(Flavor::Mysql, "8.4.0").is_err(),
             "a profile covers no release before its read is known"
         );
-        let profile = profile.approved_for(measured::EVERY);
-        let refused = profile.verify_version(Flavor::Mysql, "9.1.0").unwrap_err();
+        let profile = profile.approved_for(Approved::EVERY);
+        let refused = profile.verify_version(Flavor::Mysql, "5.7.44").unwrap_err();
         assert_eq!(CollectionStop::from_error(&refused), CollectionStop::SourceUnavailable);
         assert!(refused.diagnostic().unwrap().refusal.is_some());
         assert_eq!(checked.load(Ordering::Relaxed), 0);

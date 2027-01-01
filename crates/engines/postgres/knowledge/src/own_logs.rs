@@ -2,15 +2,10 @@
 
 use crate::{
     facts::PostgresFact,
-    native_failures::{
-        log::PostgresLogFailureObservation,
-        structured_logs::{decode_page, decode_supplied},
-    },
-    redact::redact_log_failures,
+    family::server_log::{StructuredFormat, decode_supplied, follow},
 };
-use culprit_model::{AdviceDisclosure, Result};
-use culprit_postgres_portable::capture::PostgresLogFormat;
-use culprit_protocol::own_logs::{LogFormat, LogNames, LogPage, OwnLogs, PageRows};
+use culprit_model::AdviceDisclosure;
+use culprit_protocol::own_logs::{Follow, LogFormat, LogNames, OwnLogs};
 
 #[cfg(test)]
 mod tests;
@@ -26,18 +21,30 @@ where
     const FORMATS: &'static [LogFormat<Self, Job>] = &[
         LogFormat {
             names: LogNames { format: "postgres-json", option: "json", extension: None, source: SOURCE },
-            read: |log| decode_supplied(log, PostgresLogFormat::Json),
-            follow: Some(|page| follow(page, PostgresLogFormat::Json, Self::PostgresLog)),
+            read: |log| decode_supplied(log, StructuredFormat::Json),
+            follow: Some(Follow {
+                next: |page| follow(page, StructuredFormat::Json, Self::PostgresLog),
+                began: |file| StructuredFormat::Json.began(file),
+                end_of_record: |bytes, is_quoted| StructuredFormat::Json.end_of_record(bytes, is_quoted),
+            }),
         },
         LogFormat {
             names: LogNames { format: "postgres-csv13", option: "csv13", extension: None, source: SOURCE },
-            read: |log| decode_supplied(log, PostgresLogFormat::Csv13),
-            follow: Some(|page| follow(page, PostgresLogFormat::Csv13, Self::PostgresLog)),
+            read: |log| decode_supplied(log, StructuredFormat::Csv13),
+            follow: Some(Follow {
+                next: |page| follow(page, StructuredFormat::Csv13, Self::PostgresLog),
+                began: |file| StructuredFormat::Csv13.began(file),
+                end_of_record: |bytes, is_quoted| StructuredFormat::Csv13.end_of_record(bytes, is_quoted),
+            }),
         },
         LogFormat {
             names: LogNames { format: "postgres-csv", option: "csv", extension: None, source: SOURCE },
-            read: |log| decode_supplied(log, PostgresLogFormat::Csv),
-            follow: Some(|page| follow(page, PostgresLogFormat::Csv, Self::PostgresLog)),
+            read: |log| decode_supplied(log, StructuredFormat::Csv),
+            follow: Some(Follow {
+                next: |page| follow(page, StructuredFormat::Csv, Self::PostgresLog),
+                began: |file| StructuredFormat::Csv.began(file),
+                end_of_record: |bytes, is_quoted| StructuredFormat::Csv.end_of_record(bytes, is_quoted),
+            }),
         },
     ];
 
@@ -47,19 +54,8 @@ where
             return false;
         }
         if !disclosure.allows_original() {
-            redact_log_failures(failures);
+            failures.redact_for_sharing();
         }
         true
     }
-}
-
-/// The failures of a page, each under the key of its place in the page.
-fn follow<Own>(
-    page: &LogPage<'_>,
-    format: PostgresLogFormat,
-    fact: impl Fn(Box<PostgresLogFailureObservation>) -> Own,
-) -> Result<PageRows<Own>> {
-    let (rows, bytes) = decode_page(page, format)?;
-    let keyed = |row: PostgresLogFailureObservation| Ok((row.key()?, fact(Box::new(row))));
-    Ok(PageRows { rows: rows.into_iter().map(keyed).collect::<Result<_>>()?, bytes })
 }

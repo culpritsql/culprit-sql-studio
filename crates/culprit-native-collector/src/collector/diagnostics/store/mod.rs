@@ -241,7 +241,7 @@ fn controller_key(parent: &DiagnosticCaptureRef, target: &CollectionTarget, vers
         controller_version: version,
         target: target.clone(),
         input: parent.clone(),
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![],

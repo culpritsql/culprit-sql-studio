@@ -39,8 +39,10 @@ mod ancestry;
 mod interpretation;
 mod named;
 mod records;
+mod servers;
 pub(in crate::replay) mod window;
 use ancestry::Ancestry;
+use named::NamedResource;
 pub use window::NamedWindowQuery;
 
 const INCIDENT_AROUND_SECONDS: i64 = 5 * 60;
@@ -93,22 +95,23 @@ impl IncidentRequest {
             }
             IncidentTime::Window { window, as_of } => Self::in_window(database, window, as_of, budget),
         };
-        request.discovery(None, None).within_budget(budget)?;
+        request.discovery(&request.database, None, None).within_budget(budget)?;
         Ok(request)
     }
     fn discovery(
         &self,
+        database: &IncidentDatabaseSelector,
         episode: Option<(&str, u32)>,
         after: Option<IncidentCandidateCursor>,
     ) -> IncidentDiscoveryRequest {
         let selection = match episode {
             Some((episode_id, controller_version)) => IncidentCandidateSelection::Episode {
-                database: self.database.clone(),
+                database: database.clone(),
                 episode_id: episode_id.into(),
                 controller_version,
             },
             None => IncidentCandidateSelection::Around {
-                database: self.database.clone(),
+                database: database.clone(),
                 from: self.from.clone(),
                 until: self.until.clone(),
             },
@@ -133,7 +136,8 @@ impl<D: ArchiveDomain> EvidenceService<D> {
     ) -> Result<IncidentReport<D>> {
         selector.validate()?;
         let request = IncidentRequest::for_selector(selector.database.clone(), time, budget)?;
-        complete_resource(self.session(budget, cancellation)?, &self.contract, selector, request).await
+        let resource = NamedResource::from(selector.clone());
+        complete_resource(self.session(budget, cancellation)?, &self.contract, resource, request).await
     }
 
     pub async fn incident(
@@ -141,7 +145,7 @@ impl<D: ArchiveDomain> EvidenceService<D> {
         request: &IncidentRequest,
         cancellation: &CancellationToken,
     ) -> Result<IncidentReport<D>> {
-        request.discovery(None, None).within_budget(request.budget)?;
+        request.discovery(&request.database, None, None).within_budget(request.budget)?;
         let session = self.session(request.budget, cancellation)?;
         Assembly::new(session, &self.contract, Originals::WithinRoom).read(request).await
     }
@@ -154,11 +158,13 @@ fn around_clock(at: &str) -> Result<chrono::DateTime<chrono::Utc>> {
 async fn complete_resource<'a, D: ArchiveDomain>(
     mut session: EvidenceSession<'a, D>,
     contract: &'a Contract,
-    selector: &PublishedResourceSelector,
+    resource: NamedResource,
     request: IncidentRequest,
 ) -> Result<IncidentReport<D>> {
-    session.validate_resource_selector(selector).await?;
-    Box::pin(Assembly::new(session, contract, Originals::WithinRoom).read(&request)).await
+    session.validate_resource_selector(&resource.selector).await?;
+    let mut assembly = Assembly::new(session, contract, Originals::WithinRoom);
+    assembly.servers = resource.servers;
+    Box::pin(assembly.read(&request)).await
 }
 
 /// One revision as the archive shows it to everybody.
@@ -172,6 +178,8 @@ struct SelectedRevision<Copy> {
 struct Assembly<'a, D: ArchiveDomain> {
     session: EvidenceSession<'a, D>,
     contract: &'a Contract,
+    /// Those of the database that is asked for. What happened to them happened to it.
+    servers: BTreeSet<IncidentDatabaseSelector>,
     /// A list opens one only for what the archive can't show. The detail of an incident opens those that it has room for.
     originals: Originals,
     captures: BTreeMap<String, Arc<EvidenceCapture<D>>>,
@@ -193,6 +201,23 @@ struct Assembly<'a, D: ArchiveDomain> {
     /// Something had no room any more. What was read before stays, and whoever asked is told that it isn't everything.
     is_limited: bool,
 }
+/// An episode, and the database or the server that it happened to.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct EpisodeOf {
+    episode_id: String,
+    controller_version: u32,
+    database: IncidentDatabaseSelector,
+}
+impl EpisodeOf {
+    fn new(incident: &impl ArchivedIncident) -> Result<Self> {
+        let entry = incident.entry();
+        Ok(Self {
+            episode_id: entry.episode_id.clone(),
+            controller_version: entry.controller_version,
+            database: incident.database().ok_or_else(invalid)?.clone(),
+        })
+    }
+}
 /// An incident that belongs to its revision, or why nobody can tell.
 type Proven<Incident> = std::result::Result<Incident, UnreadReason>;
 
@@ -206,6 +231,7 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
         Self {
             session,
             contract,
+            servers: BTreeSet::new(),
             originals,
             captures: BTreeMap::new(),
             metadata: BTreeMap::new(),
@@ -247,29 +273,45 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
         }
     }
     async fn collect(&mut self, request: &IncidentRequest) -> Result<()> {
-        let window = request.discovery(None, None);
+        // Its own incidents come first. Those of its servers get the room that is left.
+        let mut episodes = self.episodes_of(&request.database, request).await?;
+        self.find_servers(request).await?;
+        for server in self.servers.clone() {
+            match self.episodes_of(&server, request).await {
+                Ok(mut more) => episodes.append(&mut more),
+                Err(error) if self.stops_at(&error) => {
+                    self.note(IncidentReadGap::CandidateLimit);
+                    break;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        self.complete_episodes(request, episodes).await
+    }
+    async fn episodes_of(
+        &mut self,
+        database: &IncidentDatabaseSelector,
+        request: &IncidentRequest,
+    ) -> Result<BTreeSet<EpisodeOf>> {
+        let window = request.discovery(database, None, None);
         let around = self.discover(window.clone()).await?;
         let mut episodes = BTreeSet::new();
         for hint in &around.candidates {
             if let Some(incident) = self.candidate(hint, &window).await? {
-                episodes.insert((incident.entry().episode_id.clone(), incident.entry().controller_version));
+                episodes.insert(EpisodeOf::new(&incident)?);
             }
         }
         if around.next.is_some() {
-            self.gaps.push(IncidentReadGap::CandidateLimit);
+            self.note(IncidentReadGap::CandidateLimit);
         }
-        self.complete_episodes(request, episodes).await
+        Ok(episodes)
     }
-    async fn complete_episodes(
-        &mut self,
-        request: &IncidentRequest,
-        mut episodes: BTreeSet<(String, u32)>,
-    ) -> Result<()> {
+    async fn complete_episodes(&mut self, request: &IncidentRequest, mut episodes: BTreeSet<EpisodeOf>) -> Result<()> {
         if episodes.len() > MAX_INCIDENT_EPISODES {
             self.note(IncidentReadGap::EpisodeLimit);
             episodes = episodes.into_iter().take(MAX_INCIDENT_EPISODES).collect();
         }
-        for (episode, controller) in episodes {
+        for EpisodeOf { episode_id, controller_version, database } in episodes {
             let mut after = None;
             loop {
                 if self.candidate_rows as usize + MAX_INCIDENT_CANDIDATE_PAGE_ROWS as usize + 1
@@ -278,7 +320,7 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
                     self.note(IncidentReadGap::CandidateLimit);
                     break;
                 }
-                let selection = request.discovery(Some((&episode, controller)), after);
+                let selection = request.discovery(&database, Some((&episode_id, controller_version)), after);
                 let page = match self.discover(selection.clone()).await {
                     Ok(page) => page,
                     Err(error) if self.stops_at(&error) => {
@@ -513,12 +555,13 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
         };
         let description = capture.source().observation_envelope().diagnosis().ok_or_else(invalid)?;
         let entry = incident.entry();
-        let is_asked_for = incident.database() == Some(selection.selection.database())
+        let is_asked_for = incident.database() == selection.selection.database()
             && match &selection.selection {
                 IncidentCandidateSelection::Around { .. } => true,
                 IncidentCandidateSelection::Episode { episode_id, controller_version, .. } => {
                     entry.episode_id == *episode_id && entry.controller_version == *controller_version
                 }
+                IncidentCandidateSelection::Open { .. } => false,
             };
         if !is_asked_for || !description.contains_capture_for(incident.revision_reference()) {
             self.leave_out(hint);

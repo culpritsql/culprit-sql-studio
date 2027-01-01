@@ -25,7 +25,7 @@ impl Cursor {
         let observed = culprit_model::parse_utc_instant(&cursor.observed_at).map_err(|_| invalid_data())?;
         let now = culprit_model::parse_utc_instant(now).map_err(|_| invalid_data())?;
         let end = culprit_model::parse_utc_instant(&cursor.after.end).map_err(|_| invalid_data())?;
-        if !owner.matches_earlier_scope(&cursor.acquisition_owner) {
+        if !owner.follows_database_read(&cursor.acquisition_owner) {
             return Err(CollectionStop::SourceChanged.error());
         }
         if cursor.from != from.to_rfc3339()

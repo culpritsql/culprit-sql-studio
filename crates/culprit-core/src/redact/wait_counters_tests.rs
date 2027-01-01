@@ -6,7 +6,7 @@ use crate::telemetry::{
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::time::ResetMarker;
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_protocol::{ObservationReadContext, SourcePartition, wait_semantics::WaitCounterObservation};
 
 fn read() -> Box<WaitCounterSnapshot> {

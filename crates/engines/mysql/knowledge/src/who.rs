@@ -3,12 +3,13 @@ use culprit_model::{
     derived_diagnosis::{DerivedPartKind, DerivedParticipantRole as Role},
     message,
 };
-use culprit_protocol::derived_diagnosis::responsibility::{PartEvidence, Responsibility, StatementEvidence, Suspect};
-/// Replication stopped.
+use culprit_protocol::derived_diagnosis::responsibility::{PartEvidence, Responsibility, Suspect};
+/// Replication stopped. The error can come from a write on either server or from a setting.
 pub const CHANNEL: Responsibility = Responsibility::OneOf {
     who: &[
-        Suspect::Part(DerivedPartKind::Maintenance, PartEvidence::EngineReported),
-        Suspect::Part(DerivedPartKind::Setting, PartEvidence::FoundByCheck),
+        Suspect::Part(DerivedPartKind::Login, PartEvidence::EngineReported),
+        Suspect::Part(DerivedPartKind::Login, PartEvidence::Likely),
+        Suspect::Part(DerivedPartKind::Setting, PartEvidence::Likely),
     ],
     unknown: || message!("who.mysql.channel"),
 };
@@ -16,51 +17,38 @@ pub const CHANNEL: Responsibility = Responsibility::OneOf {
 /// New connections were refused.
 pub const REFUSED_CONNECTIONS: Responsibility = Responsibility::OneOf {
     who: &[
-        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::EngineReported),
-        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::ReachedLimit),
-        Suspect::Part(DerivedPartKind::Setting, PartEvidence::FoundByCheck),
-        Suspect::Session(Role::Contributor),
+        Suspect::Part(DerivedPartKind::Setting, PartEvidence::EngineReported),
+        Suspect::Part(DerivedPartKind::Application, PartEvidence::Listed),
+        Suspect::Part(DerivedPartKind::Login, PartEvidence::Listed),
     ],
     unknown: || message!("who.mysql.connections"),
 };
 
 /// Old row versions pile up.
-pub const OLD_VERSIONS: Responsibility = Responsibility::OneOf {
-    who: &[
-        Suspect::Statement(StatementEvidence::StatementTransaction),
-        Suspect::Session(Role::Holder),
-        Suspect::Part(DerivedPartKind::Maintenance, PartEvidence::EngineReported),
-    ],
-    unknown: || message!("who.mysql.old_versions"),
-};
+pub const OLD_VERSIONS: Responsibility =
+    Responsibility::OneOf { who: &[Suspect::Session(Role::Retainer)], unknown: || message!("who.mysql.old_versions") };
 
 /// InnoDB had to wait.
 pub const STORAGE_ENGINE_WAITS: Responsibility = Responsibility::OneOf {
-    who: &[
-        Suspect::Part(DerivedPartKind::Setting, PartEvidence::FoundByCheck),
-        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::ReachedLimit),
-        Suspect::Statement(StatementEvidence::MeasuredWork),
-    ],
+    who: &[Suspect::Part(DerivedPartKind::Setting, PartEvidence::EngineReported)],
     unknown: || message!("who.mysql.innodb"),
 };
 
-/// A member of the group changed.
-pub const MEMBER_CHANGE: Responsibility = Responsibility::OneOf {
-    who: &[
-        Suspect::Part(DerivedPartKind::Maintenance, PartEvidence::EngineReported),
-        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::EngineReported),
-    ],
-    unknown: || message!("who.mysql.member"),
+/// Writes on two members changed the same rows, and one of them was given up. No server records whose write won.
+pub const WRITE_CONFLICTS: Responsibility = Responsibility::OneOf {
+    who: &[Suspect::Part(DerivedPartKind::Login, PartEvidence::Likely)],
+    unknown: || message!("who.mysql.conflicts"),
+};
+
+/// The cluster stopped its writes until the slowest member had caught up.
+pub const FLOW_CONTROL: Responsibility = Responsibility::OneOf {
+    who: &[Suspect::Part(DerivedPartKind::Member, PartEvidence::EngineReported)],
+    unknown: || message!("who.mysql.flow_control"),
 };
 
 /// A group of the thread pool doesn't move on.
 pub const THREAD_POOL: Responsibility = Responsibility::OneOf {
-    who: &[
-        Suspect::Statement(StatementEvidence::StatementReservation),
-        Suspect::Session(Role::Holder),
-        Suspect::Session(Role::Contributor),
-        Suspect::Part(DerivedPartKind::Setting, PartEvidence::FoundByCheck),
-    ],
+    who: &[Suspect::Session(Role::Contributor)],
     unknown: || message!("who.mysql.thread_pool"),
 };
 

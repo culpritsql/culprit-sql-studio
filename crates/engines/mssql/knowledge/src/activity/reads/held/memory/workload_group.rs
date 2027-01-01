@@ -6,6 +6,7 @@ const OBJECT: &str = "sys.dm_resource_governor_workload_groups";
 const STORED_OBJECT: &str = "sys.resource_governor_workload_groups";
 pub use crate::activity::supports_workload_group as supports_platform;
 use crate::activity::{WORKLOAD_GROUP_EDITIONS as NATIVE_EDITIONS, WORKLOAD_GROUP_MIN_MAJOR as MIN_NATIVE_MAJOR};
+use crate::rights::EVERY_OBJECT_OF_THE_SERVER;
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -70,24 +71,32 @@ pub fn inventory_sql() -> String {
         "TRY_CONVERT(int,SERVERPROPERTY('EngineEdition')) IN({editions}) AND TRY_CONVERT(int,SERVERPROPERTY('ProductMajorVersion'))>={MIN_NATIVE_MAJOR} AND HAS_PERMS_BY_NAME(NULL,NULL,'VIEW SERVER PERFORMANCE STATE')=1"
     );
     format!(
-        "{columns} AND {admitted} UNION ALL {limits} AND {admitted} AND HAS_PERMS_BY_NAME(NULL,NULL,'VIEW ANY DEFINITION')=1"
+        "{columns} AND {admitted} UNION ALL {limits} AND {admitted} AND HAS_PERMS_BY_NAME(NULL,NULL,'{EVERY_OBJECT_OF_THE_SERVER}')=1"
     )
 }
 
 pub fn is_inventory_name(name: &str) -> bool {
-    names().any(|field| inventory_name(field) == name) || limit_names().any(|field| limit_inventory_name(field) == name)
+    names().any(|field| inventory_name(field) == name) || is_limit(name)
+}
+
+pub fn is_limit(name: &str) -> bool {
+    limit_names().any(|field| limit_inventory_name(field) == name)
 }
 
 pub struct Layout {
     available: bool,
     stored_limits: bool,
+    limits_need: Option<&'static str>,
 }
 impl Layout {
     pub fn from_inventory(columns: &BTreeSet<String>, shared_scope: bool) -> Self {
         let available = shared_scope && names().all(|name| columns.contains(&inventory_name(name)));
+        let is_listed = |name: &str| columns.contains(&limit_inventory_name(name));
         Self {
             available,
-            stored_limits: available && limit_names().all(|name| columns.contains(&limit_inventory_name(name))),
+            stored_limits: available && limit_names().all(is_listed),
+            // The inventory lists none of these columns to a login without the right.
+            limits_need: (available && !limit_names().any(is_listed)).then_some(EVERY_OBJECT_OF_THE_SERVER),
         }
     }
 
@@ -139,6 +148,7 @@ impl Layout {
             peak_kibibytes: None,
             limit_violations: None,
             stored_limits: None,
+            limits_need: self.limits_need.map(Into::into),
         };
         let mut has_value = false;
         for field in FIELDS {

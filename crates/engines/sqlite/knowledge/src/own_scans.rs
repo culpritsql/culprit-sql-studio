@@ -1,10 +1,8 @@
 //! What the checks do with each saved capture of SQLite, for a scan that runs without a server.
 
-use culprit_model::{
-    Capability, Result, Source as DeclaredSource, SourceId, SourceState, derived_diagnosis::EvidenceUse,
-};
+use culprit_model::{Capability, Result, Source as DeclaredSource, SourceId, SourceState};
 use culprit_protocol::{
-    DatasetFields::{self, *},
+    DatasetFields::{self, Operational},
     saved_scan::{
         CaptureSubject, OnlyLive, RowUse, RowsBySource, SavedCapture, SavedIndexReads, SavedRow, SavedScans,
         SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse, rows_by_source,
@@ -16,9 +14,15 @@ use crate::{
     SqliteCheck,
     evidence::SqliteFact,
     invalid,
-    reads::{FILE_SOURCE, WAL_SOURCE},
+    reads::{FILE_SOURCE, Read, SqliteDataset, WAL_SOURCE},
     selected::retained_wal,
 };
+
+/// What a scan makes of the rows of a read, if it isn't the same for every engine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileAnalysis {
+    LogSize,
+}
 
 const WAL: RowUse = RowUse::Judged(&[SqliteCheck::SqliteWal.name()]);
 
@@ -26,40 +30,26 @@ impl<Source: 'static, Row: SavedRow + 'static> SavedScans<Source, Row> for Sqlit
     type Recorded = Infallible;
     type Catalog = Self;
 
-    fn use_in_scan(source: SavedSource<Infallible>) -> ScanAnswer<Self, Source, Row> {
+    fn use_in_scan(source: SavedSource<SqliteDataset>) -> ScanAnswer<Self, Source, Row> {
         match source {
             SavedSource::QueryHistory
             | SavedSource::ResourceHistory
             | SavedSource::DeadlockHistory
             | SavedSource::Activity => ScanUse::NotCollected,
-            SavedSource::Snapshot(dataset) => match dataset {
-                Operational => ScanUse::Read(ScanRead::Rows(file_health)),
-                Settings | Tables | Indexes | Columns | Statistics | ForeignKeys | Triggers | Sequences => {
-                    ScanUse::Shared
-                }
-                Objects => ScanUse::EvidenceOnly(EvidenceUse::OtherCaptures),
-                StatementCounters
-                | StatementDefinitions
-                | Cleanup
-                | Replication
-                | CurrentRequestWork
-                | ReadableSecondaryRecovery
-                | NativeFailures
-                | Jobs
-                | CheckConstraints
-                | MaintenanceProgress
-                | Partitions
-                | RetainedPlans => ScanUse::NotCollected,
-                Native(dataset) => match dataset {},
-            },
+            SavedSource::Snapshot(dataset) => {
+                let Some(read) = Read::from_snapshot(&dataset) else { return ScanUse::NotCollected };
+                (read.read_by)().map(|analysis| match analysis {
+                    FileAnalysis::LogSize => ScanRead::Rows(file_health),
+                })
+            }
         }
     }
 
-    fn use_for_a_server(_: SavedSource<Infallible>) -> Option<ScanAnswer<Self, Source, Row>> {
+    fn use_for_a_server(_: SavedSource<SqliteDataset>) -> Option<ScanAnswer<Self, Source, Row>> {
         None
     }
 
-    fn supplies(source: SavedSource<Infallible>) -> &'static [DeclaredSource] {
+    fn supplies(source: SavedSource<SqliteDataset>) -> &'static [DeclaredSource] {
         match source {
             SavedSource::Snapshot(Operational) => &[WAL_SOURCE],
             _ => &[],
@@ -74,7 +64,7 @@ impl<Source: 'static, Row: SavedRow + 'static> SavedScans<Source, Row> for Sqlit
         None
     }
 
-    fn rows(source: SavedSource<Infallible>, _: CaptureSubject) -> RowsBySource {
+    fn rows(source: SavedSource<SqliteDataset>, _: CaptureSubject) -> RowsBySource {
         match source {
             SavedSource::Snapshot(Operational) => rows_by_source([FILE_SOURCE], &[(FILE_SOURCE, WAL)]),
             _ => RowsBySource::new(),
@@ -83,7 +73,7 @@ impl<Source: 'static, Row: SavedRow + 'static> SavedScans<Source, Row> for Sqlit
 
     /// The host sums up its captures with those of the other engines.
     fn shown_as_recorded(
-        _: DatasetFields<Infallible>,
+        _: DatasetFields<SqliteDataset>,
         _: &SavedCapture<'_, Self, Source, Row>,
     ) -> Result<Option<Vec<Self>>> {
         Ok(None)

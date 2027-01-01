@@ -1,7 +1,7 @@
 use crate::telemetry::{
-    CollectionDescription, DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticOriginalEvidence,
-    DiagnosticOriginalRow, DiagnosticSignal, ExportedRecord, ProviderIncident, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, TelemetryRecord, observe_diagnostic_original,
+    CollectionDescription, DiagnosticEpisode, DiagnosticObservationUpdate, DiagnosticOriginalCondition,
+    DiagnosticOriginalEvidence, DiagnosticOriginalRow, DiagnosticSignal, ExportedRecord, ProviderIncident,
+    SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, observe_diagnostic_original,
 };
 use culprit_model::{CaptureIdentity, CaptureRevision, EngineId, plan::digest};
 use culprit_model::{
@@ -9,7 +9,11 @@ use culprit_model::{
     catalog::{NativeCatalogCounters, NativeCatalogDefinition},
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
 };
-use culprit_model::{NativeIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_model::{
+    NativeIdentity, SourceContinuity, StateSourceCoverage,
+    coverage::{ListedTables, SourcePart, UnopenedTables},
+    error_detail::CollectionStop,
+};
 use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition};
 use std::collections::BTreeMap;
 
@@ -172,6 +176,15 @@ fn allocator_incidents_require_few_remaining_native_steps_and_the_selected_schem
 
 /// The incident that one row opens, and what the capture with this row says.
 fn opened_by(source: &CollectionDescription, row: &TelemetryRecord) -> (DiagnosticEpisode, DiagnosticOriginalEvidence) {
+    let (update, evidence) = first_read(source, row);
+    let [revision] = update.revisions.as_slice() else { panic!("one incident") };
+    (revision.episode.clone(), evidence)
+}
+
+fn first_read(
+    source: &CollectionDescription,
+    row: &TelemetryRecord,
+) -> (DiagnosticObservationUpdate, DiagnosticOriginalEvidence) {
     let roster = culprit_portable_roster::builtin_roster();
     let engine = crate::test_support::engine(&roster, &source.target.engine());
     let revision = CaptureRevision { outbox_id: "outbox".into(), owner_epoch: "1".into(), sequence: "1".into() };
@@ -181,8 +194,7 @@ fn opened_by(source: &CollectionDescription, row: &TelemetryRecord) -> (Diagnost
     let (input, rows) =
         (reference.capture_ref(), [DiagnosticOriginalRow { reference: &reference, record: &row.record }]);
     let update = observe_diagnostic_original(source, &input, &rows, None, &[], "2020-01-01T00:00:02Z").unwrap();
-    let [revision] = update.revisions.as_slice() else { panic!("one incident") };
-    (revision.episode.clone(), DiagnosticOriginalEvidence::new(source, &input, &rows).unwrap())
+    (update, DiagnosticOriginalEvidence::new(source, &input, &rows).unwrap())
 }
 
 /// Each number that somebody takes makes the count smaller, so a row with another count belongs to the same incident.
@@ -237,4 +249,36 @@ fn a_warning_about_a_column_counts_its_steps() {
         incident.native().title().render(),
         "At the captured increment, only 9 steps remain from the next AUTO_INCREMENT value for app.invoice.id to the column limit."
     );
+}
+
+/// A change can hold the table for hours, and so in every read. The list names it each time and has no row for it. MariaDB
+/// lists the tables in parts, and a list that ends early has none of the last ones. Only a whole list without the column
+/// shows that somebody repaired it.
+#[test]
+fn a_full_column_stays_open_as_long_as_nobody_could_look_at_its_table() {
+    let mysql = culprit_portable_roster::engine_ids::MYSQL;
+    let (source, row) = capture(mysql, "app", "app.invoice.id", &u64::MAX.to_string(), "1", None);
+    let mut before = first_read(&source, &row).0.checkpoint;
+    let unopened = SourcePart::WithoutUnopened { tables: UnopenedTables::new(1, ["invoice".into()]), rest: None };
+    let first = ListedTables::First { read: 14_000, of: 20_000, stopped: CollectionStop::TimedOut };
+    let cut = SourcePart::Tables(first);
+    let later = [(1, Some(unopened.clone())), (2, Some(unopened)), (3, Some(cut.clone())), (4, Some(cut)), (5, None)];
+    for (hour, part) in later {
+        let is_open = part.is_some();
+        let mut later = source.clone();
+        let SourceObservation::Snapshot { snapshot, .. } = &mut later.observation else { panic!("a snapshot") };
+        snapshot.observed_from = format!("2020-01-01T{hour:02}:00:00Z");
+        snapshot.observed_until = format!("2020-01-01T{hour:02}:00:01Z");
+        snapshot.records = 0;
+        snapshot.sources = vec![StateSourceCoverage::collected(snapshot.sources[0].source.clone(), 0).with_part(part)];
+        let mut input = before.episodes[0].first.capture_ref();
+        input.capture.observation_id = format!("sequences-{hour}");
+        input.capture.revision.as_mut().unwrap().sequence = (hour + 1).to_string();
+        input.manifest_sha256 = digest(input.capture.observation_id.as_bytes()).into();
+        let at = format!("2020-01-01T{hour:02}:00:02Z");
+        let update = observe_diagnostic_original(&later, &input, &[], Some(&before), &[], &at).unwrap();
+        let [incident] = update.checkpoint.episodes.as_slice() else { panic!("the same incident") };
+        assert_eq!((&incident.id, !incident.lifecycle.has_ended()), (&before.episodes[0].id, is_open), "hour {hour}");
+        before = update.checkpoint;
+    }
 }

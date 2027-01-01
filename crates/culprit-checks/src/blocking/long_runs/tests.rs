@@ -10,7 +10,7 @@ use culprit_model::{
     Result,
     ledger::{DayPage, HourPage, UtcHour},
 };
-use culprit_protocol::activity::ActivityWaitClass;
+use culprit_protocol::{SourcePartition, activity::ActivityWaitClass};
 
 const MINUTE: u64 = 60_000;
 const DATABASE: &str = "shop";
@@ -93,7 +93,7 @@ impl Polls {
         let before = self.last.take();
         let known = self.pages.known(runs_to_look_up(rows, before.as_ref(), &at), &at);
         let policy = ActivityPolicy::default();
-        let mut watch = watched(before.as_ref(), &"a".repeat(64), &at, complete);
+        let mut watch = watched(before.as_ref(), (&SourcePartition::Target, &"a".repeat(64)), &at, complete);
         watch_pauses(rows, complete, before.as_ref(), &mut watch);
         let limits = RunLimits::with_earlier_runs(&policy, &known);
         let long = long_requests(rows, complete, before.as_ref(), limits, &mut watch);
@@ -195,7 +195,7 @@ fn the_first_look_that_finds_an_earlier_run_decides() {
         let at = UtcInstant::parse(&format!("2026-11-13T00:{minute:02}:00Z")).unwrap();
         let known: BTreeMap<_, _> =
             known.iter().map(|(hash, minutes)| (began_at_midnight(statement(hash)), usual(*minutes))).collect();
-        let mut watch = watched(last.as_ref(), &"a".repeat(64), &at, true);
+        let mut watch = watched(last.as_ref(), (&SourcePartition::Target, &"a".repeat(64)), &at, true);
         let asks = runs_to_look_up(&rows, last.as_ref(), &at);
         let limits = RunLimits::with_earlier_runs(&policy, &known);
         let long = long_requests(&rows, true, last.as_ref(), limits, &mut watch);
@@ -215,13 +215,19 @@ fn a_request_that_nobody_can_recognize_has_the_limit_for_unknown_ones() {
     let row = |ran| runs("60", "00", ran);
     assert!(polls.take(4, true, &[row(4)]).is_empty());
     assert_eq!(polls.take(5, true, &[row(5)]), ["60"]);
-    assert!(polls.last.unwrap().long.is_empty());
+    let kept = &polls.last.unwrap().long;
+    assert_eq!((kept.len(), kept[0].keys.len(), kept[0].usual.as_ref()), (1, 0, None), "it says nothing of other runs");
 }
 
 #[test]
 fn more_long_requests_than_there_is_room_for_leave_out_the_shortest() {
     let rows: Vec<_> = (0..70).map(|id| runs(&id.to_string(), "0A", 100 - id)).collect();
-    let mut watch = watched(None, &"a".repeat(64), &UtcInstant::parse("2026-11-13T00:00:00Z").unwrap(), true);
+    let mut watch = watched(
+        None,
+        (&SourcePartition::Target, &"a".repeat(64)),
+        &UtcInstant::parse("2026-11-13T00:00:00Z").unwrap(),
+        true,
+    );
     let long = long_requests(&rows, true, None, (&ActivityPolicy::default()).into(), &mut watch);
     assert_eq!((long.len(), watch.long.len()), (70, MAX_LONG_REQUESTS));
     assert_eq!(watch.long[0].longest_ms.get(), 100 * MINUTE);
@@ -235,7 +241,7 @@ fn a_case_lists_its_last_runs_and_counts_the_others() {
         let row = runs(&id.to_string(), "0A", 45);
         let at = UtcInstant::parse(&format!("2026-11-13T00:{id:02}:00Z")).unwrap();
         let began = began_in(&at, row.elapsed_ms.unwrap());
-        let mut watch = watched(None, &"a".repeat(64), &at, true);
+        let mut watch = watched(None, (&SourcePartition::Target, &"a".repeat(64)), &at, true);
         let known = [(EarlierRuns { key: statement("0A"), began }, usual(20))].into();
         let long = long_requests([&row], true, None, RunLimits::with_earlier_runs(&policy, &known), &mut watch);
         let next = too_long_again(case.as_ref(), &[&row], &long, &watch);
@@ -252,7 +258,12 @@ fn a_case_lists_its_last_runs_and_counts_the_others() {
 fn an_incident_says_what_it_was_compared_with() {
     let case = |usual: Option<UsualRun>| {
         let row = runs("60", "0A", 43);
-        let mut watch = watched(None, &"a".repeat(64), &UtcInstant::parse("2026-11-13T00:50:00Z").unwrap(), true);
+        let mut watch = watched(
+            None,
+            (&SourcePartition::Target, &"a".repeat(64)),
+            &UtcInstant::parse("2026-11-13T00:50:00Z").unwrap(),
+            true,
+        );
         let known: BTreeMap<_, _> = usual.map(|run| (began_at_midnight(statement("0A")), run)).into_iter().collect();
         let policy = ActivityPolicy::default();
         let long = long_requests([&row], true, None, RunLimits::with_earlier_runs(&policy, &known), &mut watch);
@@ -286,7 +297,7 @@ fn an_incident_says_what_it_was_compared_with() {
 /// The first poll that sees these requests.
 fn long(rows: &[Point]) -> (Vec<LongRequest>, PollWatch) {
     let at = UtcInstant::parse("2026-11-13T00:50:00Z").unwrap();
-    let mut watch = watched(None, &"a".repeat(64), &at, true);
+    let mut watch = watched(None, (&SourcePartition::Target, &"a".repeat(64)), &at, true);
     let long = long_requests(rows, true, None, (&ActivityPolicy::default()).into(), &mut watch);
     (long, watch)
 }

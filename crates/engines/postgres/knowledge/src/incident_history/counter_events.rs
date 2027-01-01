@@ -1,9 +1,27 @@
 //! A last-failure clock is positive evidence only for the same counter generation.
+use super::PostgresIncidentFamily;
 use crate::catalog_scan::{SEQUENCE_OBJECT, SEQUENCES_SOURCE};
+use crate::diagnostic_incident::PostgresDiagnosticIncident;
 use crate::operational::{ARCHIVER_SOURCE, SESSIONS_SOURCE};
+use culprit_check_kit::{
+    declared_incident::{CaseKind, CaseWords, DeclaredCase, HappenedAt, IncidentCase},
+    incident_limit::{Extent, IncidentLimit},
+    named_parts::Names,
+};
 use culprit_model::catalog::NativeCatalogCounters;
+use culprit_model::{
+    derived_diagnosis::DerivedPartKind, i18n::MessageValue, ids::valid_evidence_key as valid_key, message,
+};
+use culprit_protocol::{
+    NativeRecordIdentity,
+    derived_diagnosis::responsibility::{PartEvidence, PartName},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, Moment, OldMoment, TroubleOf},
+    recipes::{Asks, First, Opener},
+};
+use serde::{Deserialize, Serialize};
 #[cfg(test)]
 use std::collections::BTreeMap;
+use ts_rs::TS;
 
 #[cfg(test)]
 use culprit_model::NativeIdentity;
@@ -15,9 +33,114 @@ pub enum FailurePopulation<'a> {
     Archiver,
 }
 
-pub enum CounterFailure {
-    Checksum { at: String },
-    Archive { at: String, wal: String },
+/// The server found damaged data.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct ChecksumFailure {
+    pub at: UtcInstant,
+}
+
+impl DeclaredCase for ChecksumFailure {
+    const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Database,
+        opened_by: crate::questions::OPERATIONAL,
+        asks: Asks::OwnReport,
+        limit: IncidentLimit::Once("the data may be damaged"),
+        responsible: crate::who::DAMAGED_DATA,
+        names: &[],
+        // Damaged pages stay a finding for as long as the server counts them.
+        over: IncidentRecovery::Moment(OldMoment::ShownElsewhere(HappenedAt::Kept(|case| Moment::at(&case.at)))),
+        shown_by: |_| Some(Extent::default()),
+        words: CaseWords {
+            title: |case| {
+                message!("core.engines.postgres.checksum_failed", at = MessageValue::Timestamp(case.at.to_string()))
+            },
+            next_step: |_| message!("incident.native.checksum.next"),
+            verify: |_| message!("incident.native.checksum.verify"),
+        },
+    };
+}
+
+impl IncidentCase for ChecksumFailure {
+    type Incident = PostgresDiagnosticIncident;
+
+    fn family(&self) -> PostgresIncidentFamily {
+        PostgresIncidentFamily::Database
+    }
+
+    fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+        identity.is_operational_from(SESSIONS_SOURCE)
+    }
+
+    /// It doesn't say enough to name its row.
+    fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
+        self.accepts_identity(identity)
+    }
+
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        Some(Vec::new())
+    }
+}
+
+/// The server couldn't archive a file of its log.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct ArchiveFailure {
+    pub at: UtcInstant,
+    pub wal: String,
+}
+
+impl DeclaredCase for ArchiveFailure {
+    const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Server,
+        opened_by: &[Opener::Read("postgres.instance-operational", First::All("The server has one archiver."))],
+        asks: Asks::OwnReport,
+        limit: IncidentLimit::Once("without its archive the server fills its disk"),
+        responsible: crate::who::ARCHIVING,
+        // The name of the process in `pg_stat_activity`. `pg_stat_archiver` says that it failed, and on which file.
+        names: &[Names::Part {
+            kind: DerivedPartKind::Maintenance,
+            shown_by: PartEvidence::EngineReported,
+            name: |case| Some(PartName::new("archiver").on(&case.wal)),
+        }],
+        over: IncidentRecovery::Listed(AfterRestart::GoesOn),
+        shown_by: |case| valid_key(&case.wal).then(Extent::default),
+        words: CaseWords {
+            title: |case| {
+                message!(
+                    "core.engines.postgres.archive_failed",
+                    at = MessageValue::Timestamp(case.at.to_string()),
+                    wal = MessageValue::name(&case.wal)
+                )
+            },
+            next_step: |_| message!("incident.native.archive.next"),
+            verify: |_| message!("incident.native.archive.verify"),
+        },
+    };
+}
+
+impl IncidentCase for ArchiveFailure {
+    type Incident = PostgresDiagnosticIncident;
+
+    fn family(&self) -> PostgresIncidentFamily {
+        PostgresIncidentFamily::Archiver
+    }
+
+    fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+        identity.is_operational_from(ARCHIVER_SOURCE)
+    }
+
+    /// It doesn't say enough to name its row.
+    fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
+        self.accepts_identity(identity)
+    }
+
+    /// The file that waits for its archive changes while the trouble goes on.
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        Some(Vec::new())
+    }
 }
 
 pub fn qualified_sequence(
@@ -53,7 +176,7 @@ pub fn recorded_failure(
     source: &str,
     counters: &NativeCounterSet,
     observed_until: &str,
-) -> Option<CounterFailure> {
+) -> Option<PostgresDiagnosticIncident> {
     if counters.identity.id != source {
         return None;
     }
@@ -86,10 +209,12 @@ pub fn recorded_failure(
     {
         return None;
     }
+    let at = at.try_into().ok()?;
     Some(match population {
-        FailurePopulation::Database(_) => CounterFailure::Checksum { at },
+        FailurePopulation::Database(_) => PostgresDiagnosticIncident::ChecksumFailure(ChecksumFailure { at }),
         FailurePopulation::Archiver => {
-            CounterFailure::Archive { at, wal: counters.properties.get("last_failed_wal")?.clone() }
+            let wal = counters.properties.get("last_failed_wal")?.clone();
+            PostgresDiagnosticIncident::ArchiveFailure(ArchiveFailure { at, wal })
         }
     })
 }
@@ -146,7 +271,7 @@ mod tests {
                 })
                 .collect();
             let failure = recorded_failure(FailurePopulation::Database(database), source, &counters, until);
-            assert_eq!(matches!(failure, Some(CounterFailure::Checksum { .. })), expected);
+            assert_eq!(matches!(failure, Some(PostgresDiagnosticIncident::ChecksumFailure(_))), expected);
         }
     }
 }

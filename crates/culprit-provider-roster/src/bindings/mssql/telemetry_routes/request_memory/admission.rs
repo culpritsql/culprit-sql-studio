@@ -17,6 +17,10 @@ async fn first_point(mut reader: Box<TelemetrySource>) -> (CollectionDescription
 
 fn reject(source: &CollectionDescription, row: &Observation) {
     assert!(row.is_valid(), "the sample itself must remain valid");
+    refuse(source, row);
+}
+
+fn refuse(source: &CollectionDescription, row: &Observation) {
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&source.target.engine()).unwrap();
     let capture = CaptureIdentity { observation_id: "request-point".into(), revision: None };
@@ -75,6 +79,7 @@ async fn a_request_sample_cannot_change_family_by_adopting_another_valid_source(
         unreachable!()
     };
     std::mem::swap(&mut task_point.source, &mut grant_point.source);
-    reject(&tasks, &grant);
-    reject(&memory, &task);
+    assert!(!grant.is_valid() && !task.is_valid(), "a sample knows the source of its own read");
+    refuse(&tasks, &grant);
+    refuse(&memory, &task);
 }

@@ -3,14 +3,15 @@ use super::super::*;
 use crate::instance::test_support::{epoch, metadata};
 use crate::read::ReadResult;
 use crate::resources::test_support::refusal;
-use crate::resources::test_support::{FakeRead, replace};
+use crate::resources::test_support::{FakeRead, replace, with_native_role};
 use crate::telemetry::frozen;
 use crate::telemetry::frozen::FrozenCapture;
 use crate::value::{Rec, Val};
+use culprit_mssql_knowledge::catalog::reads::settings::fixture::{control, framed, framed_with, properties, server};
 use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 use culprit_mssql_knowledge::{
     catalog::{reads::settings::capture::SettingsRequest, settings::MssqlSettingsFormat},
-    resources::counter_capture::{CounterRead, CounterRows},
+    resources::reads::counters::WaitCounterRequest,
     session::Opening,
 };
 
@@ -22,41 +23,6 @@ fn authority(at: &str) -> Rec {
         &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(3),
         &[("observed_at", Val::Text(at.into()))],
     )
-}
-fn control() -> Rec {
-    Rec::of(&[
-        ("culprit_settings_frame", Val::Int(1)),
-        ("culprit_settings_database_id", Val::Int(7)),
-        ("culprit_settings_database_name", Val::Text("shop".into())),
-        ("culprit_settings_updateability", Val::Text("READ_WRITE".into())),
-    ])
-}
-fn framed_with(row: Rec, control: Rec) -> Rec {
-    let columns = control.columns().chain(row.columns()).map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
-    Rec::of(&columns)
-}
-fn framed(row: Rec) -> Rec {
-    framed_with(row, control())
-}
-
-fn properties() -> Rec {
-    replace(
-        &culprit_mssql_knowledge::catalog::reads::settings::fixture::database(),
-        &[
-            ("selected_database_id", Val::Int(7)),
-            ("catalog_database_id", Val::Int(7)),
-            ("local_role_catalog_id", Val::Int(7)),
-            ("database_name", Val::Text("shop".into())),
-            ("selected_database", Val::Text("shop".into())),
-        ],
-    )
-}
-fn server() -> Rec {
-    Rec::of(&[
-        ("name", Val::Text("max degree of parallelism".into())),
-        ("value", Val::Text("8".into())),
-        ("value_in_use", Val::Text("0".into())),
-    ])
 }
 pub(in crate::telemetry) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
     let mut rows = vec![
@@ -270,13 +236,19 @@ async fn cancelled_or_unconfirmed_original_read_stops_without_dispatching_siblin
     }
 }
 #[tokio::test]
-async fn missing_or_nonprimary_owner_and_unsupported_platform_never_read_settings() {
-    for (field, value) in [
-        ("database_guid", Val::Null),
-        ("recovery_fork_guid", Val::Null),
-        ("updateability", Val::Null),
-        ("updateability", Val::Text("READ_ONLY".into())),
-    ] {
+async fn a_readable_member_answers_with_the_settings_that_hold_there() {
+    let mut source = settings_source(with_native_role(replies(), Some("READ_ONLY")), &budget());
+    let frame = source.observe().await.unwrap();
+    assert_eq!(frame.context.database_writable, Some(false));
+    assert!(frame.coverage.iter().all(|source| source.state == SourceState::Collected));
+    assert!(source.verify().await.unwrap());
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
+#[tokio::test]
+async fn missing_owner_and_unsupported_platform_never_read_settings() {
+    for (field, value) in
+        [("database_guid", Val::Null), ("recovery_fork_guid", Val::Null), ("updateability", Val::Null)]
+    {
         let mut rows = replies();
         rows[3] = Ok(vec![replace(&authority("2020-01-01T06:00:00Z"), &[(field, value)])]);
         let mut source = settings_source(rows, &budget());
@@ -448,11 +420,11 @@ async fn profiled_settings_bind_builtin_safety_emit_snapshot_acquisition_and_ref
     assert_eq!(retired.query_count(), dispatches, "a buffered page cannot renew the retired socket");
     assert_eq!(retired.close().await, SourceShutdown::Quiescent);
 
-    // SQL Server 2019 (major 15) is refused before reading setting catalogs under builtin safety.
-    let mut sql15 = replies();
-    sql15[1] = Ok(vec![replace(&metadata(), &[("major", Val::Text("15".into()))])]);
-    sql15[3] = Ok(vec![replace(&authority("2020-01-01T06:00:00Z"), &[("major", Val::Int(15))])]);
-    let mut refused = fixture(reader(sql15, &bounded), &bounded, Some(approve().await));
+    // SQL Server 2016 (major 13) is refused before reading setting catalogs under builtin safety.
+    let mut old = replies();
+    old[1] = Ok(vec![replace(&metadata(), &[("major", Val::Text("13".into()))])]);
+    old[3] = Ok(vec![replace(&authority("2020-01-01T06:00:00Z"), &[("major", Val::Int(13))])]);
+    let mut refused = fixture(reader(old, &bounded), &bounded, Some(approve().await));
     let error = refused.observe().await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceUnavailable);
     assert!(error.diagnostic().unwrap().refusal.is_some());
@@ -502,7 +474,7 @@ async fn profiled_azure_sql_settings_and_waits_bind_the_same_database_and_verify
     assert_eq!(settings_src.close().await, SourceShutdown::Quiescent);
 
     // 2. WaitCounters under Standard profile on Azure SQL Database (edition = 5).
-    let waits_budget = culprit_mssql_knowledge::resources::counter_capture::wait_budget(&CollectionBudget::default());
+    let waits_budget = culprit_mssql_knowledge::resources::reads::counters::wait_budget(&CollectionBudget::default());
     let approval = crate::telemetry::scripted_profile::builtin(
         frame.context.target.clone(),
         frame.context.partition.clone(),
@@ -521,7 +493,7 @@ async fn profiled_azure_sql_settings_and_waits_bind_the_same_database_and_verify
     let mut waits_src = crate::telemetry::frozen::tests::scripted(
         "mssql.wait-counters",
         FakeRead::new(waits_rows).with_generation(1),
-        CounterRead::Waits,
+        WaitCounterRequest,
         &CollectionSubject::Database,
         &waits_budget,
         Some(approval),
@@ -530,7 +502,7 @@ async fn profiled_azure_sql_settings_and_waits_bind_the_same_database_and_verify
     let waits_frame = waits_src.observe().await.unwrap();
     assert_eq!(waits_frame.context.target, frame.context.target);
     assert_eq!(waits_frame.context.partition, SourcePartition::Target);
-    let Some(CounterRows::Waits(records)) = waits_frame.rows else { panic!("native wait counter") };
+    let records = waits_frame.rows;
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].name, "WRITELOG");
     assert_eq!(records[0].wait_time_ms.get(), 91);

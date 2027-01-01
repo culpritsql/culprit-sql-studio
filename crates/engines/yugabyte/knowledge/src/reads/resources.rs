@@ -12,7 +12,9 @@ use culprit_yugabyte_portable::reports::MemoryLimit;
 use culprit_yugabyte_portable::reports::{NodeResource, NodeResources};
 use std::collections::BTreeMap;
 
-const MAX_NODES: usize = 1000;
+/// One statement lists all nodes, and the node that answers asks the others for it whatever the limit is. So this isn't the
+/// limit of a read that asks each node itself.
+pub(crate) const MAX_NODES: usize = 1000;
 
 pub(super) async fn collect(
     driver: &impl super::ScanDriver,
@@ -49,12 +51,12 @@ pub async fn read_from(session: &mut impl NoticeRead, maximum: usize) -> Result<
 pub(crate) async fn read_native(session: &mut impl NoticeRead, maximum: usize) -> Result<ResourceReading> {
     let maximum = maximum.clamp(1, MAX_NODES);
     let notices = session.notices();
-    let before = Ok::<_, culprit_model::Error>(global::nodes_from(session).await?);
+    let before = global::at_most(session, maximum).await?;
     let observed_from = clock(session).await?;
     // The native function fans out independently of global-view configuration. Project only known scalars;
     // do not transfer the full JSON object, node addresses or free-form RPC errors.
     let sql = resources_sql(maximum as u32);
-    let rows = session.query(&sql, maximum + 1).await.map_err(|error| {
+    let rows = global::ask(session, &sql, None, maximum + 1).await.map_err(|error| {
         if error.code == ErrorCode::PermissionDenied {
             error.with_hint(message!("provider.yugabyte.error.resources_privilege_hint"))
         } else {
@@ -64,7 +66,7 @@ pub(crate) async fn read_native(session: &mut impl NoticeRead, maximum: usize) -
     let truncated = rows.len() > maximum;
     let rows = rows.into_iter().take(maximum);
     let observed_until = clock(session).await?;
-    let after = global::nodes_from(session).await;
+    let after = global::at_most(session, maximum).await;
     let mut partial = truncated || session.notices() != notices;
     partial |=
         culprit_model::format::epoch_seconds(&observed_until) < culprit_model::format::epoch_seconds(&observed_from);
@@ -91,16 +93,16 @@ pub(crate) async fn read_native(session: &mut impl NoticeRead, maximum: usize) -
             partial = true;
         }
     }
-    let nodes_expected = match before.ok().zip(after.ok()) {
-        Some((a, b)) if a == b => {
-            partial |= a.len() != nodes.len() || nodes.keys().any(|n| !a.contains(n));
-            for node in &a {
+    let nodes_expected = match after {
+        Ok(after) if after == before => {
+            partial |= before.len() != nodes.len() || nodes.keys().any(|n| !before.contains(n));
+            for node in &before {
                 if nodes.len() >= maximum {
                     break;
                 }
                 nodes.entry(node.clone()).or_insert_with(|| crate::evidence::unavailable_node(node.clone()));
             }
-            Some(a.len())
+            Some(before.len())
         }
         _ => {
             partial = true;
@@ -138,6 +140,73 @@ pub(crate) fn reading(observed_from: String, observed_until: String, nodes: Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::reads::fixture::{NOW, Reader, measured, row};
+    use culprit_protocol::text_query::Row;
+
+    fn ids(nodes: std::ops::RangeInclusive<usize>) -> Vec<String> {
+        nodes.map(|nth| format!("{nth:032x}")).collect()
+    }
+
+    fn inventory(ids: &[String]) -> culprit_model::Result<Vec<Row>> {
+        Ok(ids.iter().map(|id| row(&[("node", Some(id))])).collect())
+    }
+
+    /// The cluster has these nodes before and after the question, and these ones answer it.
+    fn cluster(nodes: &[String], answers: Vec<Row>) -> Reader {
+        let clock = || Ok(vec![row(&[("at", Some(NOW))])]);
+        let replies = [inventory(nodes), clock(), Ok(answers), clock(), inventory(nodes)];
+        Reader { replies: replies.into(), ..Default::default() }
+    }
+
+    /// A read that asks each node stops at 16. This one asks the cluster once, so the full node of a large one is listed.
+    #[tokio::test]
+    async fn a_cluster_with_more_nodes_than_a_read_may_ask_still_lists_the_one_without_memory() {
+        let ids = ids(1..=40);
+        let answers = ids.iter().map(|id| measured(id, if *id == ids[39] { "1000" } else { "10" })).collect();
+        let reading = read_native(&mut cluster(&ids, answers), 1_000).await.unwrap();
+        assert_eq!(
+            (reading.view.nodes.len(), reading.view.nodes_expected, reading.view.partial),
+            (40, Some(40), false)
+        );
+        let full =
+            reading.view.nodes.iter().filter(|node| {
+                node.process_memory.as_ref().is_some_and(|memory| memory.tracked_bytes == Some(1_000.0))
+            });
+        assert_eq!(full.count(), 1);
+        let mut small = Reader { replies: [inventory(&ids)].into(), ..Default::default() };
+        assert!(global::nodes_from(&mut small).await.is_err());
+    }
+
+    /// A node that says nothing can be the one in trouble. The number of answers alone doesn't show it: a node that just
+    /// left the cluster can still answer in its place.
+    #[tokio::test]
+    async fn an_answer_without_one_of_the_nodes_is_only_a_part() {
+        let known = ids(1..=3);
+        for (answering, listed, partial) in
+            [(ids(1..=3), 3, false), (ids(1..=2), 3, true), (ids(2..=4), 4, true), (ids(1..=4), 4, true)]
+        {
+            let answers = answering.iter().map(|id| measured(id, "10")).collect();
+            let view = read_native(&mut cluster(&known, answers), 1_000).await.unwrap().view;
+            assert_eq!(
+                (view.nodes.len(), view.nodes_expected, view.partial),
+                (listed, Some(3), partial),
+                "{answering:?}"
+            );
+            assert!(known.iter().all(|id| view.nodes.iter().any(|node| node.node == *id)), "each known node has a row");
+        }
+    }
+
+    /// The largest cluster that one read lists. With more nodes it says so, because nobody would know which ones are missing.
+    #[tokio::test]
+    async fn a_thousand_nodes_are_listed_and_one_more_is_refused() {
+        let ids = ids(1..=1_001);
+        let answers = ids[..1_000].iter().map(|id| measured(id, "10")).collect();
+        let view = read_native(&mut cluster(&ids[..1_000], answers), usize::MAX).await.unwrap().view;
+        assert_eq!((view.nodes.len(), view.partial), (1_000, false));
+        let refused = read_native(&mut cluster(&ids, vec![]), usize::MAX).await.err().unwrap();
+        assert_eq!(refused.code, culprit_protocol::CollectionStop::RowLimit.error().code);
+    }
+
     #[test]
     fn invalid_resource_values_stay_unknown_and_unlimited_is_not_zero_or_missing() {
         let mut partial = false;

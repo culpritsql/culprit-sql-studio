@@ -123,4 +123,17 @@ async fn live_native_shared_allocations_exclude_backend_memory_and_keep_permissi
     );
     assert!(access == Access::Restricted);
     assert_eq!(shutdown, SourceShutdown::Quiescent);
+
+    // Before 15, `pg_read_all_stats` isn't enough. These two are on every version.
+    let grants =
+        ["SELECT ON pg_catalog.pg_shmem_allocations", "EXECUTE ON FUNCTION pg_catalog.pg_get_shmem_allocations()"];
+    let change = |verb: &str, word: &str| grants.map(|grant| format!("{verb} {grant} {word} smoke_reader")).join("; ");
+    admin.batch_execute(&change("GRANT", "TO")).await.unwrap();
+    let mut reader = ReadSession::new(inspection::held_connector(&limited).clone(), CollectionBudget::default());
+    let allowed = inspection::memory::access(&mut reader, metadata.version).await;
+    let rows = read(&mut reader, metadata.version, &metadata.started_at, MAX_ALLOCATIONS).await;
+    let shutdown = reader.close().await;
+    admin.batch_execute(&change("REVOKE", "FROM")).await.unwrap();
+    assert!(allowed.unwrap() == Access::Available && !rows.unwrap().is_empty());
+    assert_eq!(shutdown, SourceShutdown::Quiescent);
 }

@@ -40,6 +40,8 @@ pub enum MysqlSnapshotRow {
     StatementCounters(Box<culprit_protocol::StatementCounterBlock>),
     /// What a read of the counters says about all statements.
     StatementPopulation(Box<culprit_protocol::StatementPopulation>),
+    /// The SQL of the digests that lead such a read.
+    ShownStatements(Vec<DigestDefinition>),
     StatementDefinition(DigestDefinition),
     Setting(GlobalVariableReading),
 }

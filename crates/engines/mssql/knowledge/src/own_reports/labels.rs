@@ -1,6 +1,7 @@
 //! The sections that are only labels and values: from a scan, from a saved read that a scan carries, and as JSON. Check
 //! Kit stores, words and masks them.
 use super::MssqlReport;
+use crate::dataset::MssqlDataset;
 use crate::{
     configured_log_rates,
     facts::{
@@ -21,7 +22,7 @@ use culprit_check_kit::{
 use culprit_model::{
     GenericSection, MeasurementScope, Result, disclosure::SqlDisclosure, error_detail::DeliveryProblem, locate_error,
 };
-use culprit_mssql_portable::capture::{LabelledSection, MssqlDataset};
+use culprit_mssql_portable::capture::LabelledSection;
 use culprit_protocol::{
     CollectionStop, DatasetFields,
     capture_history::RecordedRead,

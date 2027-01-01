@@ -56,7 +56,7 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
             source: result.focus.source.clone(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
-                epoch: Some(result.focus.epoch.clone()),
+                epoch: result.focus.epoch.clone(),
                 database_writable: result.focus.database_writable,
                 at: result.focus.original_observed_at.clone(),
                 observed_from: result.focus.original_observed_at.clone(),
@@ -266,7 +266,7 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::focused_blocking(
             ActivitySnapshotDescription {
-                epoch: Some(focus.epoch.clone()),
+                epoch: focus.epoch.clone(),
                 database_writable: focus.database_writable,
                 at: "2020-01-01T12:00:01.1Z".into(),
                 observed_from: "2020-01-01T12:00:01Z".into(),
@@ -301,6 +301,7 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
                     max_lookups: MAX_BLOCKING_LOOKUPS,
                     max_depth: MAX_BLOCKING_DEPTH,
                     max_participants: MAX_BLOCKING_PARTICIPANTS,
+                    missing: None,
                 },
             }),
             None,

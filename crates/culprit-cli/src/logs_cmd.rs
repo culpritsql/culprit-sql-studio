@@ -98,6 +98,8 @@ mod tests {
             ("json", "postgres-json"),
             ("csv13", "postgres-csv13"),
             ("csv", "postgres-csv"),
+            ("yugabyte-json", "yugabyte-json"),
+            ("yugabyte-csv", "yugabyte-csv"),
             ("mssql-xe-xml", "mssql-extended-events-xml"),
             ("mssql-xe-xel", "mssql-extended-events-xel"),
         ] {

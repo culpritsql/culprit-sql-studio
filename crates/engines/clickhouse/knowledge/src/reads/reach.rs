@@ -1,6 +1,6 @@
 //! How much of a log one statement goes over, and what a read does when the log has more.
 use chrono::TimeDelta;
-use culprit_model::{Error, Result, coverage::UnreadLog, error::DatabaseCode};
+use culprit_model::{Error, ErrorDetail, Result, coverage::UnreadLog, error::DatabaseCode};
 use culprit_protocol::CollectionStop;
 
 use super::{Parameters, Read, Session, Window, instant};
@@ -46,8 +46,15 @@ impl Window {
     }
 }
 
-/// The limit that ended a statement, if one did. Its answer would have had a part of the rows at most.
+/// The limit that ended a statement, if one did. Its answer would have had a part of the rows at most. Whether the
+/// statement has really ended, the session says.
 pub(super) fn passed_limit(error: &Error) -> Option<CollectionStop> {
+    match error.detail {
+        // Culprit's clock starts first, so it often stops a statement just before ClickHouse does.
+        Some(ErrorDetail::CollectionStopped(CollectionStop::TimedOut)) => return Some(CollectionStop::TimedOut),
+        Some(_) => return None,
+        None => {}
+    }
     match error.diagnostic()?.native_code()? {
         DatabaseCode::Number(158) => Some(CollectionStop::RowLimit),
         // What the statement reads, and the memory that it needs for it.
@@ -85,8 +92,12 @@ impl Effort {
     }
 
     /// Whether one more statement may be sent although `kept` others have to follow it.
+    pub(super) fn has_a_spare(&self, kept: u32) -> bool {
+        self.sent.saturating_add(kept) < self.most
+    }
+
     pub(super) fn charge_a_spare(&mut self, kept: u32) -> bool {
-        self.sent.saturating_add(kept) < self.most && self.charge().is_ok()
+        self.has_a_spare(kept) && self.charge().is_ok()
     }
 
     /// Ask for the longest part of `window` that the read can go over. The answer is complete for the window that comes
@@ -105,7 +116,7 @@ impl Effort {
                 Ok(answer) => return Ok((answer, asked)),
                 Err(error) => error,
             };
-            let may_ask_again = read.reach.is_log && self.sent.saturating_add(self.kept) < self.most;
+            let may_ask_again = read.reach.is_log && self.has_a_spare(self.kept);
             let limit = passed_limit(&error).filter(|_| may_ask_again);
             let shorter = SHORTER_MINUTES.into_iter().map(TimeDelta::minutes).find(|length| *length < asked.length());
             let (Some(limit), Some(shorter)) = (limit, shorter) else { return Err(error) };

@@ -22,12 +22,14 @@ import type { DerivedStatementSupport } from "../gen/DerivedStatementSupport";
 import type { DerivedUnproven } from "../gen/DerivedUnproven";
 import type { DerivedWaitBasis } from "../gen/DerivedWaitBasis";
 import type { DerivedWhen } from "../gen/DerivedWhen";
+import type { FamilyMember } from "../gen/FamilyMember";
 import type { PreparedTransaction } from "../gen/PreparedTransaction";
 import type { RecordedShare } from "../gen/RecordedShare";
 import type { SourceRefusal } from "../gen/SourceRefusal";
 import type { SwitchOn } from "../gen/SwitchOn";
 import type { TransactionWaitOwner } from "../gen/TransactionWaitOwner";
 import type { WaitClass } from "../gen/WaitClass";
+import type { StorageWork } from "../gen/StorageWork";
 import type { WorkMeasure } from "../gen/WorkMeasure";
 import { warehouseIncidentCase } from "../test/warehouse-incidents";
 import {
@@ -51,6 +53,7 @@ import {
   waitWords,
 } from "./case-words";
 import { bytes } from "./format";
+import { t } from "./i18n";
 
 const participant = (): DerivedParticipant => structuredClone(warehouseIncidentCase().report.incidents[0]!.case.participants.entries[0]!);
 
@@ -59,6 +62,9 @@ test("a refused read names every right that would have helped", () => {
   const gap = { reason: { kind: "refused" as const, refusal: { kind: "missing-right" as const, rights: ["VIEW FIRST", "VIEW SECOND"] } }, when: [] };
   const words = gapWords(gap, session);
   expect(words).toContain("VIEW FIRST"); expect(words).toContain("VIEW SECOND");
+  const every = { ...gap, reason: { ...gap.reason, refusal: { ...gap.reason.refusal, every_read_asks: "sys.first_view" } } };
+  const nothing = gapWords(every, session);
+  for (const said of ["sys.first_view", "VIEW FIRST", "VIEW SECOND"]) expect(nothing).toContain(said);
 });
 
 test("a read that needs a setting says what stays unknown and how to switch it on", () => {
@@ -72,6 +78,14 @@ test("a read that needs a setting says what stays unknown and how to switch it o
   const start = words({ words: "provider.mysql.switched_off.performance_schema", at_once: null, configuration: "lock_list=ON" });
   expect(start).toContain("Put these into the server's configuration, each on a line of its own: lock_list=ON. They take effect at the next start.");
   expect(words(null)).toContain("This read needs lock_list to be switched on");
+});
+
+test("a read that isn't for this kind of server says where the answer is", () => {
+  const session = participant();
+  const words = (elsewhere: string | null) =>
+    gapWords({ reason: { kind: "refused", refusal: { kind: "not-offered", elsewhere } }, when: [] }, session);
+  expect(words("provider.mssql.not_offered.waits")).toContain("Add the whole server as a target of the collector");
+  expect(words(null)).toContain("This kind of server doesn't have what the read asks for");
 });
 
 test("a dispute names both statements and calls neither of them responsible", () => {
@@ -102,6 +116,18 @@ test("a statement whose own work was measured is responsible for this work and n
   expect(proven("measured-work")).toStartWith("This statement is responsible for this work, which the server measured.");
   expect(proven("measured-work")).not.toContain("This statement is responsible. ");
   expect(proven("running-task")).toStartWith("This statement is responsible. ");
+});
+
+test("a statement that needed much of the storage says how much and stays a candidate", () => {
+  const session = participant();
+  const known = session.statements[0]!;
+  if (known.kind !== "suffered") throw new Error("Expected the statement that waited");
+  const used = (work: StorageWork) => statementWords({
+    kind: "supported", statement: known.statement,
+    support: [{ why: { kind: "used-storage", used: { work, own: 2_048, listed: 4_096 } }, relations: [] }],
+  }, session);
+  expect(used("pages-read")).toStartWith("This statement may be responsible. It read 2.0K pages from storage in this time. All listed statements together read 4.1K.");
+  expect(used("log-bytes")).toStartWith("This statement may be responsible. It wrote 2.0 KB to the log in this time. All listed statements together wrote 4.0 KB.");
 });
 
 test("a statement that stood in line made the others wait and isn't responsible", () => {
@@ -158,6 +184,16 @@ test("a count of everybody who waited says that not all of them are named", () =
   const timed = sightingWords({ ...seen, waiters: { at_least: 14, longest_ms: "40000" } });
   expect(timed).toContain("At least 14 requests in the whole cluster waited for it. The longest had waited 40");
   expect(sightingWords({ ...seen, waiters: { at_least: 1, longest_ms: null } })).not.toContain("longest");
+});
+
+test("whoever was only at work on the same object is never said to have caused it", () => {
+  const session = participant();
+  const one = (held: DerivedSighting["held"]): DerivedParticipant => ({
+    ...session, unseen: null, roles: [{ when: session.roles[0]!.when, roles: ["contributor"] }],
+    sightings: [{ ...session.sightings[0]!, held }],
+  });
+  expect(partInCase(one({ kind: "on-affected-object" }))).toBe("It was at work on the same object at that time. Nothing proves that the trouble there came from it.");
+  expect(partInCase(one({ kind: "not-measured" }))).toBe("The load or the problem came at least partly from it.");
 });
 
 test("a moment says how much of what ran short the session held", () => {
@@ -254,15 +290,20 @@ test("caseInShort, claimWords and confidenceWords cover every claim kind, confid
     "schema-change": { kind: "schema-change", proof: { kind: "ran-as-participant", participant: incidentCase.participants.entries[0]!.id, when: [] } },
     maintenance: { kind: "maintenance", proof: { kind: "ran-as-participant", participant: "unlisted-actor", when: [] } },
     "service-limit": { kind: "service-limit", proof: { kind: "reached-limit" } },
+    application: { kind: "application", proof: { kind: "listed", at: "2030-05-06T07:08:09Z" } },
+    login: { kind: "login", proof: { kind: "listed", at: "2030-05-06T07:08:09Z" } },
+    member: { kind: "member", proof: { kind: "engine-reported" } },
   } satisfies Record<DerivedPartKind, { kind: DerivedPartKind; proof: DerivedPartProof }>;
 
   const proofCoverage = {
     "engine-reported": partKinds.job.proof,
     "reached-limit": partKinds["service-limit"].proof,
     "found-by-check": partKinds.setting.proof,
+    listed: partKinds.application.proof,
+    likely: { kind: "likely" },
     "ran-as-participant": partKinds["schema-change"].proof,
   } satisfies Record<DerivedPartProof["kind"], DerivedPartProof>;
-  expect(Object.keys(proofCoverage)).toHaveLength(4);
+  expect(Object.keys(proofCoverage)).toHaveLength(6);
 
   const parts = Object.values(partKinds).map(({ kind, proof }, index) => ({
     kind,
@@ -270,6 +311,7 @@ test("caseInShort, claimWords and confidenceWords cover every claim kind, confid
     identity: null,
     object: index % 2 === 0 ? "dbo.orders" : null,
     value: index % 2 === 1 ? "4096" : null,
+    reached: kind === "service-limit" ? "4097" : null,
     proof,
     evidence: [],
   }));
@@ -277,6 +319,7 @@ test("caseInShort, claimWords and confidenceWords cover every claim kind, confid
     const rendered = partWords(part, incidentCase.participants);
     expectResolvedWords(rendered, `part:${part.kind}`);
     expect(rendered).toContain(`part-${part.kind}`);
+    if (part.reached) expect(rendered).toContain(part.reached);
   }
 
   const summary = caseInShort({
@@ -398,7 +441,9 @@ test("participantName, partInCase and sightingWords cover every actor, role, tim
     recovery: "recovery",
   } satisfies Record<TransactionWaitOwner, TransactionWaitOwner>;
 
-  expectResolvedWords(participantName({ ...base, actor: null }), "actor:null");
+  expect(participantName({ ...base, actor: null, client: null })).toBe(t("view.case.who.measured"));
+  const client = { application: "checkout", user: "shop", host: "10.0.0.7" };
+  expect(participantName({ ...base, actor: null, client })).toBe(t("view.case.who.recorded_run"));
   expect(participantName({ ...base, actor: { kind: "activity", data: activityKey } })).toContain(activityKey.session.id);
   expect(
     participantName({
@@ -434,6 +479,7 @@ test("participantName, partInCase and sightingWords cover every actor, role, tim
     "head-blocker": "head-blocker",
     "last-known-blocker": "last-known-blocker",
     holder: "holder",
+    retainer: "retainer",
     contributor: "contributor",
     context: "context",
   } satisfies Record<DerivedParticipantRole, DerivedParticipantRole>;
@@ -570,11 +616,13 @@ test("statementWords, answeredStatement, memberOfRing and historyWords cover eve
     "own-plan": { kind: "own-plan" },
     "measured-work": { kind: "measured-work" },
     "found-by-check": { kind: "found-by-check" },
+    "used-storage": { kind: "used-storage", used: { work: "pages-read", own: 2_048, listed: 4_096 } },
   } satisfies Record<DerivedStatementSupport["kind"], DerivedStatementSupport>;
 
   const supportList = [
     ...Object.values(supports),
     { kind: "in-last-request" as const, basis: lockBases["concluded-from-transaction"] },
+    { kind: "used-storage" as const, used: { work: "log-bytes" as const, own: 2_048, listed: 4_096 } },
   ].map((why) => ({ why, relations: rel, evidence: [] }));
 
   const proofs = {
@@ -582,6 +630,8 @@ test("statementWords, answeredStatement, memberOfRing and historyWords cover eve
     "running-task": { kind: "running-task" },
     "statement-reservation": { kind: "statement-reservation" },
     "statement-transaction": { kind: "statement-transaction", basis: lockBases["server-listed"] },
+    "whole-transaction": { kind: "whole-transaction" },
+    "asked-for-it": { kind: "asked-for-it" },
   } satisfies Record<DerivedStatementProof["kind"], DerivedStatementProof>;
 
   const innerLocks = {
@@ -702,7 +752,7 @@ test("statementWords, answeredStatement, memberOfRing and historyWords cover eve
         text_digest: null,
         differs_in: [],
         also_in_callers: false,
-        members: [{ query: qId("q-rec"), object: null, plans: [pId("p-rec", "q-rec")], periods: [] }],
+        members: [{ query: qId("q-rec"), object: null, object_lookup: null, plans: [pId("p-rec", "q-rec")], periods: [] }],
         omitted: { members: 2, periods: [] },
       },
       evidence: [],
@@ -717,12 +767,27 @@ test("statementWords, answeredStatement, memberOfRing and historyWords cover eve
     ...histories.recorded,
     family: {
       ...histories.recorded.family,
-      members: [{ query: qId("q-noplan"), object: null, plans: [], periods: [] }],
+      members: [{ query: qId("q-noplan"), object: null, object_lookup: null, plans: [], periods: [] }],
       omitted: null,
     },
   });
   expectResolvedWords(recordedNoPlans, "history:recordedNoPlans");
   expect(recordedNoPlans).toContain("q-noplan");
+
+  const inProcedures = (...members: Pick<FamilyMember, "object" | "object_lookup">[]) => {
+    const listed = members.map((member, index) => ({ query: qId(`q-${index + 1}`), plans: [], periods: [], ...member }));
+    const words = historyWords({ ...histories.recorded, family: { ...histories.recorded.family, members: listed, omitted: null } });
+    expectResolvedWords(words, "history:procedures");
+    return words;
+  };
+  const lookup = (id: number) => ({ command: `SELECT OBJECT_NAME(${id})`, permission: "VIEW DEFINITION" });
+  const named = inProcedures({ object: "dbo.b", object_lookup: null }, { object: "dbo.a", object_lookup: null }, { object: "dbo.b", object_lookup: null });
+  expect(named).toEndWith("It is in dbo.a, dbo.b.");
+  const hidden = inProcedures({ object: null, object_lookup: null }, { object: null, object_lookup: lookup(7) }, { object: null, object_lookup: lookup(8) });
+  expect(hidden).toEndWith(
+    "Query q-2 is in a procedure or another module whose name wasn't read. SELECT OBJECT_NAME(7) shows it to a login with the right VIEW DEFINITION.",
+  );
+  expect(inProcedures({ object: null, object_lookup: null })).not.toMatch(/It is in|wasn't read/);
 
   const narrowed = narrowedWords({ object: "dbo.orders", checked: 3, shown_by: null, statements: [], relations: rel, evidence: [] });
   expectResolvedWords(narrowed, "narrowed");
@@ -743,19 +808,41 @@ test("gapWords and waitWords cover every DerivedUnproven, SourceRefusal, Collect
     "unapproved-release": { kind: "unapproved-release", found: "PostgreSQL 11.2", approved: ["PostgreSQL 13+"] },
     "missing-right": { kind: "missing-right", rights: ["pg_read_all_stats"] },
     "switched-off": { kind: "switched-off", setting: "track_activities", switch_on: null },
-    "read-only": { kind: "read-only" },
+    "not-offered": { kind: "not-offered", elsewhere: null },
+    "hidden-server": { kind: "hidden-server", answer: { missing: "ReplicaID", product: "Hyperscale" } },
+    "unproven-run": {
+      kind: "unproven-run",
+      right: "##MS_ServerStateReader##",
+      seen_at: "2026-01-05T10:00:00Z",
+      answers: 1,
+      asks_again: true,
+    },
+    "only-on-primary": { kind: "only-on-primary", words: "view.hyperscale_log_components.primary_only" },
   } satisfies Record<SourceRefusal["kind"], SourceRefusal>;
 
   for (const [kind, refusal] of Object.entries(refusals)) {
     const rendered = gapWords({ reason: { kind: "refused", refusal }, when: [{ kind: "unknown" }] }, multiRole);
     expectResolvedWords(rendered, `refusal:${kind}`);
   }
+  const unproven = refusals["unproven-run"];
+  const ended: SourceRefusal = { ...unproven, answers: 3, asks_again: false };
+  const said = (refusal: SourceRefusal) => gapWords({ reason: { kind: "refused", refusal }, when: [] }, singleRole);
+  expect(said(unproven)).toContain("Culprit asks again when it sees the trouble again.");
+  expect(said(ended)).toContain("The server answered 3 times");
+  expect(said(ended)).toContain("Culprit doesn't ask this question again in this incident.");
+  expect(said({ ...unproven, right: null })).toContain("it doesn't say when it was started");
+  expect(said({ ...ended, right: null })).toContain("it doesn't say when it was started");
+  const elsewhere: SourceRefusal = { kind: "not-offered", elsewhere: "provider.mssql.not_offered.waits" };
+  expect(gapWords({ reason: { kind: "refused", refusal: elsewhere }, when: [] }, singleRole)).toContain(
+    "Add the whole server as a target of the collector",
+  );
 
   const stops = {
     pending: "pending",
     cancelled: "cancelled",
     "cancellation-unconfirmed": "cancellation-unconfirmed",
     "timed-out": "timed-out",
+    "after-slow-part": "after-slow-part",
     "admission-expired": "admission-expired",
     "page-limit": "page-limit",
     "query-limit": "query-limit",
@@ -789,7 +876,7 @@ test("gapWords and waitWords cover every DerivedUnproven, SourceRefusal, Collect
     "another-holder-possible": { kind: "another-holder-possible" },
     "no-current-statement": { kind: "no-current-statement" },
     indistinguishable: { kind: "indistinguishable" },
-    refused: { kind: "refused", refusal: refusals["read-only"] },
+    refused: { kind: "refused", refusal: refusals["not-offered"] },
     "queued-behind-another": { kind: "queued-behind-another" },
     "start-not-shown": { kind: "start-not-shown" },
     "inside-another-statement": { kind: "inside-another-statement" },

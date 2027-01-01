@@ -39,3 +39,14 @@ pub fn schedulers_row() -> NativeRow {
         ("spinlock_wait_count", Val::Int(0)),
     ])
 }
+
+/// All columns, as a server of today has them, and those that every version has, each with a scheduler that has a value in no
+/// other one.
+pub fn layouts() -> [(Vec<NativeRow>, NativeRow); 2] {
+    let newer = MSSQL_SCHEDULER_FIELDS.iter().filter(|field| !field.required_column).map(|field| field.name);
+    let newer: Vec<_> = newer.collect();
+    let is_older = |column: &NativeRow| !newer.contains(&column.string("name").as_str());
+    let older = fixture_columns().into_iter().filter(is_older).collect();
+    let without: Vec<_> = newer.iter().map(|name| (*name, Val::Null)).collect();
+    [(fixture_columns(), schedulers_row()), (older, crate::row::replace(&schedulers_row(), &without))]
+}

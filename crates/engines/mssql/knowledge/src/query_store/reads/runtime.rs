@@ -229,7 +229,9 @@ pub fn layout_query(detail: crate::database_identity::GovernanceProjection) -> S
 pub const LAYOUT: &str = concat!(
     "SELECT /* culprit */ ",
     super::layout::columns!(),
-    ",\n o.actual_state_desc FROM sys.database_query_store_options o"
+    ",\n ",
+    super::replicas::no_secondary!(),
+    ",o.actual_state_desc FROM sys.database_query_store_options o"
 );
 
 #[cfg(test)]

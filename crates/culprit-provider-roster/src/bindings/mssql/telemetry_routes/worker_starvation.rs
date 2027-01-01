@@ -2,7 +2,8 @@
 
 use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::activity::reads::held::worker_starvation::fixture as native;
-use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+use culprit_mssql::dataset::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlQuestion;
 
 use super::*;
 use culprit_model::{
@@ -149,13 +150,13 @@ async fn shared_instance_worker_request() -> CollectionRequest {
             Ok(vec![instance_metadata()]),
             Ok(vec![instance_epoch(100)]),
             Ok(vec![clock()]),
-            denied(),
-            denied(),
-            denied(),
-            denied(),
-            denied(),
             Ok(scheduler_columns),
             Ok(vec![schedulers_row]),
+            denied(),
+            denied(),
+            denied(),
+            denied(),
+            denied(),
             denied(),
             denied(),
             denied(),

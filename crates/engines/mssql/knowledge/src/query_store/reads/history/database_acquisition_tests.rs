@@ -1,11 +1,13 @@
 use super::fixture::{authority, native_platform, pressure};
+use crate::activity::reads::held::database_context::fixture::epoch_fields;
 use crate::database_identity::acquisition::DatabaseAcquisition;
 use crate::resources::reads::history::fixture::instance_pressure_row;
 use crate::row::{NativeRow, Val, replace};
 use crate::session::scripted::FakeRead;
 use crate::session::{ReadError, ReadResult, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
-use culprit_model::ErrorCode;
+use culprit_model::{ErrorCode, error::SourceRefusal};
+use culprit_protocol::collector_fleet::MissingIdentity;
 use culprit_protocol::{CollectionStop, QueryIdGeneration, SourceShutdown};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -44,7 +46,7 @@ async fn unsupported_platforms_and_missing_native_authority_stop_before_pressure
     for edition in [2, 3, 4, 5, 8] {
         let identity = replace(
             &authority(edition),
-            &[(if edition == 5 { "replica_id" } else { "recovery_fork_guid" }, Val::Null)],
+            &[(if edition == 5 { "updateability" } else { "recovery_fork_guid" }, Val::Null)],
         );
         let mut reader = FakeRead::new(initial(edition, identity));
         let error = DatabaseAcquisition::read(&mut reader, "fixture.invalid", 1433).await.err().unwrap();
@@ -60,17 +62,67 @@ async fn unsupported_platforms_and_missing_native_authority_stop_before_pressure
         assert_eq!(reader.calls.len(), 1, "unsupported platform never reaches instance/database authority");
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
-    let mut rows = initial(3, replace(&authority(3), &[("major", Val::Int(17))]));
+    let mut rows = initial(3, replace(&authority(3), &[("major", Val::Int(13))]));
     let Ok(metadata) = &mut rows[0] else { panic!() };
-    metadata[0] = replace(&metadata[0], &[("major", Val::Text("17".into()))]);
+    metadata[0] = replace(&metadata[0], &[("major", Val::Text("13".into()))]);
     let mut reader = FakeRead::new(rows);
     assert_eq!(
         DatabaseAcquisition::read(&mut reader, "fixture.invalid", 1433).await.err().unwrap().code,
         ErrorCode::Unsupported
     );
-    assert_eq!(reader.calls.len(), 3, "a known future server is not this accepted SQL2022 compatibility profile");
+    assert_eq!(reader.calls.len(), 3, "its maker no longer maintains this release");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
+/// The history belongs to the database, so its primary needs no more than the database's own ID and one connection. A copy
+/// has the same ID, so it has to say which one it is, but not since when it runs.
+#[tokio::test]
+async fn an_azure_database_whose_server_hides_itself_is_known_while_the_connection_lasts() {
+    let hidden = |changes: &[(&'static str, Val)]| replace(&replace(&authority(5), &epoch_fields(false)), changes);
+    let read_again = async |before: NativeRow, after: NativeRow| {
+        let mut rows = initial(5, before);
+        rows.push(Ok(vec![after]));
+        let mut reader = FakeRead::new(rows);
+        let original = DatabaseAcquisition::read(&mut reader, "fixture.invalid", 1433).await?;
+        let last = original.recheck(&mut reader, "fixture.invalid", 1433).await?;
+        original.completed(&last)
+    };
+    for nameless in [&[][..], &[("replica_id", Val::Null)]] {
+        let completed = read_again(hidden(nameless), hidden(nameless)).await.unwrap();
+        assert!(completed.names_only_its_database() && completed.names_its_database());
+        assert_eq!(completed.database_writable, Some(true));
+    }
+    let of_another = [("physical_incarnation", Val::Text("30000000-0000-0000-0000-000000000003".into()))];
+    for (before, after) in [
+        (hidden(&[]), authority(5)),
+        (authority(5), hidden(&[])),
+        (hidden(&[]), hidden(&[("replica_id", Val::Null)])),
+        (hidden(&[]), hidden(&of_another)),
+    ] {
+        let changed = read_again(before, after).await.unwrap_err();
+        assert_eq!(CollectionStop::from_error(&changed), CollectionStop::SourceChanged);
+    }
+
+    let read_only = ("updateability", Val::Text("READ_ONLY".into()));
+    let copy = hidden(std::slice::from_ref(&read_only));
+    let completed = read_again(copy.clone(), copy.clone()).await.unwrap();
+    assert!(completed.names_its_database() && !completed.names_only_its_database());
+    assert_eq!(completed.partition.hidden_part(), Some(MissingIdentity::Epoch));
+    assert_eq!(completed.database_writable, Some(false));
+    let another = replace(&copy, &[("replica_id", Val::Text("11111111-2222-3333-4444-555555555555".into()))]);
+    let changed = read_again(copy, another).await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&changed), CollectionStop::SourceChanged);
+
+    let nameless = [read_only, ("replica_id", Val::Null), ("database_edition", Val::Text("Hyperscale".into()))];
+    for row in [hidden(&nameless), replace(&authority(5), &nameless)] {
+        let refused = DatabaseAcquisition::read(&mut FakeRead::new(initial(5, row)), "fixture.invalid", 1433).await;
+        let refusal = refused.err().unwrap().diagnostic().unwrap().refusal.clone();
+        assert!(
+            matches!(&refusal, Some(SourceRefusal::HiddenServer { answer }) if answer.missing == "ReplicaID"),
+            "{refusal:?}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn final_native_recovery_process_or_updateability_change_cannot_complete_an_owner() {
     for edition in [3, 8] {

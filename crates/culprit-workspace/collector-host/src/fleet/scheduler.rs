@@ -5,7 +5,10 @@ use culprit_protocol::{
     CollectionBudget, CollectionSubject, DatasetFields, DiagnosticCaptureRef, PoolRest, RestReason, SourceWorkState,
     collector_fleet::{self, MAX_TARGET_SCHEDULES},
 };
-use culprit_protocol::{read_metrics::ReadCost, recipes::ReadUse};
+use culprit_protocol::{
+    read_metrics::ReadCost,
+    recipes::{ReadUse, WhenBusy},
+};
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
@@ -92,6 +95,8 @@ struct ScheduledJob<N> {
     last_start: Option<Duration>,
     /// When it was last refused in this run because a load was too high.
     refused_at: Duration,
+    /// When it was last refused in this run although it went out past such a load, or gave up its turn to do so.
+    turned_away_at: Option<Duration>,
     longest: Duration,
     is_measured: bool,
     /// How long its last complete read held the slot. The next run begins with that.
@@ -117,8 +122,10 @@ pub enum Outcome {
     NotReady,
     /// One verified portion of a single interval committed. The next batch is not a new observation.
     ContinueBatch(NextBatch),
-    /// The server refused this read or doesn't offer it. Every read like it is refused until somebody changes that.
+    /// The server refused this read. Every read like it is refused until somebody changes that.
     ReadUnavailable,
+    /// The server answered that it doesn't have what this read asks for. Nobody asks again before it starts anew.
+    NotOffered,
     /// The read has ended, and what failed is its own: its page, its size or its reach. Its next try may work.
     ReadFailed,
     /// The read was canceled before any native work, or it was clear without the server that it can't be answered, for
@@ -256,6 +263,7 @@ impl Outcome {
             | CollectionStop::QueryLimit
             | CollectionStop::ByteLimit
             | CollectionStop::RowLimit
+            | CollectionStop::AfterSlowPart
             | CollectionStop::MissingDefinitions
             | CollectionStop::RetentionGap => Self::ReadFailed,
             // The saved connection is wrong, or it is known without its server that the read can't be answered there.
@@ -304,6 +312,7 @@ impl Outcome {
             | Self::LargeList
             | Self::More
             | Self::ContinueBatch(_)
+            | Self::NotOffered
             | Self::Expired { .. }
             | Self::FocusedComplete { .. } => OutcomeKind::Complete,
             Self::NotReady | Self::FocusedRetry { reason: FocusRetry::More, .. } => OutcomeKind::NotReady,
@@ -369,6 +378,14 @@ struct Admission {
     ready: Duration,
     started: Duration,
     waiting_focus: Option<Duration>,
+    when_busy: WhenBusy,
+}
+/// Which server answered, as far as that decides what it offers. It gets another edition or version only with another
+/// start, but a copy can become the primary while it runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnsweredBy {
+    pub started: Option<String>,
+    pub writable: Option<bool>,
 }
 pub struct Scheduler<N> {
     jobs: Vec<ScheduledJob<N>>,
@@ -380,6 +397,10 @@ pub struct Scheduler<N> {
     held: BTreeSet<String>,
     /// Targets that aren't what their progress belongs to. Each waits alone.
     held_targets: BTreeSet<String>,
+    /// What its server doesn't offer. Not saved, so every run of the collector asks once.
+    not_offered: BTreeSet<String>,
+    /// What each job last heard of its server.
+    answered_by: BTreeMap<String, AnsweredBy>,
     silent: SilentDatabases,
     families: BTreeMap<String, Duration>,
     /// When a kind of question last had an answer about a statement in this run, by the family of the question.
@@ -392,6 +413,8 @@ pub struct Scheduler<N> {
     question_looks: BTreeMap<(String, String), pressure::Looks>,
     /// When each database was last asked in this run what a lock wait can't wait for.
     asked_before_polls: BTreeMap<String, Duration>,
+    /// When other work has to be over for a read that starts although a poll could be too late. The last look ahead says it.
+    other_work_ends: Option<Duration>,
     sequence: u64,
     active: Option<Admission>,
     completed: Option<WorkKey>,
@@ -472,6 +495,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                             turn,
                             last_start: None,
                             refused_at: Duration::ZERO,
+                            turned_away_at: None,
                             longest: Duration::ZERO,
                             is_measured: false,
                             took: None,
@@ -498,6 +522,8 @@ impl<N: Clone + Eq> Scheduler<N> {
             resources,
             held: BTreeSet::new(),
             held_targets: BTreeSet::new(),
+            not_offered: BTreeSet::new(),
+            answered_by: BTreeMap::new(),
             silent,
             families,
             statements: BTreeMap::new(),
@@ -505,6 +531,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             question_uses: BTreeMap::new(),
             question_looks: BTreeMap::new(),
             asked_before_polls: BTreeMap::new(),
+            other_work_ends: None,
             sequence,
             active: None,
             completed: None,
@@ -534,7 +561,21 @@ impl<N: Clone + Eq> Scheduler<N> {
         self.jobs.iter().all(|pending| self.is_held(&pending.job))
     }
     fn is_held(&self, job: &Job<N>) -> bool {
-        self.holds(&job.resource, &job.target)
+        self.holds(&job.resource, &job.target) || self.not_offered.contains(&job.key)
+    }
+    /// Nothing is left to do before a server has changed.
+    pub fn is_nothing_offered(&self) -> bool {
+        !self.jobs.is_empty()
+            && self.focused.is_empty()
+            && self.jobs.iter().all(|pending| self.not_offered.contains(&pending.job.key))
+    }
+    /// It's asked again for what it didn't offer once it is another one than before.
+    pub fn answered_by(&mut self, job: &Job<N>, server: AnsweredBy) {
+        let before = self.answered_by.insert(job.key.clone(), server.clone());
+        if before.is_some_and(|before| before != server) {
+            let keys = self.keys_of(&job.target);
+            self.not_offered.retain(|key| !keys.contains(key));
+        }
     }
     fn holds(&self, resource: &str, target: &str) -> bool {
         self.held.contains(resource) || self.held_targets.contains(target)
@@ -577,6 +618,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             self.periodic_admission_at(pending, now, &deadlines) == Some(now)
                 && fits(Due::Scheduled(&pending.job.schedule))
         };
+        let when_busy_at = |pending: &ScheduledJob<N>| self.when_busy_at(pending, now, &deadlines.past_load);
         // Only a poll goes before a question about an incident. But a full pool refuses one question after the other,
         // for hours. After each refusal, a read that the pool owes a turn goes before its next question.
         let goes_before_questions = |pending: &&ScheduledJob<N>| {
@@ -622,6 +664,8 @@ impl<N: Clone + Eq> Scheduler<N> {
             })
             .max_by(|(_, left), (_, right)| deadlines.urgency(left, right, now))
             .map(|(index, _)| index);
+        let when_busy = scheduled.map(|index| when_busy_at(&self.jobs[index])).unwrap_or_default();
+        let passed_over = scheduled.and_then(|index| self.passed_over(now, &self.jobs[index], &deadlines.past_load));
         let follow_up = follow_up.filter(|_| scheduled.is_none()).map(|(key, _)| key.clone());
         let next_sequence = self.sequence.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
         let mut postponed = Duration::ZERO;
@@ -640,6 +684,9 @@ impl<N: Clone + Eq> Scheduler<N> {
             (rested, ready, Work::Focused(pending.job.clone()))
         } else {
             let Some(index) = scheduled else { return Ok(None) };
+            if let Some(read) = passed_over {
+                self.jobs[read].turned_away_at = Some(now);
+            }
             self.jobs[index].turn = self.sequence;
             let pending = &self.jobs[index];
             (self.rest_before(pending), self.periodic_ready_at(pending), Work::Scheduled(pending.job.clone()))
@@ -658,7 +705,8 @@ impl<N: Clone + Eq> Scheduler<N> {
             })
             .map(|pending| native_reservation(&pending.job.budget))
             .max();
-        self.active = Some(Admission { key: work.key(), rested, postponed, ready, started: now, waiting_focus });
+        let key = work.key();
+        self.active = Some(Admission { key, rested, postponed, ready, started: now, waiting_focus, when_busy });
         Ok(Some(work))
     }
     pub fn finish(&mut self, now: Duration, outcome: Outcome) -> Result<()> {
@@ -686,6 +734,9 @@ impl<N: Clone + Eq> Scheduler<N> {
                     self.families.insert(completion.job.job.family.clone(), due);
                 }
                 self.jobs[index] = completion.job;
+                if matches!(outcome, Outcome::NotOffered) {
+                    self.not_offered.insert(key.clone());
+                }
             }
             WorkKey::Focused { key } => {
                 let elapsed = self.elapsed(now)?;
@@ -701,6 +752,10 @@ impl<N: Clone + Eq> Scheduler<N> {
     /// How long the work that was just taken had to wait for its turn, although it could have started.
     pub fn waited(&self) -> Duration {
         self.active.as_ref().map_or(Duration::ZERO, |work| work.started.saturating_sub(work.ready))
+    }
+    /// What the work that was just taken does if its server is still too busy for it.
+    pub fn when_busy(&self) -> WhenBusy {
+        self.active.as_ref().map(|work| work.when_busy).unwrap_or_default()
     }
     /// How long the pool of the work that was just taken still had to rest, when nothing else kept that work waiting, and
     /// how much of its rest comes only after that work.
@@ -740,8 +795,9 @@ impl<N: Clone + Eq> Scheduler<N> {
             pending.failures = kind.failures_after(outcome.had_login(), pending.failures)?;
         }
         pending.continuation = pending.continuation_after(outcome)?;
-        pending.has_load_check =
-            load.is_measured() || (pending.has_load_check && !matches!(kind, OutcomeKind::Complete));
+        // A read that went anyway can be complete although its check had no number at all.
+        let shows_its_check = matches!(kind, OutcomeKind::Complete) && self.when_busy() == WhenBusy::WaitsForRoom;
+        pending.has_load_check = load.is_measured() || (pending.has_load_check && !shows_its_check);
         pending.looks.learn(load);
         let measured_nothing = std::mem::take(&mut pending.measures) && !load.is_measured();
         // A refused read stays due since then.
@@ -766,6 +822,8 @@ impl<N: Clone + Eq> Scheduler<N> {
         let schedule = &pending.job.schedule;
         let is_poll = ScheduleClass::for_schedule(schedule) == ScheduleClass::Incident;
         let mut spacing = cadence::Spacing::periodic(schedule, elapsed, cost);
+        // A poll's turn can be shorter for its pool, but not for a server that is too busy.
+        let rest_when_busy = spacing.batch;
         if is_poll && self.is_taking_turn(&pending.job.resource, now) {
             (spacing.batch, spacing.focus) = (ScheduleClass::poll_gap(), ScheduleClass::poll_gap());
         }
@@ -784,6 +842,14 @@ impl<N: Clone + Eq> Scheduler<N> {
             }
         }
         resource.learn(kind, load, pending.asked(), now);
+        let was_sent = !matches!(kind, OutcomeKind::Skipped { .. }) && !kind.sent_nothing();
+        if was_sent && self.when_busy() == WhenBusy::GoesAnyway {
+            let is_refused = matches!(kind, OutcomeKind::Pressure);
+            // The next read would find the same, so it waits as long as a poll that was refused.
+            let rest = if is_refused { rest_when_busy.max(RESOURCE_GAP) } else { rest_when_busy };
+            resource.pressure.went_past(now.saturating_add(rest));
+            pending.turned_away_at = is_refused.then_some(now);
+        }
         if measured_nothing {
             resource.pressure.tried(pending.asked(), now);
         }
@@ -846,7 +912,8 @@ impl<N: Clone + Eq> Scheduler<N> {
             .iter()
             .filter(|pending| !self.is_held(&pending.job))
             .filter(|pending| ScheduleClass::for_schedule(&pending.job.schedule) == ScheduleClass::Incident);
-        polls.map(|poll| self.periodic_ready_at(poll)).min().map_or(RESOURCE_GAP, |due| due.saturating_sub(now))
+        let turns = self.turns_past_load();
+        polls.map(|poll| self.ready_in_turn_at(poll, &turns)).min().map_or(RESOURCE_GAP, |due| due.saturating_sub(now))
     }
     fn focus_admission_at(
         &self,
@@ -866,6 +933,12 @@ impl<N: Clone + Eq> Scheduler<N> {
             return Some(at);
         }
         deadlines.question_goes_first_at(pending).map(|first| first.max(at))
+    }
+    /// Whether a load is still too high for the scheduled work that has just finished.
+    pub fn is_still_busy(&self) -> bool {
+        let Some(WorkKey::Scheduled { key }) = &self.completed else { return false };
+        let read = self.static_index(key).ok().map(|index| &self.jobs[index]);
+        read.is_some_and(|read| self.resources[&read.job.resource].pressure.is_high(read.asked()))
     }
     fn static_index(&self, key: &str) -> Result<usize> {
         self.jobs.iter().position(|pending| pending.job.key == key).ok_or_else(|| locate_error!(state_failed()))
@@ -956,6 +1029,7 @@ impl<N> ScheduledJob<N> {
             Outcome::ContinueBatch(next) => Ok(self.supports_continuation().then_some(*next)),
             Outcome::Complete
             | Outcome::LargeList
+            | Outcome::NotOffered
             | Outcome::More
             | Outcome::Expired { .. }
             | Outcome::Skipped { .. } => Ok(None),

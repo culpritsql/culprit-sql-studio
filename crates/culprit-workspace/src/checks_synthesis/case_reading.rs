@@ -1,6 +1,9 @@
 //! How the tests ask a case who took part, and what was said about their statements.
 use culprit_checks::case::{CaseExplanation, JudgedExplanation};
-use culprit_model::{derived_diagnosis::DerivedParticipantRole as Role, plan::DefinitionPayload};
+use culprit_model::{
+    derived_diagnosis::{DerivedAttributionStatus as Status, DerivedParticipantRole as Role},
+    plan::DefinitionPayload,
+};
 use culprit_protocol::{
     ActivityWaitOwner,
     derived_diagnosis::{
@@ -11,6 +14,14 @@ use culprit_protocol::{
         },
     },
 };
+
+/// Nobody but the session that keeps the old rows, which the row of the incident names itself. No statement is blamed.
+pub(crate) fn only_the_retainer(incident: &DerivedIncident) {
+    let [retainer] = incident.others()[..] else { panic!("{:?}", incident.taking_part()) };
+    assert!(retainer.is(Role::Retainer) && retainer.session_id().is_some(), "{retainer:?}");
+    assert_eq!(incident.case.status, Status::ActorOnly);
+    assert!(incident.blames_no_statement());
+}
 
 /// What a reader would get if this answer were the only one.
 pub(crate) fn judged(answer: &IncidentExplanation) -> JudgedExplanation {

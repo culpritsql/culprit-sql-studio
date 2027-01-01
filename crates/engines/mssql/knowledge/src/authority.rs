@@ -62,8 +62,12 @@ pub struct AzureDatabaseAuthority {
 
 impl AzureDatabaseAuthority {
     pub fn matches(&self, context: &NativeReadContext) -> bool {
+        context.partition == SourcePartition::Target && self.names_database_of(context)
+    }
+
+    /// The same, if a copy of the database may answer too.
+    pub(crate) fn names_database_of(&self, context: &NativeReadContext) -> bool {
         context.is_valid()
-            && context.partition == SourcePartition::Target
             && native_guid(&self.logical_guid)
             && native_guid(&self.physical_guid)
             && context.target.database().is_some_and(|db| {
@@ -106,10 +110,6 @@ pub(crate) fn native_datetime(value: &str, minimum_year: &str, fractional_digits
 
 pub(crate) fn ordered(start: &UtcInstant, end: &UtcInstant) -> bool {
     ObservationBounds::new(start.as_str(), end.as_str()).is_some()
-}
-
-pub(crate) fn within(point: &UtcInstant, start: &UtcInstant, end: &UtcInstant) -> bool {
-    ObservationBounds::new(start.as_str(), end.as_str()).is_some_and(|bounds| bounds.contains(point.as_str()))
 }
 
 pub(crate) fn changed<T>() -> Result<T> {

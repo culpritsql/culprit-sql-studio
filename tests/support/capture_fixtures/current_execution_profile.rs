@@ -18,6 +18,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::SourceContinuity,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::request_work::{
     execution_profile::{
         CurrentExecutionProfileEvidence, MssqlExecutionOperator, MssqlExecutionOperators,
@@ -28,7 +29,6 @@ use culprit_mssql::request_work::{
     workers::{MssqlWorkerBinding, MssqlWorkerTask, MssqlWorkerWait},
 };
 use culprit_mssql::source_read::execution_profile::CurrentExecutionProfileAnswer;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     ActivityCondition, ActivityPopulation, ActivitySnapshotDescription, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
@@ -74,7 +74,7 @@ fn basis_with_exchange_wait(native: Option<&str>) -> (CollectionDescription, Vec
             at: request.original_observed_at.clone(),
             observed_from: request.original_observed_at.clone(),
             observed_until: request.original_observed_at.clone(),
-            epoch: Some(request.epoch.clone()),
+            epoch: request.epoch.clone(),
             database_writable: request.database_writable,
             scope: MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
@@ -403,7 +403,7 @@ fn fixture_from_basis(
         partition: basis_source.partition.clone(),
         source: basis_source.source.clone(),
         database_writable: header.database_writable,
-        epoch: header.epoch.clone().unwrap(),
+        epoch: header.epoch.clone(),
         original_observed_at: header.at.clone(),
         original: actor.as_ref().clone(),
         statement_identity: actor.statement_identity.clone(),

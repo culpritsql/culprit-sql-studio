@@ -2,15 +2,15 @@
 use super::{EngineIncident, OriginalObservationVerdict, ProviderIncidentSource};
 #[cfg(engine_owns = "incidents")]
 use crate::telemetry::ReplicationFact;
-use crate::{
-    Observation,
-    evidence::NativeProjection,
-    telemetry::{CollectionDescription, TelemetryRecord},
-};
 #[cfg(any(engine_owns = "incidents", engine_owns = "conditions"))]
 use crate::{
+    Observation,
     facts::EngineFact,
     telemetry::{NativeDataset, SnapshotCaptureHeader, SourceObservation},
+};
+use crate::{
+    evidence::NativeProjection,
+    telemetry::{CollectionDescription, TelemetryRecord},
 };
 #[cfg(any(engine_owns = "incidents", engine_owns = "conditions"))]
 use culprit_check_kit::own_incidents::{IncidentRead, Recorded};
@@ -78,7 +78,7 @@ pub(super) trait IncidentRules: Send + Sync {
         source: &CollectionDescription,
         record: &TelemetryRecord,
     ) -> Option<Message>;
-    fn extent(&self, source: &CollectionDescription, row: &Observation) -> Option<Extent>;
+    fn extent(&self, source: &CollectionDescription, record: &TelemetryRecord) -> Option<Extent>;
     fn context<'a>(&self, original: &'a NativeProjection<'a>) -> Option<Box<dyn CaptureContext + 'a>>;
 }
 
@@ -228,7 +228,7 @@ where
         record: &TelemetryRecord,
     ) -> Option<Moment> {
         let incident = Option::<&Incident<Own>>::from(incident)?;
-        Own::moment(incident, &read_of(source)?, &Self::row(record)?)
+        incident.moment(Own::dated_row(&read_of(source)?, &Self::row(record)?))
     }
 
     fn work(
@@ -271,8 +271,8 @@ where
         Own::detail(incident, &read_of(source)?, &Self::row(record)?)
     }
 
-    fn extent(&self, source: &CollectionDescription, row: &Observation) -> Option<Extent> {
-        Own::extent(&read_of(source)?, &view_of(row))
+    fn extent(&self, source: &CollectionDescription, record: &TelemetryRecord) -> Option<Extent> {
+        Own::extent(&read_of(source)?, &Self::row(record)?)
     }
 
     fn context<'a>(&self, original: &'a NativeProjection<'a>) -> Option<Box<dyn CaptureContext + 'a>> {

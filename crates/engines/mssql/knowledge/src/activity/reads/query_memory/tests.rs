@@ -149,13 +149,15 @@ async fn only_what_the_poll_saw_gets_a_queue() {
         grant(43, LARGE, 40, STARTED),
         grant(44, SMALL, 48, AT),
         grant(45, LARGE, 56, "2020-01-01T08:00:00.0033333"),
+        // It seems to have asked a moment before its request began.
         grant(46, LARGE, 64, "2020-01-01T07:58:00.3033333"),
     ];
     let gap = give_queues(&mut shown, seen, answer(&entries.concat()).map_err(ReadError::into_error), false).unwrap();
     assert_eq!(memory_of(&shown, 42), [(Some(queue(LARGE)), 0)]);
     assert_eq!(memory_of(&shown, 43), [(Some(queue(LARGE)), 5 * PAGE_BYTES)]);
     assert_eq!(memory_of(&shown, 44), [(Some(queue(SMALL)), 6 * PAGE_BYTES)]);
-    for (session, pages) in [(45, 7), (46, 8), (47, 9)] {
+    assert_eq!(memory_of(&shown, 46), [(Some(queue(LARGE)), 8 * PAGE_BYTES)]);
+    for (session, pages) in [(45, 7), (47, 9)] {
         assert_eq!(memory_of(&shown, session), [(None, pages * PAGE_BYTES)], "{session}");
     }
     let gap = unlisted(gap);
@@ -177,7 +179,7 @@ async fn a_request_with_two_queues_keeps_what_each_query_had() {
 async fn without_an_answer_only_the_queues_are_unknown() {
     let entries = grant(42, LARGE, 0, ASKED);
     let stopped = |stop| QueryMemoryGap::Unread(UnreadAnswer::Stopped(stop));
-    let refused = SourceRefusal::missing_right(rights::INSTANCE_STATE);
+    let refused = SourceRefusal::missing_right(rights::INSTANCE_STATE.named);
     let refused = QueryMemoryGap::Unread(UnreadAnswer::Refused(Box::new(refused)));
     let error = |code| Err(refusal(code, 300));
     let too_many = entries.repeat(MOST_ENTRIES + 1);
@@ -208,7 +210,7 @@ async fn without_an_answer_only_the_queues_are_unknown() {
 /// The server refuses its list or takes too long. The workload groups still show who likely has the memory.
 #[tokio::test]
 async fn without_an_answer_the_workload_groups_name_whoever_likely_competes() {
-    let refused = SourceRefusal::missing_right(rights::INSTANCE_STATE);
+    let refused = SourceRefusal::missing_right(rights::INSTANCE_STATE.named);
     let replies = [
         (Err(refusal(ErrorCode::PermissionDenied, 300)), UnreadAnswer::Refused(Box::new(refused))),
         (Err(ReadError::Stopped(CollectionStop::TimedOut)), UnreadAnswer::Stopped(CollectionStop::TimedOut)),

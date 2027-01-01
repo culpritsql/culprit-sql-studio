@@ -157,6 +157,7 @@ fn admission_resource_details_keep_exact_native_counters_and_the_original_receip
 }
 #[test]
 fn diagnostic_details_reference_private_scopes_while_native_recovery_evidence_stays_exact() {
+    let mut seen = Vec::new();
     for (source, records) in crate::capture_fixtures::diagnostics::diagnostic_evidence_cases() {
         let record = &records[0];
         let original = serde_json::to_value(record).unwrap();
@@ -164,7 +165,12 @@ fn diagnostic_details_reference_private_scopes_while_native_recovery_evidence_st
         let prepared = project_record(record, &source).unwrap();
         let scope: DiagnosticScope =
             serde_json::from_value(original["data"]["body"]["data"]["episode"]["scope"].clone()).unwrap();
-        let reference = json!({"key": scope.key().unwrap()});
+        let mut reference = json!({"key": scope.key().unwrap()});
+        if scope.only_writer {
+            // Two incidents of one scope can differ in it, so each row has its own.
+            reference["seen"] = json!({"only_writer": true});
+            seen.push(source.target.clone());
+        }
         assert_eq!(serde_json::to_vec(record).unwrap(), original_bytes);
         let projected = wire(schema::facts::operational(&[]).unwrap(), &prepared);
         let details: Value = serde_json::from_str(projected["Details"].as_str().unwrap()).unwrap();
@@ -173,11 +179,15 @@ fn diagnostic_details_reference_private_scopes_while_native_recovery_evidence_st
         expected["episode"]["scope"] = reference;
         assert_diagnostic_projection(&prepared, record, &expected);
         let details = with_every_row(details);
-        assert_eq!(details, expected, "warehouse Details retain only the exact private scope reference");
+        assert_eq!(
+            details, expected,
+            "warehouse Details have the reference to the private scope and what one poll found out"
+        );
         let encoded = serde_json::to_string(&prepared).unwrap();
         assert!(!encoded.contains("private-diagnostic"));
         assert!(!encoded.contains("/private/diagnostics"));
     }
+    assert_eq!(seen.len(), 1, "one of the incidents was opened by a poll of the only writer");
 }
 
 fn assert_diagnostic_projection(prepared: &schema::ProjectedRow, record: &TelemetryRecord, expected_details: &Value) {
@@ -479,7 +489,7 @@ fn cumulative_query_facts_keep_exact_totals_units_and_resets_in_the_analytical_c
     };
     let project = |sample: StatementCounterSample| {
         let record = TelemetryRecord::Operational(culprit_core::Observation::sample(
-            "native-statement-counters",
+            culprit_mysql_knowledge::digest_history::MYSQL_DIGEST_SOURCE,
             sample.key().unwrap(),
             culprit_core::ObservationBody::StatementCounters(Box::new(sample)),
         ));

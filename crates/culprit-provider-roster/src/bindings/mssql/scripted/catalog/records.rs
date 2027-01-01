@@ -9,7 +9,7 @@ use culprit_model::{
 };
 use culprit_protocol::{SourcePartition, SourceShutdown};
 
-async fn stream_one(read: CatalogRead, row: NativeRow) -> TelemetryRecord {
+async fn stream_one(read: DeclaredRead, row: NativeRow) -> TelemetryRecord {
     let (mut source, _) = azure_catalog_source(read, row, true, true, Default::default());
     source.describe().await.unwrap();
     let CollectionRead::Page { mut records, next_cursor } =
@@ -27,7 +27,7 @@ async fn stream_one(read: CatalogRead, row: NativeRow) -> TelemetryRecord {
 #[tokio::test]
 async fn index_observation_rejects_alternate_row_key_in_one_capture() {
     let TelemetryRecord::Operational(mut observation) =
-        stream_one(CatalogRead::Indexes, native::row(CatalogRead::Indexes)).await
+        stream_one(DeclaredRead::Indexes, DeclaredRead::Indexes.row()).await
     else {
         panic!("operational index")
     };
@@ -39,7 +39,7 @@ async fn index_observation_rejects_alternate_row_key_in_one_capture() {
 #[tokio::test]
 async fn a_changed_partition_function_gets_a_new_version_and_its_date_stays_hidden() {
     let TelemetryRecord::ObjectDefinition(record) =
-        stream_one(CatalogRead::Partitions, native::row(CatalogRead::Partitions)).await
+        stream_one(DeclaredRead::Partitions, DeclaredRead::Partitions.row()).await
     else {
         panic!("partition definition")
     };
@@ -70,18 +70,17 @@ async fn a_changed_partition_function_gets_a_new_version_and_its_date_stays_hidd
 
 #[tokio::test]
 async fn column_definition_versions_track_native_literal_changes_after_redaction() {
-    let TelemetryRecord::ObjectDefinition(first) =
-        stream_one(CatalogRead::Columns, native::row(CatalogRead::Columns)).await
+    let TelemetryRecord::ObjectDefinition(first) = stream_one(DeclaredRead::Columns, DeclaredRead::Columns.row()).await
     else {
         panic!("column definition")
     };
     let serialized = serde_json::to_string(&first).unwrap();
     assert!(!serialized.contains("private-owner"));
     let changed = replace(
-        &native::row(CatalogRead::Columns),
+        &DeclaredRead::Columns.row(),
         &[("default_value", Val::Text("(N'another-owner')".into())), ("default_bytes", Val::Int(36))],
     );
-    let TelemetryRecord::ObjectDefinition(second) = stream_one(CatalogRead::Columns, changed).await else {
+    let TelemetryRecord::ObjectDefinition(second) = stream_one(DeclaredRead::Columns, changed).await else {
         panic!("column definition")
     };
     assert_eq!(first.key, second.key);
@@ -91,7 +90,7 @@ async fn column_definition_versions_track_native_literal_changes_after_redaction
 #[tokio::test]
 async fn check_constraint_definition_versions_track_literal_changes_after_redaction() {
     let TelemetryRecord::ObjectDefinition(first) =
-        stream_one(CatalogRead::CheckConstraints, native::row(CatalogRead::CheckConstraints)).await
+        stream_one(DeclaredRead::CheckConstraints, DeclaredRead::CheckConstraints.row()).await
     else {
         panic!("check definition")
     };
@@ -99,11 +98,9 @@ async fn check_constraint_definition_versions_track_literal_changes_after_redact
         panic!("bounded definition")
     };
     assert!(!text.contains("42"));
-    let changed = replace(
-        &native::row(CatalogRead::CheckConstraints),
-        &[("definition_value", Val::Text("([amount]>=(43))".into()))],
-    );
-    let TelemetryRecord::ObjectDefinition(second) = stream_one(CatalogRead::CheckConstraints, changed).await else {
+    let changed =
+        replace(&DeclaredRead::CheckConstraints.row(), &[("definition_value", Val::Text("([amount]>=(43))".into()))]);
+    let TelemetryRecord::ObjectDefinition(second) = stream_one(DeclaredRead::CheckConstraints, changed).await else {
         panic!("check definition")
     };
     assert_eq!(first.key, second.key);
@@ -113,7 +110,7 @@ async fn check_constraint_definition_versions_track_literal_changes_after_redact
 #[tokio::test]
 async fn trigger_definition_version_tracks_disabled_flag_changes_with_same_key() {
     let TelemetryRecord::ObjectDefinition(record) =
-        stream_one(CatalogRead::Triggers, native::row(CatalogRead::Triggers)).await
+        stream_one(DeclaredRead::Triggers, DeclaredRead::Triggers.row()).await
     else {
         panic!("trigger definition")
     };
@@ -139,7 +136,7 @@ async fn trigger_definition_version_tracks_disabled_flag_changes_with_same_key()
 #[tokio::test]
 async fn foreign_key_definitions_keep_object_identity_while_versions_follow_native_properties() {
     let TelemetryRecord::ObjectDefinition(first) =
-        stream_one(CatalogRead::ForeignKeys, native::row(CatalogRead::ForeignKeys)).await
+        stream_one(DeclaredRead::ForeignKeys, DeclaredRead::ForeignKeys.row()).await
     else {
         panic!("foreign key definition")
     };
@@ -189,7 +186,7 @@ async fn foreign_key_definition_replay_keeps_ids_but_conflicting_versions_cannot
             sources: vec![StateSourceCoverage::collected("foreign_keys".into(), 1)],
         }),
     };
-    let record = stream_one(CatalogRead::ForeignKeys, native::row(CatalogRead::ForeignKeys)).await;
+    let record = stream_one(DeclaredRead::ForeignKeys, DeclaredRead::ForeignKeys.row()).await;
     let TelemetryRecord::ObjectDefinition(definition) = &record else { panic!("foreign key definition") };
     let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(crate::mssql::MssqlFact::MssqlForeignKey(
         fact,
@@ -242,7 +239,7 @@ async fn foreign_key_definition_replay_keeps_ids_but_conflicting_versions_cannot
 async fn decoded_foreign_key_cannot_replay_with_a_parent_from_another_native_database() {
     let roster = culprit_portable_roster::builtin_roster();
     let TelemetryRecord::ObjectDefinition(original) =
-        stream_one(CatalogRead::ForeignKeys, native::row(CatalogRead::ForeignKeys)).await
+        stream_one(DeclaredRead::ForeignKeys, DeclaredRead::ForeignKeys.row()).await
     else {
         panic!("foreign key definition")
     };

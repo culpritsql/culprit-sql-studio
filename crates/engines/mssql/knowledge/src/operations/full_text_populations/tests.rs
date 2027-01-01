@@ -1,7 +1,10 @@
 //! Which index and which read a population belongs to.
 use super::*;
-use crate::authority::fixture::local;
-use culprit_model::SourceState;
+use crate::{
+    authority::fixture::local,
+    reads::{ListedAbout, Scope},
+};
+use culprit_model::{SourceState, StateSourceCoverage};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::SourcePartition;
 
@@ -56,15 +59,29 @@ fn population(context: &NativeReadContext) -> MssqlFullTextPopulation {
     }
 }
 
+fn coverage(records: u32) -> StateSourceCoverage {
+    StateSourceCoverage::collected(MSSQL_FULL_TEXT_POPULATIONS_SOURCE.into(), records)
+}
+
+fn original<'a>(
+    context: &NativeReadContext,
+    target: &'a MssqlFullTextPopulationTarget,
+    seen: &'a <FullTextPopulations as ListedAbout>::Seen,
+    coverage: &'a StateSourceCoverage,
+) -> Result<Original<'a, FullTextPopulations>> {
+    Original::new(context.clone(), Scope { target, seen, database_writable: true }, coverage)
+}
+
 /// A population is shown only beside the index, the server and the moment it was read for.
 #[test]
 fn a_population_of_another_read_is_never_shown_with_this_one() {
     let (context, _) = local();
-    let (target, metadata) = (target(), metadata(&context));
+    let (target, metadata, coverage) = (target(), Box::new(metadata(&context)), coverage(1));
     let own = population(&context);
+    let read = original(&context, &target, &metadata, &coverage).unwrap();
     let fits = |point: &MssqlFullTextPopulation| {
         assert!(point.is_valid());
-        point.fits_original(&context, &target, &metadata)
+        read.contains(point)
     };
     assert!(fits(&own));
     let mut other_index = own.clone();
@@ -77,26 +94,45 @@ fn a_population_of_another_read_is_never_shown_with_this_one() {
         unreachable!()
     };
     member.native.id = "another-instance".into();
-    for changed in [other_index, later, read_only, other_server] {
+    let after_the_last = MssqlFullTextPopulation { position: 2, ..own.clone() };
+    for changed in [other_index, later, read_only, other_server, after_the_last] {
         assert!(!fits(&changed), "{changed:?}");
     }
-    assert!(!MssqlFullTextPopulation { position: 0, ..own }.fits_original(&context, &target, &metadata));
+    assert!(!read.contains(&MssqlFullTextPopulation { position: 0, ..own }));
 }
 
 #[test]
 fn populations_are_explained_only_from_their_own_read_and_within_its_limit() {
     let (context, _) = local();
-    let (target, metadata) = (target(), metadata(&context));
+    let (target, metadata) = (target(), Box::new(metadata(&context)));
     let explained = |source: &str, records: u32| {
         let coverage = StateSourceCoverage::collected(source.into(), records);
-        FullTextPopulationRead::from_original(context.clone(), &target, &metadata, &coverage).is_ok()
+        original(&context, &target, &metadata, &coverage).is_ok()
     };
     assert!(explained(MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MAX_FULL_TEXT_POPULATIONS));
     assert!(!explained(MSSQL_FULL_TEXT_POPULATIONS_SOURCE, MAX_FULL_TEXT_POPULATIONS + 1));
     assert!(!explained("another-read", 1));
-    let coverage = StateSourceCoverage::collected(MSSQL_FULL_TEXT_POPULATIONS_SOURCE.into(), 1);
-    let nameless = MssqlFullTextPopulationMetadata { observed_at: "later".into(), ..metadata.clone() };
-    assert!(FullTextPopulationRead::from_original(context.clone(), &target, &nameless, &coverage).is_err());
+    let coverage = coverage(1);
+    for observed_at in ["later".to_owned(), "2019-01-01T00:00:00Z".into()] {
+        let elsewhen = Box::new(MssqlFullTextPopulationMetadata { observed_at, ..(*metadata).clone() });
+        assert!(original(&context, &target, &elsewhen, &coverage).is_err());
+    }
     let elsewhere = NativeReadContext { partition: SourcePartition::Target, ..context.clone() };
-    assert!(FullTextPopulationRead::from_original(elsewhere, &target, &metadata, &coverage).is_err());
+    assert!(original(&elsewhere, &target, &metadata, &coverage).is_err());
+}
+
+#[test]
+fn a_summary_says_when_only_some_populations_are_there() {
+    let (context, _) = local();
+    let (target, metadata, coverage) = (target(), Box::new(metadata(&context)), coverage(2));
+    let own = population(&context);
+    let key = crate::reads::ReadRow::key(&own).unwrap();
+    let summary = |rows: &[(&str, &MssqlFullTextPopulation)]| {
+        let read = original(&context, &target, &metadata, &coverage).unwrap();
+        report::explain(crate::reads::Reported::new(read, rows.iter().copied().map(Ok), false).unwrap())
+            .unwrap()
+            .summary
+    };
+    assert_eq!(summary(&[(&key, &own)]), culprit_model::t!("view.full_text_populations.partial_summary", count = "1"));
+    assert_eq!(summary(&[]), culprit_model::t!("view.full_text_populations.unavailable"));
 }

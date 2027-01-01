@@ -1,5 +1,5 @@
 //! Hours of standard monitoring by the real scheduler, with the real schedules of several databases. Nothing is read: a
-//! table says how long each read takes.
+//! table says how long the measured reads take.
 use super::*;
 use culprit_collector_host::fleet::admission_state::NextBatch;
 use culprit_collector_host::fleet::scheduler::{LoadCheck, Outcome, Scheduler, Work};
@@ -17,39 +17,15 @@ struct Cost {
     cpu_ms: u64,
 }
 
-#[derive(Clone, Copy)]
-enum Origin {
-    /// On an Azure SQL database in an elastic pool, with the time for the connection.
-    Measured(Cost),
-    /// As much as the measured reads of its kind, or its whole limit.
-    Unknown,
-}
-use Origin::{Measured, Unknown};
-
-/// Every read of standard monitoring and the two that a configuration adds. A new read has to be added here.
-const READS: [(&str, Origin); 22] = [
-    ("mssql.activity", Measured(Cost { ms: 2_700, cpu_ms: 28 })),
-    ("mssql.deadlock-history", Measured(Cost { ms: 1_000, cpu_ms: 28 })),
-    ("mssql.resource-history", Measured(Cost { ms: 1_000, cpu_ms: 28 })),
-    ("mssql.wait-counters", Measured(Cost { ms: 1_000, cpu_ms: 28 })),
-    ("mssql.plan-cache-summary", Measured(Cost { ms: 1_000, cpu_ms: 28 })),
-    ("mssql.index-operations", Measured(Cost { ms: 4_600, cpu_ms: 28 })),
-    ("mssql.settings", Unknown),
-    ("mssql.missing-indexes", Unknown),
-    ("mssql.cleanup", Unknown),
-    ("mssql.operational", Unknown),
-    ("mssql.replication", Unknown),
-    ("mssql.statistics", Unknown),
-    ("mssql.tables", Unknown),
-    ("mssql.foreign-keys", Unknown),
-    ("mssql.columns", Unknown),
-    ("mssql.indexes", Unknown),
-    ("mssql.check-constraints", Unknown),
-    ("mssql.objects", Unknown),
-    ("mssql.triggers", Unknown),
-    ("mssql.partitions", Unknown),
-    ("log", Unknown),
-    ("tuning", Unknown),
+/// The reads of standard monitoring that somebody measured on an Azure SQL database in an elastic pool, with the time for the
+/// connection. Each other one takes as much as those of its kind, or its whole limit. So a new read has nothing to add here.
+const MEASURED: [(&str, Cost); 6] = [
+    ("mssql.activity", Cost { ms: 2_700, cpu_ms: 28 }),
+    ("mssql.deadlock-history", Cost { ms: 1_000, cpu_ms: 28 }),
+    ("mssql.resource-history", Cost { ms: 1_000, cpu_ms: 28 }),
+    ("mssql.wait-counters", Cost { ms: 1_000, cpu_ms: 28 }),
+    ("mssql.plan-cache-summary", Cost { ms: 1_000, cpu_ms: 28 }),
+    ("mssql.index-operations", Cost { ms: 4_600, cpu_ms: 28 }),
 ];
 /// The first hour of a database took 22 turns: one that finds the hour, its counters, the SQL and plans of the costliest
 /// queries, all others, and after each of the two a capture that checks them.
@@ -94,14 +70,13 @@ struct OnTime {
 
 impl Load {
     fn cost(&self, schedule: &FleetSchedule) -> Cost {
-        let origin = READS.iter().find(|(id, _)| *id == schedule.id).map(|(_, origin)| *origin);
-        match origin.unwrap_or_else(|| panic!("how long does {} take?", schedule.id)) {
-            Measured(cost) if POLLS.contains(&schedule.id.as_str()) => {
+        match MEASURED.iter().find(|(id, _)| *id == schedule.id).map(|(_, cost)| *cost) {
+            Some(cost) if POLLS.contains(&schedule.id.as_str()) => {
                 Cost { cpu_ms: self.poll_cpu_ms.unwrap_or(cost.cpu_ms), ..cost }
             }
-            Measured(cost) => cost,
-            Unknown if self.unknown_at_limit => Cost { ms: schedule.budget.total_timeout_ms.into(), cpu_ms: 40 },
-            Unknown => Cost { ms: 1_000, cpu_ms: 40 },
+            Some(cost) => cost,
+            None if self.unknown_at_limit => Cost { ms: schedule.budget.total_timeout_ms.into(), cpu_ms: 40 },
+            None => Cost { ms: 1_000, cpu_ms: 40 },
         }
     }
 
@@ -166,6 +141,13 @@ impl Load {
 const LONGEST_BETWEEN_POLLS: Duration = Duration::from_secs(90);
 const THREE_POOLS: &[&str] = &["west", "west", "north", "east", "east"];
 const ONE_POOL: &[&str] = &["west", "west", "west"];
+
+#[test]
+fn every_measured_read_is_part_of_standard_monitoring() {
+    let standard = standard_schedules(ONE_POOL);
+    let gone = MEASURED.map(|(id, _)| id).into_iter().filter(|id| !standard.iter().any(|schedule| schedule.id == *id));
+    assert_eq!(gone.collect::<Vec<_>>(), [""; 0]);
+}
 
 /// A read with a long limit once waited behind the shorter ones all day.
 #[test]

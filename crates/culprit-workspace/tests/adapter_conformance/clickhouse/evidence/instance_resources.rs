@@ -1,8 +1,8 @@
 use super::*;
 use crate::capture_fixtures::mssql_instance_resources::InstanceResourceCase;
 use culprit_core::telemetry::NativeDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::resources::{processor::MssqlProcessCpuPoint, schedulers::MssqlSchedulerPoint};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 

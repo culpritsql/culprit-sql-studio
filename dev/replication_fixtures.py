@@ -156,6 +156,7 @@ class PostgresReadableRecovery(PostgresReplication):
             "CULPRIT_PG_REPLICATION_PASSWORD": self.primary.password,
             "CULPRIT_PG_RECOVERY_FIXTURE": "owned-physical-standby",
             "CULPRIT_PG_RECOVERY_DELAY_SECONDS": str(self.delay),
+            "CULPRIT_PG_RECOVERY_RELEASE": self.primary.fixture.image.partition(":")[2].partition(".")[0],
             "CULPRIT_PREVIEW_PG_DATABASE": self.standby.fixture.database,
             "CULPRIT_PREVIEW_PG_PORT": self.standby.port,
             "CULPRIT_PREVIEW_PG_PASSWORD": self.primary.password,

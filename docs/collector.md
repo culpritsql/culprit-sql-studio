@@ -43,7 +43,7 @@ Generation/deployment is explicit; warehouse helpers contain no diagnostic rules
 The collector runs the existing pure analysis engine on sealed captures and sends its answers through the same
 verified delivery path as the original telemetry. This local analysis adds no database queries.
 
-For ClickHouse, the operational schedule can trigger `clickhouse.recorded-execution` when a successful slow query spills a sort, aggregation or join to temporary storage, or records a material worker, CPU-slot or internal lock wait. The follow-up reads the same node and terminal query record. A scheduling failure or deadlock-avoidance exception also qualifies. [ClickHouse evidence and thresholds](providers/clickhouse.md#background-telemetry-and-focused-investigations)
+For ClickHouse, the operational schedule can trigger `clickhouse.recorded-execution` when a successful slow query spills a sort, aggregation or join to temporary storage, or records a material worker, CPU-slot or internal lock wait. The follow-up reads the same node and terminal query record. A scheduling failure or deadlock-avoidance exception also qualifies, and so does an asynchronous insert or a materialized view that failed, or a view that was slow. [ClickHouse evidence and thresholds](providers/clickhouse.md#background-telemetry-and-focused-investigations)
 
 A MySQL or MariaDB statement-counter schedule can identify a digest whose recorded time per execution regressed. Culprit compares two adjacent windows on the same database, server process, observed read/write role and digest entry. It requires at least 20 baseline calls and 10 recent calls, a doubling of the mean, and an increase of at least two milliseconds per call. When available, the incident shows rows examined, sort merge passes and disk temporary tables for both windows. A change in disk-table count supplies evidence of temporary work. Identifying a specific slow operation or changed plan requires evidence from an execution. The incident retains all three original receipts for archive replay. A missing digest, reset, ambiguous entry birth, or a read that didn't get to its end interrupts the comparison. A digest that is listed counts in full, even if the read had no room for others.
 
@@ -203,7 +203,8 @@ of one kind of wait are findings. One of them opens an incident only if all of t
 - That is at least twice as much as in its highest hour of the 24 hours before. Hours in which an incident of the
   statement was open aren't normal, so they don't count here. Culprit must have read three of the others. For a statement
   that had none of it, 20 of the 24 are needed. The three from 22 to 24 hours before must be among them, because a daily
-  job ran in one of these.
+  job ran in one of these. An earlier hour can have work of a statement without a known text. It counts as if it could be
+  this statement's own, unless the server named it with another hash.
 - It isn't a planned job. A job comes at the same time, so Culprit looks for about as much work one to four weeks before,
   on the same day of the month before, and for the last day of a month on the last day of the month before. A daily job
   has to have started at that time on both days before. Culprit allows two hours more or less. Any other earlier time
@@ -233,7 +234,7 @@ finding and one incident. If two statements can have the hash, nobody knows whos
 the hour counts for neither of them.
 
 Hours are only compared if their query IDs mean the same queries, and an incident only goes on for as long as they do.
-On Azure SQL Database, the database's own ID says that. On SQL Server 2022, Culprit uses `database_guid` and
+On Azure SQL Database, the database's own ID says that. On every other SQL Server, Culprit uses `database_guid` and
 `recovery_fork_guid` from `sys.database_recovery_status`, which every login that can connect sees. Both stay as they are
 when the server restarts and when the database is renamed, taken offline or attached again. After a restore, the
 comparison starts again, because query 3 may be another one by then. The findings of each hour stay in any case.
@@ -281,6 +282,25 @@ On MySQL and MariaDB, these hours have limits:
 - A read has the statements of the sessions that had this database as their default one.
 - The server doesn't record who sent a statement. Culprit leaves out those that read only the server's own tables.
 - Of all waits, the server adds up only the time for locks for each statement.
+
+#### ClickHouse
+
+ClickHouse logs every statement that ends. The report on a database reads the last 15 minutes of that log. It also says
+what each statement did in every full five minutes of them, and Culprit adds up these parts to hours. Two reports can have
+the same part, and it counts once. Then the same rules decide, by the run time. The hours belong to one database on one
+node, and two statements are the same one if only their values differ.
+
+On ClickHouse, these hours have limits:
+
+- A part counts from one minute after its end on, because the server writes its log every 7.5 seconds. If somebody has set
+  `flush_interval_milliseconds` of the `query_log` to more than a minute, statements are missing in the hours.
+- On a busy server a report can only read [the last 5 minutes or the last one](providers/clickhouse.md#limits-and-evidence).
+  They rarely have a full part, so the hour isn't complete. The report says since when it has read the log.
+- If more than 9 minutes are between two reports, there are parts that none of them has. The standard schedule has 5.
+- A statement counts when it ends, and then with all of its time. One that is still running is missing.
+- A report names 128 statements. It knows what all others did together, so the share of a statement is right in any case.
+- Culprit adds up the run time and the processor time for these hours, but no waits.
+- Failures don't count here, because each kind of failure in the log opens an incident of its own.
 
 ### An answer that gets better later
 
@@ -620,6 +640,16 @@ Two scheduled operational captures can establish new subscription apply errors, 
 
 A comparison requires the same physical server, process start, database, role, and statistics reset. The subscription OID must also match for subscription errors. A restricted reader can still collect the totals when PostgreSQL withholds the server identity. An unchanged total provides no evidence that replication resumed. These investigations use the scheduled operational queries and can be read back from the archive.
 
+A subscription stops at a row that it can't write because the same key is there already. PostgreSQL counts these rows
+from release 18 on. Such a row comes from a transaction that has ended, because the subscription waits for one that is
+still open. PostgreSQL doesn't keep whose it was, and the incident says so first. If that number rose together with the
+errors, the incident also asks once who else writes to the subscription's tables: other subscriptions that fill them, and
+sessions with a transaction that writes there and was open already when the errors were counted. That transaction isn't the
+one with the row, but an earlier one of the same application can be. Each session is named with its login, application,
+host and statement. A single session is only called likely. If there are several candidates, the incident names all of
+them and says that nothing shows which one it was. The server log names the table and the key, also on PostgreSQL 15 to
+17. To see other logins' sessions, the collector's login needs `pg_read_all_stats`.
+
 ### InnoDB redo and free-page waits
 
 Two complete operational captures can show how often InnoDB waited for redo-log buffer space or for a clean buffer-pool page. The incident cites both native readings and the interval on the reporting MySQL or MariaDB instance. Write rate, flush activity and storage latency help explain the waits. The counters alone measure neither elapsed wait time nor an individual database’s contribution.
@@ -740,7 +770,17 @@ Most waits for a page in memory are over within milliseconds, before the questio
 reads the page once and says which table or index it belongs to, and how long after the poll it was read. During the wait
 it can still have belonged to another table, so this makes nobody responsible, and after two minutes the page isn't read
 any more. In tempdb, pages change hands so quickly that only a system table counts. The question does the same for a
-request that waits for a page of tempdb while it works in another database.
+request that waits for a page of tempdb while it works in another database, also if only one of its parallel tasks waits.
+If the poll was one of the whole server, the page can be in any database. The question then reads its header from the
+database that Culprit is connected to, and gives the number of the table and the database instead of a name.
+When one task of a parallel request waits, another question asks who holds the page. It compares the wait of the task, so
+it needs no table. That is why it's also asked after the poll of a whole server, for a page of tempdb, and before SQL
+Server 2019, which doesn't say what a page belongs to. Who writes to the page can only be asked in its own database. After
+the poll of a whole server nobody asks that, and the answer says why. To learn it, and the name of the table,
+poll that database itself, on SQL Server 2019 or later.
+None of the questions about pages, and also not the list of who uses tempdb, keeps anything in tempdb itself. They answer
+also when tempdb is full or when everybody waits for its pages. Only the names of indexes and the load of an Azure SQL
+database still take a sort of a few rows.
 The question also names up to 12 more sessions that waited for the same page in that poll, one for each statement. Once
 the page is stored, one last statement reads from the plan cache what all of them ran, and the incident says which
 procedures the wait hit most often. That makes them affected, not responsible. If this statement is refused or too late,
@@ -841,6 +881,9 @@ cases every other question and incident goes on.
 The answer about the holder names the request that held the page, its login, application and host, its statement, and
 how long the task had waited by then. SQL Server doesn't tell since when a request holds a page. The answer is also one
 point in time, so it doesn't prove that this request caused the whole wait.
+After a poll of a whole server, the request can work in any of its databases, and the connection has the catalog of
+only one. The server names who holds a page all the same. The answer then says what the page belonged to when Culprit
+read it once, and doesn't compare that at both looks.
 
 The SQL Server shared-tempdb reader separately verifies the native instance, process, tempdb and selected files.
 The affected request keeps its application database; the mapped page keeps its shared-resource owner. Scans reuse
@@ -851,13 +894,14 @@ requires its authenticated original participant, a separately captured shared ow
 The captured waiter population remains partial; an empty result cannot establish that the whole instance had no
 tempdb contention.
 
-On a qualified boxed SQL Server, PFS/GAM/SGAM maps in tempdb's primary data file can use an explicit process-lifetime
-identity when the runtime file GUID and creation LSN are unavailable. The reader verifies the same native member,
-process, connection and tempdb generation, with online data-file observations through the final check. This is a
-bounded inference from the primary file's non-removability and tempdb's startup lifetime; it preserves missing file
-GUID/LSN values. Application-database files, secondary tempdb files and ordinary object pages retain the GUID guard.
-It establishes neither continuous page allocation nor a latch holder or cause. Managed variants and production
-overhead need separate qualification. See Microsoft's [primary-file rules](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-master-files-transact-sql?view=sql-server-ver17),
+SQL Server shows no GUID and no creation LSN for tempdb's first data file. Nobody can remove that file while the server
+runs, and tempdb is created again at each start. So on SQL Server 2019 and later, which say what a page belongs to, every
+page in it is identified by the running server instead, also one of a table. The reader verifies the same native member, process, connection and tempdb
+generation, and that the file is an online data file through the final check. It leaves the missing GUID and LSN empty.
+Whether the page still belongs to the same table is compared at both looks, as in every other file. All other files,
+those of an application's database and the further ones of tempdb, still need their GUID. This says neither that the page
+belonged to the same table in between nor who holds the latch or why. Managed variants and production overhead need
+separate qualification. See Microsoft's [primary-file rules](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-master-files-transact-sql?view=sql-server-ver17),
 [file removal restriction](https://learn.microsoft.com/en-us/sql/relational-databases/databases/database-properties-files-page?view=sql-server-ver17)
 and [tempdb lifecycle](https://learn.microsoft.com/en-us/sql/relational-databases/databases/tempdb-database?view=sql-server-ver17).
 
@@ -933,7 +977,7 @@ Automatic analysis of these counters needs the SQL of the statements. It takes i
 from the capture of the counters itself, as described below. For a statement without SQL it records the limitations
 missing query definition and unknown statement origin. It does not run application-query findings from counters alone or
 report a healthy empty workload. An Activity capture cannot supply the SQL merely through a matching query ID; original
-source IDs are preserved. Standard schedules the counters of PostgreSQL 14 to 18 every five minutes. It doesn't schedule statement
+source IDs are preserved. Standard schedules the counters of PostgreSQL 14 and later every five minutes. It doesn't schedule statement
 definitions, whose cost PostgreSQL doesn't bound.
 
 One read lists at most 5,000 statements of a database. A record carries up to a hundred of them, so the standard budget of
@@ -949,11 +993,10 @@ the most expensive ones by time and the top 20 each by calls, blocks, WAL and te
 the others did, so a share of the time always refers to everything that ran. A statement that doesn't run shows up only
 every two hours. With 5,000 statements and a read every five minutes, the captures of a database add up to 83 to 87 MB a
 day before compression. The report takes the work since the read before from this one capture. That work is exact unless
-the server may have lost a part of it: it evicted statements, it started a statement again, or it doesn't record since
-when it has counted one, which is so before version 1.11 of the extension. Then the report says that the work is at
-least this much. After a reset of all counters or a restart of the server there is no earlier read to compare with, so
-the next read lists all statements again. It also does if a full list didn't get to its end. The collector remembers
-only IDs and numbers between two reads, never texts, in at most 8 MB for each database.
+the server may have lost a part of it: it evicted statements, or somebody reset one of them. Then the report says that the
+work is at least this much. After a reset of all counters or a restart of the server there is no earlier read to compare
+with, so the next read lists all statements again. It also does if a full list didn't get to its end. The collector
+remembers only IDs and numbers between two reads, never texts, in at most 8 MB for each database.
 YugabyteDB does the same from the releases on that are based on PostgreSQL 15. Each node counts only what ran on itself,
 so a read is compared only with an earlier one of the same node. If the address of the connection leads to another node,
 that read lists all statements again. So does every read of an older node, which doesn't say since when it counts.
@@ -1054,6 +1097,8 @@ retain the complete native query identity and its lifetime. Collector read bound
 clocks. These records do not establish a current compiler, a memory owner or a selected-window compilation rate.
 A capture keeps the 256 queries with the lowest query IDs and is partial if Query Store has more. If Query Store is off
 or read-only, its old queries make a partial capture, and without any query the refusal names the setting.
+On a server of your own, a capture also names the state of the database that its query IDs belong to, because after a
+restore another query can have the same ID. Two captures of different states aren't compared.
 Partial, unavailable and complete-empty evidence stay distinct; an empty
 per-query selection cannot erase separately collected database-wide compilation totals.
 Binding and optimization duration/CPU measurements stay separate. Native averages retain floating-point precision;
@@ -1210,7 +1255,9 @@ Use `evidence analyze ... --analysis replication` or read `--family replication-
 examined for supported native states before limiting detailed presentation. Original counts and source states stay
 visible when a warehouse read is incomplete or the detail limit is reached. UI details are folded and paged; CLI and
 MCP use the same explanation. A stopped channel without a recorded error does not establish manual intent or
-promotion. Slot guidance uses read-only inspection; Culprit does not offer slot-drop SQL or an arbitrary retention
+promotion. A MySQL or MariaDB receiver that still tries to connect opens an incident if two complete reads in a row show
+the same error, such as a refused login or a source that nobody reaches. One that stopped needs no second read.
+Slot guidance uses read-only inspection; Culprit does not offer slot-drop SQL or an arbitrary retention
 cap. This does not establish an application query responsible for replication delay. Source query shapes still
 require native work-cost and cancellation qualification before automatic production admission.
 
@@ -1228,7 +1275,8 @@ public-view reader and pure explanation as scan diagnostics. Installed view/colu
 owner visibility, logging and selected run-window limitations survive both stores. State totals remain distinct
 from individual retained runs. Missing history never establishes that no job failed, and a recorded running state
 does not identify the process or query responsible. Current job labels cannot establish historical ownership.
-Read [Timescale job coverage](providers/timescale.md#background-jobs) before scheduling this unqualified source.
+The collector reads the jobs by itself, on [every release](#configure-and-validate) of PostgreSQL. Read
+[Timescale job coverage](providers/timescale.md#background-jobs) for what the login has to see.
 
 The shared job execution projection distinguishes run summaries, steps, retries, error records and last-start
 markers. It feeds scan history, the timeline, archived analysis and automatic `CulpritChangesV1` output. A native
@@ -1248,6 +1296,21 @@ high-water mark, which can include cached values. MySQL and MariaDB measure from
 `AUTO_INCREMENT` value using the captured global increment. The incident retains the original row and step count.
 An allocation failure requires a separate native error.
 
+MySQL 8 keeps the size, the number of rows and the next number of a table for a day once somebody has asked for them.
+Culprit's sessions ask for the values of now and store none. For that the server opens each table, so a table that a
+change holds for itself has only its name in the answer, and the answer says which tables those are. MariaDB opens every
+table as well, and there Culprit stops after a few that are held. An incident about a column that is almost full stays
+open as long as nobody could look at its table. After a restart MySQL 8 reports the last number that was used until
+somebody inserts a row, and from then on the next one again.
+
+PostgreSQL 14 to 17 lock a sequence for whoever reads its value and keep the lock until the transaction ends, and all
+sessions of a server share one table of locks. Culprit therefore lists the sequences without locking them and then
+reads their values in small transactions, each with at most a twentieth of the places that are free in that table when
+it begins and at most 500 sequences. It reads those first that can have used the most of their numbers since the server
+last reset its statistics, and looks at 9,999 at most. A sequence that another session has locked, or for
+which the server or the read has no room, keeps its row without a value, and the answer says how many there are and
+why. PostgreSQL 18 lets go of each sequence at once.
+
 SQL Server `operational` captures retain independent oldest-transaction and ADR/PVS observations. Native skipped-page
 counters distinguish readable-secondary retention, the oldest active transaction, long snapshot scans, online
 index rebuilds and the oldest aborted transaction where those columns are available. The separate
@@ -1261,11 +1324,10 @@ acquisition bounds without inventing per-source clocks. Separate PVS and transac
 SQL owner by matching transaction numbers. Both warehouse paths retain the original source outcomes and facts.
 
 `task-space` explains database-target task allocation/deallocation captures from `operational-samples`.
-Native fleet capture supports a verified writable Azure SQL Database or boxed SQL Server 2022+ source; Managed
-Instance fleet capture remains unavailable. The shared native owner is checked before, after and at completion,
-with the same one-second statement and five-second absolute limits. Boxed capture permits thirteen native queries
-and Azure permits eight; stricter caller budgets are preserved. Recipe `mssql.task-space` version 7 remains
-cost-unqualified and never enables automatic polling. It retains
+The collector asks for them on Azure SQL Database, on Azure SQL Managed Instance and on SQL Server from 2017 on. The
+shared native owner is checked before, after and at completion, with the same one-second statement and five-second absolute limits. Boxed capture permits thirteen native queries
+and Azure permits eight, and a list that is cut takes one more; stricter caller budgets are preserved. On a test server
+one capture took up to 359 ms of CPU. It isn't asked on a schedule. It retains
 exact page counters, native task tuples, request-check clocks and source coverage. The same pure view serves
 scans and authenticated readback from either warehouse. Current checked SQL does not prove allocation ownership;
 partial, unavailable and complete-empty sources stay distinct. The shared explanation distinguishes recorded
@@ -1312,6 +1374,53 @@ Validation reads saved metadata, checks unattended authentication and configures
 opens no database, object-storage or warehouse connections and creates no runtime state. `collect schema` generates DDL, mappings, canonical
 queries and native ingestion assets without opening a workspace or applying anything to a service.
 
+### A read-only replica
+
+A replica runs its own sessions and has its own waits, memory and tempdb. The polls of the primary don't see any of
+that, so observe a replica beside its primary, with a connection and a target of its own. SQL Server sends a connection
+to a replica only if it asks for one with `applicationIntent`:
+
+```toml
+[connections.shop]
+engine = "mssql"
+environment = "production"
+host = "REPLACE_SERVER.database.windows.net"
+port = 1433
+database = "shop"
+auth = "entra"
+
+[connections.shop-replica]
+engine = "mssql"
+environment = "production"
+host = "REPLACE_SERVER.database.windows.net"
+port = 1433
+database = "shop"
+auth = "entra"
+options = { applicationIntent = "ReadOnly" }
+```
+
+| Replica | How to reach it |
+|---|---|
+| Azure SQL Database with read scale-out, in an elastic pool too: Premium, Business Critical, or Hyperscale with a high-availability replica | The host and the database of the primary, with `applicationIntent` |
+| Named replica of Hyperscale | Its own database name and server. It needs no option |
+| Always On availability group | The listener as the host and a database of the group, with `applicationIntent`. The group needs a [read-only routing list](https://learn.microsoft.com/sql/database-engine/availability-groups/windows/configure-read-only-routing-for-an-availability-group-sql-server). Without a listener, use the replica's own server as the host |
+
+Give each connection its own target, with an `id` of its own. Replicas have their own compute, so a replica also gets
+another `admission_group` than its primary. The databases of one pool still share a group on their replicas.
+
+If a database has several replicas behind one name, the server chooses one for each new connection.
+
+A server without a replica takes the connection to the primary and raises no error. Each poll then says that it shows
+the sessions of the primary.
+
+About a request that runs for long in a database without writes, the collector asks SQL Server whether it holds up the
+replay of an availability group. The poll can't tell a secondary from a database that somebody set to read-only. The
+answer can: then it says that the database is in no availability group. It doesn't know whether the database is a log
+shipping standby, whose next restore would wait for the request, so it says that too.
+
+The fleet view of a warehouse has one row for a database, and it shows the newest analysis of any connection to it. If
+you observe a primary and its replica, the row can therefore show the replica while the primary has an open incident.
+
 The Kubernetes and Helm examples copy the ConfigMap data during initialization. The collector reads the same
 private, regular configuration file that validation checked, from a read-only mount at `/run/culprit`.
 Roll out a new pod to apply a configuration or connection change. The Helm chart includes the ConfigMap checksum
@@ -1329,10 +1438,23 @@ The deployment example uses `{ "kind": "standard", "budget": ... }` and one shar
 The [Helm chart](../deploy/helm/culprit-collector/values.yaml) allows up to 15 seconds per operation,
 1.5 seconds per statement, 10,000 snapshot rows and 8 MiB per page. Each recipe can impose tighter bounds.
 Standard targets may omit `schedules`. The selected provider registration supplies
-the applicable Baseline recipes. Omitting `monitoring`, or specifying only `{ "kind": "standard" }`, uses the
-same existing default monitoring policy and `CollectionBudget`. Without a `budget`, each recipe's own limit decides
-how many rows it reads. A supplied `budget` remains a complete `CollectionBudget`, and tighter values intersect every
+the applicable Baseline recipes. What only a whole server has, such as the jobs of SQL Server Agent, is read from the
+target for that server and never from one of its databases. Omitting `monitoring`, or specifying only
+`{ "kind": "standard" }`, uses the same default monitoring policy and `CollectionBudget`. Without a `budget`, a poll
+lists up to 1,000 sessions and every other read takes up to 500 rows, or fewer if its recipe says so. A supplied
+`budget` remains a complete `CollectionBudget`, and tighter values intersect every
 selected source's own limits. It never grants admission.
+
+Watch a server and its databases with one collector. Both targets see the same requests, and one trouble then ends up as
+one incident:
+
+- What happens to a request, such as a lock or a long statement, belongs to its database. If that target doesn't answer,
+  the server opens the incident and keeps it until it's over.
+- What the whole server lacks, such as memory or workers, belongs to the server, and that incident names the database of
+  each request. A database that sees it first opens an incident at once. As soon as the server has its own, the first one
+  ends and names it, and the database opens no other one for as long as the server's is open.
+
+Two collectors don't know of each other, so each of them opens an incident for the same trouble.
 
 The service restores issued measured approvals and checks each selected provider's source-owned validated safety
 policies. Only applicable profiles whose existing native reader enforces the original scope before source work
@@ -1340,73 +1462,204 @@ are enrolled. A bounded safety policy is distinct from measured native CPU, I/O 
 unqualified, retired, conflicting or unavailable profiles remain coverage gaps; a small fixture or a returned-row
 cap never promotes one. The same policy applies to every provider, including injected registrations.
 
-The current built-in Standard baselines include Activity and Settings on MySQL 8.4 and MariaDB 11.8, and on the
-releases of PostgreSQL in the table below. On YugabyteDB they include Activity. A read that the collector starts by itself goes only to the releases that it
-was run on: it was complete there, it named the same rows as on the others, and its cost was measured. A server of
-another release is refused, and the refusal names these:
+The current built-in Standard baselines include Activity and Settings on PostgreSQL, MySQL and MariaDB. On YugabyteDB
+they include Activity.
 
-| Read | PostgreSQL 14 | PostgreSQL 15 | PostgreSQL 16 | PostgreSQL 17 | PostgreSQL 18 |
-|---|---|---|---|---|---|
-| `postgres.readable-secondary-recovery` | no | no | no | no | yes |
-| `postgres.transaction-metadata` | no | no | yes | yes | yes |
-| `postgres.activity` | yes | yes | yes | yes | yes |
-| `postgres.maintenance-progress` | yes | yes | yes | yes | yes |
-| `postgres.current-request-work` | yes | yes | yes | yes | yes |
-| `postgres.blocking` | yes | yes | yes | yes | yes |
-| `postgres.statement-counters` | yes | yes | yes | yes | yes |
-| `postgres.settings` | yes | yes | yes | yes | yes |
-| `postgres.tables` | yes | yes | yes | yes | yes |
-| `postgres.indexes` | yes | yes | yes | yes | yes |
+On PostgreSQL, YugabyteDB, MySQL and MariaDB, a read that the collector starts by itself goes to every release, also to one
+that is newer than Culprit. Such a server gets the statements of the newest release in the table and the limits of the nearest one that was measured.
+A read that would cost more than its limits stops. Two kinds of reads leave servers out: those that need something that
+came with a later release, and those whose cost nobody has measured. SQL Server has its own rule, below the tables. On the
+other engines, a read goes only to the releases that it was run on: it was complete there, it named the same rows as on
+the others, and its cost was measured.
+A server that is left out is refused, and the refusal names the releases that the read goes to. What the maker of a build
+adds to the version changes nothing: `8.0.46-0ubuntu0.24.04.3`, Percona's `8.0.36-28` and `8.0.36-commercial` are MySQL 8.0.
+A database that only calls itself MySQL, such as TiDB, Vitess, OceanBase or MatrixOne, is refused:
 
-Two reads leave out older releases. `postgres.readable-secondary-recovery` needs `stats_fetch_consistency`, which came
-with PostgreSQL 15, and it hasn't been run on 15 to 17 yet. `postgres.transaction-metadata` needs
-`pg_stat_get_backend_subxact` from PostgreSQL 16.
+| Read | PostgreSQL 14 | PostgreSQL 15 | PostgreSQL 16 | PostgreSQL 17 | PostgreSQL 18 | PostgreSQL 19 |
+|---|---|---|---|---|---|---|
+| `postgres.readable-secondary-recovery` | no | yes | yes | yes | yes | yes |
+| `postgres.transaction-metadata` | no | no | yes | yes | yes | yes |
+| `postgres.subscription-writers` | no | no | no | no | yes | yes |
+| `postgres.timescale-jobs` | yes | yes | yes | yes | yes | yes |
+| `postgres.activity` | yes | yes | yes | yes | yes | yes |
+| `postgres.current-request-work` | yes | yes | yes | yes | yes | yes |
+| `postgres.blocking` | yes | yes | yes | yes | yes | yes |
+| `postgres.statement-counters` | yes | yes | yes | yes | yes | yes |
+| `postgres.operational` | yes | yes | yes | yes | yes | yes |
+| `postgres.instance-operational` | yes | yes | yes | yes | yes | yes |
+| `postgres.settings` | yes | yes | yes | yes | yes | yes |
+| `postgres.tables` | yes | yes | yes | yes | yes | yes |
+| `postgres.indexes` | yes | yes | yes | yes | yes | yes |
+| `postgres.replication` | yes | yes | yes | yes | yes | yes |
+| `postgres.sequences` | yes | yes | yes | yes | yes | yes |
+| `postgres.cleanup` | yes | yes | yes | yes | yes | yes |
 
-`postgres.statement-counters` needs version 1.9, 1.10, 1.11 or 1.12 of `pg_stat_statements` with all of its columns.
-PostgreSQL 14 to 18 bring one of these, and an upgraded server that still has an older one of them is read as well.
-Versions 1.9 and 1.10 don't say since when the server has counted a statement. It may then have been evicted and come
-back between two reads, so its work in between is at least the difference.
+Four reads leave out releases. `postgres.readable-secondary-recovery` needs the setting
+`stats_fetch_consistency` from PostgreSQL 15. `postgres.transaction-metadata` needs `pg_stat_get_backend_subxact` from
+PostgreSQL 16. `postgres.subscription-writers` needs the conflicts that a subscription counts since PostgreSQL 18.
+`postgres.statement-counters` needs the columns that `pg_stat_statements` has since PostgreSQL 14.
 
-| Read | MySQL 8.0 | MySQL 8.4 | MariaDB 10.6 from 10.6.19 | MariaDB 10.11 from 10.11.9 | MariaDB 11.8 |
-|---|---|---|---|---|---|
-| `mysql.activity` | yes | yes | yes | yes | yes |
-| `mysql.blocking` | yes | yes | yes | yes | yes |
-| `mysql.metadata-lock-context` | yes | yes | yes | yes | yes |
-| `mysql.deadlock-history` | yes | yes | yes | yes | yes |
-| `mysql.settings` | yes | yes | yes | yes | yes |
-| `mysql.group-replication` | yes | yes | no | no | no |
-| `mysql.group-member-log` | from 8.0.22 | yes | no | no | no |
-| `mysql.current-request-work` | yes | yes | yes | yes | yes |
-| `mysql.tables` | yes | yes | yes | yes | yes |
-| `mysql.indexes` | yes | yes | yes | yes | yes |
+Those that were measured last cost a server this much, at most. The smallest server had 100 tables and the largest 20,000,
+and a read that the server had to answer from its disk counts too:
 
-Earlier versions of MariaDB 10.6 and 10.11 don't have `server_uid`, which tells one server from another, so they are
-refused.
+| Read | Processor time | Time in all |
+|---|---|---|
+| `postgres.sequences` | 1.9 s | 4 s |
+| `postgres.timescale-jobs` | 0.8 s | 0.9 s |
+| `postgres.cleanup` | 0.05 s | 0.3 s |
+| `postgres.replication` | 0.05 s | 0.2 s |
+| `postgres.operational` | 0.05 s | 0.2 s |
+| `postgres.instance-operational` | 0.05 s | 0.2 s |
 
-| Read | YugabyteDB 2026.1 |
-|---|---|
-| `yugabyte.activity` | yes |
-| `yugabyte.statement-counters` | yes |
-| `yugabyte.tables` | yes |
-| `yugabyte.indexes` | yes |
+Only `postgres.sequences` needs that much because of the tables, and the collector reads it once an hour.
+`postgres.timescale-jobs` was measured with TimescaleDB 2.19.3 on PostgreSQL 14, 2.28.3 on 15, 2.32.3 on 16 and 18, and
+2.31.0 on 17. TimescaleDB has no version for PostgreSQL 19 yet. The most is PostgreSQL 14 with 300,000 finished runs. With as many, the other releases took 0.5 to 0.65 s,
+and with 10,000 runs of 50 jobs all of them took 0.15 s or less. The collector reads the jobs every five minutes, so even
+the most is 0.3% of one processor core. A longer period would save little and show a failed job later. On a server without
+TimescaleDB it sends only seven short statements and says that there are no jobs to read.
 
-`yugabyte.activity` reads the sessions of one node and asks who waits for whom. It needs a node that names itself
-(`yb_get_local_tserver_uuid`). A poll that ends on another node, or after a restart, is thrown away. Any node of a
+Four reads are questions that an open incident asks about one session, so they have no schedule: `postgres.blocking`,
+`postgres.current-request-work`, `postgres.transaction-metadata` and `postgres.readable-secondary-recovery`. They were
+measured on PostgreSQL 18.7 while each of these troubles was there, on servers with up to 1,100 sessions and 20,000 tables.
+`postgres.transaction-metadata` cost the most, 0.15 s of CPU and 0.3 s in total with 1,100 sessions. The others cost at most
+0.04 s of CPU and 0.1 s in total. The other releases get the same limits.
+
+`postgres.statement-counters` needs `pg_stat_statements` 1.9 or later with all the columns that Culprit knows of its version.
+PostgreSQL 14 and later bring one, and an upgraded server that still has an older one of them is read as well.
+Versions 1.9 and 1.10 don't say since when the server has counted a statement. But they say how often the server evicted
+statements. If that number hasn't changed between two reads, a statement that is in both has counted on, one that is only
+in the later one is new, and the work of both is exact. Otherwise a statement may have been evicted and come back, so its
+work is at least the difference.
+
+| Read | MySQL 8.0 | MySQL 8.4 | MySQL 9.7 | MariaDB 10.6 from 10.6.19 | MariaDB 10.11 from 10.11.9 | MariaDB 11.4 from 11.4.3 | MariaDB 11.8 | MariaDB 12.3 |
+|---|---|---|---|---|---|---|---|---|
+| `mysql.activity` | yes | yes | yes | yes | yes | yes | yes | yes |
+| `mysql.blocking` | yes | yes | yes | yes | yes | yes | yes | yes |
+| `mysql.metadata-lock-context` | yes | yes | yes | yes | yes | yes | yes | yes |
+| `mysql.deadlock-history` | yes | yes | yes | yes | yes | yes | yes | yes |
+| `mysql.statement-counters` | yes | yes | yes | yes | yes | yes | yes | yes |
+| `mysql.operational` | yes | yes | yes | yes | yes | yes | yes | yes |
+| `mysql.replication` | yes | yes | yes | yes | yes | yes | yes | yes |
+| `mysql.settings` | yes | yes | yes | yes | yes | yes | yes | yes |
+| `mysql.native-failures` | from 8.0.22 | yes | yes | no | no | no | no | no |
+| `mysql.group-replication` | yes | yes | yes | no | no | no | no | no |
+| `mysql.group-member-log` | from 8.0.22 | yes | yes | no | no | no | no | no |
+| `mysql.conflict-losers` | yes | yes | yes | yes | yes | yes | yes | yes |
+| `mysql.replica-writers` | yes | yes | yes | yes | yes | yes | yes | yes |
+| `mariadb.galera` | no | no | no | yes | yes | yes | yes | yes |
+| `mariadb.thread-pool` | no | no | no | yes | yes | yes | yes | yes |
+| `mysql.current-request-work` | yes | yes | yes | yes | yes | yes | yes | yes |
+| `mysql.tables` | yes | yes | yes | yes | yes | yes | yes | yes |
+| `mysql.indexes` | yes | yes | yes | yes | yes | yes | yes | yes |
+| `mysql.sequences` | yes | yes | yes | yes | yes | yes | yes | yes |
+
+Earlier versions of MariaDB 10.6, 10.11 and 11.4 don't have `server_uid`, which tells one server from another, so they are
+refused. So are releases older than those in the table.
+
+This is the most that these reads cost a server that was measured, with up to 1,000 busy sessions, 45,000 kinds of
+statements and 20,000 tables. A read that the server had to answer from its disk counts too:
+
+| Read | How often | Processor time | Time in all |
+|---|---|---|---|
+| `mysql.activity` | 1 minute | 0.06 s | 0.08 s |
+| `mysql.statement-counters` | 5 minutes | 1.8 s | 1.8 s |
+| `mysql.operational` | 5 minutes | 0.8 s | 0.8 s |
+| `mysql.native-failures` | 5 minutes | 0.1 s | 0.1 s |
+| `mysql.replication`, `mysql.settings`, `mysql.deadlock-history` | 5 minutes | 0.02 s | 0.02 s |
+| `mysql.group-replication`, with three members | 5 minutes | 0.01 s | 0.02 s |
+| `mariadb.galera`, with two nodes | 1 minute | 0.01 s | 0.01 s |
+| `mariadb.thread-pool`, with 128 groups and 1,000 sessions | 1 minute | 0.01 s | 0.01 s |
+| `mysql.sequences` | 1 hour | 3.3 s | 6.7 s |
+| `mysql.tables` | 6 hours | 2.9 s | 6.6 s |
+| `mysql.indexes` | 6 hours | 2.8 s | 6.2 s |
+
+These are numbers of MySQL 8.0 and 8.4 and MariaDB 10.11 with 100 to 20,000 tables, and of MariaDB 11.8 with 100 to 10,000.
+`mysql.statement-counters` was measured on MySQL 8.4 and MariaDB 10.11 with 500 to 45,000 kinds of statements, and
+`mariadb.galera` and `mariadb.thread-pool` on MariaDB 10.11 and 11.8. These two wrote nothing to the server's log in the
+rounds where nothing else ran; it wasn't counted beside other work. The other releases get the limits of the nearest
+measured one of the same product.
+
+Six reads are questions that an open incident asks, so they have no schedule. `mysql.blocking`,
+`mysql.metadata-lock-context` and `mysql.current-request-work` were measured on MySQL 8.4 and 9.7 and MariaDB 10.11 while
+each of these troubles was there, on servers with up to 5,500 connections and 10,000 tables. `mysql.blocking` cost the most,
+0.21 s of processor time and in all on the largest MariaDB. The others cost at most 0.03 s. What they wrote to the server's
+log isn't known, because the planted load writes to it at the same time. `mysql.group-member-log` was measured on MySQL 8.4
+in a group that one of its three members had left. It cost less than 0.01 s.
+
+The other two ask for logins. For `mysql.replica-writers` the server goes over all its sessions for each login. With 200
+logins and 1,000 sessions, it took 0.3 s of processor time and in all on MySQL 8.4 and 9.7 and MariaDB 10.11. With 1,000
+logins, MySQL 8.4 and MariaDB 10.11 had no answer within half a second. The statement ends then, and the incident says that
+it has no answer. `mysql.conflict-losers` was measured while ten logins changed the same rows on two members all the time.
+On MySQL 8.4 and 9.7, in a group of three members with 1,000 logins, it took 0.04 s in all. On MariaDB 10.11, in a cluster
+of two members with 200 logins, it took 0.09 s. What these two wrote to the server's log isn't known either, for the same
+reason.
+
+Culprit's tests send every read to a server of each release in the table except MariaDB 11.4. Nobody has run or measured
+them on that one or on Aurora MySQL 3.
+
+Not every one of these reads was complete, and each one said so:
+
+- `mysql.activity` lists up to 1,000 sessions, and `mysql.operational` the 4,000 files and the 4,000 tables with the most
+  work.
+- Right after its start, a MariaDB with many tables needs too long for `mysql.tables`: 11.8 gave 5,250 of 10,000 tables, and
+  10.11 gave 6,250 of 20,000. There `mysql.indexes` lacked a third of its rows as well. From the third read on, both were
+  complete.
+- `mysql.sequences` finds `AUTO_INCREMENT` columns with nearly no numbers left. Right after its start, MariaDB 10.11 gave it
+  the columns of 5,750 of 10,000 tables, and of 7,000 of 20,000. With 20,000 tables, only the fourth read was complete.
+  MariaDB lists the tables by their names, so such a column can come to light a few hours late then. An incident about
+  one that a part of the list lacks stays open.
+- `mysql.native-failures` takes 128 entries of the server's error log. Errors come before warnings and notes, and of each
+  error code the newest one comes first. An error stays unseen only behind 128 other codes, or if the server drops it from
+  its log within five minutes.
+
+| Read | YugabyteDB 2025.2 | YugabyteDB 2026.1 |
+|---|---|---|
+| `yugabyte.activity` | yes | yes |
+| `yugabyte.node-work` | yes | yes |
+| `yugabyte.operational` | yes | yes |
+| `yugabyte.statement-counters` | yes | yes |
+| `yugabyte.tables` | yes | yes |
+| `yugabyte.indexes` | yes | yes |
+
+`yugabyte.activity` reads the sessions of one node and asks who waits for whom. It says which node that was. Releases
+before 2026.1 have no function for it (`yb_get_local_tserver_uuid`), so Culprit takes the name from the node's own session
+history, or from the entry of `yb_servers()` with the address and the port that this server listens on. If neither shows it,
+a poll goes on without the name, and a capture that counts the work of one node is refused, because nobody could tell its
+next answer from another node's. A poll that ends on another node, or after a restart, is thrown away. Any node of a
 primary cluster may be written to, and one of a read replica cluster may not. The poll doesn't know which one it read,
 so its capture says that this isn't known. On a node with two processors a poll took 0.3 to 0.75 seconds of CPU. Most
 of it is the new session, for which YugabyteDB fetches its catalog from the master. A node without a free processor
 doesn't always answer within the second that a statement may take, and then the poll fails and the next one asks again.
 
+YugabyteDB takes waiting requests out of its lock view for a moment, up to 0.8 seconds, about 30 and 60 seconds after their
+wait began. If somebody who waited in the last poll is missing there and their session still waits for the storage, Culprit
+asks the view once more after 1.5 seconds. So such a moment doesn't end an incident.
+
 Each node counts its own statements, so `yugabyte.statement-counters` is about the node that answered. Its tables and
 indexes are those of the whole database, and only how often an index was read is about that node. Such a read costs 0.3 to 0.6 seconds of CPU, and most of that is the new session.
+
+Every five minutes, `yugabyte.operational` asks for everything that opens an incident by itself: slow storage, long waits,
+memory at its limit, and statements that the server ended. Beside a busy workload such a read took up to 3.1 seconds on one
+node and 3.8 seconds in a cluster of 18, and up to 0.6 seconds of the node's CPU. Two of its questions go to all nodes. One
+that hangs keeps them waiting for up to five seconds, whatever the limit of a statement says, and the rest of the read stays
+complete meanwhile.
+If the node has no free processor for such a long time that a statement reaches its limit, the read can fail as a whole. The
+collector says so, and the next one asks again five minutes later.
+
+`yugabyte.operational` was measured on YugabyteDB 2025.2 and 2026.1, and the other reads on 2026.1. Both releases get the
+same limits.
 The settings of YugabyteDB aren't in the table, because no saved settings can be compared for it yet.
+
+On SQL Server a release counts as a whole. **The collector polls by itself on:** SQL Server 2017 and later, Azure SQL
+Database and Azure SQL Managed Instance. Microsoft no longer maintains the releases before 2017. A newer release has
+the same limits, also if nobody has measured it yet.
 
 The question who waits for whom comes last. If it alone runs out of its second, the poll keeps its sessions, says that
 nobody knows for whom they wait, and the next poll asks again. After two such answers in a row, or if the login lacks the
 right `yb_db_admin`, the question rests for five minutes. Each poll and each incident then says so, and from when on it's
 asked again.
 
-The reads of the settings, tables and indexes of MySQL and MariaDB need a server that takes writes.
+The reads of MySQL and MariaDB also run on a server that takes no writes, as most replicas do.
 A completed Settings read uses these normal-path dispatch ceilings, including session setup:
 
 | Settings profile | Native dispatch ledger | Statement / total timeout |
@@ -1425,7 +1678,9 @@ the collector leaves usage unknown. A timeout or cancellation stops the read.
 Run `culprit collect service validate` with the intended configuration to inspect the effective jobs and gaps.
 Check live coverage after activation. For example, Azure SQL deadlock polling needs an administrator to
 provision the [database event session](providers/mssql.md#azure-sql-deadlock-events) before it can read graphs.
-The collector never creates the session. A missing or stopped session leaves deadlock evidence unavailable.
+The collector never creates the session. A missing or stopped session leaves deadlock evidence unavailable. A second,
+optional session has the [errors of a database](providers/mssql.md#azure-sql-failures). Without it, the service names it
+once in a `monitoring-gap` event with the reason `refused`, and all other reads go on.
 
 The [driver patch](../dev/check-vendored.py) keeps the SQL Server reader responsible for observing cancellation
 across message boundaries. The [active cancellation tests](../crates/engines/mssql/provider/src/read/admission_prerequisites.rs)
@@ -1437,7 +1692,9 @@ list, and Standard mode preserves supplied schedules. Neither mode changes nativ
 cancellation, cooldown, recovery-debt or credential guards.
 
 Standard requests a 60-second period for bounded activity and deadlock polls, two minutes per Query Store
-step, an hour for statistics and six hours for catalog inventory. Other baselines start at five minutes.
+step, an hour for statistics and sequences and six hours for the rest of the catalog inventory. Other baselines start at
+five minutes, and at one minute if an incident of theirs can't wait longer, like a stalled thread pool or a lost Galera
+cluster.
 These are healthy scheduling targets. The planner accounts for the workspace and each shared resource.
 Runtime admission reserves time for startup, the full source timeout and shutdown before the next incident
 deadline. Elapsed time, statement count, transferred bytes and available native CPU and logical read counters
@@ -1456,8 +1713,16 @@ Each read declares the right that its login needs, by the name that the server h
 the server refuses the read, the gap, the investigation and the incident name that right. Culprit never grants it. A
 refusal that no right of the read explains, for example a login without access to the database, keeps its own reason.
 `culprit_collector_schedule_refused{…,reason,needs}` is 1 for a schedule until the server answers it. `reason` is
-`missing-right`, `unapproved-release`, `switched-off` or `read-only`, and `needs` names the right, the approved
-releases or the setting.
+`missing-right`, `unapproved-release` or `switched-off`, and `needs` names the right, the approved releases or the
+setting.
+
+Three reads exist on Azure SQL Database only: the resource history, the deadlock history and the logged failures of one
+database. An address doesn't say which product answers, because each can have a name of your own. So they ask the server
+for its edition first, and they send nothing else to another product. The read is complete with that answer, also if you scheduled it yourself:
+the event has the status `complete` and says that this kind of server doesn't have what the read asks for, and
+`culprit_collector_schedule_native_coverage` is `not-applicable`. That's no gap, and it doesn't make the collector unready.
+The read isn't tried again until the collector or the server starts anew. The collector learns of a new start of the server
+from the other reads of the same database.
 
 Many reads ask several views, and a server can refuse some of them and answer the others. Such a read goes on. In its
 result, each refused source has the right for this one view in `missing_right`, with the kind `named`. The report shows
@@ -1471,7 +1736,7 @@ start accepts, but that can't say which reads its engine has, is still read, and
 of its reads. Once it can say so, the event `connection-usable` names it and the metric leaves it out. Set an alert on the
 metric `culprit_collector_unusable_connections`: it counts only the connections of which nothing is read, and `/ready`
 doesn't show them. The metric `culprit_collector_monitoring_gaps` counts their targets together with every read that
-isn't enrolled or that a server refuses.
+isn't enrolled or that a server refuses, and with every server whose [log isn't read](#scheduled-postgresql-log-pickup).
 `culprit collect service validate` still fails on the first connection that is wrong.
 
 An inventory may add targets and schedules to a saved state, and it may leave targets out. New ones start like those of a
@@ -1769,8 +2034,8 @@ zero query count alone cannot establish that proof.
 
 When the source refuses an investigation because the login lacks a right or because a setting is off, the collector
 doesn't send that investigation to the same connection again for an hour. When the server doesn't support the
-investigation, isn't one that it is approved for or is read-only, the wait is 24 hours. Until then each incident records
-the reason without asking the server.
+investigation or isn't one that it is approved for, the wait is 24 hours. Until then each incident records the reason
+without asking the server.
 
 After the wait the collector asks once more, also for an incident that is still going on. So a right that you grant, or a
 setting that you switch on, shows its effect within about an hour, and you don't have to restart anything. This attempt
@@ -1782,29 +2047,77 @@ has changed, or when the investigation was answered in between. `culprit_collect
 An investigation that is refused doesn't hold up the next question about the same incident. A failed login, a timeout or
 a busy server doesn't start this wait.
 
-Before every read but an activity poll, the collector asks a SQL Server for its load. A read that finds the load too
-high ends there. That isn't a failure of the read: it stays due and waits only for this load. The answer says what the
-server is short of and whose load it is: of one database, of its elastic pool or of the server. Only the databases that
-share it wait.
+Before most reads, the collector asks a SQL Server for its load. A read that finds the load too high ends there. That
+isn't a failure of the read: it stays due and waits only for this load. The answer says what the server is short of and
+whose load it is: of one database, of its elastic pool or of the server. Only the databases that share it wait.
 
 - One poll a minute, usually for deadlocks, asks whether the load is lower again. It sends five short questions and
   stops at the answer. A load of one database is asked for by that database alone, and any other load once for the whole
   group.
 - All other reads and investigations wait 60 seconds, and twice as long after each further refusal, up to 15 minutes.
   A refusal more than 15 minutes after the last wait ended counts as the first one again.
-- Activity polls don't ask for the load. They go on every minute, and a good one ends no wait.
+- Activity polls don't ask for the load. Neither do the read of the failures and the one of the state of the whole
+  server. Activity polls go on every minute, and a good one ends no wait. On test servers of SQL Server 2017, 2019, 2022
+  and 2025 with up to 1,000 sessions to show, one took up to 185 ms of CPU, and up to 362 ms the first time. The answer
+  about a whole server took up to 1.1 seconds, on SQL Server 2025. No poll wrote to the log or reserved query memory.
+  One of them read 24 pages from disk, and all others none. Polls go on while the disk is busy too, because they find
+  whoever keeps it busy. So do the questions which page the requests wait for, who holds it and who writes to it, which
+  read up to 94 pages from disk.
 - A limit belongs to one resource: CPU, workers, data reads, writes to the log, memory grants or the memory of the
   server. It stops a read only if the read adds to that resource, and the wait that follows holds up only such reads.
   Every read uses CPU and memory of the server, so these two stop every read that asks for its load. What else a read
-  uses was measured on a real server. One that nobody has measured counts as using everything.
-- The measurements come from SQL Server 2022 on a standalone server. They include 300 sessions behind one lock.
+  uses was measured on a real server. One without approved numbers counts as using everything. Among them are the reads
+  of the query history, of the replicas and of most of the catalog.
+- The measurements come from a standalone server, most of them from SQL Server 2022. They include 300 sessions behind one
+  lock. The limits are the same on every release. For the space of each task, the statements of an incident, and the
+  memory and the work of one request, they are the most that SQL Server 2017, 2019, 2022 or 2025 needed.
   The first two reads after flushing the caches can load plans and system pages. The receipt records those separately
   from repeated reads. Admission uses the higher observed cost for both physical reads and log writes. In a
   forced cold replay, the participant SQL lookup needed up to 553 pages, the worker investigation up to 704
-  and the full lock investigation up to 766. Each count includes the source and load checks.
+  and the full lock investigation up to 940, on SQL Server 2019. Each count includes the source and load checks.
   The collector uses those measurements before starting a read. It defers all three under storage pressure.
   Once a query starts, it can read more pages than the test recorded. These tests do not cover elastic pools.
+- Both reads of the files of `system_health` were measured on SQL Server 2017, 2019, 2022 and 2025, also with thousands
+  of failures at once and beside other work. A read of the failures took up to 600 ms of CPU, on 2019, and a read of the
+  deadlocks up to 248 ms, on 2025. On an overloaded server, a statement of the failures took up to 735 ms, on 2019, and
+  each read had its answer. If every read cost that much, the failures would need 0.2 percent of one processor with
+  twelve reads an hour, and the deadlocks 0.4 percent with 60. Nobody has measured either on a Managed Instance, where
+  both run.
+- The read of the jobs of SQL Server Agent was measured on 2017 and 2025, on a server with 500 jobs and 100,000 records of
+  their history at most. One read took up to 610 ms of CPU, on 2025. If every read cost that much, it would need 0.2
+  percent of one processor. The first one after a start read up to 7,372 pages, on 2019, and wrote up to 3,590 bytes of
+  log, so the read waits while the server is short of either. It reserves no query memory, so it doesn't wait behind
+  others that do. Nobody has measured it on a Managed Instance, where it runs too.
+- The read of the damaged pages was measured beside it, on a server that lists 1,000 of them at most. One read took up
+  to 209 ms of CPU, on 2025, which is 0.023 percent of one processor with four reads an hour. The first one after a
+  start read up to 815 pages and wrote up to 2,494 bytes of log. It reserves 1 MiB of query memory, so it waits behind
+  others that need some. What it says can be 15 minutes old, because that is how often it runs.
+- Four more regular reads were measured on 2017 and 2025, on servers with up to 10,000 tables. Nobody has measured them
+  on Azure. A read of the operational state took up to 536 ms of CPU the first time and 431 ms later. On an overloaded
+  server, where the collector doesn't ask, one of its statements took up to 2.2 seconds, on 2025. It read up to 5,271
+  pages from disk the first time. After a start, the first read of a very large database can reach its limit of a second
+  for one statement. Then the next one comes five minutes later. The read of the state of the whole server also goes out
+  while the server is overloaded. One of its statements took up to 1.1 seconds there, on 2025, and one of five reads had
+  no answer. A read of the settings took up to 270 ms the first time and 15 ms later. It reserves 5 MiB of query memory,
+  on each release from 2017 to 2025, so it waits behind others that need some. A read of what cleans up old row versions
+  took up to 96 ms, and one of the waits of a server up to 5 ms. These two write no log and reserve no query memory.
+- Eleven reads of the catalog were measured in the same way, and only the one of all objects is approved. It took up to
+  363 ms of CPU with 10,000 tables, read no page from disk, wrote no log and reserved no query memory. With as many
+  tables, one read of the tables, columns, statistics or indexes took 3.5 to 8.4 seconds, so these four keep counting as
+  using everything until they cost less. So do the reads of the partitions and of the index operations, which stop at
+  their limit on a large database. The reads of the missing indexes, foreign keys, check constraints and triggers were
+  measured on SQL Server 2017, 2019, 2022 and 2025. On a server with room no statement took more than 252 ms. On an
+  overloaded one, a statement of each took more than 900 ms or ran into its limit of 4 seconds. So these four count as
+  using everything too.
+- The two event sessions of an Azure SQL database were measured in sessions of SQL Server 2022 and 2025, which keep their
+  events in the same way, and never on Azure SQL Database. One read of `culprit_events` took up to 63 ms of CPU and 220 ms
+  in all, and one of `culprit_deadlocks` up to 64 ms and 206 ms. Reading the events wrote no log. The question about the
+  settings of `culprit_events` wrote up to 2,154 bytes and read up to 993 pages in five of 100 reads, probably because SQL
+  Server renewed its statistics about them. Both reads count as using everything, so each of them waits for every shortage.
 - A read that goes out in spite of a shortage doesn't end the wait of the others.
+- The full lock investigation reserves no query memory. On a standalone server it runs while requests wait for memory
+  grants, and also while SQL Server reports that its own physical memory is low. It still waits if the whole server or the
+  address space of SQL Server is short of memory.
 - One investigation goes out during the wait for a busy CPU: what the running requests have done so far. It reads
   counters that the server keeps in memory, and somebody has to say what keeps the CPU busy. On a test server that was 54
   to 99 percent busy it took up to 23 ms of CPU, and up to 192 ms the first time.
@@ -1828,7 +2141,7 @@ The following investigations can run while a single limit is active. All other r
 | Workers | `mssql.worker-starvation` | `mssql.worker-starvation` |
 | Data reads | No question: a cold read can need disk pages | No question: a cold read can need disk pages |
 | Writes to the log | `mssql.blocking-statements`, `mssql.hyperscale-log-components` | `mssql.current-request-work` |
-| Memory grants | No limit | `mssql.focused-request-memory` |
+| Memory grants | No limit | `mssql.focused-request-memory`, `mssql.blocking` |
 | Memory of the server | No limit | No question: every read needs some of it |
 
 When SQL Server compiles a query, it may refresh system statistics and write to the log. The full lock and
@@ -1840,10 +2153,29 @@ couldn't be measured. Then the overdue polls go first, one after the other, and 
 deadlock read covers the time since the last one as far as its window reaches, and the next ones read the rest. A
 restart neither shortens nor extends the waits.
 
+No scheduled read waits for a busy server without an end. One that was put off until it is three of its own periods late
+goes out although the load is still too high, so a failed job, for example, is found late and not never. The read keeps
+all its limits and still measures the load first. On a server that never has room, a read of every five minutes runs
+about every twenty minutes, and the deadlock poll of each minute about every four. A question about an incident isn't
+sent that way, and a read that the server itself refuses goes on waiting. A restart of the collector neither starts the
+three periods again nor counts the time in between.
+
+After an hour of load, many reads are that late. Only one of a server or an elastic pool goes at a time, the latest
+first, counted in its own periods. The next one waits until the server has rested, for fifty times the processor time of
+the last one, but at least 2 and at most 60 seconds. In a simulated pool of 20 databases that are polled every five
+minutes, no read waited longer than five of its periods.
+
+A read keeps its turn for one round of the polls, so that a long one finds a place between them. A poll that only waits
+for such a turn isn't due until then, and a read that finds no place in its round goes back in line. A server can also
+refuse the reads that go past its load, and then one follows a minute. In a simulated hour in which a server with two
+databases refused everything, a query history had its turn after 958 seconds at the latest, and a deadlock poll after
+509. A server that is only busy is far from that.
+
 SQL Server can also refuse a login or a statement because the database, or its elastic pool, is at its limit: errors
-10928, 10929, 40501 and 49918 to 49920. That names no load, so the whole admission group waits, whatever its reads use.
-If an activity poll was refused like that, the other activity polls of the group wait for the next try as well, until
-one is answered. Error 40613 is about one database that isn't available, so it counts as an ordinary failure.
+10928, 10929, 10936, 40501 and 49918 to 49920. That names no load, so the whole admission group waits, whatever its
+reads use. If an activity poll was refused like that, the other activity polls of the group wait for the next try as
+well, until one is answered. Error 40613 is about one database that isn't available, so it counts as an ordinary
+failure.
 
 SQL Server lets small, cheap statements take their memory from a queue of their own. A statement that asks for more, or
 that the optimizer prices higher, waits in the other queue, together with the requests of a memory incident, and reaches
@@ -1957,18 +2289,23 @@ If the work exceeds it, intervals between polls can exceed 75 seconds. Check the
 `culprit_collector_schedule_overdue` before assigning more databases to a pool.
 
 For a SQL Server lock wait, the poll records who waited for whom, when it happened and the available
-request and session identifiers. The collector saves this observation before it asks for SQL. The
-first lookup asks only for client SQL that the recorded handles of the waiter and its chain can still
-identify. If no participant has such a handle, the collector skips this lookup and keeps the separate
-lock investigation. That investigation can also read procedure text. A request elsewhere in the same
-poll cannot stand in for a participant. A session number alone cannot identify a request after it ends.
+request and session identifiers. The collector saves this observation before it asks anything else. Who has
+the lock can be asked only while somebody waits for it, so that question goes first. It checks locks and
+object names, and it reads the SQL of the whole chain by the handles that the poll recorded, also that of
+procedures. The server can still have these texts when the wait is over.
 
-The collector saves any statements it can verify, even if other statements are missing. A separate
-read can then check locks and object names and look up missing statements. It keeps every participant
-in the chain and can skip a text lookup only for the same recorded work. Once the first lookup has
-saved SQL, the lock read waits its turn behind due polls. A timeout, a missing right or a disappeared
-request can leave the case incomplete. The original observation still stands. Knowing who blocked a
-request does not by itself prove which statement acquired the lock.
+If that question has no answer, for example because the login lacks a right or because it took too long, a
+smaller lookup follows. It asks only for client SQL that the recorded handles of the waiter and its chain
+can still identify. If no participant has such a handle, the collector skips it. A question about the lock
+that took too long comes up again after the lookup. While the server is too busy to be asked, both wait. A
+request elsewhere in the same poll cannot stand in for a participant. A session number alone cannot identify
+a request after it ends.
+
+The collector saves any statements it can verify, even if other statements are missing. The lookup leaves
+what the incident says about the lock as it was. If the lock question is asked again later, it keeps every
+participant in the chain, skips a text only for the same recorded work and waits its turn behind due polls.
+A timeout, a missing right or a disappeared request can leave the case incomplete. The original observation
+still stands. Knowing who blocked a request does not by itself prove which statement acquired the lock.
 
 The full cost of a lookup includes opening the session and verifying the source and current load.
 Under storage pressure the collector holds both follow-ups, even if the statement query alone would
@@ -1988,6 +2325,11 @@ When SQL Server still has the plan of the running statement, the collector then 
 and keeps the plan with the answer. A statement whose first run hasn't ended gets this question too. SQL Server adds a
 plan to `sys.dm_exec_query_stats` only when a run ends, so the answer says that there is no average to compare its numbers
 with. The question about the plan's table-valued inputs still needs a finished run.
+
+`mssql.current-request-work` and `mssql.current-execution-profile` ask for the finished runs last, because that view can take
+seconds on a server with many cached plans. If the server refuses it or it runs out of time, the incident still has the
+statement, its plan and its operators, and says why the finished runs are missing. `mssql.statement-definitions` asks for them
+first, in a statement of their own, and then for the texts and plans, so a slow view costs those nothing either.
 
 Sessions that run the same statement with the same plan share one answer about it, and each of their incidents says which
 session was read. A request that began after that read, or that has another plan, gets a read of its own.
@@ -2017,6 +2359,15 @@ is low enough, so that a deadlock poll always gets through in between. For the t
 longest time that such a follow-up took since the last start, and a quarter more. Until it has asked one, the whole time
 limit counts, and the polls can go first. In simulated hours with up to three databases in a pool it started within 10
 seconds of its poll.
+
+On SQL Server this follow-up also lists the locks of the server, and SQL Server needs longer for that the more locks it
+holds. One incident asks for that list three times at most, and each of these statements has a time limit of one second.
+When the limit is over, the collector waits a quarter of a second for the answer and then tells SQL Server to stop. So a
+list costs at most that time and what SQL Server needs to stop. The first statement asks which statement took the lock. The
+other two look at the queue behind a schema lock, which Culprit only does on SQL Server 2022 Enterprise, and the last one is
+left out if the one before it ran out of time. An incident whose list ran out of time says so and what is missing because of
+it, and doesn't ask for it again. Only if the whole follow-up fails, for example because the connection is lost, is it asked
+again, after a minute at the earliest and only while the request still waits.
 
 All reads of a collector share one slot, so its polls also decide whether a follow-up fits. A follow-up of 15 seconds
 needs a gap of 24 seconds: 5 to start, 15 to read, 2 to stop and 2 of rest before the next poll. With 3 seconds for a
@@ -2177,8 +2528,6 @@ PostgreSQL. Three things differ:
 The operation counters of indexes come in no order, so they are read with one statement and up to 10,000 rows. If there are
 more, no check uses them.
 
-Of the boxed versions, the collector reads these lists only from SQL Server 2022, not from 2025 yet.
-
 ### SQL Server Query Store in Standard mode
 
 The collector discovers closed intervals separately from activity. It looks at the last two hours and reads the
@@ -2257,6 +2606,11 @@ start preserves the batch size and the next pending definition.
    definitions to read. After its costliest queries, the newest interval makes way for older ones that have
    not published theirs yet. An interval that leaves the reconciliation window unfinished keeps its
    counters, and its last capture marks every definition that is missing.
+
+An interval of Query Store with more than 10,000 plans stays a gap, because one read of the counters takes no more than
+that. It can also happen with fewer plans, if they need more than the 128 statements of one read. The collector tries
+such an interval three times, goes on with the others and tries it again after a pause, which grows from five minutes to
+an hour. No statement opens an incident from that interval, neither a heavy one nor a failing one.
 
 Query Store can remove a plan or a query while the collector reads an interval. The capture keeps its counters under
 the IDs that they had and marks only that definition as missing.
@@ -2348,7 +2702,14 @@ counts as lost. If later deadlocks are left, they are delivered, and the gap end
 
 `system_health` hands over a deadlock up to two minutes late. So each window covers the last three minutes once more, and
 the poll goes on from its last position in the file. A deadlock that was delivered before is left out, also when the
-server has started again or the file is gone. If one answer can't hold everything, the next poll goes on from there.
+server has started again or the file is gone. If a storm has more deadlocks than a poll has time or room for, the newest
+ones come first and the next polls get the others. Until then each answer says since when some are missing.
+
+The collector's windows end ten seconds ago, and a deadlock has the time of the server. If the server's clock is so far
+behind that the end is still to come there, the window ends ten seconds ago on the server's clock. So its deadlocks come at
+once, too. If you ask with `culprit collect`, a window can end right now. If a server's clock is ahead, SQL Server's
+deadlocks also come at once. MySQL and MariaDB only keep the latest one, and there it comes when the collector's clock has
+got to its time, unless a newer one has replaced it by then.
 
 Each deadlock is an incident of its own. The collector also keeps the times of the last day, so that one finding can say
 how often the same deadlock came back in 24 hours. Two are the same if they have the same pattern and the same tables. The
@@ -2366,7 +2727,7 @@ can hide some, so the number is said as "at least".
 | SQL Server 2017+ or Managed Instance, through an existing database connection | `--kind instance` | `--resource instance.json --collection deadlock-history --from … --until …` | Existing filesystem `system_health` target, by its name alone or its full path (Blob URLs unavailable); shared incidents with incomplete retention, without current-database counts |
 | PostgreSQL instance, through a TCP database connection | `--kind instance` | `--resource instance.json --collection operational` | Shared archive, writer, WAL, I/O, checkpointer, available statistics-eviction counters and main shared-memory allocations; database counters stay on database captures |
 
-The `mssql.system-health-deadlocks` investigation recipe uses the same read-only, nonflushing configured-file reader as scans. A new server stores only the name of the file, and SQL Server looks for it in its own log folder. A missing or hidden file configuration, a relative path with a folder and a Blob URL stay unavailable, without a guessed directory or runtime-target/ring fallback. Shared incidents remain readable across emitter stop/restart without attributing them to the connection's current database. Persistent file configuration and the native instance/process are verified; emitter state does not identify historical occurrences. Event retention and selection limits remain incomplete; current capture witnesses cannot establish an older event's generation. A poll opens the two newest files at most, whatever their configured size, and a poll without a new deadlock reads only the end of the newest one. See [SQL Server source availability](providers/mssql.md#live-activity-and-waits). Azure SQL Database keeps its separate [explicit database-scoped ring-buffer route](providers/mssql.md#azure-sql-deadlock-events).
+The `mssql.system-health-deadlocks` investigation recipe uses the same read-only, nonflushing configured-file reader as scans. A new server stores only the name of the file, and SQL Server looks for it in its own log folder. A missing or hidden file configuration, a relative path with a folder and a Blob URL stay unavailable, without a guessed directory or runtime-target/ring fallback. Shared incidents remain readable across emitter stop/restart without attributing them to the connection's current database. Persistent file configuration and the native instance/process are verified; emitter state does not identify historical occurrences. Event retention and selection limits remain incomplete; current capture witnesses cannot establish an older event's generation. A poll reads events for about a second, whatever the size of the files, and a poll without a new deadlock reads only the end of the newest one. See [SQL Server source availability](providers/mssql.md#live-activity-and-waits). Azure SQL Database keeps its separate [explicit database-scoped ring-buffer route](providers/mssql.md#azure-sql-deadlock-events).
 
 Use the same discovery workflow for an instance, then capture its current state without historical bounds:
 
@@ -2419,8 +2780,11 @@ It reads job/step definitions, retained outcomes, current Agent activity and ser
 13 queries, one second per statement and five seconds overall. Azure SQL Database reports this source unavailable
 without querying `msdb`. Commands, raw history messages, credentials and proxy configuration are omitted. Historical
 step numbers and names remain historical; current definitions cannot identify the command used by an earlier run.
+A login that may select from `sysjobs`, `sysjobsteps`, `sysjobhistory`, `sysjobactivity` and `syssessions` in `msdb`
+sees the jobs of everybody and needs no role of SQL Server Agent.
 Permission gaps, partial history and native local times remain explicit. This is metadata collection: Culprit does
-not start jobs. Its recipe remains cost-unqualified until the applicable native profile is measured.
+not start jobs. For a target that is a whole server the collector reads them every five minutes by itself, and a run that
+failed after all of its retries opens an incident.
 
 `memory-failures` is a separate opt-in point observation; it takes no historical `--from`/`--until` bounds and is not
 part of the general operational profile. Managed Instance supports the instance route; boxed SQL Server does not
@@ -2554,15 +2918,18 @@ they have ended by then.
 ## Session and request census
 
 SQL Server Activity retains selected-database user sessions, including idle and dormant rows, together with their
-current requests and required blocker context. Such a poll asks twice. The first statement goes once through each view and
-returns short lists of everybody. Culprit picks blockers, current requests and open transactions from them before quiet
-sessions, and the second statement returns the details of those. Neither needs query memory, so a poll also gets its
-answer while other queries wait for some. If a session has ended or runs something else by the second statement, it stays
-in the poll with what the first one saw. Its details are named as missing, and it never gets the SQL or the transaction of
-somebody else who has its number by then. If it waits by then in a request that the poll doesn't show, the poll says that
-the chain can go on behind it. A truncated or permission-limited population stays partial. Native
-client-library, client-reported process, TDS protocol and login/last-request clock facts remain session context.
-Native times without a UTC offset remain explicit tokens. They are not reassigned a time zone or an execution epoch.
+current requests and required blocker context. Such a poll asks twice. The first statement goes once through each view
+and returns short lists of everybody. Culprit picks blockers, current requests and open transactions from them before
+quiet sessions, and the second statement returns the details of those. Neither needs query memory, so a poll also gets
+its answer while other queries wait for some. The question about who holds one request up asks the same way. It reads
+the details of its chain first and none of idle connections that hold nobody up, so a full connection pool can't hide
+the chain. If a session has ended or runs something else by the second statement, it stays in the poll with what the
+first one saw. Its details are named as missing, and it never gets the SQL or the transaction of somebody else who has
+its number by then. If it waits in a request that the poll doesn't show, because that began in between or works in
+another database, the poll says that the chain can go on behind it. A truncated or permission-limited population stays
+partial. Native client-library, client-reported process, TDS protocol and login/last-request clock facts remain session
+context. Native times without a UTC offset remain explicit tokens. They are not reassigned a time zone or an execution
+epoch.
 
 Use `--analysis session-census` on an archived Activity range, or `analysis: "session_census"` with the existing MCP
 `analyze_capture` tool and an explicitly installed local Outbox reader. Local analysis uses the same canonical
@@ -2602,12 +2969,12 @@ has one incident together. It names all of them, and it ends when no complete po
 | Trouble | Opens an incident |
 |---|---|
 | A wait for a lock, a page, storage, query memory, compiling, a worker or the log rate | One session has waited for a second, or two complete polls in a row see at least five sessions wait for the same thing. Where the server doesn't measure the wait, two polls have to see the same request in it |
-| A client that doesn't read its result | Two polls in a row, at least 50 seconds apart, see the same request in this wait, and it did nothing in between: [no reads, no writes and hardly any CPU](#a-client-that-has-stopped-reading). Where the server doesn't count that for a request, a second, or two polls where it doesn't measure the wait either |
+| A client that doesn't read its result | Two polls in a row, at least 50 seconds apart, see the same request in this wait, and it did nothing in between: [no reads, no writes and hardly any CPU](#a-client-that-has-stopped-reading). Where the server doesn't count that for a request, a second. Where it doesn't measure the wait either, such as PostgreSQL, [the request has to take too long, too](#a-client-that-has-stopped-reading) |
 | A request that runs for long | The value of the activity policy. Without one twice the [longest earlier run](#how-long-the-same-work-took-before), or 5 minutes if none is known. Never a backup, an index build or other maintenance alone |
 | A deadlock, damaged data, a crash, no memory, no space, a replica that stopped | Each one |
 | Aborted or failed runs of a query on ClickHouse | 5 in the window that was read, and 1 % of its runs |
 | The same in SQL Server's Query Store | 5 in an hour and 1 % of its runs, and [twice as many as before](#a-statement-that-needs-much-more-than-usual) |
-| An error in a server's log that says nothing alone, such as a client that gave up | 5 of the same error of the same statement in one read |
+| An error in a server's log that says nothing alone, such as a client that gave up | 5 of the same error of the same statement within an hour, also if several reads bring them. The report lists the others with how often they happened |
 | A counter of errors, conflicts or refused connections | 10 new ones between two reads |
 | A statement that got slower | Twice the time of each run, and 6 minutes more in an hour for all of them |
 | Temporary space that one request holds | 1 GB |
@@ -2622,8 +2989,8 @@ first. If there are more than 128 of these, the coverage says how many were left
 limit too. No incident opens for those.
 
 An error of an application, such as a duplicate key, opens no incident, because the log doesn't say how often the
-statement ran. The numbers are in `culprit_check_kit::incident_limit`. Each engine declares for every trigger which one
-applies or why it counts even once.
+statement ran. [Each kind of incident declares its limit](ARCHITECTURE.md#adding-an-incident), or why it counts even once.
+The numbers that several kinds share are in `culprit_check_kit::incident_limit`.
 
 ### A client that has stopped reading
 
@@ -2644,6 +3011,32 @@ The server sends about 1.7 MB at once and then waits until the client has taken 
 lie 50 seconds apart. Up to one millisecond of CPU in ten seconds counts as nothing, and one more for rounding. A client
 that takes less than about 34 KB a second can look like one that has stopped.
 
+PostgreSQL and YugabyteDB count nothing about a request while it runs, and they don't measure its wait. The same wait in
+two polls proves nothing there, because every large result waits for its client now and then. So the incident opens once
+the request [runs for too long](#how-long-the-same-work-took-before) and every poll since its first minute, at least three
+of them, found it in this wait. The incident says so, and that the server doesn't tell whether the client took rows in
+between. The request then has no second incident about its time. If one poll found it at work, only its time counts.
+
+The wait says that the client is slower than the server. On PostgreSQL 14 and 18 and on YugabyteDB 2026.1, a client that
+took the rows at full speed never showed it, with about 350 looks in 75 seconds:
+
+| The client | Looks that found the request in this wait |
+|---|---|
+| Has stopped, or takes 40 KB a second | 100 % |
+| Takes 10 MB a second | 94 to 99 % |
+| Is a Python program that looks at each row | 94 to 96 % |
+| Takes rows for two seconds, then does something else for five | 70 % |
+| Takes the rows at full speed | None |
+
+MySQL and MariaDB count the rows that a statement has sent while it still runs. For a client that has stopped, this number
+stands still as soon as the buffers are full. In all six releases that were tried, that took at most 15 seconds, and for a
+client that took one row a second the number grew in every look. So two polls that lie 50 seconds apart and show the same
+number prove it.
+
+By default the server doesn't let it come to that. It ends a statement whose client has taken nothing for
+`net_write_timeout`, which is 60 seconds, and so before a second poll can see it. This incident therefore only opens for
+sessions with a higher limit.
+
 An application that hangs often leaves many requests behind, and that is one incident with one question. Requests belong
 together if they have the same login and the same application. If a server doesn't name both, those that run the same
 statement belong together. The incident says how many requests waited at once, for which application, and from which
@@ -2656,7 +3049,8 @@ showed it last still waits, or while another one of them has stopped too. It end
 
 If others wait for a lock of this session, or for memory while it is one of the eight requests that have the most, their
 incident names it. It gets no second one of its own then, unless more requests of the same application have stopped. A
-request that runs for long opens an incident whether its client is slow or not.
+request that runs for long while its client only reads slowly opens the incident of a long request, which says that it was
+waiting for its client.
 
 A wait that starts and ends between samples can leave both activity captures quiet.
 
@@ -2733,6 +3127,16 @@ open-transaction context and blocker references under its native database predic
 include every system actor, parallel task or node. A connection's default database does not prove every statement
 ran there. Open-transaction counts remain absent when the native source does not measure them.
 
+MySQL and MariaDB keep `shop` and `Shop` apart, unless `lower_case_table_names` is 1 or 2. With 1 the server stores every name
+in lower case, and Culprit finds the database however somebody writes it. The value 2 is only possible on a disk that ignores
+case, like a Mac's. There the catalog keeps `Shop`, and Culprit also finds its sessions, locks and counters, which the server
+lists as `shop`. The counters of a table are kept under the name of the catalog, and a table that can't be found there is left
+out and named. MariaDB then counts a statement once for each way in which clients write the name of the database, so Culprit
+says that it has no statement counters there. For a name with one of a few hundred rare letters, like `ẞ` or a Cherokee one,
+the lists of such a server don't agree with each other, and Culprit says that it can't tell which rows belong to it. It says
+the same on MariaDB, also with 1, if the disk ignores case and the name has one of 17 letters like `ƞ`: a client that writes
+`Ƞ` reaches the same database, and its session is listed under that other name.
+
 A row cap can retain a positive prefix with partial coverage. Hidden rows, missing source authority and unknown
 generations cannot become a complete empty observation. A fully read, sealed capture can still declare partial
 native coverage; successful persistence establishes retrieval, not database health or absence. A missing native
@@ -2793,9 +3197,10 @@ A poll that sees such a request for the first time can't know whether it pauses.
 request was already running at the last poll, less than 15 minutes ago, and no poll has seen it pause. After a start of
 the collector that takes one more poll. The incident still shows how long the server says that the request has run.
 
-A poll takes at most 500 sessions by default. If the server has more, the poll takes first those who block, wait or run
-something, and stops at its limit. It can still end an incident, because the same poll counts how many sessions there are
-of each kind:
+A poll takes at most 1,000 sessions. If you configure a lower `max_snapshot_rows`, that limit holds for the poll too. If
+the server has more, the poll takes first those who block, wait or run something, and stops at its limit. The oldest
+open transactions and the longest statements stay in the list, however many sessions wait. A poll that stopped can still
+end an incident, because it counts how many sessions there are of each kind:
 
 | Engine | Counted | What a poll can then end although it stopped at its limit |
 |---|---|---|
@@ -2806,10 +3211,9 @@ of each kind:
 | ClickHouse and earlier releases of MySQL and MariaDB | None | Nothing |
 
 If the poll has as many sessions of a kind as it counted, nobody of that kind is missing. If one is missing, the
-incident stays open and [says why](#when-no-read-can-show-the-end). A higher `max_snapshot_rows` lets a poll take more
-sessions. On PostgreSQL and YugabyteDB, a login that doesn't see every session, or a session with
-`track_activities` off, leaves the number unknown. On PostgreSQL, so does a blocker that the poll had left out and then
-read on its own, for the kinds that it belongs to by then.
+incident stays open and [says why](#when-no-read-can-show-the-end). On PostgreSQL and YugabyteDB, a login that doesn't
+see every session, or a session with `track_activities` off, leaves the number unknown. On PostgreSQL, so does a blocker
+that the poll had left out and then read on its own, for the kinds that it belongs to by then.
 
 A statement can spend most of an hour in such waits. So the collector keeps the longest lock waits that the polls of an
 hour saw, each with everybody who took part, for a day. When a statement stands out in the query history of that hour
@@ -3085,9 +3489,25 @@ events, CPU utilization, application parameters and executed plans are not inven
 
 ### Scheduled PostgreSQL log pickup
 
-A collector with the PostgreSQL provider can read an authorized local JSON or CSV feed. Assign a shared
-PostgreSQL instance to a fleet target, give it an explicit snapshot schedule with dataset `native-failures`,
-and bind the target ID in the top-level collector configuration.
+PostgreSQL shows some troubles only in its server log: a failed statement, and who ran it. No query returns them without
+extra rights, so the collector reads the log's files. It needs to run where it can read them, for example on the server
+itself or with the log folder mounted read-only.
+
+If the configuration names no log for a server, the event `monitoring-enrollment` says that once for the server, with the
+reason `log-not-read`, what Culprit can't see there and what to switch on. A report about the hours of one of its databases
+says the same if nobody read the log in that time. Neither is an incident.
+
+Let the server write a JSON log, which PostgreSQL has since version 15, or a CSV log. Its times have to be in UTC, because
+the collector leaves out an entry whose time zone it doesn't know:
+
+```ini
+logging_collector = on
+log_destination = 'jsonlog'
+log_timezone = 'UTC'
+```
+
+Assign a shared PostgreSQL instance to a fleet target, give it an explicit snapshot schedule with the dataset
+`native-failures`, and name the folder and the files in the top-level collector configuration:
 
 ```json
 {
@@ -3095,19 +3515,41 @@ and bind the target ID in the top-level collector configuration.
     {
       "target": "orders-primary-logs",
       "stream": "orders-primary-json",
-      "inventory": "/mnt/orders-pg-logs/rotation.json",
+      "files": { "folder": { "path": "/var/log/postgresql", "names": "postgresql-*.json" } },
       "decoder": { "engine": "postgres", "format": "json" }
     }
   ]
 }
 ```
 
-The mount supplies a rotation inventory alongside the files. PostgreSQL's `current_logfiles` identifies the
-files currently open. A shipper or rotation process that observes each segment supplies the ordered history,
-the native instance identity from the target's `subject.resource`, and the RFC 3339 PostgreSQL postmaster
-start time for each segment. Obtain that generation from `pg_postmaster_start_time()` on the bound instance.
-Choose `json`, `csv13` for the PostgreSQL 13 CSV layout, or `csv` for the PostgreSQL 14+ layout.
+`names` is the name of a file, in which `*` stands for any characters. Choose `json`, or `csv` for a CSV log.
 [PostgreSQL logging formats and rotation](https://www.postgresql.org/docs/18/runtime-config-logging.html)
+
+- The folder and the names come only from this configuration. The collector reads regular files directly in this folder, and
+  follows a link only to a file in the same folder.
+- The first read starts with the newest file. Later reads go on where the last one stopped, and read a file to its end
+  before the next one. The order comes from the time of the first entry of each file, not from its name.
+- Entries from before the server's last start are left out, because nobody knows which run wrote them. The collector learns the
+  start from its other reads of the same connection: the polls of a database, or the state of the whole server. Until the
+  first answer the log waits, so a connection that is only used for the log can't read a folder.
+- One read handles up to 8 MiB of one file, within the budget of the schedule. Of a statement that is longer than 64 KiB
+  the failure shows the beginning. An entry that is longer than one read is left out, and the next read goes on behind it.
+- The coverage says what was left out: entries of an earlier run, entries without a time zone, entries that can't be read,
+  older files, and the rest of a file that was gone or overwritten before the collector had read it.
+- Entries without a time zone and entries that can't be read stay missing until somebody sets `log_timezone` to `UTC` or
+  corrects `decoder`. So the collector's output says so after each read, and the report about the hours of a database names
+  them. If a read could use no failure at all, the report says that the log wasn't read.
+
+#### A list of the files instead of the folder
+
+If something else moves the files, for example a shipper that copies them to another machine, it can keep a rotation
+inventory beside them. Use `"files": { "inventory": "/mnt/orders-pg-logs/rotation.json" }`. The inventory vouches for the order of
+the files and for the run of the server that wrote each of them. So the collector stops at a gap in it, and doesn't need to
+poll the server.
+
+PostgreSQL's `current_logfiles` identifies the files currently open. The process that observes each segment supplies the
+ordered history, the native instance identity from the target's `subject.resource`, and the RFC 3339 PostgreSQL postmaster
+start time for each segment. Obtain that generation from `pg_postmaster_start_time()` on the bound instance.
 
 ```json
 {
@@ -3133,10 +3575,12 @@ available until its sealed end has been accepted. Keep records from distinct ser
 segments. The producer owns the inventory and the append-only files. The collector needs read access to
 that directory. An explicit route used exclusively for files can run with only saved connection metadata.
 
-One scheduled read handles one bounded page in one segment. It checks up to 1 MiB of input under the
-configured collection budget, with at most 1,024 examined records and a 64 KiB native record limit. It
+One scheduled read of an inventory handles one bounded page in one segment. It checks up to 1 MiB of input under the
+configured collection budget, with at most 1,024 examined records. Of a statement that is longer than 64 KiB the failure
+shows the beginning. A record that is longer than one page is left out, which the coverage says, and the next read goes on
+behind it. Only if its end isn't within the `total_bytes` of the budget does the log stop there. The collector
 rereads the consumed bytes on the same handle before publishing. The inventory is limited to 128 KiB and
-256 listed segments. A partial record waits for more bytes. A malformed record, replacement file, or
+256 listed segments. A partial record waits for more bytes. A malformed record, a replacement file or a
 retention gap leaves the last accepted offset available for retry. The private manifest binds the file
 identity, segment, byte offset and fingerprint to the original capture. The public coverage reports the
 bytes consumed and whether the reader reached the declared sealed end.
@@ -3146,8 +3590,79 @@ it archives that original. A fresh collector volume resumes at the archived boun
 resume, the source mount must present the same filesystem identity for the open segment. Copying that
 segment to a different file causes the collector to stop and retain the checkpoint. Preserve the source
 files until archival if the collector volume may be lost. SQLSTATE, native event time when qualified, and
-validated deadlock edges survive replay. Statement text and free-form messages are omitted from scheduled
-observations.
+validated deadlock edges survive replay. A failure names the login, the application, the host and the database, and it
+shows the statement without its values. Culprit keeps nothing of the message, its detail, its context and its hint,
+because these can repeat a value of a table. A server can refuse a statement before it knows what each part means. Then
+nobody can say which parts are values: in `'O'Brien'`, half of a customer's name stands outside of the apostrophes, and
+a value without quotes looks like the name of a column. So the failure says that instead of showing the statement. This
+goes for all errors of class 42 but a missing right (42501), operator (42883) or table (42P01), for a missing schema
+(3F000), for a name of four parts (0A000), and for each statement that the server refuses in an aborted transaction
+(25P02). It goes for a supplied log file too.
+
+### Scheduled YugabyteDB log pickup
+
+A YugabyteDB node also shows a failed statement and a deadlock only in its log. YSQL writes that log as PostgreSQL 15 does, so
+the section above counts for it too: the event and the report that name an unread log, the folder and its rules, and the
+inventory. These parts differ.
+
+Let each TServer write a JSON log in UTC. Add this to the flag `ysql_pg_conf_csv`, and restart the TServer:
+
+```text
+--ysql_pg_conf_csv=log_destination=jsonlog,log_timezone=UTC
+```
+
+`yugabyted` takes it as `--tserver_flags="ysql_pg_conf_csv={log_destination=jsonlog,log_timezone=UTC}"`. Choose `csvlog` for a
+CSV log.
+
+Each node has a log of its own, so each needs a target whose subject is the node. Everything else that the collector reads
+from YugabyteDB belongs to a database. Give the node a second target with the connection and the `admission_group` of a database.
+This connection has to lead to that node, because the collector learns from its polls when the node started.
+
+```json
+{
+  "id": "orders-node-1-log",
+  "connection": "orders-node-1",
+  "shard": "orders",
+  "admission_group": "orders-node-1",
+  "subject": {
+    "kind": "shared",
+    "resource": {
+      "engine": "yugabyte",
+      "kind": "node",
+      "namespace": { "id": "yugabyte-tserver-uuid", "qualifiers": {} },
+      "native": { "id": "3d2d9e10555b4ae2a683a8402505e411", "qualifiers": {} }
+    }
+  },
+  "schedules": [
+    {
+      "id": "yugabyte.native-failures",
+      "every_seconds": 60,
+      "jitter_seconds": 5,
+      "collection": { "kind": "snapshot", "dataset": "native-failures" }
+    }
+  ]
+}
+```
+
+The ID is the `uuid` of this TServer in `SELECT host, uuid FROM yb_servers()`, without hyphens. The feed names the target and the
+folder `tserver/logs` in the node's data directory:
+
+```json
+{
+  "target": "orders-node-1-log",
+  "stream": "orders-node-1-json",
+  "files": { "folder": { "path": "/mnt/d0/yb-data/tserver/logs", "names": "postgresql-*.json" } },
+  "decoder": { "engine": "yugabyte", "format": "yugabyte-json" }
+}
+```
+
+Choose `yugabyte-csv` with `postgresql-*.csv` for a CSV log. The same folder always has a `.log` file too, so the names have to end
+in `.json` or `.csv`.
+
+- An incident about a deadlock names the session that the node ended, with its statement, and the IDs of the other transactions.
+  The log doesn't say to which sessions those belonged.
+- A node of 2026.1 logs `YB004` for a deadlock, where the application gets `40P01`. Culprit shows the code of the application.
+  `YB001`, `YB002` and `YB003` are `40001`.
 
 ## Other provider source coverage
 
@@ -3275,7 +3790,7 @@ never used again. This names a server over a restart, and every login may read i
 | Engine | What names the server | When a restart proves nothing |
 |---|---|---|
 | PostgreSQL | the system identifier and the timeline | on a standby, because its primary and the other standbys have the same ones, and on Amazon Aurora |
-| YugabyteDB | the ID of the node's tablet server | on a version without `yb_get_local_tserver_uuid()` |
+| YugabyteDB | the ID of the node's tablet server | before 2026.1, if the node doesn't show its ID after the restart |
 | MySQL | `server_uuid`, from the data directory | on Amazon Aurora, because its instances share one storage and nothing documents that each has a `server_uuid` of its own |
 | MariaDB | `server_uid`, from the network card and the port | on a release without it (before August 2024), and in a container that gets another network card. Docker can do that at every restart unless `--mac-address` is set |
 | ClickHouse | `serverUUID()`, from the data directory | never |
@@ -3314,6 +3829,9 @@ be in the record that was written before the read was sent:
   | PostgreSQL, YugabyteDB | `statement_timeout` | every statement |
   | MariaDB | `max_statement_time` | every statement that runs, but not one that is still being prepared |
   | MySQL | `max_execution_time` | only a `SELECT` that runs. `SHOW` and a statement that is still being prepared have no limit |
+
+  YugabyteDB can run a statement a second time, with a new limit, if the schema has changed meanwhile. Culprit sends its
+  reads in a way that [keeps the server from doing that](providers/yugabyte.md#limits-and-evidence).
 
 - Every connection of the read had confirmed its settings. If they were sent and never answered, nobody knows which limit
   that session has, so only an answer or an acknowledgement ends the hold.
@@ -3798,6 +4316,7 @@ The body of `/ready` names every reason, also when it answers 200, and puts the 
 | `incident-not-followed` | 200 | An incident couldn't take a sample within the last hour, because its step breaks a rule of Culprit. The text names the connection, the kind of incident and the rule. See [what a sample can lack](#overdue-and-failing-reads). |
 | `incident-without-room` | 200 | Within the last hour the open incidents of a database took all the room that they may, so an incident couldn't open or stayed as it was. The text names the connection and the kind of incident. See [what a sample can lack](#overdue-and-failing-reads). |
 | `incident-forgotten` | 200 | Within the last hour the saved incidents of a database had no room left, and one had to go while the server was being asked about it. The text names the connection and the kind of incident. See [what a sample can lack](#overdue-and-failing-reads). |
+| `server-forgotten` | 200 | Within the last hour more servers had one database than the collector can remember, so it forgot what the last polls of one of them had seen. The text names the connection. See [what a sample can lack](#overdue-and-failing-reads). |
 | `analysis-failed` | 200 | Analyses have failed. |
 | `analysis-waits` | 200 | Analysis waits for room in the outbox, or its last turn reached a limit. |
 | `work-failing` | 200 | Single pieces of a stage failed. The text says how many are tried again, how many were given up within a day, and names one of them with its place in the code. |
@@ -3812,6 +4331,7 @@ collector unready. A database that lacks several things is there once, with the 
 | Missing | Named after | Meaning |
 |---|---|---|
 | `everything` | 15 minutes, or longer if its reads are less frequent | Nothing was read from the database. |
+| `diagnoses` | Three polls in a row | The polls are answered, but nothing of the last ones could be used. So the open incidents of this database stand still, and no new one opens. The text says since when. The first poll that can be used again ends this. |
 | `incidents` | The silence that the schedule allows | The read that looks for incidents hasn't shown anything, although it was tried. The other reads may all be complete. A database that is held has the reason of its group instead. |
 | `sources` | The silence that the schedule allows | The complete reads have had nothing from these sources, because the server has more for them than one statement may go over, or answers too slowly. The other sources are there. ClickHouse's logs ask for a shorter time first, see [how much of a log one statement goes over](providers/clickhouse.md#limits-and-evidence). |
 
@@ -3826,6 +4346,9 @@ These are the reasons, and the last column says what makes the collector unready
 | `denied`, `unreachable`, `unavailable`, `late`, `failed` | The last read met this. With `unavailable` the server answers, but says that this database can't be used now. | `every-read-failing`, if no database can be read |
 | `no-connection` | The server didn't accept a connection within the time limit of a login: it can't be reached, or it is too busy or too full. The text says when the collector last tried. | `every-read-failing`, if no database can be read |
 | `too-much`, `too-slow` | The server has more for this than one statement may go over, or answers it too slowly. | `every-read-failing`, if no database can be read |
+| `rule`, `damaged` | Each poll breaks a rule of Culprit, or its capture is damaged. The text names the rule, so please report it. | Never |
+| `clock` | The server's clock went back. The incidents go on once it has caught up. | Never |
+| `history` | The archive lacks earlier samples that the polls continue. | Never |
 | `held` | An earlier read may still run on the server. | `group-needs-operator` or `every-group-held` |
 | `changed` | The connection leads to another database than before. | `database-changed` |
 | `unusable` | The saved connection has to be corrected. | Never |
@@ -3872,8 +4395,14 @@ but the stage. If the collector knows their connections, these have to be three 
 reads fewer. Then nothing is given up, `/ready` answers 503 with `work-broken`, and one try after at most nine minutes
 shows whether it works again. The reads go on. Tries during that time don't count for the piece.
 
+The stage `analysis` also tests itself, because the later samples of a database wait behind the one that failed. After
+four tries the collector ends the sample without findings. If that can be saved, the sample was at fault and not the stage:
+it is given up, and later samples that fail at the same place get their own four tries. If it can't, all samples stay. A
+sample without findings is a gap, not a good one: no incident ends or opens with it.
+
 The log has the event `work-failed` for the first failure of a piece and once more when it is given up, with the stage,
-the piece and the place in the code. `culprit_collector_work_resting{stage}` counts the pieces that are tried again,
+the piece, the place in the code and, for a sample, its connection and when it was read.
+`culprit_collector_work_resting{stage}` counts the pieces that are tried again,
 `culprit_collector_work_given_up_total{stage}` the ones that were given up since the state directory exists, and
 `culprit_collector_work_broken{stage}` is 1 while a stage is broken.
 
@@ -4061,6 +4590,10 @@ fleet` has no metrics. It reports the same event, and `samples` in it is the cou
   being asked about it. Nobody uses that answer. What was found before stays in the archive. Incidents that are over or
   uncertain go first, so this only happens when none of those is left. The event names the newest such incident in
   `incident` and what opens such an incident in `opened_by`, and `samples` counts all of them.
+- `server-forgotten`: more servers have this database than the collector can remember. It keeps what the last polls saw
+  for each server, for up to 64 servers of one database and 384 KiB in all. Then the server that was silent for longest
+  goes. This is named only if it was polled within the last 15 minutes. An incident there that takes two polls to tell can
+  open late or end late. A server that nobody has polled for 25 hours leaves without a word.
 - Any other reason is the rule that the sample broke.
 
 A question or a diagnosis can need a sample that has left the outbox. The collector then reads it from the archive. Of a
@@ -4180,9 +4713,10 @@ asks the archive whether it has them already. When the archive doesn't answer, t
 
 A schedule that is held back on purpose names the reason too, also when it hasn't had its turn:
 
-- `pressure`: the load of its server, its pool or its database was too high for a read, until one that was refused is
-  complete. A schedule that was read since then, for example an activity poll, doesn't have the reason. After a restart
-  during such a rest the reason is back with the next attempt.
+- `pressure`: the load of its server, its pool or its database was too high for a read, until one that was refused finds
+  room. A read that went out because it was three of its periods late ends the reason only if the load was low enough by
+  then, and otherwise has it itself. A schedule that was read since then, for example an activity poll, doesn't have the
+  reason. After a restart during such a rest the reason is back with the next attempt.
 - `cancellation-unconfirmed`: an earlier read of its admission group may still run, so the whole group is held.
 - `source-changed`: its connection leads to another database than before, so this database is held.
 
@@ -4228,6 +4762,13 @@ be read, and `missing="member"` means that the server that answered couldn't be 
 can't tell whether a session in the next poll is still the same one. The polls keep their rows, and the CLI says the
 same after each poll. Each database is checked by itself, so the others keep their session incidents.
 
+In elastic pools and in Basic, S0 and S1 databases, Azure SQL Database shows the start time only to the server's
+administrators and to members of `##MS_ServerStateReader##`. The collector follows the sessions there without it, because SQL Server never gives two
+sessions the same number and login time. The metric stays absent, and the CLI names the role after each poll. If a
+restart could have gone unseen, the incident says between which two reads. Outside Hyperscale, all copies of a database
+that only answer reads have the same name. Without the start nobody knows which one answered. So no incident opens there,
+and the metric is 1.
+
 `culprit_collector_schedule_resting_definitions` counts the query texts and plans that SQL Server didn't deliver in time
 although each was asked for alone, and that the collector doesn't ask for right now. Each of them comes back after its
 rest. Until then the hours that need it stay incomplete, and their queries say that the text or plan didn't arrive in
@@ -4256,7 +4797,8 @@ If any SQL Server read ends because an answer can't be used, `stopped_read.refus
 what the reader expected there and what came instead (no such column, `NULL`, another type, a number out of range or a
 value that can't stand there), or how many rows came. It never has the value. A replication source that can't be used
 says the same in its own coverage, and the other sources of that read stay.
-The event of a complete capture lists the sources it couldn't read in `unavailable_sources`, each with its reason. A list
+The event of a complete capture lists the sources it couldn't read in `unavailable_sources`, each with its reason. A
+source that has only a part because the login lacks a right is there too, and the CLI names that right. A list
 of tables, indexes or anything else that a schema has is in `cut_lists` if a limit ended it before its last row. For
 replication, the three results differ: if the replica changed during the read, the capture is incomplete with
 `source-changed`, and nothing is published. If the server had no row for its own replica, the source is unavailable

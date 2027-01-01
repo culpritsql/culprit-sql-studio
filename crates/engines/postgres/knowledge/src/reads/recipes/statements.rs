@@ -85,6 +85,12 @@ pub(super) fn transactions(read: &Registration, version: u32) -> Result<Vec<Stri
     Ok(statements)
 }
 
+pub(super) fn subscription_writers(_: &Registration, version: u32) -> Result<Vec<String>> {
+    let mut statements = context(version)?;
+    statements.push(crate::subscription_writers::query());
+    Ok(statements)
+}
+
 /// Every read names its server, before and after.
 fn context(version: u32) -> Result<Vec<String>> {
     Ok(vec![instance::metadata_sql(MetadataCatalogs::Activity), instance::instance_sql(version)?])

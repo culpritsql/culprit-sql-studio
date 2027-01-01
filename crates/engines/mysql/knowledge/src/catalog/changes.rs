@@ -18,20 +18,20 @@ pub const RECORDED_MAX_CHANGES: usize = 300;
 pub const RECORDED_TABLES_SQL: &str = "SELECT TABLE_SCHEMA AS s, TABLE_NAME AS n, TABLE_TYPE AS kind,
             DATE_FORMAT(CREATE_TIME, '%Y-%m-%dT%H:%i:%sZ') AS at
        FROM information_schema.TABLES
-      WHERE TABLE_SCHEMA = ? AND CREATE_TIME > ? ORDER BY CREATE_TIME DESC LIMIT 301";
+      WHERE TABLE_SCHEMA = CAST(? AS BINARY) AND CREATE_TIME > ? ORDER BY CREATE_TIME DESC LIMIT 301";
 
 /// Bind `(database, since_sql_timestamp)`.
 pub const RECORDED_ROUTINES_SQL: &str = "SELECT ROUTINE_SCHEMA AS s, ROUTINE_NAME AS n, ROUTINE_TYPE AS kind,
             DATE_FORMAT(CREATED, '%Y-%m-%dT%H:%i:%sZ') AS created,
             DATE_FORMAT(LAST_ALTERED, '%Y-%m-%dT%H:%i:%sZ') AS altered
        FROM information_schema.ROUTINES
-      WHERE ROUTINE_SCHEMA = ? AND LAST_ALTERED > ? ORDER BY LAST_ALTERED DESC LIMIT 301";
+      WHERE ROUTINE_SCHEMA = CAST(? AS BINARY) AND LAST_ALTERED > ? ORDER BY LAST_ALTERED DESC LIMIT 301";
 
 /// Bind `(database, since_sql_timestamp)`.
 pub const RECORDED_TRIGGERS_SQL: &str = "SELECT TRIGGER_NAME AS n, EVENT_OBJECT_SCHEMA AS s, EVENT_OBJECT_TABLE AS t,
             DATE_FORMAT(CREATED, '%Y-%m-%dT%H:%i:%sZ') AS at
        FROM information_schema.TRIGGERS
-      WHERE TRIGGER_SCHEMA = ? AND CREATED > ? ORDER BY CREATED DESC LIMIT 301";
+      WHERE TRIGGER_SCHEMA = CAST(? AS BINARY) AND CREATED > ? ORDER BY CREATED DESC LIMIT 301";
 
 /// Bind `(since_sql_timestamp,)` twice. MySQL 5.7 and MariaDB have no such table.
 ///

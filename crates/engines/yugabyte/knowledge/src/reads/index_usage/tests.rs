@@ -62,6 +62,7 @@ fn probe(global: bool) -> Probe {
         node: Some(FIRST.into()),
         cluster: global,
         global,
+        has_global_views: true,
         statements: false,
         statement_schema: None,
         statement_info: false,

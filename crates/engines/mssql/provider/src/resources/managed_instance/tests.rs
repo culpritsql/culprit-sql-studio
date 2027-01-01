@@ -7,7 +7,9 @@ use culprit_mssql_knowledge::session::SqlServerSession;
 
 use crate::read::{ReadBatch, ReadResult};
 use culprit_mssql_knowledge::catalog::MssqlCatalogAvailability;
-use culprit_mssql_knowledge::resources::reads::history::managed_instance::fixture::layout_rows;
+pub(crate) use culprit_mssql_knowledge::resources::reads::history::managed_instance::fixture::{
+    frame, layout_rows, metadata,
+};
 use culprit_mssql_knowledge::row::text;
 use culprit_protocol::SourceShutdown;
 use std::collections::VecDeque;
@@ -76,35 +78,6 @@ impl NativeStreamRead for StreamRead {
     }
 }
 
-pub(crate) fn metadata(at: &str) -> Rec {
-    replace(
-        &crate::instance::test_support::metadata(),
-        &[("edition", Val::Int(8)), ("observed_at", Val::Text(at.into()))],
-    )
-}
-pub(crate) fn frame(start: &str, end: &str) -> Rec {
-    let metadata = metadata("2020-01-01T06:10:00Z");
-    let mut fields = metadata.columns().map(|(key, value)| (key, value.clone())).collect::<Vec<_>>();
-    fields.extend([
-        ("started_at_ticks", Val::Int(100)),
-        ("ms_ticks", Val::Int(600)),
-        ("present", Val::Int(1)),
-        ("start_time", Val::Text(start.into())),
-        ("end_time", Val::Text(end.into())),
-        ("avg_cpu_percent", Val::Text("12.34".into())),
-        ("virtual_core_count", Val::Text("8".into())),
-        ("reserved_storage_mb", Val::Text("1048576".into())),
-        ("storage_space_used_mb", Val::Text("9007199254740992.25".into())),
-        ("io_request", Val::Text("9007199254740993".into())),
-        ("io_bytes_read", Val::Text("9223372036854775807".into())),
-        ("io_bytes_written", Val::Text("0".into())),
-        ("resource_type", Val::Text("managed_instance".into())),
-        ("resource_name", Val::Text("native-private-name".into())),
-        ("sku", Val::Text("General Purpose".into())),
-        ("hardware_generation", Val::Null),
-    ]);
-    Rec::of(&fields)
-}
 pub(crate) fn first() -> Rec {
     frame("2020-01-01T06:00:00Z", "2020-01-01T06:00:15Z")
 }

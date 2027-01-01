@@ -48,6 +48,7 @@ async fn epochs(session: &mut impl NoticeRead, probe: &Probe, coverage: &mut Cov
         StatementEpochSource::Global { schema, relation }
     } else {
         StatementEpochSource::Local {
+            node: probe.own_node(),
             info_schema: probe.statement_info.then(|| probe.statement_schema.as_deref().unwrap_or("pg_catalog")),
         }
     };
@@ -221,6 +222,9 @@ pub async fn read(
             None => culprit_model::message!("provider.yugabyte.coverage.unknown_node_scope"),
         };
         coverage.note("YSQL scope", scope);
+        if let Some(never) = probe.no_global_views() {
+            coverage.note("YSQL scope", never);
+        }
     }
     if let Some(role) = probe.statement_role {
         coverage.note(

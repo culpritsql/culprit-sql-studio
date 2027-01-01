@@ -1,7 +1,7 @@
 //! Query Store tuning observations from the four independently available SQL Server sources.
 use super::{AutomaticTuningOption, QueryStoreScope, originals::*};
 use crate::workload_advice::QueryStorePolicy;
-use culprit_model::{Result, Source};
+use culprit_model::{Error, Result, Source};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TuningSource {
@@ -20,9 +20,9 @@ impl TuningSource {
             Self::Hints => &QUERY_HINTS,
         }
     }
-    pub fn has_complete_attribution(self, scope: &QueryStoreScope, rows: &[TuningRow]) -> bool {
-        (!matches!(self, Self::Recommendations | Self::ForcedPlans) || attributed(scope))
-            && rows.iter().map(TuningRow::evidence).all(|row| row.reader() == self && row.attribution_is_complete())
+    /// Whether each row says whose it is. Without a row there is nothing that could belong to another replica.
+    pub fn has_complete_attribution(self, rows: &[TuningRow]) -> bool {
+        rows.iter().map(TuningRow::evidence).all(|row| row.reader() == self && row.attribution_is_complete())
     }
 }
 fn attributed(scope: &QueryStoreScope) -> bool {
@@ -37,6 +37,8 @@ pub struct TuningRead {
 pub struct TuningRows {
     pub rows: Vec<TuningRow>,
     pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
+    /// Why Query Store didn't say whose rows these are. Set only if one of them leaves that open.
+    pub unread_replicas: Option<Error>,
 }
 #[derive(Clone, Debug)]
 pub enum TuningRow {
@@ -139,7 +141,7 @@ pub const TUNING: Source = Source {
     name: crate::workload_advice::tuning::SOURCE,
     reads: culprit_model::key!("provider.mssql.source.tuning"),
     delivers: &[],
-    needs: crate::rights::DATABASE_STATE,
+    needs: crate::rights::DATABASE_STATE.named,
 };
 
 pub const TUNING_OPTIONS: Source = crate::read_sources::query_store::TUNING_OPTIONS.delivering(&[]);
@@ -213,7 +215,7 @@ mod tests {
         for reader in TuningSource::ALL {
             let expected = reader == TuningSource::Hints;
             assert_eq!(evidence.is_valid_for(reader.source().name), expected);
-            assert_eq!(reader.has_complete_attribution(&QueryStoreScope::Local, std::slice::from_ref(&hint)), expected,);
+            assert_eq!(reader.has_complete_attribution(std::slice::from_ref(&hint)), expected);
         }
         assert!(evidence.is_valid_for("embedded-hints"));
         assert!(!evidence.is_valid_for(""));

@@ -1,11 +1,17 @@
-use super::{Allocation, LogSamples, Point, allocation_before, bracket, owner_matches, unique_nearest};
+use super::{
+    Allocation, LogSamples, Point, allocation_before, bracket, owner_matches, transaction_before, unique_nearest,
+};
 use crate::{
-    activity::MssqlActivityPoint,
+    activity::{MssqlActivityPoint, reads::held::database_context::fixture as database},
     facts::{MssqlFact, snapshot::FactIn},
+    instance::fixture::azure_metadata,
+    local_source::Context,
     operations::{
         reads::cleanup::CleanupFamily,
         transactions::{MssqlCleanupHorizon, MssqlCleanupTransaction},
     },
+    row::{Val, replace},
+    session::scripted::FakeRead,
     test_support::{
         activity::{ActivitySource, frame, idle, receipts, session},
         host::NoRow,
@@ -257,6 +263,81 @@ fn only_whole_captures_of_the_same_database_say_how_much_the_log_grew() {
         *epoch = Some("another process".into());
     };
     assert_eq!(answered(restarted, Kept::Everything).unwrap(), 0);
+}
+
+/// The place of a read, as each of two servers records it for one database in Azure. The first one had the database before a
+/// failover and the second one has it now.
+async fn before_and_after_a_failover(role: &str, shows_its_start: bool) -> [NativeReadContext; 2] {
+    let read = async |generation, replica: &str, physical: &str, at: &str| {
+        let says = [
+            ("updateability", Val::Text(role.into())),
+            ("replica_id", Val::Text(replica.into())),
+            ("physical_incarnation", Val::Text(physical.into())),
+            ("observed_at", Val::Text(at.into())),
+        ];
+        let row = replace(&replace(&database::row(5), &database::epoch_fields(shows_its_start)), &says);
+        let mut io = FakeRead::new(vec![Ok(vec![azure_metadata()]), Ok(vec![row])]).with_generation(generation);
+        let context = Context::read(&mut io, "fixture.invalid", 1433).await.unwrap();
+        context.require_database().unwrap();
+        context.database_read(at).unwrap()
+    };
+    [
+        read(1, "11111111-2222-3333-4444-555555555555", "physical-before", "2020-01-01T11:59:30Z").await,
+        read(2, "66666666-7777-8888-9999-000000000000", "physical-after", "2020-01-01T12:00:30Z").await,
+    ]
+}
+
+/// Without the right to see when its server started, a primary is saved as the same place before and after a failover. Its
+/// counters start again there. So only the history that moves with the database may go on, which
+/// `after_a_failover_that_nobody_can_see_the_history_goes_on_where_it_stopped` tests.
+#[tokio::test]
+async fn no_counter_is_compared_over_a_failover_that_nobody_can_see() {
+    let at_noon = |read: &NativeReadContext| NativeReadContext {
+        observed_from: "2020-01-01T12:00:00Z".into(),
+        observed_until: "2020-01-01T12:00:00.5Z".into(),
+        ..read.clone()
+    };
+    let once_more = |first: &NativeReadContext, last: &NativeReadContext| NativeReadContext {
+        observed_from: last.observed_from.clone(),
+        observed_until: last.observed_until.clone(),
+        ..first.clone()
+    };
+    // The log that one transaction had written, read before and after a poll at noon.
+    let are_compared = |poll: &NativeReadContext, [before, after]: [&NativeReadContext; 2]| {
+        let mut first = Cleanup::new(0, &Written("42", "11:59:30", 100), Some(true));
+        let mut last = Cleanup::new(1, &Written("42", "12:00:30", 400), Some(true));
+        (first.context, last.context) = (before.clone(), after.clone());
+        let coverage = collected();
+        let sizes = [&first, &last].map(|read| read.read(&coverage, Kept::Everything));
+        let Some(mut samples) = LogSamples::new(&at_noon(poll), "2020-01-01T12:00:00Z") else { return false };
+        sizes.iter().for_each(|size| samples.observe(size).unwrap());
+        let points: Vec<_> = samples.transactions.iter().enumerate().collect();
+        bracket(&points, samples.at, transaction_before).is_some()
+    };
+
+    let [before, after] = before_and_after_a_failover("READ_WRITE", false).await;
+    assert_eq!((&before.target, &before.partition), (&after.target, &after.partition), "they look like one place");
+    assert!(after.follows_database_read(&before), "the history goes on");
+    assert!(!after.matches_earlier_scope(&before) && !after.same_local_database_owner(&before));
+    let [shown_before, shown_after] = before_and_after_a_failover("READ_WRITE", true).await;
+    // Somebody can grant the right in between, so the poll can know more than the reads around it.
+    for poll in [&after, &shown_after] {
+        assert!(!are_compared(poll, [&before, &after]));
+        assert!(!are_compared(poll, [&before, &once_more(&before, &after)]), "nobody knows that it is the same server");
+    }
+    assert!(!are_compared(&shown_after, [&shown_before, &shown_after]), "the start says that it is another one");
+    assert!(
+        are_compared(&shown_before, [&shown_before, &once_more(&shown_before, &shown_after)]),
+        "it shows its start"
+    );
+
+    // A copy says which one it is, but not whether it was started again in between.
+    let [copy, another] = before_and_after_a_failover("READ_ONLY", false).await;
+    let later = once_more(&copy, &another);
+    assert!(!another.follows_database_read(&copy) && later.follows_database_read(&copy));
+    for next in [later, another] {
+        assert!(!next.matches_earlier_scope(&copy) && !next.same_local_database_owner(&copy));
+    }
 }
 
 #[test]

@@ -1,8 +1,11 @@
 use super::*;
 use crate::diagnostic_incident::MysqlDiagnosticIncident;
-use culprit_check_kit::test_support::unsorted_in;
+use culprit_check_kit::{declared_incident::KnownCase, test_support::unsorted_in};
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
-use culprit_protocol::{REPRESENTATION_VERSION, TelemetryStream, batch_id, diagnostic_revision::NativeIncident};
+use culprit_protocol::{
+    REPRESENTATION_VERSION, TelemetryStream, batch_id, derived_diagnosis::responsibility::Named,
+    diagnostic_revision::NativeIncident,
+};
 
 const PS_PER_MS: u64 = 1_000_000_000;
 
@@ -24,6 +27,8 @@ fn reading(capture: u64, calls: u64, elapsed_ms: u64) -> MysqlDigestReading {
         disk_tables: None,
         rows_examined: None,
         sort_merge_passes: None,
+        lock_picoseconds: None,
+        cpu_picoseconds: None,
         reference: DiagnosticEvidenceRef {
             origin: Default::default(),
             batch_id: batch_id(&capture.observation_id, stream).unwrap(),
@@ -85,6 +90,32 @@ fn a_digest_got_slower_only_if_three_captures_have_counted_the_same_entry() {
     };
     // MariaDB says only the second, so a new entry of the first capture's second can't be told from the old one.
     assert!(began(1_577_858_699) && !began(1_577_858_700));
+}
+
+/// Ten runs took 5 ms instead of 1. That's 40 ms more for all of them.
+#[test]
+fn the_counters_say_whether_a_digest_did_more_or_waited_for_locks() {
+    type Kept = fn(&mut MysqlDigestReading) -> &mut Option<Counter>;
+    let (locks, cpu): (Kept, Kept) = (|read| &mut read.lock_picoseconds, |read| &mut read.cpu_picoseconds);
+    let rows: Kept = |read| &mut read.rows_examined;
+    let with = |counter: Kept, totals: [u64; 3]| {
+        let mut found = regression();
+        let readings = [&mut found.start, &mut found.middle, &mut found.end];
+        readings.into_iter().zip(totals).for_each(|(read, total)| *counter(read) = Some(Counter::new(total)));
+        assert!(found.is_valid());
+        let unsorted = found.recorded_details().iter().flat_map(unsorted_in).collect::<Vec<_>>();
+        assert_eq!(unsorted, Vec::<String>::new());
+        found.names()
+    };
+    let between = ObservationBounds::new("2020-01-01T06:10:00Z", "2020-01-01T06:15:00Z").unwrap();
+    let waited = vec![Named::Statement(StatementPart::WaitedForLocks(between))];
+    let own = vec![Named::Statement(StatementPart::DidTheWork)];
+    assert_eq!(regression().names(), []);
+    assert_eq!(with(locks, [0, 0, 20 * PS_PER_MS]), waited);
+    assert_eq!(with(locks, [0, 0, 19 * PS_PER_MS]), []);
+    assert_eq!(with(cpu, [0, 0, 20 * PS_PER_MS]), own);
+    assert_eq!(with(rows, [100, 120, 160]), own, "four rows for each run, and it was one");
+    assert_eq!(with(rows, [100, 120, 130]), []);
 }
 
 /// A record has the counters of many digests. The next read can have this one in another record.

@@ -1,0 +1,19 @@
+# What the trial of an incident for one engine finds today. It fails when a gap opens, and also when one closes: then name
+# the guard that notices it, so the gap can't come back.
+hand_edits = 6
+
+# Shared code learns nothing about it. Only a test knows it.
+[outside]
+# The sixth edit is its proof, one entry in a list: a server that has the trouble, and what a person then reads. Without
+# it, only the example of the engine's own test showed that the incident works.
+"crates/culprit-workspace" = { now = 1 }
+
+[noticed_by]
+"abandoned halfway" = "compiler"
+incident = "compiler"
+module = "compiler"
+registration = "compiler"
+example = "test of every kind"
+english = "message keys"
+proof = "running collector"
+generate = "catalog ownership"

@@ -203,6 +203,17 @@ fn range_parameter(range: &dyn RangeProof) -> BTreeMap<String, String> {
     BTreeMap::from([("range".into(), range.range_id().to_owned())])
 }
 /// The nanoseconds since 1970 that `fromUnixTimestamp64Nano` takes.
+/// Adds a parameter for the asked database and for each of its servers, and lists them. Without a database there are none.
+fn databases(request: &PublishedResourceQuery, parameters: &mut BTreeMap<String, String>) -> String {
+    let named = request.selectors().enumerate().map(|(at, selector)| {
+        let name = if at == 0 { "database".to_owned() } else { format!("server_{at}") };
+        let parameter = format!("{{{name}:String}}");
+        parameters.insert(name, selector.key().into());
+        parameter
+    });
+    named.collect::<Vec<_>>().join(",")
+}
+
 fn nanos(value: &str) -> Result<String> {
     culprit_model::parse_utc_instant(value)
         .ok()

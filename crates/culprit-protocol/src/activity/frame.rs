@@ -126,7 +126,8 @@ where
             return Err(invalid_page());
         }
         let profile = N::profile_for_engine(&target.engine());
-        let index = ActivityIndex::with_authority(rows.clone().map(|row| row.observation), |row| {
+        let observations = rows.clone().map(|row| row.observation);
+        let index = ActivityIndex::of_population(observations, native.population, |row| {
             profile.is_some_and(|profile| row.has_session_generation_authority_for_profile(profile))
         })?;
         let references = validate_reference_shape(native, rows.clone())?;
@@ -171,8 +172,10 @@ impl<'a, Row: ActivityFrameEntry, Source> ActivityFrameEvidence<'a, Row, Source>
         &self.context
     }
 
+    /// Whether the sessions of this poll can be followed from one poll to the next.
     pub fn is_qualified(&self) -> bool {
-        self.context.partition.is_qualified() && self.native.epoch.is_some()
+        let ActivitySnapshotDescription { epoch, coverage, .. } = self.native;
+        self.context.partition.names_a_run(epoch.as_deref(), coverage.hidden_start.as_deref())
     }
 
     pub fn read_complete(&self) -> bool {
@@ -339,3 +342,6 @@ fn validate_reference_shape<'a, Row: ActivityFrameEntry + 'a>(
     }
     Ok(references)
 }
+
+#[cfg(test)]
+mod tests;

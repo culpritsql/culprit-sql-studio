@@ -2,7 +2,7 @@
 use super::database_context::Context;
 use super::{ActivityBaseline, ActivityFrame, ActivityReader, database_context};
 use crate::{activity::reads::query_memory::Reservations, rights};
-use culprit_model::{ErrorCode, MeasurementScope, Result, SourceFailure};
+use culprit_model::{ErrorCode, MeasurementScope, Result, SourceFailure, coverage::WhyPartial, error::SourceRefusal};
 use culprit_protocol::activity::ActivityPopulation;
 use culprit_protocol::{ActivitySnapshotDescription, CollectionStop, NativeReadContext, SourcePartition};
 
@@ -12,6 +12,7 @@ pub struct PendingActivityFrame {
     authority: ActivityAuthorityPolicy,
     census_scope: super::census_scope::CensusScope,
     profile: Option<super::ActivityApproval>,
+    asks_for_a_replica: bool,
 }
 pub struct CompletedActivityFrame {
     pub context: NativeReadContext,
@@ -93,7 +94,7 @@ impl PendingActivityFrame {
         profile: Option<super::ActivityApproval>,
     ) -> Result<Self> {
         let census_scope = reader.census_scope.clone();
-        if !matches!(&projection, MetadataProjection::Census) && !census_scope.is_database() {
+        if matches!(&projection, MetadataProjection::Standard) && !census_scope.is_database() {
             return Err(crate::row::invalid_data());
         }
         let before = if let Some(profile) = &profile {
@@ -104,31 +105,30 @@ impl PendingActivityFrame {
         } else {
             AuthorityRead::unobserved()
         };
+        if !census_scope.is_database() {
+            before.required()?;
+        }
         census_scope.validate_authority(before.context.as_ref(), reader.io.connection_generation())?;
         if let Some(profile) = &profile {
             let context = before.context.as_ref().ok_or_else(|| CollectionStop::SourceChanged.error())?;
-            if matches!(projection, MetadataProjection::Census) {
-                profile.check_release(context.activity.edition, context.activity.major)?;
-            }
-            profile
-                .guard()
-                .bind_native(&census_scope.native_context(context, context)?, reader.io.connection_generation())?;
+            let (edition, major) = (context.activity.edition, context.activity.major);
+            profile.check_release(edition, major)?;
+            let server = census_scope.native_context(context, context)?;
+            let hidden = context.unplaced();
+            profile.guard().bind_server(&server, hidden.as_ref(), reader.io.connection_generation())?;
         }
         let baseline = match projection {
             MetadataProjection::Standard if profile.is_some() => return Err(CollectionStop::SourceChanged.error()),
             MetadataProjection::Standard => reader.observe_baseline().await?,
             MetadataProjection::Census => reader.observe_census_baseline().await?,
-            MetadataProjection::Blocking(focus) => {
-                let owner = before.context.as_ref().ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
-                reader.observe_blocking_baseline(focus, owner).await?
-            }
+            MetadataProjection::Blocking(focus) => reader.observe_blocking_baseline(focus, before.required()?).await?,
         };
         census_scope.validate_initial_frame(before.context.as_ref(), &baseline.frame.context)?;
-        Ok(Self { baseline, before, authority, census_scope, profile })
+        Ok(Self { baseline, before, authority, census_scope, profile, asks_for_a_replica: reader.asks_for_a_replica })
     }
     /// The original paid bound remains owned by this pending frame through its existing final recheck.
     pub fn native_authority(&self) -> Result<&Context> {
-        self.before.context.as_ref().ok_or_else(|| CollectionStop::SourceUnavailable.error())
+        self.before.required()
     }
     pub fn require_complete(&mut self) -> Result<()> {
         if let Some(error) = self.baseline.restriction.take() {
@@ -182,14 +182,14 @@ impl PendingActivityFrame {
     }
 
     fn complete(self, after: AuthorityRead, connection: Option<u64>) -> Result<CompletedActivityFrame> {
-        let Self { mut baseline, before, authority, census_scope, profile } = self;
+        let Self { mut baseline, before, authority, census_scope, profile, asks_for_a_replica } = self;
         census_scope.validate_authority(after.context.as_ref(), connection)?;
         // Administrative candidates preserve the pre-existing stronger refusal of changed observed authority,
         // including when that authority cannot establish a qualified native member.
         let action_context = if authority == ActivityAuthorityPolicy::AdministrativeCandidates {
             match (&before.context, &after.context) {
                 (Some(before), Some(after)) => {
-                    let context = before.completed(after)?;
+                    let context = census_scope.native_context(before, after)?;
                     (before.is_qualified() && after.is_qualified()).then_some(context)
                 }
                 _ => None,
@@ -225,15 +225,21 @@ impl PendingActivityFrame {
             }
             _ => false,
         };
+        let hidden_start = match (&before.context, &after.context) {
+            (Some(before), Some(after)) if !qualified => {
+                let sessions: Vec<_> = baseline.frame.records.iter().map(|record| &record.facts.key.session).collect();
+                before.hidden_start(after, &sessions)?
+            }
+            _ => None,
+        };
+        let follows_sessions = qualified || hidden_start.is_some();
         let database_wide =
             [&before.context, &after.context].into_iter().flatten().all(|context| context.database_wide);
-        if !database_wide || !qualified {
-            baseline.coverage.state = culprit_model::SourceState::Partial;
-            baseline.coverage.complete_scope = false;
+        if !database_wide || !follows_sessions {
             let failure = if database_wide {
                 before.failure.or(after.failure).or_else(|| baseline.coverage.failure())
             } else {
-                Some(SourceFailure::missing(rights::STATE))
+                Some(SourceFailure::missing(rights::STATE.named))
             };
             baseline.coverage = baseline.coverage.with_failure(failure);
             baseline.coverage.stopped.get_or_insert(CollectionStop::SourceUnavailable);
@@ -241,8 +247,11 @@ impl PendingActivityFrame {
         if qualified {
             let started_at = before.context.as_ref().and_then(Context::server_started_at);
             baseline.coverage = baseline.coverage.with_server_start(started_at);
+        } else if hidden_start.is_some() {
+            baseline.coverage = baseline.coverage.with_hidden_start(hidden_start);
         } else {
-            baseline.coverage.unplaced = before.context.as_ref().and_then(Context::unplaced);
+            let unplaced = before.context.as_ref().and_then(Context::unplaced);
+            baseline.coverage = baseline.coverage.with_unplaced(unplaced).partial_at_least(WhyPartial::UnknownServer);
         }
         let observed_from = before
             .context
@@ -275,7 +284,8 @@ impl PendingActivityFrame {
             database_writable = None;
             scope = MeasurementScope::Server;
         }
-        let only_writer = qualified && crate::replica::is_only_writer(&target, &partition, database_writable);
+        let only_writer = follows_sessions && crate::replica::is_only_writer(&target, &partition, database_writable);
+        let not_a_replica = asks_for_a_replica && database_writable == Some(true);
         let observations = baseline.frame.records.len() as u32;
         let activity = ActivitySnapshotDescription {
             epoch: context.epoch,
@@ -288,7 +298,7 @@ impl PendingActivityFrame {
             native_rows: baseline.native_rows,
             counted: baseline.counted,
             observations,
-            coverage: baseline.coverage.from_only_writer(only_writer),
+            coverage: baseline.coverage.from_only_writer(only_writer).with_not_a_replica(not_a_replica),
         };
         if !activity.is_valid() {
             return Err(CollectionStop::SourceChanged.error());
@@ -304,7 +314,8 @@ impl PendingActivityFrame {
             if !context.is_valid() {
                 return Err(CollectionStop::InvalidPage.error());
             }
-            profile.guard().verify_final(&context, connection)?;
+            let hidden = after.context.as_ref().and_then(Context::unplaced);
+            profile.guard().verify_server(&context, hidden.as_ref(), connection)?;
         }
         let ActivityBaseline { frame, reservations, .. } = baseline;
         Ok(CompletedActivityFrame { context, snapshot: activity, frame, reservations, action_context })
@@ -324,6 +335,18 @@ impl AuthorityRead {
     fn unobserved() -> Self {
         Self { context: None, failure: None }
     }
+    /// For a question that means nothing without the server that it's about. If that server refused to say who it is, the
+    /// refusal is the answer.
+    fn required(&self) -> Result<&Context> {
+        let is_refused = self.failure.as_ref().map(SourceFailure::code) == Some(ErrorCode::PermissionDenied);
+        self.context.as_ref().ok_or_else(|| {
+            if is_refused {
+                SourceRefusal::missing_right(rights::SERVER_STATE.named).into_error()
+            } else {
+                CollectionStop::SourceUnavailable.error()
+            }
+        })
+    }
     fn admit(result: Result<Context>, policy: ActivityAuthorityPolicy) -> Result<Self> {
         match result {
             Ok(context) => Ok(Self::observed(context)),
@@ -338,7 +361,9 @@ impl AuthorityRead {
             {
                 Err(error)
             }
-            Err(error) => Ok(Self { context: None, failure: Some(SourceFailure::of(&error, rights::SERVER_STATE)) }),
+            Err(error) => {
+                Ok(Self { context: None, failure: Some(SourceFailure::of(&error, rights::SERVER_STATE.named)) })
+            }
         }
     }
 }
@@ -354,7 +379,7 @@ mod tests {
         {
             let retained = AuthorityRead::admit(Err(denied.clone()), policy).unwrap();
             assert!(retained.context.is_none());
-            assert_eq!(retained.failure, Some(SourceFailure::missing(rights::SERVER_STATE)));
+            assert_eq!(retained.failure, Some(SourceFailure::missing(rights::SERVER_STATE.named)));
         }
         let malformed = CollectionStop::InvalidPage.error();
         assert!(AuthorityRead::admit(Err(malformed.clone()), ActivityAuthorityPolicy::RetainPartialBaseline).is_ok());
@@ -362,6 +387,19 @@ mod tests {
             .err()
             .unwrap();
         assert_eq!((refused.code, refused.detail), (malformed.code, malformed.detail));
+    }
+
+    #[test]
+    fn a_question_about_a_server_that_refused_to_say_who_it_is_ends_with_the_refusal() {
+        let answer = |code: ErrorCode| {
+            let error = AuthorityRead { context: None, failure: Some(code.into()) }.required().err().unwrap();
+            (error.code, error.message, error.detail)
+        };
+        let refused = SourceRefusal::missing_right(rights::SERVER_STATE.named).into_error();
+        assert!(refused.message.contains("VIEW DATABASE STATE"), "{}", refused.message);
+        assert_eq!(answer(ErrorCode::PermissionDenied), (refused.code, refused.message, refused.detail));
+        let unavailable = CollectionStop::SourceUnavailable.error();
+        assert_eq!(answer(ErrorCode::Timeout), (unavailable.code, unavailable.message, unavailable.detail));
     }
 
     #[test]

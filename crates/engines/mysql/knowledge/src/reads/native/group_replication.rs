@@ -21,7 +21,9 @@ use crate::{
     },
     operations::{GROUP_LAYOUT, GroupKind, GroupLayout},
 };
-use culprit_model::{ErrorCode, Result, SourceFailure, StateSourceCoverage, error::SourceRefusal};
+use culprit_model::{
+    ErrorCode, Result, SourceFailure, StateSourceCoverage, coverage::SourcePart, error::SourceRefusal,
+};
 use culprit_protocol::CollectionStop;
 use std::collections::BTreeSet;
 
@@ -132,10 +134,8 @@ pub async fn read(reader: &mut impl QueryRead, context: &Context, limit: usize) 
             }
             decoded.push(point);
         }
-        let mut coverage = StateSourceCoverage::observed(kind.source().into(), decoded.len() as u32, complete);
-        if !complete {
-            coverage.stopped = Some(CollectionStop::RowLimit);
-        }
+        let coverage = StateSourceCoverage::collected(kind.source().into(), decoded.len() as u32)
+            .with_part((!complete).then_some(SourcePart::FirstRows { of: None }));
         observations.coverage.push(coverage);
         observations.rows.extend(decoded);
     }

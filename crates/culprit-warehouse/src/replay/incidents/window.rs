@@ -1,11 +1,14 @@
 //! One namespace-bound database/window action shares publication, original, ancestry and CPU ownership.
 use super::{
-    Arc, ArchiveDomain, Assembly, CancellationToken, Captured, DeliveryProblem, EvidenceCapture,
+    Arc, ArchiveDomain, Assembly, CancellationToken, Captured, DeliveryProblem, EpisodeOf, EvidenceCapture,
     EvidenceCaptureMetadata, EvidenceFamily, EvidenceReadBudget, EvidenceRelationship, EvidenceService,
-    EvidenceSession, IncidentRequest, MAX_COLLECTED_WINDOW_INPUTS, MAX_DERIVED_OUTPUT_BYTES,
+    EvidenceSession, IncidentDatabaseSelector, IncidentRequest, MAX_COLLECTED_WINDOW_INPUTS, MAX_DERIVED_OUTPUT_BYTES,
     MAX_PUBLISHED_RESOURCE_PAGE_ROWS, Originals, PublishedResourceCursor, PublishedResourceRequest,
     PublishedResourceWindow, Result, WarehouseWindowGap, WarehouseWindowQuery, WarehouseWindowView, WindowOriginal,
-    WindowReport, WindowWorkload, ancestry::whole_capture, capacity, invalid, named,
+    WindowReport, WindowWorkload,
+    ancestry::whole_capture,
+    capacity, invalid,
+    named::{self, NamedResource},
 };
 use crate::replay::{resources::SelectedPublications, session::metadata_reference};
 use culprit_evidence::analytical::evidence::{CountedWindow, PublishedResourceClock};
@@ -15,6 +18,7 @@ use culprit_model::serialization::JsonSizeError;
 use culprit_protocol::{
     UnreadCase, WarehouseWindowReport, reports::incident_history_report::MAX_INCIDENT_HISTORY_REVISIONS,
 };
+use std::collections::BTreeSet;
 mod published;
 mod selection;
 mod workload;
@@ -48,7 +52,7 @@ impl<D: ArchiveDomain> EvidenceService<D> {
     ) -> Result<WindowReport<D>> {
         request.validate()?;
         let session = self.session(budget, cancellation)?.retaining(permit);
-        Box::pin(read(self, request, budget, session)).await
+        Box::pin(read(self, request, BTreeSet::new(), budget, session)).await
     }
 }
 
@@ -70,21 +74,21 @@ impl<D: ArchiveDomain> EvidenceService<D> {
         cancellation: &CancellationToken,
     ) -> Result<WindowReport<D>> {
         let mut session = self.session(budget, cancellation)?;
-        let query = resolve_named(&mut session, request).await?;
-        Box::pin(read(self, &query, budget, session)).await
+        let (query, servers) = resolve_named(&mut session, request).await?;
+        Box::pin(read(self, &query, servers, budget, session)).await
     }
 }
 
 pub(in crate::replay) async fn resolve_named<D: ArchiveDomain>(
     session: &mut EvidenceSession<'_, D>,
     request: &NamedWindowQuery<'_>,
-) -> Result<WarehouseWindowQuery> {
+) -> Result<(WarehouseWindowQuery, BTreeSet<IncidentDatabaseSelector>)> {
     if !request.window.is_valid() || culprit_model::parse_utc_instant(request.as_of).is_err() {
         return Err(DeliveryProblem::InvalidContract.error());
     }
-    let resource = named::resolve(session, request.resource_name, request.as_of).await?;
+    let NamedResource { selector, servers } = named::resolve(session, request.resource_name, request.as_of).await?;
     let query = WarehouseWindowQuery {
-        resource,
+        resource: selector,
         window: request.window.clone(),
         as_of: request.as_of.into(),
         view: request.view,
@@ -92,15 +96,16 @@ pub(in crate::replay) async fn resolve_named<D: ArchiveDomain>(
         after: request.after.cloned(),
     };
     query.validate()?;
-    Ok(query)
+    Ok((query, servers))
 }
 async fn read<'a, D: ArchiveDomain>(
     service: &'a EvidenceService<D>,
     request: &WarehouseWindowQuery,
+    servers: BTreeSet<IncidentDatabaseSelector>,
     budget: EvidenceReadBudget,
     session: EvidenceSession<'a, D>,
 ) -> Result<WindowReport<D>> {
-    select(service, request, budget, session).await?.read(service).await
+    select(service, request, servers, budget, session).await?.read(service).await
 }
 
 pub(in crate::replay) struct SelectedWindow<'a, D: ArchiveDomain> {
@@ -124,6 +129,7 @@ pub(in crate::replay) struct SelectedWindow<'a, D: ArchiveDomain> {
 pub(in crate::replay) async fn select<'a, D: ArchiveDomain>(
     service: &'a EvidenceService<D>,
     request: &WarehouseWindowQuery,
+    servers: BTreeSet<IncidentDatabaseSelector>,
     budget: EvidenceReadBudget,
     session: EvidenceSession<'a, D>,
 ) -> Result<SelectedWindow<'a, D>> {
@@ -131,7 +137,19 @@ pub(in crate::replay) async fn select<'a, D: ArchiveDomain>(
     // This is a local selected-input ceiling. Every actual read still intersects the original action budget.
     assembly.capture_limit = MAX_COLLECTED_WINDOW_INPUTS;
     assembly.session.validate_resource_selector(&request.resource).await?;
+    assembly.session.admit_cursor(request).await?;
+    assembly.servers = servers;
+    let incident_request =
+        IncidentRequest::in_window(request.resource.database.clone(), &request.window, &request.as_of, budget);
+    // A query history is of one database, so nothing that happened to its server belongs there.
     let mut gaps = Vec::new();
+    if request.view != WarehouseWindowView::QueryHistory {
+        let servers = assembly.find_servers(&incident_request).await?;
+        // The first page has said it for all of them.
+        if request.view != WarehouseWindowView::EarlyWarnings && request.after.is_none() {
+            assembly.name_unread_logs(servers, &incident_request, &mut gaps).await?;
+        }
+    }
     let (page, listing, superseded) = match request.view {
         WarehouseWindowView::CompatibleWorkload => {
             let Workload { page, listing, superseded } = workload::read(&mut assembly, request, &mut gaps).await?;
@@ -167,9 +185,7 @@ pub(in crate::replay) async fn select<'a, D: ArchiveDomain>(
     if originals.is_empty() && !request.view.is_paged() {
         gaps.push(WarehouseWindowGap::NoPublishedOriginals);
     }
-    let incident_request =
-        IncidentRequest::in_window(request.resource.database.clone(), &request.window, &request.as_of, budget);
-    let episodes = assembly.revisions.keys().map(|(controller, episode, _)| (episode.clone(), *controller)).collect();
+    let episodes = assembly.incidents.values().map(EpisodeOf::new).collect::<Result<_>>()?;
     assembly.complete_episodes(&incident_request, episodes).await?;
     let relationships = assembly.authenticate_ancestry().await?;
     if assembly.revisions.len() > MAX_INCIDENT_HISTORY_REVISIONS {

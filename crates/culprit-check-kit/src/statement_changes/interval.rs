@@ -1,5 +1,5 @@
 //! What a saved read of the statement counters says about the time since the read before it.
-use super::{CountedStatements, earlier_reading, removed_since};
+use super::{CountedStatements, a_sum_fell, earlier_reading, removed_since};
 use crate::counter_growth::CounterGrowth;
 use culprit_model::{NativeQueryIdentity, ObservationBounds, UtcInstant, workload::family::WorkExtent};
 use culprit_protocol::{StatementCounterRow, StatementCounterSample, StatementPopulation, UnlistedStatements};
@@ -44,7 +44,7 @@ impl<'a> StatementInterval<'a> {
     ) -> Option<Self> {
         let since = all.since.as_ref()?;
         let elapsed = ObservationBounds::new(since.observed_at.as_str(), all.observed_at.as_str())?.duration()?;
-        let removed = removed_since(since.removals, all.removals);
+        let removed = removed_since(since.removals, all.removals) || a_sum_fell(&since.totals, &all.totals);
         let known = rows.len() as u64
             + u64::from(since.unchanged)
             + u64::from(since.unlisted.statements)

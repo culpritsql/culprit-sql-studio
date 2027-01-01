@@ -3,6 +3,8 @@
 use super::*;
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{coverage::SourceState, error::ErrorCode, error_detail::CollectionStop, time::SourceContinuity};
+use culprit_mssql::deadlock_history::reads::database::fixture::{configuration, event, target};
+use culprit_mssql::event_files::fixture::{FILE, event_row, file_row};
 use culprit_mssql::resources::reads::history::fixture::instance_pressure_row;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
@@ -81,39 +83,6 @@ fn db_server() -> NativeRow {
     ])
 }
 
-fn db_configuration() -> NativeRow {
-    NativeRow::of(&[
-        ("event_session_id", Val::Int(4)),
-        ("event_id", Val::Int(1)),
-        ("target_id", Val::Int(3)),
-        ("session_key", Val::Text("a".repeat(64))),
-        ("created", Val::Text("2020-01-01T05:00:00.1533333".into())),
-        ("memory_kib", Val::Int(1024)),
-        ("maximum_events", Val::Int(256)),
-    ])
-}
-
-fn db_event(sequence: u64) -> String {
-    format!(
-        r#"<event name="database_xml_deadlock_report" package="sqlserver" timestamp="2020-01-01T06:00:30.1533333Z"><action name="event_sequence" package="package0"><value>{sequence}</value></action><data name="xml_report"><value><deadlock><victim-list><victimProcess id="p1"/></victim-list><process-list><process id="p1" spid="20" loginname="private-user" hostname="private-host"><inputbuf>SELECT N'private-deadlock-canary'</inputbuf></process><process id="p2" spid="21"><inputbuf>SELECT 1</inputbuf></process></process-list><resource-list><keylock id="r1" objectname="dbo.orders"><owner-list><owner id="p2" mode="X"/></owner-list><waiter-list><waiter id="p1" mode="S"/></waiter-list></keylock></resource-list></deadlock></value></data></event>"#
-    )
-}
-
-fn db_target(events: &[String]) -> NativeRow {
-    let xml = format!(
-        r#"<RingBufferTarget truncated="0" totalEventsProcessed="{0}" eventCount="{0}" droppedCount="0">{1}</RingBufferTarget>"#,
-        events.len(),
-        events.join("")
-    );
-    NativeRow::of(&[
-        ("target_bytes", Val::Int(xml.encode_utf16().count() as i64 * 2)),
-        ("target_xml", Val::Text(xml)),
-        ("execution_count", Val::Int(events.len() as i64)),
-        ("dropped_event_count", Val::Int(0)),
-        ("dropped_buffer_count", Val::Int(0)),
-    ])
-}
-
 fn db_pressure() -> NativeRow {
     NativeRow::of(&[
         ("sample_at", Val::Text("2020-01-01T06:01:45Z".into())),
@@ -141,12 +110,12 @@ fn db_replies(events: Vec<String>, verified: Vec<String>) -> Replies {
         Ok(vec![db_server()]),
         Ok(vec![db_identity()]),
         Ok(vec![db_server()]),
-        Ok(vec![db_configuration()]),
+        Ok(vec![configuration()]),
         Ok(vec![db_pressure()]),
-        Ok(vec![db_target(&events)]),
+        Ok(vec![target(&events)]),
         Ok(vec![db_identity()]),
         Ok(vec![db_pressure()]),
-        Ok(vec![db_target(&verified)]),
+        Ok(vec![target(&verified)]),
     ]
 }
 
@@ -154,6 +123,7 @@ fn shared_configuration() -> NativeRow {
     NativeRow::of(&[
         ("observed_at", Val::Text("2020-01-01T06:02:00Z".into())),
         ("event_session_id", Val::Int(1)),
+        ("max_dispatch_latency", Val::Int(120_000)),
         ("target_id", Val::Int(1)),
         ("target_package", Val::Text("package0".into())),
         ("file_path_type", Val::Text("nvarchar".into())),
@@ -171,32 +141,11 @@ fn shared_event_xml(at: &str) -> String {
     )
 }
 
-fn file_row(at: &str, xml: &str) -> NativeRow {
-    let file = || Val::Text("/var/opt/mssql/log/system_health_0_134388425128000000.xel".into());
-    NativeRow::of(&[
-        ("end_path", file()),
-        ("end_offset", Val::Int(512)),
-        ("missing_until", Val::Null),
-        ("event_path", file()),
-        ("event_start", Val::Null),
-        ("file_name", file()),
-        ("file_offset", Val::Int(512)),
-        ("at", Val::Text(at.into())),
-        ("event_bytes", Val::Int(xml.encode_utf16().count() as i64 * 2)),
-        ("event_xml", Val::Text(xml.into())),
-    ])
-}
-
-/// The files were read to their end, and there was no deadlock.
-fn no_file_row() -> NativeRow {
-    replace(&file_row("", ""), &[("event_path", Val::Null)])
-}
-
 fn shared_rows() -> Vec<NativeRow> {
     let at = "2020-01-01T06:00:01.1234567Z";
     let named = shared_event_xml(at);
     let unnamed = shared_event_xml("2020-01-01T06:00:01.1234568Z").replace(r#" currentdbname="shop""#, "");
-    vec![file_row(at, &named), file_row("2020-01-01T06:00:01.1234568Z", &unnamed)]
+    vec![event_row(1, 512, at, &named), event_row(2, 512, "2020-01-01T06:00:01.1234568Z", &unnamed)]
 }
 
 fn shared_replies(events: Vec<NativeRow>, final_configuration: Vec<NativeRow>, final_instance: NativeRow) -> Replies {
@@ -205,6 +154,7 @@ fn shared_replies(events: Vec<NativeRow>, final_configuration: Vec<NativeRow>, f
         Ok(vec![instance_epoch(100)]),
         Ok(vec![shared_configuration()]),
         Ok(vec![instance_pressure_row()]),
+        Ok(vec![file_row(FILE)]),
         Ok(events),
         Ok(final_configuration),
         Ok(vec![replace(&final_instance, &[("observed_at", Val::Text("2020-01-01T06:03:00Z".into()))])]),
@@ -215,8 +165,7 @@ fn shared_replies(events: Vec<NativeRow>, final_configuration: Vec<NativeRow>, f
 #[tokio::test]
 async fn bounded_event_pages_recheck_native_membership_and_never_claim_complete_retention() {
     let request = db_request();
-    let (mut source, _) =
-        source(db_replies(vec![db_event(1), db_event(2)], vec![db_event(1), db_event(2)]), &request, None);
+    let (mut source, _) = source(db_replies(vec![event(1), event(2)], vec![event(1), event(2)]), &request, None);
     let description = source.describe().await.unwrap();
     assert!(description.matches_request(&request).is_ok());
     assert!(!description.observation.events().unwrap().history_complete);
@@ -249,7 +198,7 @@ async fn bounded_event_pages_recheck_native_membership_and_never_claim_complete_
 
 #[tokio::test]
 async fn late_or_changed_events_prevent_complete_observation_commit() {
-    let (mut source, _) = source(db_replies(vec![db_event(1)], vec![db_event(1), db_event(2)]), &db_request(), None);
+    let (mut source, _) = source(db_replies(vec![event(1)], vec![event(1), event(2)]), &db_request(), None);
     source.describe().await.unwrap();
     source.read_page(TelemetryStream::DeadlockEvents, None).await.unwrap();
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
@@ -264,12 +213,12 @@ fn approved_database_replies([logical, physical]: Incarnations, created: &str, e
     let incarnations =
         [("incarnation", Val::Text(logical.into())), ("physical_incarnation", Val::Text(physical.into()))];
     let identity = replace(&db_identity(), &incarnations);
-    let target = db_target(&[event]);
+    let target = target(&[event]);
     vec![
         Ok(vec![db_server()]),
         Ok(vec![identity.clone()]),
         Ok(vec![db_server()]),
-        Ok(vec![replace(&db_configuration(), &[("created", Val::Text(created.into()))])]),
+        Ok(vec![replace(&configuration(), &[("created", Val::Text(created.into()))])]),
         Ok(vec![db_pressure()]),
         Ok(vec![target.clone()]),
         Ok(vec![identity]),
@@ -277,14 +226,6 @@ fn approved_database_replies([logical, physical]: Incarnations, created: &str, e
         Ok(vec![db_pressure()]),
         Ok(vec![target]),
     ]
-}
-
-pub(super) fn quiet_replies(shared: bool) -> Replies {
-    if shared {
-        shared_replies(vec![no_file_row()], vec![shared_configuration()], instance_metadata())
-    } else {
-        approved_database_replies(ORIGINAL, "2020-01-01T05:00:00.6133333", db_event(1))
-    }
 }
 
 async fn profiled_database_record(database: Incarnations, created: &str, event: String) -> String {
@@ -312,21 +253,21 @@ async fn profiled_database_record(database: Incarnations, created: &str, event: 
 #[tokio::test]
 async fn a_deadlock_keeps_its_id_in_every_read_and_no_other_one_gets_it() {
     let created = "2020-01-01T05:00:00.6133333";
-    let first = profiled_database_record(ORIGINAL, created, db_event(1)).await;
+    let first = profiled_database_record(ORIGINAL, created, event(1)).await;
     for (case, database, created, event) in [
-        ("the event session was created anew", ORIGINAL, "2020-01-01T05:30:00", db_event(1)),
-        ("another copy of the database answers", ["logical", "new-physical"], created, db_event(1)),
-        ("the event has another number", ORIGINAL, created, db_event(2)),
+        ("the event session was created anew", ORIGINAL, "2020-01-01T05:30:00", event(1)),
+        ("another copy of the database answers", ["logical", "new-physical"], created, event(1)),
+        ("the event has another number", ORIGINAL, created, event(2)),
     ] {
         assert_eq!(profiled_database_record(database, created, event).await, first, "{case}");
     }
     let other = |was: &str, is: &str| {
-        let event = db_event(1);
+        let event = event(1);
         assert!(event.contains(was), "{was}");
         event.replace(was, is)
     };
     for (case, database, event) in [
-        ("another database", ["other", "other-physical"], db_event(1)),
+        ("another database", ["other", "other-physical"], event(1)),
         ("a moment later", ORIGINAL, other("06:00:30.1533333Z", "06:00:30.1533334Z")),
         ("another session", ORIGINAL, other(r#"spid="21""#, r#"spid="22""#)),
         ("another victim", ORIGINAL, other(r#"<victimProcess id="p1"/>"#, r#"<victimProcess id="p2"/>"#)),
@@ -343,8 +284,7 @@ async fn revoked_approval_precedes_cursor_validation_and_blocks_buffered_events(
     let mut request = db_request();
     request.budget = culprit_mssql_host::native::capture_budgets::bounded("mssql.deadlock-history", &request.budget);
     let profile = builtin_admission(&request, move || admission_active.load(Ordering::Acquire));
-    let (mut source, _) =
-        safety_source(db_replies(vec![db_event(1), db_event(2)], vec![]), &request, &profile, Some(1));
+    let (mut source, _) = safety_source(db_replies(vec![event(1), event(2)], vec![]), &request, &profile, Some(1));
     source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor: Some(cursor) } =
         source.read_page(TelemetryStream::DeadlockEvents, None).await.unwrap()
@@ -434,7 +374,7 @@ async fn shared_original_source_keeps_named_other_and_unresolved_graphs_without_
     )));
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert_eq!(source.query_count(), 8);
+    assert_eq!(source.query_count(), 9);
     assert!(trace.calls().iter().all(|call| !call.sql.contains("sys.dm_xe_sessions")));
     assert_eq!(trace.close_count(), 1);
     assert!(trace.calls().iter().all(|call| !call.sql.contains("dm_xe_session_targets")));
@@ -447,8 +387,10 @@ async fn a_deadlock_in_two_windows_is_reported_once_and_has_one_id_if_the_collec
     let read = async |until: &str, position: Option<String>| {
         let mut request = shared_request();
         let CollectionSelection::DeadlockHistory { until: end, after, .. } = &mut request.selection else { panic!() };
+        // Behind the two that a position knows there is nothing new.
+        let rows = if position.is_some() { vec![] } else { shared_rows() };
         (*end, *after) = (until.into(), position);
-        let replies = shared_replies(shared_rows(), vec![shared_configuration()], instance_metadata());
+        let replies = shared_replies(rows, vec![shared_configuration()], instance_metadata());
         let (mut source, _) = source(replies, &request, None);
         let description = source.describe().await.unwrap();
         let next = description.observation.events().unwrap().next.clone();

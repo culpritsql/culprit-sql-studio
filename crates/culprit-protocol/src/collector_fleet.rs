@@ -64,13 +64,19 @@ impl ActivityPolicy {
 pub enum MonitoringPolicy {
     Explicit,
     Standard {
-        #[serde(default)]
-        budget: CollectionBudget,
+        /// The limit that somebody configured for every read. Without it, each collection has its own standard.
+        #[serde(default, deserialize_with = "configured", skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        budget: Option<CollectionBudget>,
     },
+}
+/// A budget that is there has to be complete. `null` isn't the same as leaving it out.
+fn configured<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<CollectionBudget>, D::Error> {
+    CollectionBudget::deserialize(deserializer).map(Some)
 }
 impl Default for MonitoringPolicy {
     fn default() -> Self {
-        Self::Standard { budget: CollectionBudget::default() }
+        Self::Standard { budget: None }
     }
 }
 impl MonitoringPolicy {
@@ -78,7 +84,7 @@ impl MonitoringPolicy {
         match self {
             Self::Explicit => inventory.validate(shard),
             Self::Standard { budget } => {
-                budget.validate()?;
+                budget.iter().try_for_each(CollectionBudget::validate)?;
                 inventory.validate_assignments(shard)
             }
         }

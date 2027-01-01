@@ -25,6 +25,11 @@ impl ClickHouseObservation {
         let (node, database) = match self {
             Self::WorkerPoolWindow(row) => return hide_secrets([&mut row.node]),
             Self::NodePressure(row) => (&mut row.node, &mut row.database),
+            Self::NodeStatement(row) | Self::RunningStatement(row) => {
+                row.redact_statement();
+                row.client.hide_secrets();
+                (&mut row.node, &mut row.database)
+            }
             Self::NodeMinute(row) => (&mut row.node, &mut row.database),
             Self::ActivityMinute(row) => (&mut row.node, &mut row.database),
             Self::PartsMinute(row) => (&mut row.node, &mut row.database),
@@ -33,6 +38,12 @@ impl ClickHouseObservation {
                 (&mut row.node, &mut row.database)
             }
             Self::ExecutionPressure(row) => return row.request.redact_for_sharing(),
+            Self::SendingStop(row) => {
+                row.redact_statement();
+                row.client.hide_secrets();
+                hide_secrets(row.query_id.as_mut());
+                (&mut row.node, &mut row.database)
+            }
             Self::DistributedRegression(row) => {
                 hide_secrets([&mut row.example.0]);
                 if let Some((id, ..)) = &mut row.earlier_example {
@@ -118,7 +129,7 @@ impl ClickHouseObservation {
             }
             Self::ReplicationTask(row) => {
                 row.task_type = culprit_model::REDACTED_PLACEHOLDER.into();
-                hide_secrets([&mut row.replica_name]);
+                hide_secrets([&mut row.replica_name].into_iter().chain(&mut row.source_replica));
                 hide_secrets([&mut row.node_name]);
                 (&mut row.node, &mut row.database)
             }
@@ -141,7 +152,17 @@ impl ClickHouseExecution {
         for table in &mut self.tables {
             project_relation(table, &self.focus.database);
         }
+        if let Some(client) = &mut self.client {
+            client.hide_secrets();
+        }
+        self.redact_statement();
         self.focus.redact_for_sharing();
+    }
+
+    pub(super) fn redact_statement(&mut self) {
+        if let Some(statement) = &mut self.statement {
+            statement.redact_for_grammar(culprit_clickhouse_portable::PROFILE.grammar);
+        }
     }
 }
 

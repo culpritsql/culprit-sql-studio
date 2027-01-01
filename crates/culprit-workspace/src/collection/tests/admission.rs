@@ -16,8 +16,8 @@ use culprit_model::{
     plan::digest,
     valid_digest,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::request_work::page_waits::capture::{ActivityRequestSelector, AskedRequests};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_native_collector::collector::{
     capture::{CollectionAdmissionWindow, ReadAdmission},
     fleet::FleetSourceAdmission,
@@ -30,6 +30,7 @@ use culprit_protocol::{
     TelemetryStream,
     collector_fleet::IntervalDiscoveryRequest,
     query_definitions::seen::{SeenStatement, SeenStatements},
+    recipes::WhenBusy,
 };
 use std::{collections::BTreeMap, sync::Mutex, time::Duration};
 use tokio::{sync::Notify, time::Instant};
@@ -108,6 +109,7 @@ struct Boundaries {
     requests: Mutex<Vec<AuthenticationRoute>>,
     constructed: Mutex<Vec<SavedRoute>>,
     statements: Mutex<Option<Arc<dyn SeenStatements>>>,
+    when_busy: Mutex<Vec<WhenBusy>>,
 }
 struct AuthenticationOwner(Arc<Boundaries>);
 impl Drop for AuthenticationOwner {
@@ -187,6 +189,9 @@ impl TelemetryProvider for ProviderProbe {
     fn remember_statements(&self, seen: Arc<dyn SeenStatements>) {
         assert_eq!(self.0.sources.load(Ordering::SeqCst), 0, "a source has its store from its start on");
         *self.0.statements.lock().unwrap() = Some(seen);
+    }
+    fn next_read_when_busy(&self, when_busy: WhenBusy) {
+        self.0.when_busy.lock().unwrap().push(when_busy);
     }
     fn telemetry_source(&self, input: TelemetryRequest<'_>) -> Result<Box<TelemetrySource>> {
         input.require_ordinary()?;
@@ -340,6 +345,7 @@ fn admitted(workspace: &Workspace) -> FleetSourceAdmission<'static> {
         profile: None,
         definitions: None,
         statements: None,
+        when_busy: Default::default(),
     }
 }
 fn assert_no_source(state: &Boundaries) {
@@ -688,7 +694,8 @@ async fn an_unchanged_admitted_route_can_reach_the_source_and_settle_its_confirm
             .unwrap();
     outbox.recover().await.unwrap();
     let store: Arc<dyn SeenStatements> = Arc::new(NoStatements);
-    let admission = FleetSourceAdmission { statements: Some(store.clone()), ..admitted(&workspace) };
+    let when_busy = WhenBusy::GoesAnyway;
+    let admission = FleetSourceAdmission { statements: Some(store.clone()), when_busy, ..admitted(&workspace) };
     let outcome = workspace
         .collect_into_outbox_admitted(
             &workspace.connections().select("pilot").unwrap(),
@@ -711,6 +718,7 @@ async fn an_unchanged_admitted_route_can_reach_the_source_and_settle_its_confirm
     assert_eq!(state.sources.load(Ordering::SeqCst), 1);
     assert_eq!(state.descriptions.load(Ordering::SeqCst), 1);
     assert!(state.statements.lock().unwrap().as_ref().is_some_and(|given| Arc::ptr_eq(given, &store)));
+    assert_eq!(*state.when_busy.lock().unwrap(), [when_busy]);
     assert_eq!(state.closes.load(Ordering::SeqCst), 1);
     assert_eq!(state.secret_accesses.load(Ordering::SeqCst), 0);
     assert!(!workspace.collection_admission_status().await.unwrap().source_quiescence_required);

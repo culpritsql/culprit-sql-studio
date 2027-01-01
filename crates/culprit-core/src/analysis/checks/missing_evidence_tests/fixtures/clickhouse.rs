@@ -52,7 +52,7 @@ pub(super) fn with_a_crowded_partition() -> SnapshotDraft {
     let mut effort = Effort::of(1);
     let capture = runtime.block_on(read.capture_health(&answers, &owner, &window, read.row_limit, &mut effort));
     let capture = capture.unwrap();
-    assert!(capture.complete);
+    assert!(capture.part.is_none());
     scan_of(capture.rows)
 }
 
@@ -73,7 +73,8 @@ pub(super) fn with_a_slow_client() -> SnapshotDraft {
         family: "4211".into(),
         from: ScanFixture::WINDOW_START.into(),
         until: ScanFixture::TAKEN_AT.into(),
-        population: ClickHousePopulation { executions, elapsed_ms, families: 1 },
+        population: ClickHousePopulation { executions, elapsed_ms, families: 1, parts: vec![] },
+        parts: vec![],
         first_seen: ScanFixture::WINDOW_START.into(),
         last_seen: ScanFixture::TAKEN_AT.into(),
         sample: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },

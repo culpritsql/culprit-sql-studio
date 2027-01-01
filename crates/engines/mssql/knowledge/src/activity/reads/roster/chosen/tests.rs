@@ -111,6 +111,27 @@ fn a_crowd_with_memory_leaves_room_for_the_others() {
     assert_eq!((&shown[..MOST_WITH_MEMORY], shown[MOST_WITH_MEMORY]), (&largest[..], 90));
 }
 
+/// Everybody else would be out of a list that holds fewer than wait for one lock.
+#[test]
+fn a_crowd_of_one_kind_leaves_places_for_the_first_of_the_others() {
+    let first = FIRST_OF_EACH_KIND as u16;
+    let (crowd, running, holding) = (1..=300_u16, 400..400 + 2 * first, 600..600 + 2 * first);
+    let sessions = crowd.clone().chain(running.clone()).chain([900]).map(|number| session(number, HERE, 0));
+    let sessions: Vec<_> = sessions.chain(holding.clone().map(|number| session(number, HERE, 1))).collect();
+    let mut requests: Vec<_> = crowd.map(|number| request(number, HERE, (900, "LCK_M_X", 5), 5)).collect();
+    requests.extend(running.clone().map(|number| request(number, HERE, RUNS, i64::from(number))));
+    let read = Roster::read(&answer(&sessions, &requests, &[]), true).unwrap();
+    let shown = order(&read, 200);
+    let of = |kind: &std::ops::Range<u16>| shown.iter().filter(|number| kind.contains(number)).count();
+    assert_eq!((shown[0], of(&running), of(&holding)), (900, first.into(), first.into()));
+    assert!((400 + first..400 + 2 * first).all(|longest| shown.contains(&longest)));
+    // A request that has run for long keeps its place although it only began to wait a moment ago.
+    requests[299] = request(300, HERE, (900, "LCK_M_X", 1), 9_000_000);
+    assert!(order(&Roster::read(&answer(&sessions, &requests, &[]), true).unwrap(), 200).contains(&300));
+    requests[299] = request(300, HERE, (900, "LCK_M_X", 1), 5);
+    assert!(!order(&Roster::read(&answer(&sessions, &requests, &[]), true).unwrap(), 200).contains(&300));
+}
+
 /// Of two that are alike in everything else, the older transaction comes first, also among those that run.
 #[test]
 fn equal_requests_are_in_the_order_of_their_transactions() {
@@ -153,7 +174,7 @@ fn the_poll_of_a_database_shows_everybody_who_has_to_do_with_it() {
         (57, TransactionDatabase),
     ];
     assert_eq!(shown, expected);
-    assert_eq!((chosen.in_scope, chosen.is_cut_off()), (5, false));
+    assert_eq!((chosen.in_scope, chosen.is_cut_off), (5, false));
     let counted =
         CountedSessions { waiting_for_lock: None, waiting: Some(1), running: Some(1), idle_in_transaction: Some(2) };
     assert_eq!(chosen.counted, counted);
@@ -170,9 +191,9 @@ fn the_second_statement_gets_a_one_for_each_chosen_session() {
     let read = Roster::read(&answer(&sessions, &[], &[]), true).unwrap();
     assert_eq!(read.choose(100).parameter(), "101001");
     let cut = read.choose(2);
-    assert_eq!((cut.parameter().as_str(), cut.in_scope, cut.is_cut_off()), ("101", 3, true));
+    assert_eq!((cut.parameter().as_str(), cut.in_scope, cut.is_cut_off), ("101", 3, true));
     let nobody = Roster::read(&answer(&[], &[], &[]), true).unwrap();
-    assert_eq!((nobody.choose(100).parameter().as_str(), nobody.choose(100).is_cut_off()), ("", false));
+    assert_eq!((nobody.choose(100).parameter().as_str(), nobody.choose(100).is_cut_off), ("", false));
 }
 
 /// SQL Server has no more sessions than that, but one of them can have several requests.
@@ -183,7 +204,7 @@ fn a_list_that_reached_its_limit_is_named_as_incomplete() {
         |count| (0..count).map(|id| format!("50,{id},{HERE},0,,0,5,{STARTED},running,0,2")).collect::<Vec<_>>();
     for (count, is_cut_off) in [(MOST_ENTRIES, false), (MOST_ENTRIES + 1, true)] {
         let read = Roster::read(&answer(&sessions, &requests(count), &[]), true).unwrap();
-        assert_eq!(read.choose(count).is_cut_off(), is_cut_off);
+        assert_eq!(read.choose(count).is_cut_off, is_cut_off);
     }
 }
 
@@ -234,6 +255,40 @@ fn waiter() -> NativeRow {
 }
 fn blocker() -> NativeRow {
     with_session(&idle(55), "Sleeping")
+}
+
+/// On a replica the redo repeats what the primary has changed, and a query there can hold it up. It runs in a session of
+/// SQL Server itself, which the list of sessions doesn't have.
+#[test]
+fn a_redo_that_waits_for_a_query_is_shown_with_it_and_no_other_work_of_the_server_is() {
+    let own = |number, command: &str| {
+        let row = [("session_id", Val::Int(number)), ("command", Val::Text(command.into())), ("login_name", Val::Null)];
+        replace(&waiter(), &row)
+    };
+    let waits = |number, blocker, wait| request(number, HERE, (blocker, wait, 40_000), 900_000_000);
+    let requests = [
+        waits(21, 55, "LCK_M_SCH_M"),
+        waits(22, 55, "LCK_M_S"),
+        waits(23, 0, "PARALLEL_REDO_WORKER_WAIT_WORK"),
+        waits(24, 90, "LCK_M_SCH_M"),
+    ];
+    let first = answer(&[session(55, HERE, 1)], &requests, &[]);
+    let redo = |number| own(number, "PARALLEL REDO TASK");
+    let second = [redo(21), own(22, "GHOST CLEANUP"), redo(23), redo(24), blocker()];
+    let roster = Roster::read(&first, true).unwrap();
+    let chosen = roster.choose(10);
+    let rows = chosen.rows(&second).unwrap();
+    let sessions: Vec<_> = rows.iter().map(|(row, _)| shown(row, "session_id")).collect();
+    assert_eq!(sessions, ["55", "21"], "the query comes first, because it holds the redo up");
+    assert!(is_unknown(&rows[1].0, "elapsed_ms"), "a redo runs as long as its database is there");
+    assert_eq!(rows[1].1.scope, ActivityScopeBasis::RequestDatabase);
+    // If the redo went on in between, nobody can say any more that it was one.
+    assert_eq!(chosen.rows(&[blocker()]).unwrap().len(), 1);
+    let later = replace(&redo(21), &[("request_generation", Val::Text(CLOCK.into()))]);
+    assert_eq!(chosen.rows(&[later, blocker()]).unwrap().len(), 1);
+    // A question about the redo finds the same chain.
+    let chain = roster.choose_chain(21, 10);
+    assert_eq!((chain.chain.iter().copied().collect::<Vec<_>>(), chain.is_cut_off), (vec![21, 55], false));
 }
 
 #[test]
@@ -382,20 +437,20 @@ fn a_database_has_its_name_from_any_row_that_knows_it() {
 /// that have it.
 #[test]
 fn neither_statement_of_a_poll_or_of_a_lock_wait_asks_for_workspace_memory() {
-    use crate::activity::reads::{held::blocking::output_context, sql};
-    let fields = sql::RequestFields::COMMON;
+    use crate::activity::reads::{held::blocking::output_context, page_server_reads::Availability, sql};
+    let page_server_reads = Availability::Unknown;
     for identity in [IdentityDetail::Endpoint, IdentityDetail::AzureDatabase] {
         for statement in [
             query(Some(identity)),
             query(None),
-            sql::chosen_sessions(identity, fields),
-            output_context::statement(identity, fields),
+            sql::chosen_sessions(identity, page_server_reads),
+            output_context::statement(identity, page_server_reads),
         ] {
             for costly in ["ORDER BY", "GROUP BY", "DISTINCT", "OVER(", "MERGE JOIN", "HASH", " UNION "] {
                 assert!(!statement.contains(costly), "{costly} in {statement}");
             }
         }
-        let details = sql::chosen_sessions(identity, fields);
+        let details = sql::chosen_sessions(identity, page_server_reads);
         assert!(details.contains(sql::LOOP_JOINS_ONLY) && details.contains("SUBSTRING(@P3,s.session_id,1)='1'"));
     }
 }

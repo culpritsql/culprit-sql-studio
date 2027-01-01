@@ -1,17 +1,33 @@
 //! First-party diagnostics from authenticated native replication and allocator observations.
+use culprit_check_kit::{
+    declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
+    incident_limit::{Extent, IncidentLimit},
+    named_parts::Names,
+};
 use culprit_model::i18n::MessageValue;
-use culprit_model::{i18n::Message, message};
+use culprit_model::{derived_diagnosis::DerivedPartKind, i18n::Message, message};
 use std::collections::BTreeMap;
 
 use culprit_model::{MeasurementScope, SharedResourceKind};
 use culprit_model::{NativeIdentity, ids::valid_evidence_key as valid_key, resources::SequenceCapacity};
-use culprit_protocol::{CollectionTarget, SourcePartition, own_incidents::IncidentFamily};
+use culprit_protocol::{
+    CollectionTarget, NativeRecordIdentity, SourcePartition,
+    derived_diagnosis::responsibility::{PartEvidence, PartName},
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
+    own_incidents::{IncidentDetail, IncidentFamily},
+    recipes::{Asks, First, Opener},
+};
 
 use crate::{
-    galera::{MARIADB_GALERA_SOURCE, MARIADB_SERVER_UID_NAMESPACE, MariadbGaleraPoint},
-    group_replication::{GroupMemberName, MYSQL_GROUP_REPLICATION_SOURCE, MysqlGroupMember},
+    diagnostic_incident::MysqlDiagnosticIncident,
+    galera::{MARIADB_GALERA_SOURCE, MARIADB_SERVER_UID_NAMESPACE},
+    group_replication::MYSQL_GROUP_REPLICATION_SOURCE,
+    replica_writers::{DUPLICATE_KEY, MISSING_ROW},
     replication_trends::{ChannelMeasurements, ChannelUnit, channel_name, owns_channel_capture},
 };
+
+pub mod galera;
+pub mod group_member;
 
 pub const SOURCE_PREFIX: &str = "mysql-";
 pub const ALLOCATOR_CAPTURE: &str = "mysql-information_schema.tables";
@@ -108,40 +124,105 @@ pub struct MysqlChannelFailure {
     pub channel: String,
     pub receiver: Option<u32>,
     pub applier: Option<u32>,
+    /// The login of this server that its source refused.
+    pub refused_login: Option<String>,
+    /// The source had already removed transactions that this server still needs.
+    pub source_purged: bool,
 }
+
+/// Access denied.
+const REFUSED: u32 = 1045;
 
 pub fn channel_failure(data: &impl ChannelMeasurements) -> Option<MysqlChannelFailure> {
     let channel = channel_name(data)?;
-    let receiver = stopped_thread(data, "io_running", "io-error-code", "last_io_errno");
     let applier = stopped_thread(data, "sql_running", "sql-error-code", "last_sql_errno");
+    let receiver = stopped_receiver(data).or_else(|| receiver_that_tries_again(data).filter(|_| applier.is_none()));
     (receiver.is_some() || applier.is_some()).then(|| MysqlChannelFailure {
         channel: channel.to_owned(),
         receiver,
         applier,
+        refused_login: data.property("source_user").filter(|_| receiver == Some(REFUSED)).map(str::to_owned),
+        source_purged: MysqlPurgedGtids::from_channel(data).is_some(),
     })
 }
 
 fn stopped_thread(data: &impl ChannelMeasurements, state: &str, key: &str, field: &str) -> Option<u32> {
-    if !data.property(state)?.eq_ignore_ascii_case("no") {
+    error_in_state(data, (state, "no"), key, field)
+}
+
+fn stopped_receiver(data: &impl ChannelMeasurements) -> Option<u32> {
+    stopped_thread(data, "io_running", "io-error-code", "last_io_errno")
+}
+
+/// A refused login or a source that nobody reaches doesn't stop the receiver. MariaDB's default settings let it try for
+/// weeks, and the replica gets nothing all that time.
+fn receiver_that_tries_again(data: &impl ChannelMeasurements) -> Option<u32> {
+    error_in_state(data, ("io_running", "connecting"), "io-error-code", "last_io_errno")
+}
+
+fn error_in_state(
+    data: &impl ChannelMeasurements,
+    (thread, state): (&str, &str),
+    key: &str,
+    field: &str,
+) -> Option<u32> {
+    if !data.property(thread)?.eq_ignore_ascii_case(state) {
         return None;
     }
     u32::try_from(data.gauge(key, ChannelUnit::Count, &[field])?).ok().filter(|code| *code > 0)
+}
+
+/// The next try works after a short restart of the source, so a receiver that still tries has to fail in two reads.
+pub fn channel_extent(data: &impl ChannelMeasurements) -> Option<Extent> {
+    let failure = channel_failure(data)?;
+    let is_tried_again = failure.receiver.is_some() && receiver_that_tries_again(data).is_some();
+    Some(Extent { is_tried_again, ..Extent::default() })
 }
 
 pub fn channel_is_running(data: &impl ChannelMeasurements) -> bool {
     crate::replication_trends::running_channel(data).is_some()
 }
 
-impl MysqlChannelFailure {
-    pub fn is_valid(&self) -> bool {
-        (self.channel.is_empty() || valid_key(&self.channel))
-            && (self.receiver.is_some() || self.applier.is_some())
-            && self.receiver != Some(0)
-            && self.applier != Some(0)
+impl DeclaredCase for MysqlChannelFailure {
+    const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Server,
+        opened_by: &[Opener::Read("mysql.replication", First::All("The server shows every channel that it has."))],
+        asks: Asks::Reads(&["mysql.replica-writers"]),
+        limit: IncidentLimit::Once("the replica gets no more changes"),
+        responsible: crate::who::CHANNEL,
+        names: &[
+            Names::Part {
+                kind: DerivedPartKind::Login,
+                shown_by: PartEvidence::EngineReported,
+                name: |failure| failure.refused_login.as_deref().map(PartName::new),
+            },
+            // Somebody can also have removed the logs by hand.
+            Names::Part {
+                kind: DerivedPartKind::Setting,
+                shown_by: PartEvidence::Likely,
+                name: |failure| failure.source_purged.then(|| PartName::new("binlog_expire_logs_seconds")),
+            },
+        ],
+        // The server is started again, but the source of a channel is as it was.
+        over: IncidentRecovery::CompleteScope(AfterRestart::GoesOn),
+        shown_by: |failure| failure.names_an_error().then(Extent::default),
+        words: CaseWords {
+            title: Self::title,
+            next_step: Self::next_step,
+            verify: |_| message!("incident.native.channel.verify"),
+        },
+    };
+}
+
+impl IncidentCase for MysqlChannelFailure {
+    type Incident = MysqlDiagnosticIncident;
+
+    fn family(&self) -> MysqlIncidentFamily {
+        MysqlIncidentFamily::Channels
     }
 
-    pub fn accepts_identity(&self, identity: &culprit_protocol::NativeRecordIdentity) -> bool {
-        let culprit_protocol::NativeRecordIdentity::Replication { source, key } = identity else { return false };
+    fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+        let NativeRecordIdentity::Replication { source, key } = identity else { return false };
         source == crate::replication_trends::CHANNEL_SOURCE
             && crate::replication_trends::channel_identity(&self.channel)
                 .and_then(|identity| identity.key().ok())
@@ -149,8 +230,29 @@ impl MysqlChannelFailure {
                 == Some(key)
     }
 
-    pub fn purged_gtid_subject(&self) -> Option<MysqlPurgedGtids<'_>> {
-        MysqlPurgedGtids::for_receiver(&self.channel, self.receiver)
+    /// It names its row, and no other shows it.
+    fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
+        self.accepts_identity(identity)
+    }
+
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        None
+    }
+
+    fn explained_by(&self, MysqlVerdict::SourcePurgedGtids: &MysqlVerdict) -> Option<IncidentDetail> {
+        let purged = MysqlPurgedGtids::for_receiver(&self.channel, self.receiver)?;
+        Some(IncidentDetail { explanation: purged.explanation(), investigation: Some(purged.investigation()) })
+    }
+}
+
+impl MysqlChannelFailure {
+    fn names_an_error(&self) -> bool {
+        (self.channel.is_empty() || valid_key(&self.channel))
+            && (self.receiver.is_some() || self.applier.is_some())
+            && self.receiver != Some(0)
+            && self.applier != Some(0)
+            && self.refused_login.as_ref().is_none_or(|login| self.receiver == Some(REFUSED) && valid_key(login))
+            && (!self.source_purged || MysqlPurgedGtids::for_receiver(&self.channel, self.receiver).is_some())
     }
 }
 
@@ -159,7 +261,7 @@ pub(crate) fn channel_label(channel: &str) -> MessageValue {
 }
 
 impl MysqlChannelFailure {
-    pub fn title(&self) -> Message {
+    fn title(&self) -> Message {
         let name = channel_label(&self.channel);
         match (self.receiver, self.applier) {
             (Some(r), Some(a)) => {
@@ -188,11 +290,11 @@ impl MysqlChannelFailure {
         }
     }
 
-    pub fn guidance(&self) -> Message {
+    fn next_step(&self) -> Message {
         match (self.receiver, self.applier) {
-            (_, Some(1062)) => message!("incident.native.channel.duplicate"),
-            (_, Some(1032)) => message!("incident.native.channel.missing"),
-            (Some(1045), _) => message!("incident.native.channel.denied"),
+            (_, Some(DUPLICATE_KEY)) => message!("incident.mysql.channel.duplicate"),
+            (_, Some(MISSING_ROW)) => message!("incident.mysql.channel.missing"),
+            (Some(REFUSED), _) => message!("incident.native.channel.denied"),
             _ => message!("incident.native.channel.next"),
         }
     }
@@ -213,7 +315,7 @@ impl<'a> MysqlPurgedGtids<'a> {
             return None;
         }
         let channel = channel_name(data)?;
-        Self::for_receiver(channel, stopped_thread(data, "io_running", "io-error-code", "last_io_errno"))
+        Self::for_receiver(channel, stopped_receiver(data))
     }
 
     /// The caller has already authenticated the first-party verdict when rendering stored incident detail.
@@ -247,94 +349,15 @@ pub fn channel_failure_from_sample(
     (source == crate::replication_trends::CHANNEL_SOURCE).then(|| channel_failure(&point.measurements)).flatten()
 }
 
+pub fn channel_extent_from_sample(
+    source: &str,
+    point: &culprit_model::replication::NativeReplicationSample,
+) -> Option<Extent> {
+    (source == crate::replication_trends::CHANNEL_SOURCE).then(|| channel_extent(&point.measurements)).flatten()
+}
+
 pub fn channel_running_from_sample(source: &str, point: &culprit_model::replication::NativeReplicationSample) -> bool {
     source == crate::replication_trends::CHANNEL_SOURCE && channel_is_running(&point.measurements)
-}
-
-#[derive(Clone, Copy)]
-pub enum GaleraFailure {
-    NonPrimary,
-    Disconnected,
-}
-
-impl GaleraFailure {
-    pub fn title(self) -> Message {
-        match self {
-            Self::NonPrimary => message!("incident.native.galera.non_primary"),
-            Self::Disconnected => message!("incident.native.galera.disconnected"),
-        }
-    }
-
-    pub fn guidance() -> Message {
-        message!("incident.native.galera.next")
-    }
-
-    pub fn verification() -> Message {
-        message!("incident.native.galera.verify")
-    }
-}
-
-pub fn galera_failure(point: &MariadbGaleraPoint) -> Option<GaleraFailure> {
-    let status = point.component_status.as_deref()?;
-    if status.eq_ignore_ascii_case("non-primary") {
-        Some(GaleraFailure::NonPrimary)
-    } else if status.eq_ignore_ascii_case("disconnected") && point.connected == Some(false) {
-        Some(GaleraFailure::Disconnected)
-    } else {
-        None
-    }
-}
-
-pub fn galera_recovered(point: &MariadbGaleraPoint) -> bool {
-    point.ready == Some(true)
-        && point.connected == Some(true)
-        && point.component_status.as_deref().is_some_and(|state| state.eq_ignore_ascii_case("Primary"))
-}
-
-#[derive(Clone, Copy)]
-pub enum GroupMemberFailure {
-    Error,
-    Unreachable,
-}
-
-impl GroupMemberFailure {
-    pub fn title(self, member: &GroupMemberName) -> Message {
-        match self {
-            Self::Error => message!("incident.native.group.error", member = member.shown()),
-            Self::Unreachable => message!("incident.native.group.unreachable", member = member.shown()),
-        }
-    }
-
-    pub fn guidance(self) -> Message {
-        match self {
-            Self::Error => message!("incident.native.group.next"),
-            Self::Unreachable => message!("incident.native.group.reachability"),
-        }
-    }
-
-    pub fn verification() -> Message {
-        message!("incident.native.group.verify")
-    }
-}
-
-/// A group takes out a member that it can't reach for a few seconds, and then no server lists it. A server that left
-/// its group itself doesn't list the others any more.
-pub fn member_left_out(member: &GroupMemberName, members: Option<u32>) -> Vec<Message> {
-    let whole =
-        |members| message!("incident.mysql.group.whole_again", members = MessageValue::Count(f64::from(members)));
-    [message!("incident.mysql.group.left_out", member = member.shown())].into_iter().chain(members.map(whole)).collect()
-}
-
-pub fn group_failure(member: &MysqlGroupMember) -> Option<GroupMemberFailure> {
-    match member.state.as_str() {
-        "ERROR" => Some(GroupMemberFailure::Error),
-        "UNREACHABLE" => Some(GroupMemberFailure::Unreachable),
-        _ => None,
-    }
-}
-
-pub fn group_recovered(member: &MysqlGroupMember) -> bool {
-    member.state == "ONLINE"
 }
 
 /// Qualify the original native catalog row before interpreting its allocator gauge.
@@ -375,10 +398,6 @@ fn allocator_capacity(
     )
 }
 
-pub fn channel_failure_verification() -> Message {
-    message!("incident.native.channel.verify")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -387,6 +406,7 @@ mod tests {
     struct Receiver {
         identity: NativeIdentity,
         state: &'static str,
+        error: u64,
         marker: Option<&'static str>,
         auto_position: u64,
     }
@@ -403,23 +423,52 @@ mod tests {
                 "channel" => Some(""),
                 "io_running" => Some(self.state),
                 "sql_running" => Some("Yes"),
+                "source_user" => Some("repl"),
                 MysqlPurgedGtids::PROPERTY => self.marker,
                 _ => None,
             }
         }
         fn gauge(&self, key: &str, unit: ChannelUnit, native_fields: &[&str]) -> Option<u64> {
             match (key, unit, native_fields) {
-                ("io-error-code", ChannelUnit::Count, ["last_io_errno"]) => Some(1236),
+                ("io-error-code", ChannelUnit::Count, ["last_io_errno"]) => Some(self.error),
                 ("auto-position", ChannelUnit::Count, ["auto_position"]) => Some(self.auto_position),
                 _ => None,
             }
         }
     }
 
+    fn stopped_with(error: u64, marker: Option<&'static str>) -> Receiver {
+        Receiver { identity: NativeIdentity::new("\"\""), state: "No", error, marker, auto_position: 1 }
+    }
+
+    /// Every channel has a login, so only the error says that it had a part.
+    #[test]
+    fn a_failure_has_the_login_only_if_that_was_refused_and_the_purge_only_if_the_server_said_it() {
+        let failure = |error, marker| {
+            let failure = channel_failure(&stopped_with(error, marker)).unwrap();
+            (failure.receiver.unwrap(), failure.refused_login, failure.source_purged)
+        };
+        assert_eq!(failure(1045, None), (1045, Some("repl".into()), false));
+        assert_eq!(failure(2003, None), (2003, None, false));
+        assert_eq!(failure(1236, None), (1236, None, false));
+        assert_eq!(failure(1236, Some(MysqlPurgedGtids::SOURCE_ERROR)), (1236, None, true));
+    }
+
+    #[test]
+    fn a_receiver_that_still_tries_needs_a_second_read_and_one_that_gave_up_doesnt() {
+        let needs_another = |state, error| {
+            let seen = channel_extent(&Receiver { state, ..stopped_with(error, None) })?;
+            Some(seen.is_tried_again)
+        };
+        assert_eq!(needs_another("Connecting", 1045), Some(true));
+        assert_eq!(needs_another("No", 1045), Some(false));
+        assert_eq!(needs_another("Connecting", 0), None, "its first try has no result yet");
+        assert_eq!(needs_another("Yes", 1045), None);
+    }
+
     #[test]
     fn receiver_error_alone_never_establishes_a_first_party_purged_gtid_verdict() {
-        let mut receiver =
-            Receiver { identity: NativeIdentity::new("\"\""), state: "No", marker: None, auto_position: 1 };
+        let mut receiver = stopped_with(1236, None);
         assert_eq!(channel_failure(&receiver).unwrap().receiver, Some(1236));
         assert!(MysqlPurgedGtids::from_channel(&receiver).is_none());
         receiver.marker = Some(MysqlPurgedGtids::SOURCE_ERROR);
@@ -433,6 +482,37 @@ mod tests {
         receiver.state = "Yes";
         assert!(channel_is_running(&receiver));
         assert!(MysqlPurgedGtids::from_channel(&receiver).is_none());
+    }
+
+    #[test]
+    fn a_stopped_channel_has_the_number_of_an_error_and_never_zero() {
+        let failure = |channel: &str, receiver, applier| MysqlChannelFailure {
+            channel: channel.into(),
+            receiver,
+            applier,
+            refused_login: None,
+            source_purged: false,
+        };
+        let names_an_error = |channel: &str, receiver, applier| failure(channel, receiver, applier).names_an_error();
+        // The default channel has an empty name.
+        for channel in ["", "east"] {
+            for (receiver, applier) in [(Some(1236), None), (None, Some(1062)), (Some(1236), Some(1062))] {
+                assert!(names_an_error(channel, receiver, applier), "{receiver:?} {applier:?}");
+            }
+            for (receiver, applier) in [(None, None), (Some(0), Some(1062)), (Some(1236), Some(0))] {
+                assert!(!names_an_error(channel, receiver, applier), "{receiver:?} {applier:?}");
+            }
+        }
+        assert!(!names_an_error("a\nb", Some(1236), None));
+        // Only an error about it says that a login was refused, or that the source removed something.
+        for (receiver, login, purged) in [(1045, true, false), (1236, false, true), (2003, false, false)] {
+            let named = |refused_login: Option<&str>, source_purged| {
+                let refused_login = refused_login.map(str::to_owned);
+                MysqlChannelFailure { refused_login, source_purged, ..failure("east", Some(receiver), None) }
+                    .names_an_error()
+            };
+            assert_eq!((named(Some("repl"), false), named(None, true)), (login, purged), "{receiver}");
+        }
     }
 
     #[test]

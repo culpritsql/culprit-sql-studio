@@ -256,6 +256,13 @@ impl Capture {
         let source = Source { context: owner, observation: Observation::History(Box::new(history(hour))) };
         Self { source, rows: vec![], coverage: ReferenceCoverage::default() }
     }
+    /// A history whose statements ran until this time.
+    pub fn ran_until(mut self, until: &str) -> Self {
+        let Observation::History(history) = &mut self.source.observation else { panic!("expected a history") };
+        history.interval.from = "2026-10-01T03:00:00Z".into();
+        history.interval.until = until.into();
+        self
+    }
     pub fn header(&mut self) -> &mut StateSnapshotDescription<Dataset> {
         let Observation::Snapshot(header) = &mut self.source.observation else { panic!("expected a snapshot") };
         header

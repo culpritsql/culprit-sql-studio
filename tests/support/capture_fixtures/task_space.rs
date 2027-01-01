@@ -10,8 +10,8 @@ use culprit_model::{
     identity::NativeIdentity,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::request_work::task_space::{TaskRequestCheck, TaskRequestState};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::task_space::TaskSpaceIdentity;
 
 /// One native task point per execution context. Counter sizes, SQL and later check outcomes never form identity.

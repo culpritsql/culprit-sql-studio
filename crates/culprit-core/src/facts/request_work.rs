@@ -7,7 +7,7 @@ use crate::{Observation, telemetry::ActivityRequestFocus};
 #[cfg(engine_answers = "request_work")]
 use culprit_check_kit::request_work::OwnRequestWork;
 use culprit_check_kit::request_work::RequestWorkGuidance;
-use culprit_model::{ActivityKey, ActivityScopeBasis, EngineId, identity::NativeIdentity};
+use culprit_model::{ActivityKey, ActivityScopeBasis, EngineId, identity::NativeIdentity, sql::leading_keyword};
 #[cfg(engine_answers = "request_work")]
 use culprit_protocol::own_rows::Lends;
 use std::sync::LazyLock;
@@ -15,6 +15,8 @@ use std::sync::LazyLock;
 /// An engine that can follow a request. The generated list names them.
 pub(crate) struct RequestWorkRules {
     engine: EngineId,
+    /// See [`OwnRequestWork::ONLY`].
+    only: Option<&'static str>,
     source: &'static str,
     identifies: fn(&ActivityKey, ActivityScopeBasis, &NativeIdentity) -> bool,
     guidance: fn(&[Observation]) -> RequestWorkGuidance,
@@ -49,6 +51,17 @@ impl RequestWorkRules {
                 .is_some_and(|statement| (self.identifies)(&original.key, original.scope, statement))
     }
 
+    /// Whether it finds a request that runs this statement.
+    pub(crate) fn finds(&self, statement: Option<&str>) -> bool {
+        self.only
+            .is_none_or(|only| statement.and_then(leading_keyword).is_some_and(|word| word.eq_ignore_ascii_case(only)))
+    }
+
+    /// Whether the read that finds who waits for whom brings the statement, see [`OwnRequestWork::ONLY`].
+    pub(crate) fn needs_the_statement_first(&self) -> bool {
+        self.only.is_some()
+    }
+
     pub(crate) fn guidance(&self, rows: &[Observation]) -> RequestWorkGuidance {
         (self.guidance)(rows)
     }
@@ -62,6 +75,7 @@ where
 {
     RequestWorkRules {
         engine,
+        only: Own::ONLY,
         source: Own::request_source(),
         identifies: Own::identifies_request,
         guidance: |rows| {

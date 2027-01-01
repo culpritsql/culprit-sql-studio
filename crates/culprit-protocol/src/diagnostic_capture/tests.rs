@@ -32,6 +32,9 @@ impl DiagnosticScopeKey for Scope {
     fn scope_key(&self) -> Result<String> {
         Ok(digest(self.0.as_bytes()))
     }
+    fn names_the_same(&self, other: &Self) -> bool {
+        self == other
+    }
 }
 
 #[test]
@@ -150,7 +153,7 @@ fn part(index: u32) -> DiagnosticCheckpointPart<Episode> {
         input: parent(),
         part: index,
         parts: 2,
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![Episode { id: index.to_string(), target, retained: true }],
@@ -209,6 +212,7 @@ fn a_refusal_says_whether_it_loses_the_whole_sample_and_whether_its_question_can
         (DiagnosisRefusal::Unfollowed { incident: name.clone(), opened_by: "LockWait".into(), rule }, false, false),
         (DiagnosisRefusal::NoRoom { incident: name.clone(), opened_by: "PageWait".into() }, false, false),
         (DiagnosisRefusal::Forgotten { incident: name, opened_by: "PageWait".into() }, false, false),
+        (DiagnosisRefusal::ServerForgotten, false, false),
     ] {
         assert_eq!(refusal.loses_sample(), loses_sample, "{refusal:?}");
         assert_eq!(refusal.leaves_question_unproven(), leaves_question_unproven, "{refusal:?}");
@@ -228,4 +232,47 @@ fn a_header_names_only_some_incidents_for_each_cause() {
     let named = named_refusals(&refusals);
     assert_eq!(named.len(), NAMED_FOR_A_CAUSE + others.len());
     assert!(named.is_subset(&refusals) && others.iter().all(|other| named.contains(other)));
+}
+
+/// Whatever stands in a later part is lost, because the assembled checkpoint takes it from the first one.
+#[test]
+fn a_later_part_of_a_checkpoint_cannot_bring_what_the_polls_or_the_ended_statements_left() {
+    use crate::blocking::{PollWatch, PollWatches, ShortWaits, WatchMark};
+    use culprit_model::{Counter, NativeIdentity, workload::family::StatementId};
+
+    let at = UtcInstant::parse("2026-12-26T14:00:00Z").unwrap();
+    let member = SharedResourceIdentity {
+        engine: database("orders").engine(),
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("deployment"),
+        native: NativeIdentity::new("first"),
+    };
+    let watches = PollWatches::from(PollWatch {
+        scope_id: digest(b"scope"),
+        partition: SourcePartition::InstanceLocal { member: Some(member), epoch: Some("start".into()) },
+        hides_its_start: false,
+        at: at.clone(),
+        reached: WatchMark { polls: 1, covered_ms: Counter::new(0) },
+        ended: vec![],
+        short: ShortWaits::default(),
+        pausing: vec![],
+        long: vec![],
+        texts: vec![],
+        spoken_for: vec![],
+    });
+    let ended = vec![EndedStatement {
+        id: digest(b"incident"),
+        scope: digest(b"scope"),
+        statement: StatementId::HashOnly { hash: "0A".into(), schema: None },
+        last_seen_at: at,
+    }];
+    for (first, name) in [
+        (DiagnosticCheckpointPart { watches, ..part(0) }, "what the polls left"),
+        (DiagnosticCheckpointPart { ended, ..part(0) }, "the statements whose incidents ended"),
+    ] {
+        assert!(first.is_valid(), "{name}");
+        let mut later = DiagnosticCheckpointPart { part: 1, ..first };
+        later.id = later.expected_id().unwrap();
+        assert!(!later.is_valid(), "{name}");
+    }
 }

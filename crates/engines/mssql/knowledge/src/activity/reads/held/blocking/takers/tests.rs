@@ -2,9 +2,11 @@ use super::super::fixture::{asked, lookup_of, owner, reader, replies, waiter};
 use super::super::{BlockingRead, RecordedWork};
 use super::*;
 use crate::activity::blocking::BlockingLookup;
+use crate::activity::reads::visibility::MISSING_RIGHT_ERRORS;
 use crate::request_work::lock_proof::recorded::{recorded, row};
 use crate::row::{NativeRow, Val, replace};
-use crate::session::{ReadError, ReadResult};
+use crate::session::{ReadError, ReadResult, scripted::refusal};
+use culprit_model::ErrorCode;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 use serde_json::{Value, json};
 
@@ -182,9 +184,82 @@ async fn a_right_that_is_missing_has_the_name_that_each_platform_gives_it() {
     });
     let sessions = vec![waiting(42, 55, "LCK_M_X", Some(ROW)), running(55)];
     let (read, _) = follow_up(sessions, vec![Ok(vec![]), Ok(vec![hidden])]).await;
-    let refusal = SourceRefusal::missing_right(rights::STATE);
+    let refusal = SourceRefusal::missing_right(rights::SERVER_STATE.named);
     let reason = DerivedUnproven::Refused { refusal };
     assert_eq!(lock_of(&read.answers, "55"), Some(&LockTaker::Unknown { reason }));
+}
+
+/// Here a login has rights on its own database only. Microsoft asks for a role on the server before it shows locks.
+/// Whatever SQL Server shows without that role is used, and the rest has the name of the role.
+#[tokio::test]
+async fn in_an_elastic_pool_only_what_is_hidden_is_missing() {
+    let in_a_pool = |case: &str, list: &str| {
+        look(case, |line| {
+            line["look"]["list"] = json!(list);
+            line["look"]["all_visible"] = json!(false);
+            line["has_service_broker"] = json!(false);
+            for hidden in ["event_type", "sent_as_such"] {
+                line["look"][hidden] = Value::Null;
+            }
+            line["started"] = json!("not-asked");
+            if list == "refused" {
+                line["locks"] = json!([]);
+                line["look"]["named_as_blocker"] = json!(true);
+            }
+        })
+    };
+    let taker = async |blocker: NativeRow, look| {
+        let sessions = vec![waiting(42, 55, "LCK_M_X", Some(ROW)), blocker];
+        let (read, _) = follow_up(sessions, vec![Ok(vec![]), Ok(vec![look])]).await;
+        assert_eq!(read.missing, [], "the question itself was answered");
+        lock_of(&read.answers, "55").cloned().unwrap()
+    };
+    let listed = DerivedLockBasis::ServerListed;
+    assert_eq!(taker(running(55), in_a_pool("1a", "read")).await, LockTaker::Statement { basis: listed });
+    assert_eq!(taker(running(55), in_a_pool("1a", "refused")).await, LockTaker::ProbablyStatement);
+    assert_eq!(taker(owner(), in_a_pool("8v", "read")).await, LockTaker::LastRequest { basis: listed });
+    let LockTaker::Unknown { reason: DerivedUnproven::Refused { refusal } } =
+        taker(owner(), in_a_pool("8v", "refused")).await
+    else {
+        panic!("an idle session")
+    };
+    let (_, right) = refusal.labels();
+    assert!(right.contains("##MS_ServerStateReader## (Azure SQL elastic pool"), "{right}");
+}
+
+/// What a server says that refuses this view. The refusal ends the statement, unless a TRY of the statement catches it.
+fn refusing(view: &str, answer: NativeRow) -> ReadResult<Vec<NativeRow>> {
+    let sql = proof::sql::query();
+    let (before, after) = sql.split_once(view).unwrap();
+    let is_tried = before.rfind("BEGIN TRY") > before.rfind("END TRY");
+    let caught = after.split_once("BEGIN CATCH").and_then(|(_, caught)| caught.split_once("END CATCH")).unwrap().0;
+    let is_caught = is_tried && caught.contains(&format!("IF ERROR_NUMBER() NOT IN({MISSING_RIGHT_ERRORS}) THROW;"));
+    if is_caught { Ok(vec![answer]) } else { Err(refusal(ErrorCode::PermissionDenied, 300)) }
+}
+
+/// SQL Server returns no cursors to a login without the right, and no error. Nobody knows what Azure SQL Database does. The
+/// statement asks for them only if the list of locks was refused.
+#[tokio::test]
+async fn a_server_that_refuses_the_cursors_still_says_what_is_known_without_them() {
+    let answer = |case: &str| {
+        let answer = look(case, |line| {
+            line["locks"] = json!([]);
+            line["look"]["list"] = json!("refused");
+            line["look"]["all_visible"] = json!(false);
+            line["look"]["named_as_blocker"] = json!(true);
+            line["look"]["cursors"] = Value::Null;
+        });
+        refusing("sys.dm_exec_cursors", answer)
+    };
+    let refusal = SourceRefusal::missing_right(rights::SERVER_STATE.named);
+    let reason = DerivedUnproven::Refused { refusal };
+    for (blocker, case, taker) in
+        [(running(55), "1a", LockTaker::ProbablyStatement), (owner(), "8v", LockTaker::Unknown { reason })]
+    {
+        let sessions = vec![waiting(42, 55, "LCK_M_X", Some(ROW)), blocker];
+        let (read, _) = follow_up(sessions, vec![Ok(vec![]), answer(case)]).await;
+        assert_eq!((read.missing, lock_of(&read.answers, "55")), (vec![], Some(&taker)), "{case}");
+    }
 }
 
 #[tokio::test]

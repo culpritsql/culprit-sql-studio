@@ -107,7 +107,15 @@ fn a_report_names_its_node_and_shows_what_its_statements_did_in_the_storage() {
     let rows: Vec<_> = listed.iter().enumerate().map(|(at, (sample, before))| row(at, sample, before)).collect();
     let point = guarded(&context, &rows, &all).unwrap();
     let intervals = point.intervals(None);
-    assert_eq!(intervals.current.as_ref().unwrap().extent, WorkExtent::AtLeast, "it doesn't say since when it counts");
+    let extent =
+        |all: &StatementPopulation| guarded(&context, &rows, all).unwrap().intervals(None).current.unwrap().extent;
+    assert_eq!(
+        extent(&all),
+        WorkExtent::Exact,
+        "the node removed nothing, although it doesn't say since when it counts"
+    );
+    let evicted = StatementPopulation { removals: Some(Counter::new(1)), ..all.clone() };
+    assert_eq!(extent(&evicted), WorkExtent::AtLeast);
 
     let sql =
         DefinitionPayload::sql_with_grammar("SELECT * FROM invoices", culprit_yugabyte_portable::PROFILE.grammar());

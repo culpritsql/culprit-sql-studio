@@ -1,10 +1,10 @@
 //! Destination-independent static fleet collection. The embedding backend retains authentication and native guards.
 
 use culprit_protocol::lost_read::{ReadEnd, RecordedSessions};
-use culprit_protocol::recipes::{Asks, Trigger};
+use culprit_protocol::recipes::{Asks, Trigger, WhenBusy};
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, FleetCollectionEvent, FleetSummary, FleetWork,
-    SourceWorkState,
+    SourceWorkState, boxed,
     collector_fleet::{DiagnosticAttemptReceipt, IntervalDiscoveryPage, IntervalDiscoveryRequest},
 };
 mod admission;
@@ -71,6 +71,8 @@ pub struct FleetSourceAdmission<'a> {
     pub definitions: Option<culprit_protocol::query_definitions::hydration::HistoryDefinitions>,
     /// Where the reads of this collector keep the SQL that sessions show. A single read outside of it has no such place.
     pub statements: Option<std::sync::Arc<dyn culprit_protocol::query_definitions::seen::SeenStatements>>,
+    /// Whether the server's load may still put this read off.
+    pub when_busy: culprit_protocol::recipes::WhenBusy,
 }
 
 /// The capture owner returns native closure independently of success, storage failures or translated errors.
@@ -293,7 +295,7 @@ impl<'a> FleetRunner<'a> {
             return Err(Ended::at_start(locate_error!(admission_state::state_failed())));
         }
         let asker = self.holds.begin(self.backend);
-        let result = asker.beside(self.run_ready(cancellation, max_work, planned, notice, report)).await;
+        let result = asker.beside(boxed(|| self.run_ready(cancellation, max_work, planned, notice, report))).await;
         if result.is_err() {
             self.stopped = true;
         }
@@ -368,11 +370,14 @@ impl<'a> FleetRunner<'a> {
                 told(notice(&SourceNotice::Unusable { connection, cause }))?;
             }
         }
-        self.initialize(is_service, |retry| planned(PlannedWait::Retry(retry))).await?;
+        boxed(|| self.initialize(is_service, |retry| planned(PlannedWait::Retry(retry)))).await?;
         self.check_holds(max_work, None, &mut notice).await?;
         self.look_again();
         let mut freed = self.storage.outbox.room_freed();
-        while !cancellation.is_cancelled() && max_work.is_none_or(|limit| summary.attempts < limit) {
+        let has_enough = |attempts, scheduler: &Scheduler| {
+            max_work.is_some_and(|limit| attempts >= limit || scheduler.is_nothing_offered())
+        };
+        while !cancellation.is_cancelled() && !has_enough(summary.attempts, &self.scheduler) {
             // Room freed from here on wakes whatever this turn has to leave waiting.
             freed.mark_unchanged();
             if self.holds.is_due(self.started.elapsed()) {
@@ -382,7 +387,7 @@ impl<'a> FleetRunner<'a> {
             let records = self.storage.outbox.records().clone();
             let turn = records.turn(Stage::Schedule, is_service, turn).await?.unwrap_or_else(room::Turn::unknown);
             if let Some(piece) = self.next_piece(&turn) {
-                self.do_piece(piece, is_service, cancellation).await?;
+                boxed(|| self.do_piece(piece, is_service, cancellation)).await?;
                 continue;
             }
             let next = self.take_work(&turn, self.started.elapsed()).map_err(Ended::unrecorded)?;
@@ -414,7 +419,7 @@ impl<'a> FleetRunner<'a> {
                     },
                 };
                 self.scheduler.finish(self.started.elapsed(), outcome).map_err(Ended::unrecorded)?;
-                self.save_completion().await.map_err(Ended::unrecorded)?;
+                boxed(|| self.save_completion()).await.map_err(Ended::unrecorded)?;
                 break;
             }
             let maintain_investigations = matches!(&job, Work::Focused(_))
@@ -432,7 +437,7 @@ impl<'a> FleetRunner<'a> {
                 selected,
                 stages: Default::default(),
             };
-            let read = self.execute_work(&job, &mut times.stages, is_service, cancellation).await?;
+            let read = boxed(|| self.execute_work(&job, &mut times.stages, is_service, cancellation)).await?;
             // The receipt of this read never found room. A saved admission stands, as after a crash.
             let Some(mut result) = read else { break };
             let finished = self.started.elapsed();
@@ -442,12 +447,20 @@ impl<'a> FleetRunner<'a> {
             let decides = settled && result.doubt.is_none() && !result.outcome.sent_nothing();
             self.unobserved.heard(&job, &result, finished).map_err(Ended::unrecorded)?;
             let load = result.load_check();
+            let went_anyway = self.scheduler.when_busy() == WhenBusy::GoesAnyway;
             let is_large_list = matches!(result.outcome, scheduler::Outcome::LargeList);
             self.scheduler.settle(finished, result.outcome, result.cost, &load).map_err(Ended::unrecorded)?;
+            if let (Work::Scheduled(job), Some(source)) = (&job, &result.source) {
+                let started = source.partition.native_epoch().map(str::to_owned);
+                let writable = source.observation.activity().and_then(|poll| poll.database_writable);
+                self.scheduler.answered_by(job, scheduler::AnsweredBy { started, writable });
+            }
             let paused = decides.then(|| {
                 let complete = result.event.status == CollectionStatus::Complete;
                 self.holds.tried(&mut self.scheduler, &result.event.connection, complete, finished)
             });
+            let is_complete = result.event.status == CollectionStatus::Complete;
+            result.event.past_load = is_complete && went_anyway && self.scheduler.is_still_busy();
             // A question that the source never got is still the first one.
             result.event.followup_delay_ms = waiting
                 .filter(|(key, _)| self.scheduler.first_question_since(key).is_none())
@@ -459,7 +472,7 @@ impl<'a> FleetRunner<'a> {
                 // Without a wait of its own it goes on as soon as the queue has room, which no time can tell.
                 result.event.next_allowed_seconds = self.scheduler.rest(finished).filter(|seconds| *seconds > 0);
             }
-            self.save_completion().await.map_err(Ended::unrecorded)?;
+            boxed(|| self.save_completion()).await.map_err(Ended::unrecorded)?;
             result.event.times = times.until_now();
             let usable = records.turn(Stage::Schedule, is_service, self.ask_again(&job)).await?;
             if let Some(connection) = usable.flatten() {
@@ -519,7 +532,7 @@ impl<'a> FleetRunner<'a> {
             }
         }
         if max_work.is_some() {
-            self.do_the_rest(is_service, cancellation).await?;
+            boxed(|| self.do_the_rest(is_service, cancellation)).await?;
         }
         if max_work.is_some() && !cancellation.is_cancelled() && !self.holds.is_empty() {
             return Err(Ended::unconfirmed(locate_error!(self.holds.unsettled())));
@@ -577,7 +590,9 @@ impl<'a> FleetRunner<'a> {
         let result = match job {
             Work::Scheduled(job) => {
                 let now = culprit_collector::clock::now();
-                match work::execute(&backend, self.journal, &mut self.storage, job, cancellation, now).await {
+                let read =
+                    boxed(|| work::execute(&backend, self.journal, &mut self.storage, job, cancellation, now)).await;
+                match read {
                     Ok(result) => self
                         .investigations
                         .completed_baseline(job, &result, backend.used_route_revision(), self.storage.outbox)
@@ -587,10 +602,8 @@ impl<'a> FleetRunner<'a> {
                 }
             }
             Work::Focused(job) => {
-                let asked = self
-                    .investigations
-                    .execute(self.backend, &backend, self.journal, &mut self.storage, job, cancellation)
-                    .await;
+                let (owner, journal, storage) = (&self.investigations, self.journal, &mut self.storage);
+                let asked = boxed(|| owner.execute(self.backend, &backend, journal, storage, job, cancellation)).await;
                 match asked {
                     Ok(mut result) => {
                         let now = self.started.elapsed();

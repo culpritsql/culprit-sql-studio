@@ -3,4 +3,4 @@
 /**
  * What can be responsible without being a statement or a session.
  */
-export type DerivedPartKind = "job" | "setting" | "schema-change" | "maintenance" | "service-limit";
+export type DerivedPartKind = "job" | "setting" | "schema-change" | "maintenance" | "service-limit" | "application" | "login" | "member";

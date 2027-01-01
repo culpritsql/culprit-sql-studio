@@ -2,6 +2,7 @@
 import type { ActivityKey } from "./ActivityKey";
 import type { Counter } from "./Counter";
 import type { RunKey } from "./RunKey";
+import type { SameWait } from "./SameWait";
 import type { UsualRun } from "./UsualRun";
 import type { UtcInstant } from "./UtcInstant";
 
@@ -24,4 +25,8 @@ locked_ms: Counter, seen_at: UtcInstant,
 /**
  * What was known of earlier runs when a poll first saw one of its keys. This run doesn't change it.
  */
-usual?: UsualRun, };
+usual?: UsualRun, 
+/**
+ * The one wait in which every poll has found it so far. `None` as soon as one of them found it otherwise.
+ */
+always_in?: SameWait, };

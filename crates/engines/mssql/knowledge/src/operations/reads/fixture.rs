@@ -18,6 +18,45 @@ pub fn space_row() -> NativeRow {
     ])
 }
 
+/// Tempdb has one sum for all of its files, without a name.
+pub fn temp_space_row() -> NativeRow {
+    replace(&space_row(), &[("database_name", Val::Null), ("name", Val::Null)])
+}
+
+/// The sums of the only filegroup with its data file, and the log file.
+pub fn files(database: &str, id: i64) -> Vec<NativeRow> {
+    let here = [("database_name", Val::Text(database.into())), ("database_id", Val::Int(id))];
+    let data = replace(&file_row(), &here);
+    let log = replace(
+        &data,
+        &[
+            ("native_id", Val::Int(2)),
+            ("name", Val::Text(format!("{database}-log"))),
+            ("file_type", Val::Int(1)),
+            ("file_type_desc", Val::Text("LOG".into())),
+            ("data_space_id", Val::Int(0)),
+            ("filegroup_read_only", Val::Null),
+            ("size_pages", Val::Int(32)),
+            ("used_pages", Val::Null),
+        ],
+    );
+    vec![replace(&space_row(), &here), data, log]
+}
+
+pub fn sequence_row() -> NativeRow {
+    NativeRow::of(&[
+        ("native_id", Val::Text("identity:123:1".into())),
+        ("name", Val::Text("dbo.items.id".into())),
+        ("table_name", Val::Text("dbo.items".into())),
+        ("current_value", Val::Text("9007199254740993".into())),
+        ("step", Val::Text("1".into())),
+        ("min_value", Val::Text("1".into())),
+        ("max_value", Val::Text("9223372036854775807".into())),
+        ("cycles", Val::Int(0)),
+        (crate::catalog::sql::ALL_SEQUENCES, Val::Int(1)),
+    ])
+}
+
 pub fn temp_log_layout_row() -> NativeRow {
     NativeRow::of(&[
         ("edition", Val::Int(3)),

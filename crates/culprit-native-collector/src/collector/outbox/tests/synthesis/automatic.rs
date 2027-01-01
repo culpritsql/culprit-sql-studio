@@ -1,6 +1,7 @@
 use super::*;
 use crate::collector::synthesis::{
-    AutomaticSynthesis, SynthesisCapture, SynthesisContextIssue, SynthesisDeferral, SynthesisTurn,
+    AutomaticSynthesis, SYNTHESIS_BACKFILL_PAGE, SynthesisCapture, SynthesisContextIssue, SynthesisDeferral,
+    SynthesisTurn,
 };
 use culprit_checks::case::Case;
 use culprit_model::{
@@ -318,10 +319,11 @@ impl Synthesizer for AffectedSession {
         output.incidents.push(DerivedIncident {
             analysis_id: description.analysis_id.clone(),
             engine: self.engine.clone(),
-            database: primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?,
+            database: IncidentDatabaseSelector::of(&primary.source().target)?,
             display: description.display.clone(),
             entry,
             original_interval: None,
+            trouble: None,
             revision_reference: reference,
             victim_summary: messages.victim_summary.render(),
             earlier: None,
@@ -871,12 +873,16 @@ async fn compile_counters_are_analyzed_beside_the_newest_query_history_of_their_
     let (texts, text_rows) = case("matched").definitions.unwrap();
     let (other_texts, other_rows) = case("changed_namespace").definitions.unwrap();
     let (counters, counter_rows) = case("matched").current;
+    let own_server = case("own_server");
+    let (own_texts, own_text_rows) = own_server.definitions.unwrap();
+    let own_history = captured_fixture(&mut outbox, own_texts, own_text_rows).await;
+    let own_counted = captured_fixture(&mut outbox, own_server.current.0, own_server.current.1).await;
 
     let older = captured_fixture(&mut outbox, texts.clone(), text_rows.clone()).await;
     let newest = captured_fixture(&mut outbox, texts, text_rows).await;
     let other = captured_fixture(&mut outbox, other_texts.clone(), other_rows.clone()).await;
     let counted = captured_fixture(&mut outbox, counters.clone(), counter_rows.clone()).await;
-    for _ in 0..4 {
+    for _ in 0..6 {
         assert!(matches!(turn(&outbox, &observer).await, SynthesisTurn::Committed { .. }));
     }
     // The queue needs the room, and the history leaves for the next one of another database.
@@ -896,10 +902,38 @@ async fn compile_counters_are_analyzed_beside_the_newest_query_history_of_their_
     };
     let no_catalog = vec![SynthesisContextIssue::CatalogNotRetainedAsOf];
     assert_eq!(analysis(&counted), (vec![original(&root, &newest)], no_catalog.clone()));
+    // The counters name the server that answered, and the history only the database.
+    assert_eq!(analysis(&own_counted).0, [original(&root, &own_history)]);
     for history in [&older, &newest, &other] {
         assert_eq!(analysis(history), (vec![], no_catalog.clone()), "no other analysis reads these texts");
     }
     assert_eq!(analysis(&counted_again), (vec![], vec![SynthesisContextIssue::CatalogDropped]));
+}
+
+/// Most files are fast enough, and then nobody has to open a history.
+#[tokio::test]
+async fn only_slow_files_are_analyzed_beside_a_query_history() {
+    use crate::capture_fixtures::slow_files::{slow_file, who_read};
+    let temp = tempfile::tempdir().unwrap();
+    let (root, mut outbox) = box_at(&temp);
+    let seen = Arc::new(Mutex::new(vec![]));
+    let observer = automatic(seen.clone(), None);
+    install(&mut outbox, &observer).await;
+    let [fast, slow] = [19, 20].map(|average| slow_file(average, Some("2020-01-01T05:00:00Z")));
+    let (history, statements) = who_read(&slow.0.target, 6);
+    let history = captured_fixture(&mut outbox, history, statements).await;
+    let fast = captured_fixture(&mut outbox, fast.0, fast.1).await;
+    let slow = captured_fixture(&mut outbox, slow.0, slow.1).await;
+    for _ in 0..3 {
+        assert!(matches!(turn(&outbox, &observer).await, SynthesisTurn::Committed { .. }));
+    }
+    let seen = seen.lock().unwrap();
+    let context = |manifest: &CollectionManifest| {
+        let analyzed = seen.iter().find(|seen| seen.primary.capture == manifest.capture);
+        analyzed.unwrap().context.clone()
+    };
+    assert_eq!(context(&slow), [original(&root, &history)]);
+    assert_eq!(context(&fast), []);
 }
 
 #[tokio::test]
@@ -1246,6 +1280,31 @@ async fn backfill_cursor_jobs_and_pins_commit_together_in_capture_order_across_e
         assert_eq!(backlog(&outbox).await.pending, remaining);
     }
     assert_eq!(counts(&outbox).await, (0, 3, 3, 0));
+}
+
+/// Captures from before the analyzer get in line one page a turn, while each turn saves an analysis as well. None of those
+/// gets in line itself, so there are as many turns as captures.
+#[tokio::test]
+async fn a_queue_of_more_than_one_page_of_old_captures_comes_to_its_end() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, mut outbox) = box_at(&temp);
+    let originals = SYNTHESIS_BACKFILL_PAGE + 1;
+    for _ in 0..originals {
+        complete(&mut outbox).await;
+    }
+    drop(outbox);
+
+    let observer = automatic(Arc::default(), None);
+    let mut outbox = Outbox::open(crate::collector::capture::test_capture_admission(), &root).unwrap();
+    install(&mut outbox, &observer).await;
+    assert_eq!(backlog(&outbox).await.pending, 0, "the first turn puts the first page in line");
+    for analysed in 1..=originals {
+        let turn = turn(&outbox, &observer).await;
+        assert!(matches!(turn, SynthesisTurn::Committed { queue_retired: true, .. }), "turn {analysed}: {turn:?}");
+    }
+    assert!(matches!(turn(&outbox, &observer).await, SynthesisTurn::Idle));
+    assert_eq!(backlog(&outbox).await.pending, 0);
+    assert_eq!(counts(&outbox).await, (0, originals, originals, 0));
 }
 
 #[tokio::test]

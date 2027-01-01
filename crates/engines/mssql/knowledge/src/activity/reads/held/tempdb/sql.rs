@@ -1,10 +1,20 @@
 use super::super::IdentityDetail;
-use super::super::sql::{request_columns, request_frame_query};
+use super::super::sql::{FRAME_CLOCK, request_columns, request_frame_without_tempdb};
+use crate::activity::reads::page_server_reads::Availability;
 
-pub fn observation(
-    identity: IdentityDetail,
-    availability: crate::activity::reads::held::page_server_reads::Availability,
-) -> String {
+/// So many tasks as they come. It names nobody first, because that needs a sort, and a sort can need space in tempdb.
+pub fn observation(identity: IdentityDetail, availability: Availability) -> String {
+    tasks(identity, availability, "")
+}
+
+/// Only the tasks that hold at least `@P2` pages. A cut list can have left them out.
+pub fn with_much_space(identity: IdentityDetail, availability: Availability) -> String {
+    let holds = "\n  AND su.user_objects_alloc_page_count-su.user_objects_dealloc_page_count
+   +su.internal_objects_alloc_page_count-su.internal_objects_dealloc_page_count>=@P2";
+    tasks(identity, availability, holds)
+}
+
+fn tasks(identity: IdentityDetail, availability: Availability, wanted: &str) -> String {
     let columns = request_columns(availability);
     let rows = format!(
         r#"SELECT {columns},
@@ -20,9 +30,10 @@ pub fn observation(
  LEFT JOIN sys.dm_exec_sessions b ON b.session_id=r.blocking_session_id
  WHERE su.session_id>0 AND su.session_id<>@@SPID
   AND (s.is_user_process=1 OR s.session_id IS NULL)
-  AND (r.database_id=DB_ID() OR NULLIF(r.database_id,0) IS NULL)"#
+  AND (r.database_id=DB_ID() OR NULLIF(r.database_id,0) IS NULL){wanted}"#
     );
     // Unsorted native task counters only: no session totals, net sums, SQL text, plans or task-address joins.
     // TOP limits returned records; native DMV traversal/join cost remains subject to separate qualification.
-    request_frame_query(&rows, identity)
+    // It says who fills tempdb, so it has to answer when no page is left there.
+    format!("{FRAME_CLOCK}{}", request_frame_without_tempdb(&rows, identity, ""))
 }

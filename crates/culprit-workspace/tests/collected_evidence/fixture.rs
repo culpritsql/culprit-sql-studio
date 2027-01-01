@@ -19,9 +19,11 @@ use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::analytical::test_support::JsonProjection as Schema;
 use culprit_evidence::analytical::test_support::retained::{Fault, OriginalRefusal};
 use culprit_evidence::analytical::{ProjectionCatalog, RowProjection};
+use culprit_evidence::delivery::evidence::RowReceipt;
 use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_evidence::delivery::recovery::reopen;
-use culprit_model::error::Result;
+use culprit_model::error::{ErrorDetail, Result};
+use culprit_model::{CaptureIdentity, CaptureRevision, error_detail::DeliveryProblem};
 use culprit_protocol::TelemetryStream;
 use serde_json::{Map, Value};
 use std::{
@@ -103,6 +105,27 @@ impl Fixture {
             refusal,
         )
         .await
+    }
+    /// A row under a source that its read doesn't have isn't valid on its own. The writer refuses it, and an archive that
+    /// holds it instead of `own` doesn't give it back.
+    pub fn refuses_foreign_rows(
+        (source, own): (&CollectionDescription, &TelemetryRecord),
+        (foreign_source, foreign): (CollectionDescription, Vec<TelemetryRecord>),
+    ) {
+        let row = foreign[0].clone();
+        assert!(!row.is_valid());
+        let schema = culprit_model::plan::digest(b"foreign rows");
+        let written = Recovery::try_capture("fixture:offline-analysis", &schema, foreign_source, foreign, 100_000);
+        OriginalRefusal::MssqlDataset.check(&written.err().expect("the writer took a foreign row"));
+
+        let revision = CaptureRevision { outbox_id: "outbox".into(), owner_epoch: "1".into(), sequence: "1".into() };
+        let capture = CaptureIdentity { observation_id: "own-row".into(), revision: Some(revision) };
+        let mut archived = ExportedRecord::new(source, &capture, own.clone()).unwrap();
+        RowReceipt::from_export(&archived, 1).unwrap();
+        archived.record = row;
+        let refusal = RowReceipt::from_export(&archived, 1).unwrap_err();
+        assert_eq!(refusal.diagnostic().unwrap().locator_in_test(), Some("evidence.row_receipt.shape"));
+        assert_eq!(refusal.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
     /// Both clocks are supplied before the first immutable recovery digest, projection or publication exists.
     pub async fn with_collector_bounds(

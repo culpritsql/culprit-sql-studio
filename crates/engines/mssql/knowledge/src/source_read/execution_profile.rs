@@ -1,4 +1,5 @@
 //! The saved execution profile is valid only for the original request, current-work receipt and observed point.
+use super::MssqlQuestion;
 use super::current_work::valid_work_receipt;
 use super::prerequisite::CurrentExecutionPrerequisite;
 use crate::plan_cache::runtime::CachedStatementContext;
@@ -16,10 +17,10 @@ use culprit_model::{
 };
 use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
 use culprit_protocol::derived_diagnosis::{explanation::IncidentExplanation, participants::DerivedParticipant};
-use culprit_protocol::source_read::{SeenWork, SnapshotReceipts};
+use culprit_protocol::source_read::{SeenWork, SnapshotReceipts, SourceReadExecutionScope};
 use culprit_protocol::{
-    CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, LocalResourceReadScope, NativeReadContext,
-    NativeRecordIdentity, TelemetryStream,
+    CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
+    TelemetryStream,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -27,10 +28,8 @@ use ts_rs::TS;
 impl<N: RequestSession, L: ActivityLock> CurrentExecutionPrerequisite<RequestPoint<N, L>> {
     /// An execution profile continues the selected statement on the exact
     /// owner that produced the current-work receipt.
-    pub fn native_focus(&self, scope: &LocalResourceReadScope) -> Result<NativeExecutionFocus> {
-        if self.request.target.database() != Some(&scope.target)
-            || !self.request.request_origin().matches_execution(scope)
-        {
+    pub fn native_focus(&self, scope: &SourceReadExecutionScope) -> Result<NativeExecutionFocus> {
+        if self.request.target != scope.target() || !self.request.request_origin().matches_execution(scope) {
             return Err(CollectionStop::InvalidPage.error());
         }
         NativeExecutionFocus::from_original(&self.request)
@@ -138,7 +137,8 @@ impl CurrentExecutionProfileAnswer {
     }
 
     pub fn is_valid(&self) -> bool {
-        self.result.follows_local_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
+        let authority = super::authority(MssqlQuestion::CurrentExecutionProfile);
+        self.result.follows_local_read(crate::ID, authority, &self.basis, &self.basis_context, &self.result_context)
             && self.basis.stream == TelemetryStream::ActivityObservations
             && valid_work_receipt(&self.current_work)
             && self.current_work.capture != self.basis.capture
@@ -229,10 +229,7 @@ impl CurrentExecutionProfileAnswer {
             let affected = [Role::Affected];
             let mut request =
                 DerivedParticipant::from_activity(&focus.original, affected, at, None, self.basis.clone());
-            // The profile can have the text that the first look was missing. It's the same statement of the same request.
-            for text in request.texts_mut().filter(|text| !text.is_available()).take(1) {
-                *text = point.statement.clone();
-            }
+            request.add_missing_text(&point.statement);
             request.evidence.push(self.observation.clone());
             incident.participants.add(request)?;
         }

@@ -5,7 +5,10 @@ use crate::{
     dataset::MssqlDataset,
     facts::pages::PageSelection,
     focused_recipe::{MssqlFocusedRecipeKind, diagnostic::MssqlDiagnosticFocus},
-    request_work::page_waits::capture::{ActivityRequestSelector, AskedRequests},
+    request_work::page_waits::{
+        capture::{ActivityRequestSelector, AskedRequests},
+        focus::holders::PageTaskHolderFocus,
+    },
 };
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_protocol::{
@@ -181,6 +184,26 @@ fn a_selection_needs_a_target_that_exists() {
     let (mut holders, ..) = page_waits::holder();
     holders.original_observed_until.clear();
     assert!(!valid(Fact::PageTaskHoldersSelection(Box::new(holders)), MssqlDataset::PageTaskHolders));
+}
+
+/// The poll of a whole server also sees tasks that wait for a page, and only that server knows who holds it.
+#[test]
+fn who_holds_the_page_of_a_task_is_asked_where_the_poll_was() {
+    let valid = |focus: &PageTaskHolderFocus<MssqlActivityPoint>, subject: &CollectionSubject| {
+        let selection = Fact::PageTaskHoldersSelection(Box::new(focus.clone()));
+        selection.is_valid_snapshot_selection(subject, Native(MssqlDataset::PageTaskHolders))
+    };
+    let (of_a_server, ..) = page_waits::holder_of_a_server();
+    let server = of_a_server.participant.target.shared().unwrap().clone();
+    let on = |native: &str| CollectionSubject::Shared {
+        resource: SharedResourceIdentity { native: NativeIdentity::new(native), ..server.clone() },
+    };
+    assert!(valid(&of_a_server, &on(&server.native.id)));
+    assert!(!valid(&of_a_server, &on("another-instance")), "another server");
+    assert!(!valid(&of_a_server, &CollectionSubject::Database), "a connection to one of its databases");
+    let (of_a_database, ..) = page_waits::holder();
+    assert!(valid(&of_a_database, &CollectionSubject::Database));
+    assert!(!valid(&of_a_database, &on(&server.native.id)), "a server that nobody polled");
 }
 
 /// The tasks belong to requests of one local database, whose state was read with them.

@@ -3,6 +3,7 @@ use culprit_model::{
     error::{Error, Result},
     interactive::ExplainMode,
     snapshot_options::SnapshotOptions,
+    workload::CounterScope,
 };
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_yugabyte_provider::{YugabyteProvider, native_test_support as native};
@@ -86,11 +87,7 @@ async fn live_partitioned_indexes_preserve_physical_catalog_and_cluster_usage() 
             .await
             .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))?;
         let global = provider.fixture_connector().connect_observed(COLLECTOR).await?;
-        global
-            .fixture_client()
-            .batch_execute(&tagged("SET yb_enable_global_views=on"))
-            .await
-            .map_err(culprit_pgwire_host::map_error)?;
+        let whole_cluster = super::sees_the_cluster(global.fixture_client()).await;
         let probe = native::read_probe(global.fixture_client()).await?;
         let mut coverage = culprit_model::coverage::Coverage::default();
         let (tables, mut indexes) = {
@@ -104,11 +101,11 @@ async fn live_partitioned_indexes_preserve_physical_catalog_and_cluster_usage() 
             index.counters_since = reading.counters_since;
         }
         coverage.append_to(&mut snapshot);
-        Ok::<_, Error>(snapshot)
+        Ok::<_, Error>((snapshot, whole_cluster))
     }
     .await;
     admin.batch_execute(&tagged(&format!("DROP SCHEMA {schema} CASCADE"))).await.unwrap();
-    let snapshot = observed.unwrap();
+    let (snapshot, whole_cluster) = observed.unwrap();
     let indexes: Vec<_> = snapshot.indexes.iter().filter(|i| i.schema == schema).collect();
     let (whole, indexes): (Vec<_>, Vec<_>) = indexes.into_iter().partition(|index| index.table == "events");
     assert_eq!((whole.len(), indexes.len()), (1, 1));
@@ -118,8 +115,8 @@ async fn live_partitioned_indexes_preserve_physical_catalog_and_cluster_usage() 
     assert_eq!(indexes[0].opclasses.as_deref().unwrap(), ["", "NULLS LAST"]);
     assert_eq!(indexes[0].partition_of.as_deref(), Some(format!("{schema}.events_id").as_str()));
     assert!(snapshot.indexes.iter().all(|i| i.own::<culprit_yugabyte_knowledge::catalog_scan::DocdbIndex>().is_some()));
-    assert!(snapshot.server.has(culprit_model::Capability::IndexUsage));
-    assert!(indexes[0].reads.is_some());
+    super::assert_index_usage(&snapshot.server, whole_cluster);
+    assert_eq!(indexes[0].reads.is_some(), whole_cluster);
 }
 
 #[tokio::test]
@@ -193,12 +190,8 @@ async fn live_copy_progress_keeps_native_counters_and_rejects_retained_results_a
     let provider = YugabyteProvider::new(&local_spec()).unwrap();
     let active = provider.fixture_connector().connect_unsettled_for_test(INTERACTIVE).await.unwrap();
     active.batch_execute(&tagged("SET default_transaction_read_only=off")).await.unwrap();
-    let identity = query_one(&active, &format!(
-        "SELECT replace(yb_get_local_tserver_uuid()::text,'-','') AS node,pg_backend_pid()::text AS pid,{} AS started FROM pg_stat_activity WHERE pid=pg_backend_pid()",
-        native::timestamp("backend_start")
-    )).await.unwrap().unwrap();
-    let pid = identity.string("pid");
-    let id = format!("{}/{pid}/{}", identity.string("node"), identity.string("started"));
+    let own = super::own_session(&active).await;
+    let (pid, id) = (own[1].clone(), own.join("/"));
     // Temporary tables use PostgreSQL-local storage; use a bounded, owned DocDB table for native batch counters.
     let table = format!("public.culprit_progress_copy_{pid}");
     active.batch_execute(&tagged(&format!("CREATE TABLE {table} (id int PRIMARY KEY, payload text)"))).await.unwrap();
@@ -240,7 +233,7 @@ async fn live_copy_progress_keeps_native_counters_and_rejects_retained_results_a
     assert!(progress.plan.is_none(), "native command progress does not require an estimated query plan");
     assert!(!progress.phase.as_deref().unwrap().contains("source file"), "STDIN has no known file size");
     let global = provider.fixture_connector().connect_observed(INTERACTIVE).await.unwrap();
-    global.fixture_client().batch_execute(&tagged("SET yb_enable_global_views=on")).await.unwrap();
+    super::sees_the_cluster(global.fixture_client()).await;
     let (cluster, _) = native::read_session_progress(&global, &id, false).await.unwrap();
     let cluster = crate::yugabyte::interactive::bind_progress(cluster);
     assert!(cluster.phase.as_deref().is_some_and(|p| p.starts_with("COPY FROM PIPE: IN PROGRESS")));
@@ -255,7 +248,7 @@ async fn live_copy_progress_keeps_native_counters_and_rejects_retained_results_a
     let stale = id.rsplit_once('/').map(|(head, _)| format!("{head}/2000-01-01T00:00:00Z")).unwrap();
     let stale = provider.query_progress(&stale, false).await.unwrap();
     assert!(stale.running.is_none() && stale.phase.is_none());
-    let foreign = format!("00000000000000000000000000000000/{pid}/{}", identity.string("started"));
+    let foreign = format!("00000000000000000000000000000000/{pid}/{}", own[2]);
     assert!(provider.query_progress(&foreign, false).await.unwrap().phase.is_none());
     assert_eq!(copy.as_mut().finish().await.unwrap(), 16);
     let retained = query_one(
@@ -303,12 +296,8 @@ async fn live_index_progress_reports_backfill_rows_without_a_guessed_percentage(
     let limits = culprit_pgwire_host::SessionLimits { statement_timeout: OBSERVATION_BUDGET, ..INTERACTIVE };
     let active = provider.fixture_connector().connect_unsettled_for_test(limits).await.unwrap();
     active.batch_execute(&tagged("SET default_transaction_read_only=off")).await.unwrap();
-    let identity = query_one(&active, &format!(
-        "SELECT replace(yb_get_local_tserver_uuid()::text,'-','') AS node,pg_backend_pid()::text AS pid,{} AS started FROM pg_stat_activity WHERE pid=pg_backend_pid()",
-        native::timestamp("backend_start")
-    )).await.unwrap().unwrap();
-    let pid = identity.string("pid");
-    let id = format!("{}/{pid}/{}", identity.string("node"), identity.string("started"));
+    let own = super::own_session(&active).await;
+    let (pid, id) = (own[1].clone(), own.join("/"));
     let table = format!("public.culprit_progress_index_{pid}");
     // One tablet keeps the fixture's native per-tablet rate limit independent of the host's CPU count. At its 1,000 rows
     // a second the server works for five seconds, and it says so from the first one on.
@@ -355,8 +344,8 @@ async fn live_node_resources_are_shared_native_samples_with_their_own_admin_perm
     let _fixture = LIVE.lock().await;
     let provider = YugabyteProvider::new(&local_spec()).unwrap();
     let admin = provider.fixture_connector().connect_observed(INTERACTIVE).await.unwrap();
-    admin.fixture_client().batch_execute(&tagged("SET yb_enable_global_views=off")).await.unwrap();
     let p = native::read_probe(admin.fixture_client()).await.unwrap();
+    assert!(!p.global, "nobody has switched on the views of the whole cluster");
     let resources = native::read_resources(&admin, 1000).await.unwrap();
     assert!(!resources.partial);
     assert_eq!(resources.nodes_expected, Some(1));
@@ -489,12 +478,13 @@ async fn live_terminations_preserve_visibility_period_nodes_and_omit_raw_sql() {
     let foreign_records=query_one(session.fixture_client(),&format!("SELECT count(*)::text AS n FROM pg_catalog.yb_terminated_queries WHERE databasename='yugabyte' AND query_end_time>='{}'::timestamptz AND query_end_time<'{}'::timestamptz",local.requested_start,local.requested_end)).await.unwrap().unwrap().string("n").parse::<usize>().unwrap();
     assert!(foreign_records > 0, "the database filter needs real foreign-database counterexamples");
     assert!(native::read_terminations(&session, &probe, &options, 1).await.unwrap().partial);
-    session.fixture_client().batch_execute(&tagged("SET yb_enable_global_views=on")).await.unwrap();
+    let whole_cluster = super::sees_the_cluster(session.fixture_client()).await;
+    let widest = if whole_cluster { CounterScope::Cluster } else { CounterScope::Node };
     let mut global_probe = native::read_probe(session.fixture_client()).await.unwrap();
     global_probe.identity.now = probe.now.clone();
     let global = native::read_terminations(&session, &global_probe, &options, 1000).await.unwrap();
     assert_eq!(global.events, local.events);
-    assert_eq!(global.scope, culprit_model::workload::CounterScope::Cluster);
+    assert_eq!(global.scope, widest);
     assert!(!global.partial);
     let pid = query_one(session.fixture_client(), "SELECT pg_backend_pid()::text AS pid")
         .await
@@ -503,9 +493,13 @@ async fn live_terminations_preserve_visibility_period_nodes_and_omit_raw_sql() {
         .string("pid");
     let role = format!("culprit_termination_reader_{pid}");
     session.fixture_client().batch_execute(&tagged("SET default_transaction_read_only=off")).await.unwrap();
+    let sees_the_cluster =
+        if whole_cluster { format!("ALTER ROLE {role} SET yb_enable_global_views=on") } else { String::new() };
     session
         .fixture_client()
-        .batch_execute(&tagged(&format!("CREATE ROLE {role} LOGIN; ALTER ROLE {role} SET temp_file_limit=0; ALTER ROLE {role} SET yb_enable_global_views=on")))
+        .batch_execute(&tagged(&format!(
+            "CREATE ROLE {role} LOGIN; ALTER ROLE {role} SET temp_file_limit=0; {sees_the_cluster}"
+        )))
         .await
         .unwrap();
     let own = async {
@@ -552,14 +546,15 @@ async fn live_terminations_preserve_visibility_period_nodes_and_omit_raw_sql() {
     session.fixture_client().batch_execute(&tagged(&format!("DROP ROLE {role}"))).await.unwrap();
     let (before, retained, monitored, widened, narrowed) = own.unwrap();
     assert!(before.events.is_empty(), "foreign roles' records entered a new login's native visibility");
-    assert_eq!(before.scope, culprit_model::workload::CounterScope::Node);
-    assert!(before.notes.iter().any(|n| n.text().contains("Global termination reads require")));
+    assert_eq!(before.scope, CounterScope::Node);
+    let lacks_a_right = before.notes.iter().any(|n| n.text().contains("Global termination reads require"));
+    assert_eq!(lacks_a_right, whole_cluster, "no right opens the views of a release that has none");
     assert_eq!(retained.unwrap().events.len(), 1);
     assert!(
         monitored.events.len() > local.events.len(),
         "an effective monitoring grant should include other logins' records and the new own record"
     );
-    assert_eq!(monitored.scope, culprit_model::workload::CounterScope::Cluster);
+    assert_eq!(monitored.scope, widest);
     assert_eq!(widened.unwrap_err().code, culprit_model::error::ErrorCode::PermissionDenied);
     assert_eq!(narrowed.unwrap_err().code, culprit_model::error::ErrorCode::PermissionDenied);
 }
@@ -658,6 +653,21 @@ async fn live_qpm_history_retains_independent_periods_and_redacted_plans() {
     .unwrap();
     assert_eq!(tracked.string("statements"), "1", "the collector must appear in statement statistics");
     assert_eq!(tracked.string("plans"), "0", "collector statements must opt out of QPM");
+    // What a server does that nobody told to keep plans: 2025.2 starts like this, and the report has to say so.
+    let unkept = "SELECT count(id),min(total) FROM public.orders WHERE id=43 /* native_plan_history_unkept */";
+    admin.batch_execute(&tagged("SET yb_pg_stat_plans_track='none'")).await.unwrap();
+    admin.simple_query(unkept).await.unwrap();
+    admin.batch_execute(&tagged("RESET yb_pg_stat_plans_track")).await.unwrap();
+    let kept = query_one(
+        &admin,
+        "SELECT count(*)::text AS statements, count(p.queryid)::text AS plans
+         FROM pg_stat_statements s LEFT JOIN yb_pg_stat_plans p
+           ON p.queryid=s.queryid AND p.dbid=s.dbid AND p.userid=s.userid
+         WHERE strpos(s.query, 'native_plan_history_' || 'unkept') > 0",
+    );
+    let kept = kept.await.unwrap().unwrap();
+    assert_eq!((kept.string("statements").as_str(), kept.string("plans").as_str()), ("1", "0"));
+
     let session = provider.fixture_connector().connect_observed(culprit_pgwire_host::COLLECTOR).await.unwrap();
     let probe = native::read_probe(session.fixture_client()).await.unwrap();
     let mut workload = native::read_workload(
@@ -675,10 +685,11 @@ async fn live_qpm_history_retains_independent_periods_and_redacted_plans() {
     let captured = workload.queries[0].plan_history.as_ref().unwrap();
     assert!(captured.captured_plan.is_some(), "a retained body should be captured alongside the current estimate");
     assert!(workload.queries[0].plan.is_some());
-    session.fixture_client().batch_execute(&tagged("SET yb_enable_global_views=on")).await.unwrap();
+    let whole_cluster = super::sees_the_cluster(session.fixture_client()).await;
     let global_probe = native::read_probe(session.fixture_client()).await.unwrap();
     native::collect_plan_history(&mut BorrowedRead::new(&session), &global_probe, &mut workload, &mut coverage).await;
-    assert!(workload.queries[0].plan_history.as_ref().unwrap().source.text().contains("cluster"));
+    let names_the_cluster = workload.queries[0].plan_history.as_ref().unwrap().source.text().contains("cluster");
+    assert_eq!(names_the_cluster, whole_cluster);
     let local: std::collections::BTreeMap<_, _> = q.plans.iter().map(|p| (&p.id, p.executions)).collect();
     let global: std::collections::BTreeMap<_, _> =
         workload.queries[0].plans.iter().map(|p| (&p.id, p.executions)).collect();
@@ -727,16 +738,17 @@ async fn live_ash_history_has_its_own_weights_period_bounds_and_role_scope() {
             && e.query_id.as_deref() == Some(query.as_str()))
     );
     assert!(local.events.iter().all(|e| e.observations > 0.0 && e.weighted_observations > 0.0));
-    assert_eq!(local.period.scope, culprit_model::workload::CounterScope::Node);
+    assert_eq!(local.period.scope, CounterScope::Node);
     assert!(local.events.iter().all(|e| e.node == probe.node));
     assert!(!local.period.partial);
     let short = native::read_activity_history(&session, &probe, &options, 1).await.unwrap();
     assert!(short.period.partial && short.period.observations == 1.0);
-    session.fixture_client().batch_execute(&tagged("SET yb_enable_global_views=on")).await.unwrap();
+    let whole_cluster = super::sees_the_cluster(session.fixture_client()).await;
+    let widest = if whole_cluster { CounterScope::Cluster } else { CounterScope::Node };
     let mut global_probe = native::read_probe(session.fixture_client()).await.unwrap();
     global_probe.identity.now = probe.now.clone(); // Compare the same closed range, despite work since the first read.
     let global = native::read_activity_history(&session, &global_probe, &options, 10_000).await.unwrap();
-    assert_eq!(global.period.scope, culprit_model::workload::CounterScope::Cluster);
+    assert_eq!(global.period.scope, widest);
     assert!(global.events.iter().all(|e| e.node == probe.node));
     assert_eq!(global.period.observations, local.period.observations, "one-node views retain the same observations");
     assert_eq!(global.period.weighted_observations, local.period.weighted_observations);
@@ -898,7 +910,7 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
 
     // Preview configuration is changed only on this disposable test session, never by the provider.
     let global = provider.fixture_connector().connect_observed(COLLECTOR).await.unwrap();
-    global.fixture_client().batch_execute(&tagged("SET yb_enable_global_views=on")).await.unwrap();
+    let whole_cluster = super::sees_the_cluster(global.fixture_client()).await;
     let probe = native::read_probe(global.fixture_client()).await.unwrap();
     let mut context = snapshot.clone();
     context.sources.retain(|source| source.source != culprit_yugabyte_knowledge::scan_sources::INDEX_USAGE.name);
@@ -906,9 +918,8 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
     let mut indexes = context.checked_pair().unwrap().base().fields().indexes.clone();
     native::read_index_usage(&mut BorrowedRead::new(&global), &probe, &[], &mut indexes, &mut coverage).await;
     coverage.append_to(&mut context);
-    assert!(context.server.has(culprit_model::Capability::IndexUsage));
-    assert!(context.server.missing.iter().all(|missing| missing.capability != culprit_model::Capability::IndexUsage));
-    assert!(indexes.iter().all(|index| index.reads.is_some() && index.counters_since.is_none()));
+    super::assert_index_usage(&context.server, whole_cluster);
+    assert!(indexes.iter().all(|index| index.reads.is_some() == whole_cluster && index.counters_since.is_none()));
 
     let client = provider.fixture_connector().connect_unsettled_for_test(INTERACTIVE).await.unwrap();
     let (bounded, truncated) =
@@ -1079,6 +1090,7 @@ async fn live_docdb_blocking_links_native_transaction_ids_to_scoped_sessions() {
     };
     holder.batch_execute(&tagged("ROLLBACK")).await.unwrap();
     blocked.await.unwrap().unwrap();
+    let has_global_views = native::read_probe(&holder).await.unwrap().has_global_views;
     let live = crate::yugabyte::interactive::bind_sessions(provider.engine(), live.unwrap());
     let holder = live.sessions.iter().find(|s| s.application.as_deref() == Some("culprit_native_lock_holder")).unwrap();
     let waiter = live.sessions.iter().find(|s| s.application.as_deref() == Some("culprit_native_lock_waiter")).unwrap();
@@ -1089,6 +1101,8 @@ async fn live_docdb_blocking_links_native_transaction_ids_to_scoped_sessions() {
         live.notes
     );
     assert!(live.blocking.is_some());
+    let nobody_can = culprit_model::message!("provider.yugabyte.coverage.no_global_views");
+    assert_eq!(live.notes.iter().any(|note| note.source() == Some(&nobody_can)), !has_global_views, "{:?}", live.notes);
 }
 
 #[tokio::test]

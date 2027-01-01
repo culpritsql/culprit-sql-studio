@@ -38,7 +38,7 @@ fn projection_keeps_original_values_and_clocks_but_only_an_opaque_database_refer
 }
 #[test]
 fn foreign_epoch_native_proof_or_public_identity_injection_cannot_restore_original_database_counters() {
-    for cause in ["epoch", "proof", "injection", "generic", "role"] {
+    for cause in ["epoch", "proof", "injection", "generic"] {
         let (mut source, mut details, original) = evidence();
         match cause {
             "epoch" => {
@@ -68,24 +68,27 @@ fn foreign_epoch_native_proof_or_public_identity_injection_cannot_restore_origin
             "generic" => {
                 source.observation = SourceObservation::plain_snapshot(source.observation.snapshot().unwrap().clone())
             }
-            _ => {
-                let SourceObservation::Snapshot {
-                    header: None,
-                    scope:
-                        Some(culprit_core::facts::EngineFact::Mssql(
-                            crate::capture_fixtures::MssqlFact::DatabasePerformanceCountersScope {
-                                database_writable,
-                                ..
-                            },
-                        )),
-                    ..
-                } = &mut source.observation
-                else {
-                    panic!()
-                };
-                *database_writable = false;
-            }
+            _ => unreachable!(),
         }
         assert!(restore(&mut details, &source).is_err(), "{cause}");
     }
+}
+
+/// The counters of a replica come back as what they are, and the capture still says that nobody could write there.
+#[test]
+fn the_counters_of_a_database_that_can_only_be_read_come_back_too() {
+    let (mut source, mut details, original) = evidence();
+    let SourceObservation::Snapshot {
+        scope:
+            Some(culprit_core::facts::EngineFact::Mssql(
+                crate::capture_fixtures::MssqlFact::DatabasePerformanceCountersScope { database_writable, .. },
+            )),
+        ..
+    } = &mut source.observation
+    else {
+        panic!()
+    };
+    *database_writable = false;
+    restore(&mut details, &source).unwrap();
+    assert_eq!(serde_json::from_value::<NativeCounterSet>(details).unwrap(), original);
 }

@@ -1,16 +1,25 @@
 //! Capture-local task allocation/deallocation observations. Native request counters may include reservations,
 //! cached objects and earlier statements in the same batch. They are not footprint, spill time or allocator proof.
-use super::participant::{RequestCapture, RequestObservation};
+use super::participant::{Place, RequestCapture, RequestObservation};
 use crate::operations::task_incidents::{RetainedTaskAllocation, TaskRequest};
-use crate::row::valid_counter;
+use crate::{
+    dataset::IncidentFamily,
+    recorded_troubles::{RecordedCase, RecordedKind, RecordedWords},
+    row::valid_counter,
+};
+use culprit_check_kit::incident_limit::{Extent, IncidentLimit};
 use culprit_model::{
-    ActivityScopeBasis, Counter, NativeIdentity, Result,
+    ActivityKey, ActivityScopeBasis, Counter, NativeIdentity, Result,
     dialect::GrammarProfile,
     ids::valid_evidence_key as valid_key,
     plan::digest,
     time::{ObservationBounds, canonical_time},
 };
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{
+    CollectionStop,
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
+    recipes::{Asks, First, Opener},
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -117,6 +126,50 @@ pub struct TaskSpaceObservation<Request> {
     pub plan_identity: Option<NativeIdentity>,
 }
 
+/// A request holds much of the space for temporary data. It can't say which of its statements took it.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct HeldTemporarySpace {
+    pub request: ActivityKey,
+    pub statement_identity: NativeIdentity,
+}
+
+impl RecordedCase for HeldTemporarySpace {
+    /// The bytes that a task still holds, if the server measured them.
+    type Seen = Option<u64>;
+    const KIND: RecordedKind<Self> = RecordedKind {
+        of: TroubleOf::Server,
+        opened_by: &[Opener::Read(
+            "mssql.task-space",
+            First::Picked("su.internal_objects_alloc_page_count-su.internal_objects_dealloc_page_count>=@P2"),
+        )],
+        asks: Asks::Reads(&["mssql.statement-definitions"]),
+        limit: IncidentLimit::TEMPORARY_SPACE,
+        responsible: crate::who::TEMPORARY_SPACE,
+        names: &[],
+        // The request's pages in tempdb end with the process.
+        over: IncidentRecovery::Listed(AfterRestart::Over),
+        shown_by: |held| held.map(|bytes| Extent::of_bytes(Some(bytes))),
+        words: RecordedWords::ItsReport { title: |_| culprit_model::message!("view.task_space.incident") },
+    };
+    const FAMILY: Option<IncidentFamily> = Some(IncidentFamily::TaskSpace);
+
+    fn is_valid(&self) -> bool {
+        self.request.is_valid() && self.request.request.is_some() && self.statement_identity.is_valid()
+    }
+
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        None
+    }
+}
+
+impl HeldTemporarySpace {
+    pub(crate) fn extent(held: Option<u64>) -> Extent {
+        (Self::KIND.shown_by)(&held).unwrap_or_default()
+    }
+}
+
 pub type NativeTaskSpace = TaskSpaceObservation<crate::activity::MssqlActivityPoint>;
 pub type NativeTaskSpaceSnapshot = TaskSpaceSnapshot<crate::activity::MssqlActivityPoint>;
 
@@ -124,8 +177,10 @@ pub type NativeTaskSpaceSnapshot = TaskSpaceSnapshot<crate::activity::MssqlActiv
 pub struct TaskSpaceRead {
     pub context: culprit_protocol::NativeReadContext,
     pub snapshot: NativeTaskSpaceSnapshot,
+    pub hidden: crate::local_source::HiddenServer,
     pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
-    pub complete_scope: bool,
+    /// What the list lacks although no part of the read failed.
+    pub part: Option<culprit_model::coverage::SourcePart>,
     pub failure: Option<culprit_model::SourceFailure>,
 }
 
@@ -141,9 +196,11 @@ impl TaskSpaceRead {
             return Err(crate::row::invalid_data());
         }
         let count = u32::try_from(snapshot.observations.len()).map_err(|_| crate::row::invalid_data())?;
-        Ok(culprit_model::StateSourceCoverage::observed(source.into(), count, self.complete_scope)
+        let coverage = culprit_model::StateSourceCoverage::collected(source.into(), count)
             .with_unread_counts(self.unread_counts.clone())
-            .with_failure(self.failure.clone()))
+            .with_part(self.part.clone())
+            .with_failure(self.failure.clone());
+        Ok(self.hidden.mark(coverage))
     }
 }
 
@@ -232,7 +289,8 @@ impl<Request: RequestObservation> TaskSpaceObservation<Request> {
     }
 
     fn matches_capture(&self, capture: &RequestCapture<'_>) -> bool {
-        self.within_bounds(&capture.bounds) && self.fits_database_capture(capture.database)
+        self.within_bounds(&capture.bounds)
+            && matches!(capture.place, Place::Database(database) if self.fits_database_capture(database))
     }
 
     pub fn within_bounds(&self, bounds: &ObservationBounds) -> bool {

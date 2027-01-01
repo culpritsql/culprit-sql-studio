@@ -1,6 +1,8 @@
-use crate::activity::reads::held::fixture::{details, metadata};
+use crate::activity::reads::held::fixture::{details, metadata, of_procedure, procedure};
 use crate::activity::reads::held::page_targets::fixture::participant;
+use crate::activity::reads::roster::fixture::poll;
 use crate::instance::fixture::{epoch, metadata as platform};
+use crate::reads::{Answers, CUSTOMER_VALUE};
 use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadResult;
 use crate::session::scripted::FakeRead;
@@ -53,6 +55,25 @@ pub fn row(edition: i64) -> NativeRow {
         ("worker_blocking_execution_context_id".into(), Val::Null),
     ]);
     NativeRow::of(&fields.iter().map(|(key, value)| (key.as_str(), value.clone())).collect::<Vec<_>>())
+}
+
+/// A request that a poll saw waiting for a worker, and what the server says then. It runs a statement of its client in the
+/// first recording, and one of a procedure in the second.
+pub fn recordings() -> Vec<Answers> {
+    // One statement has three results. Answers with the same parts would be for three statements.
+    const RESULTS: [&[&str]; 3] =
+        [&["DECLARE @chosen table("], &["DECLARE @waiting table("], &["DECLARE @queue table("]];
+    let waits = [("wait_type", Val::Text("THREADPOOL".into())), ("blocking_session_id", Val::Int(0))];
+    let sql = format!("SELECT '{CUSTOMER_VALUE}'");
+    let answers = |task: &NativeRow, text| {
+        let mut answers = poll(vec![replace(&metadata(42), &waits)]);
+        answers.extend(RESULTS.into_iter().zip(batch(task)));
+        answers.push((&["sys.dm_exec_sql_text("], vec![text]));
+        answers
+    };
+    let client = row(3);
+    let module = replace(&client, &[("sql_handle", procedure())]);
+    vec![answers(&client, details(0, &sql)), answers(&module, of_procedure(0, &sql))]
 }
 
 /// Where the replies of an instance are. Azure SQL Database skips the initial epoch and the final instance metadata and epoch.

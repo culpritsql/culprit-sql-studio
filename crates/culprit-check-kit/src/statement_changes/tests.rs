@@ -257,7 +257,9 @@ fn the_statements_that_did_most_are_listed_and_the_others_are_one_sum() {
     assert_eq!((since.unchanged, since.unlisted.statements, since.unlisted.without_earlier), (1, unlisted, 0));
     let calls: u64 = (0..140).filter(|id| ![1, 2].contains(id)).map(|id| id + 1).sum();
     assert_eq!(since.unlisted.totals[0], count(RuntimeMetricKey::Executions, calls));
-    assert_eq!(since.unlisted.extent, WorkExtent::AtLeast, "the server records no start of an entry");
+    assert_eq!(since.unlisted.extent, WorkExtent::Exact, "the server has removed no entry since");
+    let evicted = read(first.memory.as_ref(), &epoch(5), &busy);
+    assert_eq!(evicted.since().unlisted.extent, WorkExtent::AtLeast, "it can have been one of these");
     assert_eq!(since.unlisted.highest[..2], ran(139, 140).totals[..2], "the first one without a place");
     for part in [1, 7, 199] {
         let parts = read_in_parts(first.memory.as_ref(), &epoch(4), None, &busy, part);
@@ -481,6 +483,34 @@ fn the_sum_of_the_others_says_whether_it_can_be_too_small() {
     );
     assert_eq!(others(5, since(ran(9_001, 5), restarted)), (1, calls(5), WorkExtent::AtLeast));
     assert_eq!(others(4, since(ran(9_001, 5), start)), (1, None, WorkExtent::AtLeast), "the read before missed it");
+    assert_eq!(others(4, ran(9_001, 5)), (1, calls(5), WorkExtent::Exact), "new on a server that records no start");
+    assert_eq!(others(5, ran(9_001, 5)), (1, calls(5), WorkExtent::AtLeast), "or it was removed and came back");
+}
+
+#[test]
+fn a_sum_that_fell_shows_a_reset_that_the_server_does_not_mention() {
+    let ran_before = |id| ran(id, if id == 0 { 500 } else { 10 });
+    let first = read(None, &epoch(4), &(0..100).map(ran_before).collect::<Vec<_>>());
+    // The first sixty run and take all places. Statement 100 is new and has none.
+    let next = |of_the_first| {
+        let calls = |id| match id {
+            0 => of_the_first,
+            1..60 => 11,
+            60..100 => 10,
+            _ => 1,
+        };
+        let next = read(first.memory.as_ref(), &epoch(4), &at(LATER, (0..=100).map(|id| ran(id, calls(id))).collect()));
+        let unlisted = &next.since().unlisted;
+        (next.ids().len(), unlisted.statements, unlisted.extent)
+    };
+    assert_eq!(next(511), (60, 1, WorkExtent::Exact));
+    assert_eq!(next(11), (60, 1, WorkExtent::AtLeast), "somebody has reset the first one, so maybe this one too");
+
+    let runs = |calls| count(RuntimeMetricKey::Executions, calls);
+    let time = |ms| StatementCounter { total: MeasurementValue::Real(ms), ..ran(1, 1).totals[1].clone() };
+    assert!(a_sum_fell(&[runs(10), time(10.0)], &[runs(9), time(12.0)]));
+    assert!(!a_sum_fell(&[runs(10), time(10.0)], &[runs(10), time(9.9)]), "fractions add up to more in another order");
+    assert!(!a_sum_fell(&[runs(10)], &[time(9.0)]) && !a_sum_fell(&[], &[runs(1)]), "nothing to compare");
 }
 
 #[test]
@@ -530,11 +560,14 @@ fn a_restarted_entry_and_one_without_a_start_are_told_apart() {
     };
     assert_eq!(reading(&earlier, &since(ran(1, 8), RESET), true), Some((true, WorkExtent::Exact)));
     assert_eq!(reading(&earlier, &since(ran(1, 8), LATER), false), Some((false, WorkExtent::AtLeast)));
-    assert_eq!(reading(&earlier, &ran(1, 8), false), Some((true, WorkExtent::AtLeast)));
+    assert_eq!(reading(&earlier, &ran(1, 8), false), Some((true, WorkExtent::Exact)));
+    assert_eq!(reading(&earlier, &ran(1, 8), true), Some((true, WorkExtent::AtLeast)));
+    assert_eq!(reading(&earlier, &ran(1, 3), false), Some((false, WorkExtent::AtLeast)), "a counter fell");
     let new = &EarlierTotals::Absent;
     assert_eq!(reading(new, &since(ran(1, 8), LATER), false), Some((false, WorkExtent::Exact)));
     assert_eq!(reading(new, &since(ran(1, 8), LATER), true), Some((false, WorkExtent::AtLeast)));
-    assert_eq!(reading(new, &ran(1, 8), false), Some((false, WorkExtent::AtLeast)));
+    assert_eq!(reading(new, &ran(1, 8), false), Some((false, WorkExtent::Exact)));
+    assert_eq!(reading(new, &ran(1, 8), true), Some((false, WorkExtent::AtLeast)));
     assert_eq!(reading(&EarlierTotals::NotListed, &ran(1, 8), false), None);
 }
 
@@ -654,6 +687,30 @@ fn a_saved_read_says_what_each_statement_did_since_the_one_before() {
     assert_eq!((times(|_| ()), times(removed), times(|read| read.all.removals = None)), (Some(0), Some(1), None));
     let restarted = vec![work("1", 15, Exact), work("2", 3, AtLeast), work("3", 4, AtLeast)];
     assert_eq!(Saved::answer(removed), Some((AtLeast, restarted)), "a new one can have been there before");
+
+    // Without a recorded start, each of them is only known if the server can't have lost anything.
+    let silent = |read: &mut Saved| {
+        for (sample, earlier) in &mut read.listed {
+            sample.reset = ResetMarker::Unknown;
+            if let Some(EarlierTotals::Counted { reset, .. }) = earlier {
+                *reset = ResetMarker::Unknown;
+            }
+        }
+    };
+    let at_least = vec![work("1", 15, AtLeast), work("2", 3, AtLeast), work("3", 4, AtLeast)];
+    assert_eq!(Saved::answer(silent), Some((Exact, all.clone())));
+    let lost: [fn(&mut Saved); 3] = [
+        |read| read.all.removals = Some(Counter::new(5)),
+        |read| read.all.removals = None,
+        |read| read.all.totals = vec![count(RuntimeMetricKey::Executions, 799)],
+    ];
+    for lose in lost {
+        let changed = |read: &mut Saved| {
+            silent(read);
+            lose(read);
+        };
+        assert_eq!(Saved::answer(changed), Some((AtLeast, at_least.clone())));
+    }
 
     let unknown = |at: usize| move |read: &mut Saved| read.listed[at].1 = Some(EarlierTotals::NotListed);
     assert_eq!(Saved::answer(unknown(1)), Some((AtLeast, vec![all[0].clone(), all[2].clone()])));

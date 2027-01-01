@@ -1,6 +1,7 @@
 use crate::scan::{REDO_WAIT_COUNT, ScanOperations, redo_waits};
-use crate::{probe::Probe, reads::Flavor, reads::session::query_with, reads::sources, reads::variables as vars};
-use culprit_model::Coverage;
+use crate::{catalog::Kind, reads::native::catalog};
+use crate::{probe::Probe, reads::Flavor, reads::sources, reads::variables as vars};
+use culprit_model::{Coverage, coverage::UnopenedTables};
 
 pub async fn collect(conn: &mut impl crate::reads::session::QueryRead, probe: &Probe) -> (ScanOperations, Coverage) {
     let mut coverage = Coverage::default();
@@ -8,10 +9,16 @@ pub async fn collect(conn: &mut impl crate::reads::session::QueryRead, probe: &P
     if let Some(status) = coverage.read(&sources::REDO_PRESSURE, vars::status(conn, &[REDO_WAIT_COUNT]).await) {
         result.redo_waits = status.get(REDO_WAIT_COUNT).map(|count| redo_waits(*count, probe.started_at.clone()));
     }
-    let sql = crate::reads::native::catalog::AUTO_INCREMENT_QUERY;
-    let schema = crate::catalog::schema_parameters(sql, &probe.database);
-    if let Some(rows) = coverage.read_rows(&sources::SEQUENCE_CAPACITY, query_with(conn, sql, schema).await) {
+    let server = (probe.flavor, probe.version.as_str());
+    let sql = |held| catalog::auto_increment_query(server.0, server.1, held);
+    let rows = super::catalog::numbers_of_tables(conn, &probe.database, server, sql).await;
+    if let Some(rows) = coverage.read_rows(&sources::SEQUENCE_CAPACITY, rows) {
+        let mut unopened = vec![];
         for r in rows {
+            if let Ok(Some(table)) = catalog::unopened(Kind::Sequences, &r, &probe.database) {
+                unopened.push(table);
+                continue;
+            }
             let column_type = r.string("column_type");
             if crate::auto_increment::integer_bounds(&column_type).is_none() {
                 coverage.partial(
@@ -30,6 +37,10 @@ pub async fn collect(conn: &mut impl crate::reads::session::QueryRead, probe: &P
             ) {
                 result.allocators.push(seq);
             }
+        }
+        if !unopened.is_empty() {
+            let tables = UnopenedTables::new(unopened.len() as u64, unopened);
+            coverage.partial(&sources::SEQUENCE_CAPACITY, tables.message(Kind::Sequences.source()));
         }
     }
     if probe.flavor == Flavor::Mariadb {

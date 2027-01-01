@@ -1,5 +1,6 @@
 //! SQL Server source-question declaration and shared worker authority.
 use culprit_model::{
+    SharedResourceKind,
     i18n::{Message, MessageValue},
     message,
 };
@@ -7,7 +8,11 @@ use culprit_protocol::{
     DatasetFields,
     own_datasets::OwnQuestions,
     own_followups::{CauseQuestions, FollowupCause},
-    source_read::{QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotRows},
+    recipes::Trigger,
+    source_read::{
+        QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SameAs, SnapshotQuestion, SnapshotRows,
+        SourceReadExecutionScope,
+    },
 };
 mod answers;
 pub mod current_work;
@@ -27,7 +32,12 @@ mod scopes;
 pub mod statement_definitions;
 pub mod temporary;
 pub mod workers;
-use crate::{dataset::MssqlDataset, facts::MssqlFact, request_work::workers::WORKER_SCOPES};
+use crate::{
+    dataset::MssqlDataset,
+    facts::MssqlFact,
+    questions::{COMPILATIONS, QUESTIONS},
+    request_work::workers::WORKER_SCOPES,
+};
 use culprit_protocol::NativeReadContext;
 
 pub use prerequisite::{CurrentExecutionPrerequisite, MssqlPrerequisite};
@@ -58,6 +68,24 @@ fn unknown_role(original: &NativeReadContext, answer: &NativeReadContext) -> Opt
     ))
 }
 
+/// Whether an answer comes from the server and the role of its original. If that server hides its start, the answer had to show
+/// when it came in that it can do without.
+pub(crate) fn is_from_the_server_of(
+    question: MssqlQuestion,
+    answer: &NativeReadContext,
+    original: &NativeReadContext,
+) -> bool {
+    SourceReadExecutionScope::under(definition(question).policy, answer)
+        .is_ok_and(|scope| scope.matches_original_context(original))
+}
+
+/// Where the question may be asked: in a database, and also on a whole server if a request can be found there as well.
+pub(crate) const fn authority(question: MssqlQuestion) -> ReadAuthority {
+    definition(question).policy.authority
+}
+
+pub(crate) const DATABASE_OR_SERVER: ReadAuthority = ReadAuthority::LocalOrShared(&[SharedResourceKind::Instance]);
+
 pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<DatasetFields<MssqlDataset>> {
     match question {
         MssqlQuestion::CompilationHistory => SnapshotQuestion {
@@ -66,6 +94,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<DatasetFiel
             policy: ReadPolicy {
                 order: 0,
                 authority: ReadAuthority::Local,
+                needs_same: SameAs::Database,
                 source: ReadSource::Collection,
                 needs_live_episode: false,
                 prompt: None,
@@ -79,6 +108,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<DatasetFiel
             policy: ReadPolicy {
                 order: 1,
                 authority: ReadAuthority::Local,
+                needs_same: SameAs::Run,
                 source: ReadSource::Collection,
                 needs_live_episode: false,
                 prompt: None,
@@ -92,6 +122,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<DatasetFiel
             policy: ReadPolicy {
                 order: 2,
                 authority: ReadAuthority::Local,
+                needs_same: SameAs::Run,
                 source: ReadSource::Collection,
                 needs_live_episode: true,
                 prompt: Some(|| message!("view.tempdb_question.question")),
@@ -105,6 +136,7 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<DatasetFiel
             policy: ReadPolicy {
                 order: 5,
                 authority: ReadAuthority::LocalOrShared(WORKER_SCOPES),
+                needs_same: SameAs::Run,
                 source: ReadSource::Selected(WORKER_QUEUE_SOURCE),
                 needs_live_episode: true,
                 prompt: Some(|| message!("view.worker_starvation.question")),
@@ -117,7 +149,8 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<DatasetFiel
             rows: SnapshotRows::Unscoped,
             policy: ReadPolicy {
                 order: 6,
-                authority: ReadAuthority::Local,
+                authority: DATABASE_OR_SERVER,
+                needs_same: SameAs::Run,
                 source: ReadSource::Collection,
                 needs_live_episode: false,
                 prompt: Some(|| message!("view.relational_input_question.question")),
@@ -130,7 +163,8 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<DatasetFiel
             rows: SnapshotRows::Restricted,
             policy: ReadPolicy {
                 order: 7,
-                authority: ReadAuthority::Local,
+                authority: DATABASE_OR_SERVER,
+                needs_same: SameAs::Request,
                 source: ReadSource::Fixed(crate::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE),
                 needs_live_episode: true,
                 prompt: Some(|| message!("view.execution_profile.question")),
@@ -143,7 +177,8 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<DatasetFiel
             rows: SnapshotRows::Restricted,
             policy: ReadPolicy {
                 order: 8,
-                authority: ReadAuthority::Local,
+                authority: DATABASE_OR_SERVER,
+                needs_same: SameAs::Request,
                 source: ReadSource::Collection,
                 needs_live_episode: true,
                 prompt: None,
@@ -156,7 +191,8 @@ pub const fn definition(question: MssqlQuestion) -> SnapshotQuestion<DatasetFiel
             rows: SnapshotRows::Unscoped,
             policy: ReadPolicy {
                 order: 10,
-                authority: ReadAuthority::Local,
+                authority: DATABASE_OR_SERVER,
+                needs_same: SameAs::Run,
                 source: ReadSource::Selected(statement_definitions::STATEMENT_DEFINITIONS_SOURCE),
                 // The cache keeps a statement longer than its session.
                 needs_live_episode: false,
@@ -175,11 +211,15 @@ fn questions_about(cause: &FollowupCause<'_>) -> CauseQuestions<MssqlQuestion> {
         FollowupCause::CurrentWork(_) => {
             CauseQuestions::Asks(&[MssqlQuestion::CurrentExecutionProfile, MssqlQuestion::RelationalInputContext])
         }
-        FollowupCause::FailedRuns { .. } => CauseQuestions::Asks(&[MssqlQuestion::CompilationHistory]),
+        FollowupCause::StatementHour { trigger, .. }
+            if QUESTIONS.of(Trigger::Shared(*trigger)).includes(COMPILATIONS) =>
+        {
+            CauseQuestions::Asks(&[MssqlQuestion::CompilationHistory])
+        }
         // The plan of a request that is over can still be in the cache.
         FollowupCause::UnseenWork(_) => CauseQuestions::Asks(&[MssqlQuestion::StatementDefinitions]),
         // The general question about a lock names everybody who takes part.
-        FollowupCause::LockWait(_) => CauseQuestions::NoQuestion,
+        FollowupCause::LockWait(_) | FollowupCause::StatementHour { .. } => CauseQuestions::NoQuestion,
     }
 }
 
@@ -231,8 +271,8 @@ mod tests {
         };
         // The poll names the role. The answer doesn't.
         let asked = SharedResourceReadScope::from_context(&read(Some(true))).unwrap();
-        assert!(asked.matches_context(&read(None)));
-        assert!(asked.matches_context(&read(Some(false))), "another database of the same pool");
+        assert!(asked.is_place_of(&read(None)));
+        assert!(asked.is_place_of(&read(Some(false))), "another database of the same pool");
     }
 
     /// What was asked without the role of the original is also accepted without it, and says so.
@@ -295,13 +335,12 @@ mod tests {
     }
 
     #[test]
-    fn a_client_that_takes_no_result_is_explained_by_a_question_which_needs_the_live_request() {
+    fn the_memory_of_a_client_that_takes_no_result_is_asked_about_only_while_the_request_lives() {
         let session = NativeActivityIdentity { id: "51".into(), generation: "2020-01-01T10:00:00.003".into() };
         let key = ActivityKey { session, request: None, transaction: None };
         let cause = FollowupCause::ClientOutput { key: &key, statement: None };
-        let question = questions_about(&cause).first().unwrap();
-        assert_eq!(question, MssqlQuestion::OutputGrantRetention);
-        assert!(definition(question).policy.needs_live_episode);
+        assert_eq!(questions_about(&cause), CauseQuestions::Asks(&[MssqlQuestion::OutputGrantRetention]));
+        assert!(definition(MssqlQuestion::OutputGrantRetention).policy.needs_live_episode);
         assert_eq!(questions_about(&FollowupCause::LockWait(&key)), CauseQuestions::NoQuestion);
     }
 

@@ -2,7 +2,7 @@
 
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::Counter;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::{dataset::MssqlDataset, query_store::reads::replicas::fixture::row as replica};
 
 use super::*;
 use crate::mssql::{EngineFact, MssqlFact};
@@ -63,7 +63,6 @@ fn authority(at: &str) -> NativeRow {
 
 fn layout_row() -> NativeRow {
     NativeRow::of(&[
-        ("metadata_visibility", Val::Bool(true)),
         ("automatic_tuning", Val::Int(1)),
         ("recommendations", Val::Int(1)),
         ("query_store", Val::Int(1)),
@@ -72,7 +71,13 @@ fn layout_row() -> NativeRow {
         ("hints", Val::Int(1)),
         ("hint_replica", Val::Int(1)),
         ("hint_source", Val::Int(1)),
+        ("no_secondary", Val::Int(0)),
     ])
+}
+
+/// Nobody can say then whose a plan is.
+pub(super) fn two_replica_groups() -> Vec<NativeRow> {
+    vec![replica(1, 1, None), replica(2, 2, Some("a-secondary"))]
 }
 
 fn option_row() -> NativeRow {
@@ -202,6 +207,7 @@ async fn completed_permission_failures_and_unknown_replica_attribution_preserve_
 
     let mut rows = replies();
     rows[6] = Ok(vec![layout_row()]);
+    rows.insert(7, Ok(two_replica_groups()));
     let (mut source, _) = self::source(rows, &request(), Some(1));
     let description = source.describe().await.unwrap();
     let forced = description
@@ -258,13 +264,12 @@ async fn azure_tuning_keeps_its_existing_guid_physical_primary_and_pressure_auth
     let sql = trace_sql(&trace);
     assert!(sql.iter().any(|sql| sql.contains("sys.dm_user_db_resource_governance")));
     assert!(sql.iter().all(|sql| !sql.contains("sys.database_recovery_status")));
-    for (field, value) in [
-        ("incarnation", Val::Null),
-        ("physical_incarnation", Val::Null),
-        ("updateability", Val::Text("READ_ONLY".into())),
-    ] {
-        let (mut invalid, _) =
-            source(vec![Ok(vec![edition(5)]), Ok(vec![replace(&identity, &[(field, value)])])], &request(), Some(1));
+    for field in ["incarnation", "physical_incarnation", "updateability"] {
+        let (mut invalid, _) = source(
+            vec![Ok(vec![edition(5)]), Ok(vec![replace(&identity, &[(field, Val::Null)])])],
+            &request(),
+            Some(1),
+        );
         assert!(invalid.describe().await.is_err(), "{field}");
         assert_eq!(invalid.query_count(), 2);
         assert_eq!(invalid.close().await, SourceShutdown::Quiescent);
@@ -296,14 +301,9 @@ async fn cancellation_missing_authority_wrong_selection_final_changes_and_query_
         assert_eq!(trace.close_count(), 1);
     }
 
-    for (field, value) in [
-        ("database_guid", Val::Null),
-        ("recovery_fork_guid", Val::Null),
-        ("updateability", Val::Null),
-        ("updateability", Val::Text("READ_ONLY".into())),
-    ] {
+    for field in ["database_guid", "recovery_fork_guid", "updateability"] {
         let mut rows = replies();
-        rows[3] = Ok(vec![replace(&authority("2020-01-01T06:00:00Z"), &[(field, value)])]);
+        rows[3] = Ok(vec![replace(&authority("2020-01-01T06:00:00Z"), &[(field, Val::Null)])]);
         let (mut source, _) = source(rows, &request(), Some(1));
         assert!(source.describe().await.is_err(), "{field}");
         assert_eq!(source.query_count(), 4);

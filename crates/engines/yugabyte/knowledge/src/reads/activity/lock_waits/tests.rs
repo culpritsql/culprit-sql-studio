@@ -99,6 +99,6 @@ fn a_view_or_a_history_with_more_than_a_read_takes_is_not_complete() {
     let sample = row(&[("pid", Some("7")), ("tablet", Some("a994aa242378432")), ("sampled_at", Some(AT))]);
     for (rows, complete) in [(500, true), (501, false)] {
         let mut reader = Reader { replies: [Ok(vec![sample.clone(); rows])].into(), ..Reader::default() };
-        assert_eq!(ready(read_samples(&mut reader)).unwrap().is_some(), complete, "{rows}");
+        assert_eq!(ready(read_samples(&mut reader, OwnNode::Function)).unwrap().is_some(), complete, "{rows}");
     }
 }

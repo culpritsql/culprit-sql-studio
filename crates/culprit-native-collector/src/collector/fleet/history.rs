@@ -560,6 +560,7 @@ fn metadata_result(job: &Job, work: FleetWork, more: bool) -> WorkResult {
             unavailable_sources: vec![],
             cut_lists: vec![],
             untracked_sessions: None,
+            hidden_start: None,
             resting_definitions: None,
             capture: None,
             error_code: None,
@@ -568,6 +569,7 @@ fn metadata_result(job: &Job, work: FleetWork, more: bool) -> WorkResult {
             gap: None,
             refused_followup: None,
             followup_delay_ms: None,
+            past_load: false,
             times: Default::default(),
         },
         outcome: if work == FleetWork::SkipCommitted {

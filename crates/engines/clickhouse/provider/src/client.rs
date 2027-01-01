@@ -37,6 +37,8 @@ const STOP_INTERVAL: Duration = Duration::from_secs(1);
 /// A setting that the login's profile doesn't let a statement change.
 const READONLY: u32 = 164;
 const SETTING_CONSTRAINT_VIOLATION: u32 = 452;
+pub(crate) const TIMEOUT_EXCEEDED: u32 = 159;
+pub(crate) const QUERY_WAS_CANCELLED: u32 = 394;
 /// The result passed a limit, Culprit's own or one of the login's profile.
 const RESULT_TOO_LARGE: u32 = 396;
 type Settings = &'static [(&'static str, &'static str)];
@@ -795,9 +797,11 @@ fn clickhouse_failure(status: u16, code: Option<u32>) -> Error {
         Some(497) => {
             (ErrorCode::PermissionDenied, DatabaseFailure::Permission, Some(message!("provider.clickhouse.permission")))
         }
-        Some(159) => (ErrorCode::Timeout, DatabaseFailure::Timeout, Some(message!("provider.clickhouse.timeout"))),
+        Some(TIMEOUT_EXCEEDED) => {
+            (ErrorCode::Timeout, DatabaseFailure::Timeout, Some(message!("provider.clickhouse.timeout")))
+        }
         Some(473) => (ErrorCode::Timeout, DatabaseFailure::Timeout, Some(message!("provider.clickhouse.table_lock"))),
-        Some(394) => (ErrorCode::QueryFailed, DatabaseFailure::Cancelled, None),
+        Some(QUERY_WAS_CANCELLED) => (ErrorCode::QueryFailed, DatabaseFailure::Cancelled, None),
         Some(47 | 60 | 81) => (ErrorCode::QueryFailed, DatabaseFailure::MissingObject, None),
         Some(62) => (ErrorCode::QueryFailed, DatabaseFailure::Syntax, None),
         Some(_) => (ErrorCode::QueryFailed, DatabaseFailure::Other, None),

@@ -10,10 +10,12 @@ use culprit_model::identity::DatabaseIdentity;
 use culprit_model::{CaptureIdentity, StateSourceCoverage};
 use culprit_postgres_knowledge::diagnostic_incident::PostgresDiagnosticIncident;
 use culprit_postgres_knowledge::incident_history::PostgresIncidentFamily;
-use culprit_postgres_knowledge::timescale::jobs::evidence::TimescaleMaterializationObjective;
 use culprit_postgres_knowledge::timescale::jobs::evidence::{
     MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS, TimescaleContinuousAggregate, TimescaleMaterialization,
     TimescaleRelationLabel,
+};
+use culprit_postgres_knowledge::timescale::jobs::evidence::{
+    TimescaleMaterializationObjective, incidents::LateMaterialization,
 };
 fn point() -> TimescaleContinuousAggregate {
     let relation = |schema: &str, name: &str| TimescaleRelationLabel { schema: schema.into(), name: name.into() };
@@ -255,7 +257,10 @@ fn a_deadline_uses_the_source_clock_and_the_exact_materialization_and_objective(
         assert!(matches!(
             incident,
             ProviderIncident::Engine(EngineIncident::Postgres(
-                PostgresDiagnosticIncident::TimescaleMaterializationLate { max_lag_minutes: 60, .. }
+                PostgresDiagnosticIncident::TimescaleMaterializationLate(LateMaterialization {
+                    max_lag_minutes: 60,
+                    ..
+                })
             ))
         ));
         assert!(incident.original_detail(&source, record).is_some());

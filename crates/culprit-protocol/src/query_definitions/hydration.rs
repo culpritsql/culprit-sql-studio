@@ -185,7 +185,7 @@ impl BodyRequest {
         )?;
         let kind = self.versions.first().ok_or_else(invalid)?.kind;
         let mut ids = std::collections::BTreeSet::new();
-        if !self.owner.has_qualified_local_owner()
+        if !self.owner.names_its_database()
             || self.interval.native_id.is_empty()
             || Self::batch_len(&self.versions, &self.budget) != self.versions.len()
             || self.versions.iter().any(|entry| {

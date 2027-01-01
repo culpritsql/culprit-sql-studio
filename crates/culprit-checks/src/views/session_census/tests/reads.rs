@@ -1,5 +1,5 @@
 //! What a census counts in one read of the sessions, and what it says the read left out.
-use super::super::{MAX_CENSUS_PRESENTED_ROWS, explain};
+use super::super::{MAX_CENSUS_PRESENTED_ROWS, explain, presentation_limit};
 use crate::views::activity_fixture::{Point, Source, frame, quiet, request, running, source};
 use culprit_model::{Counter, SourceState, coverage::UnreadLockWaits, t};
 use culprit_protocol::{ActivityPopulation, CollectionStop, reports::session_census_report::SessionCensusReport};
@@ -32,7 +32,7 @@ fn a_long_census_is_shortened_and_still_counted() {
     const LIMIT: usize = MAX_CENSUS_PRESENTED_ROWS;
     let shown = |count: usize| {
         let report = census(&(0..count).map(|at| quiet(&at.to_string())).collect::<Vec<_>>());
-        let said = report.limitations.contains(&t!("view.session_census.limit.presentation"));
+        let said = report.limitations.contains(&presentation_limit());
         assert_eq!(said, report.entries_limited);
         (report.entries.len(), report.observed_rows as usize, said)
     };

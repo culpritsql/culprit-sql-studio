@@ -407,7 +407,8 @@ pub enum DerivedAttributionStatus {
     ActorOnly,
     /// Several waited for each other in a ring, such as a deadlock. Each of them had a part, and none is the one to blame.
     Ring,
-    /// Statements that may be responsible, each with a reason. None of them is confirmed.
+    /// Statements that may be responsible, each with a reason, or something else that likely had a part, such as a login. None
+    /// of them is confirmed.
     CandidatesOnly,
     /// By text and plan, only 1 to 16 named statements can have taken the lock. The server doesn't say that one of them did.
     Narrowed,
@@ -522,6 +523,8 @@ pub enum DerivedParticipantRole {
     LastKnownBlocker,
     /// It held what the affected needed, such as a lock or a latch, without a chain of waits.
     Holder,
+    /// The server keeps old data for it, such as the rows that its open transaction can still see. Nobody has to wait for it.
+    Retainer,
     /// It used part of what ran short, such as memory, workers or the database's time.
     Contributor,
     /// It was there. Nothing says that it had a part in the cause.
@@ -537,6 +540,7 @@ impl DerivedParticipantRole {
             | Self::HeadBlocker
             | Self::LastKnownBlocker
             | Self::Holder
+            | Self::Retainer
             | Self::Contributor
             | Self::Context => false,
         }
@@ -561,6 +565,12 @@ pub enum DerivedPartKind {
     Maintenance,
     /// What the service or the machine allows at most.
     ServiceLimit,
+    /// All connections that have this application name.
+    Application,
+    /// All connections of this login, where nobody knows their application.
+    Login,
+    /// One server of a group that works together, such as a cluster or the replicas of a table.
+    Member,
 }
 
 /// What a session did when it was read.
@@ -767,7 +777,7 @@ mod tests {
         for role in [Affected, Ended, Context] {
             assert!(!role.had_part(), "{role:?}");
         }
-        for role in [IntermediateBlocker, HeadBlocker, LastKnownBlocker, Holder, Contributor] {
+        for role in [IntermediateBlocker, HeadBlocker, LastKnownBlocker, Holder, Retainer, Contributor] {
             assert!(role.had_part(), "{role:?}");
         }
     }

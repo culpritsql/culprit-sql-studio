@@ -1,6 +1,7 @@
 use crate::instance::fixture::{epoch, metadata};
+use crate::reads::{Answers, WITHOUT_RIGHT};
 use crate::resources::reads::history::fixture::instance_pressure_row;
-use crate::row::{NativeRow, Val};
+use crate::row::{NativeRow, Val, integer, replace};
 use crate::session::ReadResult;
 
 pub const MSSQL_AGENT_HISTORY_SOURCE: &str = crate::sources::AGENT_HISTORY.name;
@@ -93,6 +94,49 @@ pub fn layout_rows() -> Vec<NativeRow> {
         .collect()
 }
 
+/// What a login gets that may read the five tables without being an administrator, and what it gets without one of them.
+/// The other one may read only what the jobs and their steps are, so nothing says when they ran or whether they failed.
+pub fn recorded() -> Vec<Answers> {
+    const HISTORY: usize = 2;
+    const ACTIVITY: usize = 3;
+    vec![of_login_without(&[]), of_login_without(&[HISTORY, ACTIVITY])]
+}
+
+fn of_login_without(tables: &[usize]) -> Answers {
+    const LAYOUT: &str = "HAS_PERMS_BY_NAME(wanted.object_name";
+    const WITHOUT: [&[&str]; 5] = [
+        &[WITHOUT_RIGHT, "SELECT ON msdb.dbo.sysjobs", LAYOUT],
+        &[WITHOUT_RIGHT, "SELECT ON msdb.dbo.sysjobsteps", LAYOUT],
+        &[WITHOUT_RIGHT, "SELECT ON msdb.dbo.sysjobhistory", LAYOUT],
+        &[WITHOUT_RIGHT, "SELECT ON msdb.dbo.sysjobactivity", LAYOUT],
+        &[WITHOUT_RIGHT, "SELECT ON msdb.dbo.syssessions", LAYOUT],
+    ];
+    let layout = |hidden: Option<usize>| -> Vec<_> {
+        let row = |row: &NativeRow| {
+            let kind = integer(row, "kind").unwrap();
+            let shown = !tables.iter().chain(&hidden).any(|hidden| *hidden as i64 == kind);
+            replace(row, &[("is_sysadmin", Val::Int(0)), ("object_select", Val::Int(shown.into()))])
+        };
+        layout_rows().iter().map(row).collect()
+    };
+    let active =
+        [("activity_session_id", Val::Int(7)), ("started_without_offset", Val::Text("2020-01-01T07:59:30.000".into()))];
+    let no_session = [("session_id", Val::Null), ("agent_started_without_offset", Val::Null)];
+    let no_service = [("servicename", Val::Null), ("service_status", Val::Null), ("started_with_offset", Val::Null)];
+    let mut answers: Answers = vec![
+        (&[LAYOUT], layout(None)),
+        (&["LEFT JOIN msdb.dbo.sysjobactivity"], vec![replace(&job_row(), &active)]),
+        (&["FROM msdb.dbo.sysjobs j"], vec![job_row()]),
+        (&["FROM msdb.dbo.sysjobsteps"], vec![step_row()]),
+        (&["FROM msdb.dbo.sysjobhistory"], vec![history_row()]),
+        (&["CAST(NULL AS int) AS session_id"], vec![replace(&context_row(), &no_session)]),
+        (&["CAST(NULL AS nvarchar(256)) AS servicename"], vec![replace(&context_row(), &no_service)]),
+        (&["AS agent_started_without_offset"], vec![context_row()]),
+    ];
+    answers.extend(WITHOUT.into_iter().enumerate().map(|(kind, parts)| (parts, layout(Some(kind)))));
+    answers
+}
+
 pub const AT: &str = "2020-01-01T06:00:00Z";
 
 pub const JOB: &str = "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb";
@@ -116,6 +160,7 @@ pub fn job_row() -> NativeRow {
         ("enabled", Val::Int(1)),
         ("start_step_id", Val::Int(1)),
         ("version_number", Val::Int(2)),
+        ("all_rows", Val::Int(1)),
     ];
     for field in [
         "created_without_offset",
@@ -143,6 +188,7 @@ pub fn step_row() -> NativeRow {
         ("step_name", Val::Text("current step".into())),
         ("subsystem", Val::Text("TSQL".into())),
         ("database_name", Val::Text(String::new())),
+        ("all_rows", Val::Int(1)),
     ])
 }
 
@@ -151,6 +197,8 @@ pub fn history_row() -> NativeRow {
         ("observed_at", Val::Text(AT.into())),
         ("job_id", Val::Text(JOB.into())),
         ("instance_id", Val::Int(2147483647)),
+        ("record_before", Val::Null),
+        ("all_rows", Val::Int(1)),
         ("step_id", Val::Int(1)),
         ("step_name", Val::Text("stored step".into())),
         ("run_status", Val::Int(0)),

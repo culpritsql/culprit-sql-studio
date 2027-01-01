@@ -64,9 +64,9 @@ pub(super) fn answered(stages: &SourceReadStages) -> Vec<(&SourceReadPrerequisit
 }
 
 impl SourceReadFocus {
-    /// Whether enough time has passed since the answer that this question continues.
+    /// Whether enough time has passed since the answer that this question continues, or that came too late.
     pub fn continuation_due(&self, episode: &DiagnosticEpisode, cooldown_seconds: u32) -> bool {
-        self.prerequisite.is_due(&answered(&episode.source_reads), cooldown_seconds)
+        self.has_its_turn(episode) && self.prerequisite.is_due(&answered(&episode.source_reads), cooldown_seconds)
     }
 
     /// It has an answer only while the trouble lasts, and nobody has asked it about this incident.
@@ -115,6 +115,10 @@ impl ReadFocus<SourceReadAnswer> for SourceReadFocus {
 
     fn accepts_answer(&self, answer: &SourceReadAnswer) -> bool {
         answer.matches_focus(self)
+    }
+
+    fn came_too_late(&self, answer: &SourceReadAnswer) -> bool {
+        answer.own().came_too_late()
     }
 
     fn shares_answer(&self, asked: &Self, answer: &SourceReadAnswer) -> bool {

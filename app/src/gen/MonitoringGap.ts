@@ -7,6 +7,6 @@ import type { MonitoringGapReason } from "./MonitoringGapReason";
  */
 export type MonitoringGap = { target: string, recipe_id: string | null, reason: MonitoringGapReason, 
 /**
- * What is wrong with the saved connection, or why the server refuses this read.
+ * What is wrong with the saved connection, why the server refuses this read, or what only the log of the server shows.
  */
 cause?: string, };

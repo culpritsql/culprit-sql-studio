@@ -4,7 +4,8 @@ use crate::{
     TelemetryProvider, TelemetryRequest,
 };
 use culprit_collector_host::fleet::enrollment::{
-    self, CAPACITY_UNITS, CATALOG_PERIOD_SECONDS, STANDARD_PERIOD_SECONDS, STATISTICS_PERIOD_SECONDS, SchedulingScope,
+    self, CAPACITY_UNITS, CATALOG_PERIOD_SECONDS, QUERY_STEP_SECONDS, STANDARD_PERIOD_SECONDS,
+    STATISTICS_PERIOD_SECONDS, SchedulingScope,
 };
 use culprit_collector_host::fleet::scheduler::{RESOURCE_GAP, minimum_collection_slot};
 use culprit_core::LiveState;
@@ -19,7 +20,9 @@ use culprit_model::{
     error_detail::CollectionStop,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
 };
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::capture_recipes::DECLARED;
+use culprit_mssql::dataset::MssqlDataset;
+use culprit_mssql::reads::{Repeats, Tried};
 use culprit_native_collector::collector::analytical::test_support::QualificationFixture;
 use culprit_native_collector::collector::analytical::test_support::QualificationFixtureCase;
 use culprit_native_collector::collector::fleet::{FleetBackend, FleetJournal, FleetRunner};
@@ -29,20 +32,21 @@ use culprit_portable_roster::engine_ids;
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::RecipeQualificationState;
 use culprit_protocol::connection::ConnectionSpec;
-use culprit_protocol::recipes::RecipeSubject;
+use culprit_protocol::recipes::{RecipeSubject, WhenBusy};
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, CollectionTarget, FleetCollectionEvent, FleetSummary, MonitoringGapReason,
     NativeReadContext, SourcePartition, SourceShutdown, TelemetryStream,
     collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest, MIN_ACTIVITY_POLL_SECONDS, MonitoringPolicy},
 };
-use std::collections::BTreeSet;
 use std::sync::{
     Mutex,
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
+use std::{cell::Cell, collections::BTreeSet};
 
 #[cfg(feature = "mssql")]
 mod day;
+mod opens_by_itself;
 
 /// What the question about who blocks a PostgreSQL request may ask, with the setup of its session.
 const BLOCKING_QUERIES: u32 = 27;
@@ -64,7 +68,7 @@ fn native_state(fixture: &QualificationFixture) -> Arc<NativeState> {
         context: Mutex::new(NativeReadContext {
             target: fixture.scope.target.clone().into(),
             partition: fixture.scope.partition.clone(),
-            database_writable: Some(fixture.scope.database_writable),
+            database_writable: fixture.scope.database_writable,
             observed_from,
             observed_until,
         }),
@@ -77,6 +81,22 @@ type OpenSource = dyn Fn(&CollectionRequest) -> Result<Box<TelemetrySource>> + S
 struct NativeProvider {
     open: Arc<OpenSource>,
     native: Arc<NativeState>,
+    when_busy: Mutex<WhenBusy>,
+}
+thread_local! {
+    static WHEN_BUSY: Cell<WhenBusy> = const { Cell::new(WhenBusy::WaitsForRoom) };
+}
+/// Whether the read that a scripted server is asked for goes on if its load is too high.
+pub(super) fn when_busy() -> WhenBusy {
+    WHEN_BUSY.get()
+}
+impl NativeProvider {
+    fn opened(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
+        WHEN_BUSY.set(*self.when_busy.lock().unwrap());
+        let source = (self.open)(request);
+        WHEN_BUSY.set(WhenBusy::WaitsForRoom);
+        source
+    }
 }
 #[async_trait::async_trait]
 impl TelemetryProvider for NativeProvider {
@@ -86,11 +106,14 @@ impl TelemetryProvider for NativeProvider {
     ) -> culprit_protocol::lost_read::ReadCheck {
         culprit_protocol::lost_read::ReadCheck::unknown(culprit_protocol::lost_read::EndUnknown::Unsupported)
     }
+    fn next_read_when_busy(&self, when_busy: WhenBusy) {
+        *self.when_busy.lock().unwrap() = when_busy;
+    }
     fn telemetry_source(&self, input: TelemetryRequest<'_>) -> Result<Box<TelemetrySource>> {
         match input {
-            TelemetryRequest::Ordinary(request) => (self.open)(request),
+            TelemetryRequest::Ordinary(request) => self.opened(request),
             TelemetryRequest::Profiled { request, profile } => Ok(Box::new(ProfileRead {
-                source: (self.open)(request)?,
+                source: self.opened(request)?,
                 profile: profile.clone(),
                 native: self.native.clone(),
             })),
@@ -215,17 +238,28 @@ pub(super) fn scripted_registration(
     answer: impl Fn(&str, &CollectionRequest) -> Result<Box<TelemetrySource>> + Send + Sync + 'static,
 ) -> ProviderRegistration {
     let fixture = QualificationFixture::baseline_activity(QualificationFixtureCase::Approve);
-    let (native, answer) = (native_state(&fixture), Arc::new(answer));
-    let factory = Arc::new(move |spec: &ConnectionSpec, _context| {
+    let policy = ProviderConstructionPolicy::DeferredNativeWork;
+    ProviderRegistration::new(
+        engine_ids::MSSQL,
+        scripted_factory(&fixture, answer),
+        policy,
+        vec![fixture.recipe.clone()],
+    )
+    .unwrap()
+    .with_builtin_safety(fixture.component, Arc::new(|_| Ok(false)))
+    .unwrap()
+}
+
+fn scripted_factory(
+    fixture: &QualificationFixture,
+    answer: impl Fn(&str, &CollectionRequest) -> Result<Box<TelemetrySource>> + Send + Sync + 'static,
+) -> crate::ProviderFactory {
+    let (native, answer) = (native_state(fixture), Arc::new(answer));
+    Arc::new(move |spec: &ConnectionSpec, _context| {
         let (database, answer) = (spec.database.clone().unwrap(), answer.clone());
         let open = Arc::new(move |request: &CollectionRequest| answer(&database, request));
-        Ok(Box::new(NativeProvider { open, native: native.clone() }) as Box<dyn Provider>)
-    });
-    let policy = ProviderConstructionPolicy::DeferredNativeWork;
-    ProviderRegistration::new(engine_ids::MSSQL, factory, policy, vec![fixture.recipe.clone()])
-        .unwrap()
-        .with_builtin_safety(fixture.component, Arc::new(|_| Ok(false)))
-        .unwrap()
+        Ok(Box::new(NativeProvider { open, native: native.clone(), when_busy: Mutex::default() }) as Box<dyn Provider>)
+    })
 }
 
 fn registration(
@@ -243,7 +277,7 @@ fn registration(
         engine_ids::MSSQL,
         Arc::new(move |_, _context| {
             calls.factories.fetch_add(1, Ordering::SeqCst);
-            Ok(Box::new(NativeProvider { open: open.clone(), native: calls.clone() }))
+            Ok(Box::new(NativeProvider { open: open.clone(), native: calls.clone(), when_busy: Mutex::default() }))
         }),
         ProviderConstructionPolicy::DeferredNativeWork,
         vec![fixture.recipe.clone()],
@@ -274,7 +308,7 @@ fn setup(
     let mut config = config(root);
     config.inventory.targets[0].schedules.clear();
     config.source_credentials.clear();
-    config.monitoring = MonitoringPolicy::Standard { budget: fixture.request().budget };
+    config.monitoring = MonitoringPolicy::Standard { budget: Some(fixture.request().budget) };
     let native = native_state(fixture);
     let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(engine_ids::MSSQL, registration(fixture, native.clone(), profile_intake))
@@ -605,7 +639,7 @@ async fn revocation_between_source_calls_withholds_new_work_but_keeps_the_origin
         .unwrap();
     let reads = fixture.clone();
     let open: Arc<OpenSource> = Arc::new(move |_| Ok(reads.telemetry_source()));
-    let provider = NativeProvider { open, native: native.clone() };
+    let provider = NativeProvider { open, native: native.clone(), when_busy: Mutex::default() };
     let mut source = registration.profile_source(&provider, &request, profile).unwrap();
     source.describe().await.unwrap();
     assert_eq!(native.source_queries.load(Ordering::SeqCst), 1);
@@ -709,7 +743,7 @@ fn builtin_pg_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<AtomicU
     let mut config = config(root);
     config.inventory.targets[0].schedules.clear();
     config.source_credentials.clear();
-    config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
+    config.monitoring = MonitoringPolicy::default();
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
     let declared = culprit_provider_roster::postgres::declaration();
@@ -849,7 +883,7 @@ fn builtin_mssql_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<Atom
     let mut config = config(root);
     config.inventory.targets[0].schedules.clear();
     config.source_credentials.clear();
-    config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
+    config.monitoring = MonitoringPolicy::default();
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
     let registration = ProviderRegistration::declared_with(
@@ -881,32 +915,64 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     let mut enrolled: Vec<&str> = plan.summary.automatic.iter().map(|entry| entry.recipe_id.as_str()).collect();
     enrolled.sort_unstable();
-    assert_eq!(
-        enrolled,
-        [
-            "mssql.activity",
-            "mssql.check-constraints",
-            "mssql.cleanup",
-            "mssql.columns",
-            "mssql.deadlock-history",
-            "mssql.foreign-keys",
-            "mssql.index-operations",
-            "mssql.indexes",
-            "mssql.missing-indexes",
-            "mssql.objects",
-            "mssql.operational",
-            "mssql.partitions",
-            "mssql.plan-cache-summary",
-            "mssql.query-history",
-            "mssql.replication",
-            "mssql.resource-history",
-            "mssql.settings",
-            "mssql.statistics",
-            "mssql.tables",
-            "mssql.triggers",
-            "mssql.wait-counters",
-        ]
-    );
+    let mut expected = vec![
+        "mssql.activity",
+        "mssql.check-constraints",
+        "mssql.cleanup",
+        "mssql.columns",
+        "mssql.database-native-failures",
+        "mssql.deadlock-history",
+        "mssql.foreign-keys",
+        "mssql.indexes",
+        "mssql.objects",
+        "mssql.operational",
+        "mssql.partitions",
+        "mssql.query-history",
+        "mssql.replication",
+        "mssql.resource-history",
+        "mssql.settings",
+        "mssql.statistics",
+        "mssql.tables",
+        "mssql.triggers",
+    ];
+    // A read says itself whether a new connection reads it, and how often. The ones above go as often as on every engine.
+    let declared = DECLARED.iter().filter(|read| read.subjects.contains(&RecipeSubject::Database));
+    let declared: Vec<_> = declared.map(Tried::of).collect();
+    for read in declared.iter().filter(|read| read.repeats != Repeats::AsForEveryEngine) {
+        assert!(!expected.contains(&read.id), "{} says itself how often, take it out of this list", read.id);
+    }
+    let period =
+        |id: &str| plan.summary.automatic.iter().find(|entry| entry.recipe_id == id).map(|entry| entry.every_seconds);
+    // How often every engine reads these.
+    for id in &expected {
+        let seconds = match *id {
+            "mssql.activity" | "mssql.deadlock-history" => MIN_ACTIVITY_POLL_SECONDS,
+            "mssql.query-history" => QUERY_STEP_SECONDS,
+            "mssql.statistics" => STATISTICS_PERIOD_SECONDS,
+            "mssql.check-constraints"
+            | "mssql.columns"
+            | "mssql.foreign-keys"
+            | "mssql.indexes"
+            | "mssql.objects"
+            | "mssql.partitions"
+            | "mssql.tables"
+            | "mssql.triggers" => CATALOG_PERIOD_SECONDS,
+            _ => STANDARD_PERIOD_SECONDS,
+        };
+        assert_eq!(period(id), Some(seconds), "{id}");
+    }
+    for read in declared {
+        match read.repeats {
+            Repeats::EverySeconds(seconds) => {
+                expected.push(read.id);
+                assert_eq!(period(read.id), Some(seconds), "{}", read.id);
+            }
+            Repeats::AsForEveryEngine => assert!(expected.contains(&read.id), "{} has no period above", read.id),
+            Repeats::WhenAsked => {}
+        }
+    }
+    expected.sort_unstable();
+    assert_eq!(enrolled, expected);
     assert!(
         plan.profiles.values().all(|profile| profile.qualification().is_none() && profile.builtin_policy().is_some())
     );
@@ -930,6 +996,21 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
     };
     config.inventory.targets.push(shared_target);
     let with_instance = Enrollment::resolve(&workspace, &config).unwrap();
+    let shared = |id: &str| {
+        let found = with_instance.summary.automatic.iter().find(|entry| entry.recipe_id == id);
+        found.map(|entry| entry.every_seconds)
+    };
+    assert_eq!(shared("mssql.system-health-deadlocks"), Some(MIN_ACTIVITY_POLL_SECONDS));
+    assert_eq!(shared("mssql.instance-activity"), Some(MIN_ACTIVITY_POLL_SECONDS));
+    for id in [
+        "mssql.agent-jobs",
+        "mssql.instance-wait-counters",
+        "mssql.memory-failures",
+        "mssql.native-failures",
+        "mssql.shared-operational",
+    ] {
+        assert_eq!(shared(id), Some(STANDARD_PERIOD_SECONDS), "{id}");
+    }
     let mut instance_enrolled: Vec<&str> = with_instance
         .summary
         .automatic
@@ -941,8 +1022,11 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
     assert_eq!(
         instance_enrolled,
         [
+            "mssql.agent-jobs",
+            "mssql.instance-activity",
             "mssql.instance-wait-counters",
             "mssql.memory-failures",
+            "mssql.native-failures",
             "mssql.shared-operational",
             "mssql.system-health-deadlocks",
         ]
@@ -1002,7 +1086,7 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
 fn five_databases(root: &Path, groups: &[&str]) -> (CollectorConfig, Workspace, Arc<AtomicUsize>) {
     let (mut config, workspace, calls) = builtin_mssql_workspace(root);
     let budget = CollectionBudget { total_timeout_ms: 15_000, statement_timeout_ms: 1_500, ..Default::default() };
-    config.monitoring = MonitoringPolicy::Standard { budget: budget.clone() };
+    config.monitoring = MonitoringPolicy::Standard { budget: Some(budget.clone()) };
     let mut template = config.inventory.targets.remove(0);
     for (dataset, id, every_seconds) in
         [(MssqlDataset::HyperscaleLogComponents, "log", 900), (MssqlDataset::Tuning, "tuning", 3600)]
@@ -1051,7 +1135,12 @@ fn five_databases_share_three_groups_without_losing_polls_history_or_the_supplem
     assert_eq!(serde_json::to_value(&preview).unwrap(), serde_json::to_value(&enrollment.summary).unwrap());
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     assert_eq!(preview.explicit_schedules, 10);
-    assert_eq!(preview.automatic.len(), 5 * 21);
+    let is_standard = |read: &&culprit_mssql::capture_recipes::CaptureRead| {
+        read.purpose.serves(RecipePurpose::Baseline) && read.subjects.contains(&RecipeSubject::Database)
+    };
+    let standard = culprit_mssql::capture_recipes::DECLARED.iter().filter(is_standard).count();
+    assert!(standard >= 21, "a read of standard monitoring is gone: {standard}");
+    assert_eq!(preview.automatic.len(), 5 * standard);
     for target in &enrollment.inventory.unwrap().targets {
         let period = |name| target.schedules.iter().find(|job| job.id == name).unwrap().every_seconds;
         assert_eq!(period("log"), 900);
@@ -1066,7 +1155,7 @@ fn five_databases_share_three_groups_without_losing_polls_history_or_the_supplem
 /// The planner leaves a poll enough room for the longest other read of its server. By default that is ClickHouse's
 /// operational read or its node health read, which may take 60 seconds each. If their limit falls, so does this period.
 fn clickhouse_poll_seconds(recipes: &[RecipeDescriptor]) -> u32 {
-    let baselines = recipes.iter().filter(|recipe| recipe.purpose == RecipePurpose::Baseline);
+    let baselines = recipes.iter().filter(|recipe| recipe.purpose.serves(RecipePurpose::Baseline));
     let longest = baselines.map(|recipe| minimum_collection_slot(&recipe.budget) - RESOURCE_GAP).max().unwrap();
     // The room is the longest read and its 2 seconds of rest. The poll takes 4 seconds with its own rest, and both fit
     // into three quarters of the period.
@@ -1099,17 +1188,7 @@ fn without_configured_budget(
     for (index, subject) in subjects.iter().enumerate() {
         config.inventory.targets.push(FleetTarget {
             id: format!("target-{index}"),
-            subject: match subject {
-                RecipeSubject::Database => CollectionSubject::Database,
-                RecipeSubject::Shared(kind) => CollectionSubject::Shared {
-                    resource: SharedResourceIdentity {
-                        engine: engine.clone(),
-                        kind: *kind,
-                        namespace: NativeIdentity::new("fixture-network"),
-                        native: NativeIdentity::new("fixture-instance"),
-                    },
-                },
-            },
+            subject: crate::registry::played_subject(&engine, subject),
             ..template.clone()
         });
     }
@@ -1125,28 +1204,37 @@ fn without_configured_budget(
     (config, workspace)
 }
 
-/// The incident about a member that its group lacks needs these lists, and nobody would schedule them by hand.
+/// The incidents about an error in its log, about a member that its group or cluster lacks and about a thread pool that
+/// stands still need these reads, and nobody would schedule them by hand. MySQL and MariaDB are one engine here. A read
+/// that only the other one has is refused as soon as the server says its version.
 #[cfg(feature = "mysql")]
 #[test]
-fn a_mysql_server_in_the_inventory_lists_its_group_every_five_minutes_without_a_schedule_of_its_own() {
+fn a_mysql_server_in_the_inventory_gives_its_errors_and_its_state_without_a_schedule_of_its_own() {
     let root = tempfile::tempdir().unwrap();
     let registration = crate::registry::registration(engine_ids::MYSQL).unwrap();
     let server = RecipeSubject::Shared(SharedResourceKind::Instance);
     let (config, workspace) = without_configured_budget(root.path(), registration, &[server]);
     let plan = Enrollment::resolve(&workspace, &config).unwrap();
     let reads = plan.summary.automatic.iter().map(|read| (read.recipe_id.as_str(), read.every_seconds));
-    assert_eq!(reads.collect::<Vec<_>>(), [("mysql.group-replication", 300)]);
+    let expected = [
+        ("mysql.native-failures", 300),
+        ("mysql.group-replication", 300),
+        ("mariadb.galera", 60),
+        ("mariadb.thread-pool", 60),
+    ];
+    assert_eq!(reads.collect::<Vec<_>>(), expected);
 }
 
 /// Its own limit can allow a read far more, for a configuration that asks for it. SQL Server's query history has 100,000.
 #[test]
-fn no_scheduled_read_of_any_engine_takes_more_than_500_rows_unless_a_budget_is_configured() {
+fn a_poll_lists_1000_sessions_and_no_other_read_takes_more_than_500_rows_unless_a_budget_is_configured() {
     let mut scheduled = 0;
-    let mut larger = Vec::new();
+    let mut wrong = Vec::new();
     for owner in culprit_portable_roster::builtin_roster().engines() {
         let Ok(registration) = crate::registry::registration(owner.id()) else { continue };
         let recipes = registration.telemetry_recipes().iter().filter(|recipe| {
-            recipe.purpose == RecipePurpose::Baseline && matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_))
+            recipe.purpose.serves(RecipePurpose::Baseline)
+                && matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_))
         });
         for subject in distinct(recipes.flat_map(|recipe| recipe.subjects.iter().copied())) {
             let root = tempfile::tempdir().unwrap();
@@ -1164,14 +1252,42 @@ fn no_scheduled_read_of_any_engine_takes_more_than_500_rows_unless_a_budget_is_c
             assert!(unplanned.is_none(), "{} {subject:?}: {unplanned:?}", owner.id());
             for read in plan.inventory.unwrap().targets.iter().flat_map(|target| &target.schedules) {
                 scheduled += 1;
-                if read.budget.max_snapshot_rows > 500 {
-                    larger.push((read.id.clone(), read.budget.max_snapshot_rows));
+                let expected = match read.collection {
+                    ScheduledCollection::Activity { .. } => 1_000..=1_000,
+                    _ => 1..=500,
+                };
+                if !expected.contains(&read.budget.max_snapshot_rows) {
+                    wrong.push((read.id.clone(), read.budget.max_snapshot_rows));
                 }
             }
         }
     }
-    assert!(larger.is_empty(), "reads that take more than 500 rows: {larger:?}");
+    assert!(wrong.is_empty(), "reads with another number of rows: {wrong:?}");
     assert!(scheduled > 0);
+}
+
+/// The list of sessions is the poll's own rule. A budget is a rule for everything that the collector reads.
+#[cfg(feature = "mssql")]
+#[test]
+fn a_poll_and_a_catalog_read_share_a_configured_limit_and_have_their_own_without_one() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut config, workspace, _) = builtin_mssql_workspace(root.path());
+    for (configured, sessions, tables, followup) in
+        [(None, 1_000, 500, 500), (Some(300), 300, 300, 300), (Some(5_000), 1_000, 5_000, 5_000)]
+    {
+        let budget = configured.map(|rows| CollectionBudget { max_snapshot_rows: rows, ..Default::default() });
+        config.monitoring = MonitoringPolicy::Standard { budget };
+        let plan = Enrollment::resolve(&workspace, &config).unwrap();
+        let schedules = &plan.inventory.as_ref().unwrap().targets[0].schedules;
+        let rows = |id: &str| schedules.iter().find(|read| read.id == id).unwrap().budget.max_snapshot_rows;
+        assert_eq!((rows("mssql.activity"), rows("mssql.tables")), (sessions, tables), "{configured:?}");
+        let asked = plan
+            .backend(&workspace)
+            .investigation_budget("fixture", &CollectionSubject::Database, TelemetryCollection::Activity)
+            .unwrap()
+            .unwrap();
+        assert_eq!(asked.max_snapshot_rows, followup, "{configured:?}: a question after a poll");
+    }
 }
 
 /// Only a poll that counts as looking for incidents gets the 60 seconds. Every other read waits longer.
@@ -1186,7 +1302,7 @@ fn every_activity_and_deadlock_read_of_every_engine_is_polled_each_minute() {
         let expected: Vec<_> = recipes
             .iter()
             .filter(|recipe| {
-                recipe.purpose == RecipePurpose::Baseline
+                recipe.purpose.serves(RecipePurpose::Baseline)
                     && matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_))
                     && matches!(
                         recipe.selector,
@@ -1195,7 +1311,7 @@ fn every_activity_and_deadlock_read_of_every_engine_is_polled_each_minute() {
                         )
                     )
             })
-            .flat_map(|recipe| recipe.subjects.iter().map(|subject| (recipe.id.clone(), *subject)))
+            .flat_map(|recipe| recipe.subjects.iter().map(move |subject| (recipe, *subject)))
             .collect();
         if expected.is_empty() {
             continue;
@@ -1206,47 +1322,49 @@ fn every_activity_and_deadlock_read_of_every_engine_is_polled_each_minute() {
         let preview = Enrollment::preview(&workspace, &config).unwrap();
         for (recipe, subject) in expected {
             let target = format!("target-{}", subjects.iter().position(|known| *known == subject).unwrap());
-            let schedule = preview.automatic.iter().find(|entry| entry.target == target && entry.recipe_id == recipe);
+            let schedule =
+                preview.automatic.iter().find(|entry| entry.target == target && entry.recipe_id == recipe.id);
             let period = schedule.map(|entry| entry.every_seconds);
-            let wanted = match recipe.as_str() {
+            let wanted = match recipe.id.as_str() {
                 "clickhouse.activity" => clickhouse_poll_seconds(&recipes),
                 _ => MIN_ACTIVITY_POLL_SECONDS,
             };
             polls += 1;
             if period != Some(wanted) {
-                wrong.push(format!("{engine}: {recipe} every {period:?} seconds instead of {wanted}"));
+                let CollectionBudget { max_queries, statement_timeout_ms, total_timeout_ms, .. } = recipe.budget;
+                wrong.push(format!(
+                    "{engine}: {} runs every {period:?} seconds instead of {wanted}. It may send {max_queries} statements, \
+                     each for {statement_timeout_ms} ms and all for {total_timeout_ms} ms",
+                    recipe.id
+                ));
             }
         }
     }
-    assert!(wrong.is_empty(), "polls with the wrong period: {wrong:#?}");
+    assert!(
+        wrong.is_empty(),
+        "A poll that may send too many statements or take too long counts as background work (`ScheduleClass::for_read`). It then \
+         waits for minutes, and other reads go first. Make it smaller: {wrong:#?}"
+    );
     assert!(polls > 0);
 }
 
 #[cfg(feature = "postgres")]
 #[test]
-fn standard_builtin_pg_profile_selectors_enroll_activity_settings_and_text_disabled_statement_counters() {
+fn standard_builtin_pg_profile_selectors_enroll_every_approved_baseline_of_a_database() {
     let root = tempfile::tempdir().unwrap();
     let mut config = config(root.path());
     config.inventory.targets[0].schedules.clear();
     config.source_credentials.clear();
-    config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
+    config.monitoring = MonitoringPolicy::default();
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
-    let declared = culprit_provider_roster::postgres::declaration();
-    let approved = declared.builtin_safety.unwrap();
-    let registration = ProviderRegistration::new(
-        engine_ids::POSTGRES,
+    let registration = ProviderRegistration::declared_with(
+        culprit_provider_roster::postgres::declaration(),
         Arc::new(move |_, _| {
             count.fetch_add(1, Ordering::SeqCst);
             panic!("metadata-only enrollment cannot open a provider")
         }),
-        ProviderConstructionPolicy::DeferredNativeWork,
-        declared.recipes,
     )
-    .unwrap()
-    .with_builtin_safety(approved.component, approved.verifier)
-    .unwrap()
-    .with_profile_selectors(declared.profile_selectors)
     .unwrap();
     let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .with_provider(engine_ids::POSTGRES, registration)
@@ -1265,10 +1383,15 @@ fn standard_builtin_pg_profile_selectors_enroll_activity_settings_and_text_disab
         enrolled,
         [
             "postgres.activity",
+            "postgres.cleanup",
             "postgres.indexes",
+            "postgres.operational",
+            "postgres.replication",
+            "postgres.sequences",
             "postgres.settings",
             "postgres.statement-counters",
-            "postgres.tables"
+            "postgres.tables",
+            "postgres.timescale-jobs",
         ]
     );
     assert!(
@@ -1276,6 +1399,9 @@ fn standard_builtin_pg_profile_selectors_enroll_activity_settings_and_text_disab
     );
 }
 
+/// Only a build that has the tests of these servers can name them.
+#[cfg(all(feature = "mysql-native-tests", feature = "postgres-native-tests", feature = "yugabyte-native-tests"))]
+pub(super) mod at_a_real_server;
 #[cfg(feature = "mysql-native-tests")]
 mod mysql_native_tests;
 #[cfg(any(feature = "postgres-native-tests", feature = "mysql-native-tests", feature = "yugabyte-native-tests"))]

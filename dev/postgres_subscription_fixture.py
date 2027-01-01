@@ -14,7 +14,6 @@ def seed_subscription_failure(database):
     database.sql("CREATE TABLE replicated_orders (id integer PRIMARY KEY); INSERT INTO replicated_orders VALUES (7)")
     database.sql("CREATE SUBSCRIPTION orders_sub CONNECTION 'host=/var/run/postgresql dbname=publisher user=postgres' "
                  "PUBLICATION orders_pub WITH (slot_name=orders_slot, create_slot=false, enabled=false, copy_data=false)")
-    database.sql("SELECT pg_stat_reset_subscription_stats(oid) FROM pg_subscription WHERE subname='orders_sub'")
     prepare_initial_copy(database)
     database.sql("ALTER SUBSCRIPTION orders_sub ENABLE")
     database.sql("INSERT INTO replicated_orders VALUES (7)", database="publisher")
@@ -37,4 +36,5 @@ def prepare_initial_copy(database):
     database.sql("CREATE TABLE copied_orders (id integer PRIMARY KEY); INSERT INTO copied_orders VALUES (17)")
     database.sql("CREATE SUBSCRIPTION copy_sub CONNECTION 'host=/var/run/postgresql dbname=publisher user=postgres' "
                  "PUBLICATION copy_pub WITH (slot_name=copy_slot, create_slot=false, enabled=false, copy_data=true)")
+    # The other one keeps the statistics that nobody has ever reset, as most subscriptions do.
     database.sql("SELECT pg_stat_reset_subscription_stats(oid) FROM pg_subscription WHERE subname='copy_sub'")

@@ -10,6 +10,7 @@ use crate::{
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, NativeActivityIdentity, NativeIdentity, SourceId, SourceOutcome, SourceState,
     plan::{ActivityClient, DefinitionPayload},
+    request_code::NameLookup,
     t,
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
@@ -116,9 +117,29 @@ fn unresolved_scope_permissions_and_reuse_preserve_original_waiter_without_a_cur
     }
 }
 
+/// What a login reads that may not see the object of a page.
+const HIDDEN: &str = "It isn't known what the page belongs to. \
+    SELECT OBJECT_NAME(128, 5) shows it to a login with the right VIEW DEFINITION.";
+
+#[test]
+fn a_page_whose_object_the_login_cannot_see_names_the_right() {
+    let mut row = crate::test_support::page_waits::observation();
+    let explain = |row: &_| {
+        let report = explain_observations::<_, _, ()>(&[row], None, None).unwrap();
+        report.entries[0].explanation.to_string()
+    };
+    assert!(!explain(&row).contains("VIEW DEFINITION"));
+    let target = row.target.as_mut().unwrap();
+    target.object_lookup = Some(crate::request_work::object_lookup(128, 5));
+    assert!(!row.is_valid(), "nobody looks up an object that has a name");
+    row.target.as_mut().unwrap().object = None;
+    assert!(row.is_valid());
+    assert!(explain(&row).contains(HIDDEN), "{}", explain(&row));
+}
+
 #[test]
 fn a_page_that_was_read_after_its_wait_says_when_and_what_it_belonged_to() {
-    let told = |table: Option<(&str, &str)>, wait_goes_on: bool| {
+    let told_with = |table: Option<(&str, &str)>, lookup: Option<NameLookup>, wait_goes_on: bool| {
         let (database_id, page_id) = (if wait_goes_on { 2 } else { 5 }, 42);
         let mut row = crate::test_support::page_waits::observation();
         row.resource.native.id = format!("{database_id}:1:{page_id}");
@@ -138,12 +159,13 @@ fn a_page_that_was_read_after_its_wait_says_when_and_what_it_belonged_to() {
         });
         let page = row.observed_address.unwrap();
         let (seen_at, read_at) = ("2026-11-13T09:59:30Z".into(), "2026-11-13T10:00:00.5Z".into());
-        row.read_once = Some(PageReadOnce::new(page, seen_at, read_at, object));
+        row.read_once = Some(PageReadOnce::new(page, seen_at, read_at, object).or_lookup(lookup));
         assert!(row.is_valid());
         let mut report = explain_observations::<_, _, ()>(&[&row], None, None).unwrap();
         let entry = report.entries.remove(0);
         (entry.explanation.to_string(), entry.investigation.to_string())
     };
+    let told = |table, wait_goes_on| told_with(table, None, wait_goes_on);
     let next = t!("view.page_waits.unexplained.action").to_string();
 
     let (ended, action) = told(Some(("128", "orders")), false);
@@ -152,6 +174,8 @@ fn a_page_that_was_read_after_its_wait_says_when_and_what_it_belonged_to() {
     let (free, action) = told(None, false);
     assert!(!free.contains("another table"), "{free}");
     assert_eq!(action, next);
+    let (hidden, _) = told_with(None, Some(crate::request_work::object_lookup(128, 5)), false);
+    assert!(!free.contains("VIEW DEFINITION") && hidden.contains(HIDDEN), "{hidden}");
     let (tempdb, action) = told(Some(("34", "sysschobjs")), true);
     assert!(tempdb.contains("sysschobjs") && !tempdb.contains("another table"), "{tempdb}");
     assert_ne!(action, next, "a system table of tempdb has its own advice");

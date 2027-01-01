@@ -1,5 +1,5 @@
 //! A retained grant is a later observation of the original request's reservation, with its own wait duration.
-use super::operational::distinct_rows;
+use super::{MssqlQuestion, operational::distinct_rows};
 use crate::request_work::memory::{incident, output_retention, receipts::RecordedGrant};
 use crate::request_work::{
     memory::{ExecutionGrantObservation, MAX_REQUEST_MEMORY_OBSERVATIONS, focus::GrantPoint},
@@ -192,7 +192,8 @@ impl OutputGrantRetentionAnswer {
 
     pub fn is_valid(&self) -> bool {
         let records = self.peers.len() + usize::from(self.subject.is_some());
-        self.result.follows_local_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
+        let authority = super::authority(MssqlQuestion::OutputGrantRetention);
+        self.result.follows_local_read(crate::ID, authority, &self.basis, &self.basis_context, &self.result_context)
             && self.basis.stream == TelemetryStream::ActivityObservations
             && self.peers.len() < MAX_REQUEST_MEMORY_OBSERVATIONS
             && (self.subject.is_some() || self.peers.is_empty() && self.observed_output_wait_ms.is_none())

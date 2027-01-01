@@ -31,6 +31,7 @@ pub(super) async fn observe<R: QueryRead>(
             unnamed: None,
             gap: None,
             gap_of_locks: None,
+            left_out: 0,
         });
     }
     // One guard row and one native lookahead are inside the unchanged caller/native response-row ceiling.
@@ -42,7 +43,7 @@ pub(super) async fn observe<R: QueryRead>(
     // Each look at the tickets is a read of its own beside those of a plain question.
     let (first_kept, last_kept) = (KEPT_AT_THE_FIRST_LOOK + 2 * ONE_READ, KEPT_AT_THE_SECOND_LOOK + ONE_READ);
     let before = edges::read(reader, meta, focus, budget.max_snapshot_rows, record, first_kept).await?;
-    let first_tickets = tickets::read(reader, &meta.connection.database_name, native_thread(focus)?, limit).await?;
+    let first_tickets = tickets::read(reader, meta.connection.names(), native_thread(focus)?, limit).await?;
     let mut selected = before.participants(focus, budget.max_snapshot_rows)?;
     let mut ids = selected.ids.into_iter().collect::<BTreeSet<_>>();
     for id in first_tickets.participant_ids() {
@@ -58,7 +59,7 @@ pub(super) async fn observe<R: QueryRead>(
     let ids = ids.into_iter().collect::<Vec<_>>();
     let first = participants::selected(reader, meta, &ids, &first_tickets.at).await?;
     let rosters = edges::read_again(reader, meta, focus, budget.max_snapshot_rows, record, before, last_kept).await?;
-    let last_tickets = tickets::read(reader, &meta.connection.database_name, native_thread(focus)?, limit).await?;
+    let last_tickets = tickets::read(reader, meta.connection.names(), native_thread(focus)?, limit).await?;
     let end = participants::selected(reader, meta, &ids, &last_tickets.at).await?;
     ordered(&root.at, &first_tickets.at)?;
     ordered(&first_tickets.at, &first.at)?;
@@ -66,7 +67,9 @@ pub(super) async fn observe<R: QueryRead>(
     ordered(&last_tickets.at, &end.at)?;
     let point = point(meta, focus, &first, &end, &first_tickets, &last_tickets, selected.limited)?;
     let request_end = participants::request_state(&end, focus);
-    let unnamed = unnamed([&rosters.before, &rosters.after], [&root, &end], focus);
+    let has_unread = first_tickets.has_unread() || last_tickets.has_unread();
+    let unnamed = unnamed([&rosters.before, &rosters.after], [&root, &end], focus)
+        .or(has_unread.then_some(MissingReason::UnclearLock));
     let (mut frame, status) =
         edges::correlate(root, first.clone(), &end, rosters, selected.limited, focus, budget.max_snapshot_rows)?;
     // Whoever stays in the answer is asked for a text, also if the one that waited has gone on.
@@ -102,6 +105,7 @@ pub(super) async fn observe<R: QueryRead>(
         unnamed,
         gap,
         gap_of_locks: None,
+        left_out: 0,
     })
 }
 fn lock_actor(row: &MysqlActivityPoint) -> LockActor<'_> {

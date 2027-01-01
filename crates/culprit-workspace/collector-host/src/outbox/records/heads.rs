@@ -12,10 +12,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// `synthesis_dropped_heads` has each entry that had to go for room, as long as an analysis can miss it.
 pub(crate) const SCHEMA: &str = "
-CREATE TABLE synthesis_context_heads(head_key TEXT PRIMARY KEY,scope_key TEXT NOT NULL,family_key TEXT NOT NULL,observation_id TEXT NOT NULL,capture_json TEXT NOT NULL,source_json TEXT NOT NULL,collected_from TEXT NOT NULL,collected_until TEXT NOT NULL,epoch INTEGER NOT NULL,sequence INTEGER NOT NULL,bytes INTEGER NOT NULL CHECK(bytes>=0),goes_first INTEGER NOT NULL CHECK(goes_first IN (0,1)),needed INTEGER NOT NULL DEFAULT 0 CHECK(needed IN (0,1)));
+CREATE TABLE synthesis_context_heads(head_key TEXT PRIMARY KEY,scope_key TEXT NOT NULL,family_key TEXT NOT NULL,observation_id TEXT NOT NULL,capture_json TEXT NOT NULL,source_json TEXT NOT NULL,collected_from TEXT NOT NULL,collected_until TEXT NOT NULL,epoch INTEGER NOT NULL,sequence INTEGER NOT NULL,bytes INTEGER NOT NULL CHECK(bytes>=0),goes_first INTEGER NOT NULL CHECK(goes_first IN (0,1)),needed INTEGER NOT NULL DEFAULT 0 CHECK(needed IN (0,1)),server_key TEXT);
 CREATE INDEX synthesis_head_scope ON synthesis_context_heads(scope_key,family_key,epoch DESC,sequence DESC);
 CREATE INDEX synthesis_head_bytes ON synthesis_context_heads(bytes);
 CREATE INDEX synthesis_head_capture ON synthesis_context_heads(observation_id);
+CREATE INDEX synthesis_head_server ON synthesis_context_heads(server_key) WHERE server_key IS NOT NULL;
 CREATE TABLE synthesis_dropped_heads(scope_key TEXT NOT NULL,family_key TEXT NOT NULL,epoch INTEGER NOT NULL,sequence INTEGER NOT NULL,connection TEXT NOT NULL,dropped_ms INTEGER NOT NULL,PRIMARY KEY(scope_key,family_key,epoch,sequence));
 ";
 
@@ -37,6 +38,8 @@ pub struct ContextHead {
     pub family: String,
     /// It is large and few analyses read it, so it makes room for all others.
     pub goes_first: bool,
+    /// The server that counted what it holds, if an analysis of the server itself can ask for that.
+    pub server: Option<String>,
 }
 
 /// How many entries of a kind stay, beside those that an incident needs.
@@ -84,13 +87,13 @@ fn allowance(limits: &OutboxLimits) -> Space {
 /// Keeps this entry and as many others of its kind as `versions` says. No database can push out what another one keeps, and
 /// no kind the only entry of a kind that is collected less often.
 pub fn retain(tx: &CaptureTx<'_>, head: ContextHead, scope: &str, versions: Versions) -> Result<()> {
-    let ContextHead { capture, source, from, until, family, goes_first } = head;
+    let ContextHead { capture, source, from, until, family, goes_first, server } = head;
     let original = &capture;
     let Position { epoch, sequence } = position(original)?;
     let key = original.key()?;
     tx.db()
         .execute(
-            "INSERT OR IGNORE INTO synthesis_context_heads VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,0)",
+            "INSERT OR IGNORE INTO synthesis_context_heads VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,0,?13)",
             params![
                 key,
                 scope,
@@ -103,7 +106,8 @@ pub fn retain(tx: &CaptureTx<'_>, head: ContextHead, scope: &str, versions: Vers
                 epoch,
                 sequence,
                 capture_journal::charge_of(tx, &original.capture.observation_id)?,
-                goes_first
+                goes_first,
+                server
             ],
         )
         .map_err(failed_here!())?;
@@ -419,9 +423,21 @@ pub fn remove(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
 
 /// Every entry of one list, the newest first. Only its name is checked here.
 pub fn select(conn: &JournalRead<'_>, scope: &str) -> Result<Vec<ContextHead>> {
-    let mut query = conn.db().prepare("SELECT observation_id,capture_json,source_json,collected_from,collected_until,family_key,goes_first FROM synthesis_context_heads WHERE scope_key=?1 ORDER BY epoch DESC,sequence DESC").map_err(failed_here!())?;
+    entries(conn, "scope_key", scope)
+}
+
+/// The same for all lists together that hold what one server counted.
+pub fn of_server(conn: &JournalRead<'_>, server: &str) -> Result<Vec<ContextHead>> {
+    entries(conn, "server_key", server)
+}
+
+fn entries(conn: &JournalRead<'_>, column: &'static str, key: &str) -> Result<Vec<ContextHead>> {
+    let query = format!(
+        "SELECT observation_id,capture_json,source_json,collected_from,collected_until,family_key,goes_first,server_key FROM synthesis_context_heads WHERE {column}=?1 ORDER BY epoch DESC,sequence DESC"
+    );
+    let mut query = conn.db().prepare(&query).map_err(failed_here!())?;
     let rows = query
-        .query_map([scope], |row| {
+        .query_map([key], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -430,14 +446,15 @@ pub fn select(conn: &JournalRead<'_>, scope: &str) -> Result<Vec<ContextHead>> {
                 row.get::<_, String>(4)?,
                 row.get::<_, String>(5)?,
                 row.get::<_, bool>(6)?,
+                row.get::<_, Option<String>>(7)?,
             ))
         })
         .map_err(failed_here!())?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(failed_here!())?;
     rows.into_iter()
-        .map(|(id, name, source, from, until, family, goes_first)| {
-            Ok(ContextHead { capture: name_of(conn, &id, &name)?, source, from, until, family, goes_first })
+        .map(|(id, name, source, from, until, family, goes_first, server)| {
+            Ok(ContextHead { capture: name_of(conn, &id, &name)?, source, from, until, family, goes_first, server })
         })
         .collect()
 }
@@ -457,7 +474,8 @@ pub(super) const CHARGES: &[Charge] = &[
         table: "synthesis_context_heads",
         bytes: "octet_length($.head_key)+octet_length($.scope_key)+octet_length($.family_key)
             +octet_length($.observation_id)+octet_length($.capture_json)+octet_length($.source_json)
-            +octet_length($.collected_from)+octet_length($.collected_until)+136",
+            +octet_length($.collected_from)+octet_length($.collected_until)
+            +coalesce(octet_length($.server_key),0)+136",
     },
     Charge {
         name: "synthesis_dropped_heads",

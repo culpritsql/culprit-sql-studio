@@ -6,8 +6,9 @@ use culprit_model::{Capability, Error, MissingCapability, Platform, Profile, Res
 use culprit_mysql_portable::{PROFILE, advice_fragments as advice};
 
 use crate::{
-    catalog::RESOLVE_SCHEMA,
+    catalog::{HeldTables, NO_TABLE},
     grants::Grants,
+    names::{self, Names, Spelling},
     reads::{Flavor, NativeEvidenceRow, ScanRow, capture::recipes::rights},
 };
 use culprit_model::error::DeclaredRight;
@@ -15,16 +16,31 @@ use culprit_model::error::DeclaredRight;
 /// Single-row server identity, clock, and logging configuration probe. Bind the requested database name.
 pub fn probe_sql() -> String {
     format!(
-        "SELECT ({RESOLVE_SCHEMA}) AS database_name, VERSION() AS version, @@version_comment AS comment, @@basedir AS basedir,
+        "SELECT {database}, VERSION() AS version, @@version_comment AS comment, @@basedir AS basedir,
                 CURRENT_USER() AS user_name, @@performance_schema AS ps,
                 DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%dT%H:%i:%sZ') AS now,
                 @@log_output AS log_output, @@slow_query_log AS slow_log, @@GLOBAL.long_query_time AS long_query_time,
-                @@read_only AS read_only"
+                @@read_only AS read_only
+           FROM {}",
+        names::database(),
+        database = names::COLUMNS
     )
 }
 
-/// Bind the resolved database name.
-pub const DATABASE_SIZE_SQL: &str = "SELECT SUM(DATA_LENGTH + INDEX_LENGTH) AS size FROM information_schema.TABLES WHERE TABLE_SCHEMA=CAST(? AS BINARY)";
+/// Bind the resolved database name. The size is unknown if a change holds one of the tables.
+pub fn database_size_query(flavor: Flavor, version: &str, held: HeldTables) -> String {
+    let held = held.of(flavor, version, "t");
+    let [rows, data, indexes] = ["TABLE_ROWS", "DATA_LENGTH", "INDEX_LENGTH"].map(|column| held.unless_held(column));
+    let mut size = format!("SUM({data} + {indexes})");
+    if HeldTables::exist_on(flavor, version) {
+        size = format!("IF(SUM({rows} = {NO_TABLE} AND {data} = 0), NULL, {size})");
+    }
+    if held.are_left_out {
+        size = format!("IF(COUNT(held.its_name) = 0, {size}, NULL)");
+    }
+    let held = held.join();
+    format!("SELECT {size} AS size FROM information_schema.TABLES t {held} WHERE TABLE_SCHEMA=CAST(? AS BINARY)")
+}
 
 /// Bind server uptime in whole seconds (`u64`).
 pub const STARTED_AT_SQL: &str =
@@ -39,6 +55,8 @@ pub struct Probe {
     pub version: String,
     pub comment: String,
     pub database: String,
+    /// How the server's lists have that name, see [`Names`].
+    pub spelling: Spelling,
     pub size_bytes: Option<f64>,
     pub started_at: Option<String>,
     pub now: String,
@@ -104,6 +122,10 @@ impl GrantSource {
 }
 
 impl Probe {
+    pub(crate) fn names(&self) -> Names<'_> {
+        Names { database: &self.database, flavor: self.flavor, spelling: &self.spelling }
+    }
+
     pub fn product(&self) -> String {
         culprit_mysql_portable::version::product_label(self.flavor.product(), &self.version)
     }
@@ -316,6 +338,7 @@ pub fn decode_probe(
         userstat,
         version,
         comment,
+        spelling: Spelling::of(row, &database, flavor),
         database,
         size_bytes,
         started_at,
@@ -323,7 +346,11 @@ pub fn decode_probe(
         user: row.string("user_name"),
         platform,
         performance_schema: row.flag("ps"),
-        read_only: if row.flag("read_only") { Ok(true) } else { innodb_read_only },
+        read_only: if crate::instance::refuses_writes(row, "read_only").unwrap_or(false) {
+            Ok(true)
+        } else {
+            innodb_read_only
+        },
         unread: Vec::new(),
         grants: Grants::default(),
     }
@@ -344,6 +371,7 @@ mod tests {
             version: "10.11.6-MariaDB".into(),
             comment: String::new(),
             database: "shop".into(),
+            spelling: Spelling::Stored,
             size_bytes: None,
             started_at: None,
             now: "2026-10-11T12:00:00Z".into(),

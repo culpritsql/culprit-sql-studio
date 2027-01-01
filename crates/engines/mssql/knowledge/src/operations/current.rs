@@ -11,7 +11,9 @@ use crate::{
     },
 };
 use culprit_model::{
-    SourceFailure, StateSourceCoverage, coverage::UnreadCount, native_counters::NativeCounterSet,
+    SourceFailure, StateSourceCoverage,
+    coverage::{SourcePart, UnreadCount},
+    native_counters::NativeCounterSet,
     resources::FileIoCounters,
 };
 use culprit_protocol::NativeReadContext;
@@ -55,7 +57,8 @@ impl OperationalPopulation {
 pub struct OperationalBatch {
     pub source: &'static str,
     pub population: OperationalPopulation,
-    pub complete_scope: bool,
+    /// What the rows lack. A part that is missing always has a reason, here or as the failure.
+    pub part: Option<SourcePart>,
     pub failure: Option<SourceFailure>,
 }
 impl OperationalBatch {
@@ -82,7 +85,7 @@ impl OperationalBatch {
                         spaces
                     }
                     OperationalRows::Spaces(spaces) => spaces,
-                    OperationalRows::Sequences(_) => return Ok(()),
+                    OperationalRows::Sequences { .. } => return Ok(()),
                     OperationalRows::SuspectPages(_) => return Err(crate::row::invalid_data()),
                 };
                 if !spaces.iter().all(|row| {
@@ -112,8 +115,14 @@ impl OperationalBatch {
         }
         Ok(())
     }
-    pub fn new(source: &'static str, population: OperationalPopulation, complete_scope: bool) -> Self {
-        Self { source, population, complete_scope, failure: None }
+    pub fn new(source: &'static str, population: OperationalPopulation, part: Option<SourcePart>) -> Self {
+        Self { source, population, part, failure: None }
+    }
+    /// The server has `of` of them. Without more than this batch brings, no row is missing.
+    pub fn among(mut self, of: u64) -> Self {
+        let read = self.population.record_count() as u64;
+        self.part = (of > read).then_some(SourcePart::FirstRows { of: Some(of) }).or(self.part);
+        self
     }
 }
 const SHARED_OPERATIONAL_CAPTURE_SOURCE: &str = "shared-operational-state";
@@ -122,6 +131,8 @@ const OPERATIONAL_CAPTURE_SOURCE: &str = "operational-state";
 pub struct OperationalFrame {
     pub context: NativeReadContext,
     pub pool: Option<MssqlPoolCurrentAuthority>,
+    /// The process of the elastic pool that answered for this database, as the pool's own frame names it.
+    pub shared_with: Option<culprit_protocol::SourcePartition>,
     pub batches: Vec<OperationalBatch>,
     pub sources: Vec<StateSourceCoverage>,
 }
@@ -137,8 +148,7 @@ impl OperationalFrame {
         }
     }
 
-    /// Only the counters of one database on one known server have a role. A server or a pool has none of its own, and in
-    /// Azure SQL Database the capture doesn't name the server.
+    /// Only the counters of one database on one known server have a role. A server or a pool has none of its own.
     pub fn local_database_writable(&self) -> Option<bool> {
         let NativeReadContext { target, partition, database_writable, .. } = &self.context;
         database_writable.filter(|_| LocalResourceRead::Measurement.accepts_partition(target, partition))
@@ -162,9 +172,19 @@ mod tests {
                 observed_until: "2026-01-01T00:00:01Z".into(),
             },
             pool,
+            shared_with: None,
             batches: Vec::new(),
             sources: Vec::new(),
         }
+    }
+
+    /// Whoever sees a cut list has to learn how long it is. And one that is whole keeps what else its read says.
+    #[test]
+    fn a_list_says_how_many_it_left_out_and_only_then() {
+        let hidden = Some(SourcePart::Because(culprit_model::coverage::WhyPartial::UnknownDatabase));
+        let among = |of| OperationalBatch::new("files", OperationalPopulation::Files(vec![]), hidden.clone()).among(of);
+        assert_eq!(among(0).part, hidden);
+        assert_eq!(among(1).part, Some(SourcePart::FirstRows { of: Some(1) }));
     }
 
     #[test]
@@ -193,7 +213,7 @@ mod tests {
             database_writable: true,
             observed_at: "2026-01-01T00:00:00Z".into(),
         };
-        let authority = MssqlPoolCurrentAuthority { before: point.clone(), after: point, native: None };
+        let authority = MssqlPoolCurrentAuthority { before: point.clone(), after: point, native: None, process: None };
 
         assert_eq!(frame(database, None).capture_source(), OPERATIONAL_CAPTURE_SOURCE);
         assert_eq!(frame(shared.clone(), None).capture_source(), SHARED_OPERATIONAL_CAPTURE_SOURCE);

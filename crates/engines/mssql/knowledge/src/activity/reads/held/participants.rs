@@ -1,12 +1,17 @@
 pub mod payloads;
 
-use super::{ActivityFrame, ActivityReader, ActivityRecord, RequestLocator};
+use super::{
+    ActivityFrame, ActivityReader, ActivityRecord, NativeStatement, RequestLocator, census_scope::CensusScope,
+};
 use crate::activity::FRAME_CLOCK_AGAIN;
+use crate::activity::reads::sql::NO_SPOOLS;
+use crate::numbers_in_a_text::NumbersInAText;
 use crate::request_work::original::REQUEST_PLAN;
 use crate::row::NativeRow;
 use crate::row::{invalid_data, optional_counter, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
+use culprit_model::plan::PayloadUnavailable;
 use culprit_model::time::canonical_time;
 use culprit_model::{ActivityKey, NativeActivityIdentity, NativeIdentity, ObservationBounds, Result};
 use culprit_mssql_portable::Handle;
@@ -210,6 +215,34 @@ impl Check {
     }
 }
 
+/// For a list that names a request once for each of its tasks. A request can go on to another statement between two rows.
+/// Then nobody knows which one its tasks ran, so it names none. The tasks themselves are still true. The answer says which
+/// requests went on.
+pub fn withhold_conflicting_locators<'a>(
+    records: impl IntoIterator<Item = &'a mut ActivityRecord>,
+) -> BTreeSet<ActivityKey> {
+    let mut records: Vec<_> = records.into_iter().collect();
+    let mut locators = BTreeMap::new();
+    let mut conflicting = BTreeSet::new();
+    for record in &records {
+        let locator = record.current_locator.as_ref().map(|locator| (locator.statement(), locator.code()));
+        if let Some(previous) = locators.insert(record.facts.key.clone(), locator.clone())
+            && previous != locator
+        {
+            conflicting.insert(record.facts.key.clone());
+        }
+    }
+    for record in &mut records {
+        if conflicting.contains(&record.facts.key) {
+            record.current_locator = None;
+            record.facts.statement_identity = None;
+            record.facts.code = None;
+            record.current_sql = NativeStatement::Unavailable(PayloadUnavailable::Missing);
+        }
+    }
+    conflicting
+}
+
 /// SQL Server reports zeros for a request that has no query hash.
 fn recorded_hash(hash: Option<&str>) -> Option<&str> {
     hash.filter(|value| !value.bytes().all(|value| value == b'0'))
@@ -260,6 +293,12 @@ macro_rules! checked_columns {
     };
 }
 pub const CHECK_COLUMNS: &str = concat!("a.ordinal,", checked_columns!("@at"));
+
+/// The columns of a check for a row that has none.
+pub(crate) fn no_check() -> String {
+    let columns = CHECK_COLUMNS.matches(" AS checked_").count() + ["ordinal", "observed_at"].len();
+    vec!["NULL"; columns].join(",")
+}
 
 /// The lock snapshot can share a batch with a subsequent, independently timed source proof.
 pub(crate) const LOCK_CHECK_COLUMNS: &str = concat!("a.ordinal,", checked_columns!("@lock_at"));
@@ -324,7 +363,47 @@ OPTION(MAXDOP 1,LOOP JOIN)"#
     )
 }
 
+/// The requests of one check in a text parameter, for a server whose tempdb has no page to give.
+const REQUESTS: NumbersInAText<2> = NumbersInAText::new(MOST_REQUESTS, [("session_id", 5), ("request_id", 11)]);
+const MOST_REQUESTS: usize = 200;
+
+/// The same check without xml. The caller adds the hints.
+pub(crate) fn listed_checks(more_columns: &str) -> String {
+    format!("SELECT /* culprit */ {CHECK_COLUMNS}{more_columns}\nFROM {} a\n{CHECKED}", REQUESTS.relation("@P1"))
+}
+
+pub(crate) fn listed_checks_sql() -> String {
+    format!("DECLARE /* culprit */ @at datetime2=SYSUTCDATETIME();\n{}\n{NO_SPOOLS}", listed_checks(""))
+}
+
+/// The parameter with these requests. The statement gives each one its place in it.
+pub(crate) fn listed_requests(frame: &ActivityFrame, indices: &[usize]) -> Result<SqlParameter> {
+    let request = |&index: &usize| {
+        let key = &frame.records.get(index).ok_or_else(invalid_data)?.facts.key;
+        let request = &key.request.as_ref().ok_or_else(invalid_data)?.id;
+        let number = |id: &str| id.parse::<i64>().map_err(|_| invalid_data());
+        Ok([number(&key.session.id)?, number(request)?])
+    };
+    REQUESTS.parameter(indices.iter().map(request).collect::<Result<Vec<_>>>()?)
+}
+
 impl<R: SqlServerSession> ActivityReader<R> {
+    /// The same as [`Self::request_participants`] for a read that has to answer while tempdb has no page to give.
+    pub(super) async fn listed_participants(
+        &mut self,
+        frame: &ActivityFrame,
+        indices: &[usize],
+    ) -> Result<BTreeMap<usize, Check>> {
+        if indices.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let sql = listed_checks_sql();
+        let requests = vec![listed_requests(frame, indices)?];
+        let rows = self.io.query(&sql, requests, indices.len()).await.map_err(ReadError::into_error)?;
+        let checks = rows.iter().map(Check::decode).collect::<Result<Vec<_>>>()?;
+        by_index(indices, checks.into_iter().map(|check| (check.ordinal, check)))
+    }
+
     pub async fn request_participants(
         &mut self,
         frame: &ActivityFrame,
@@ -353,20 +432,36 @@ impl<R: SqlServerSession> ActivityReader<R> {
     }
 }
 
+/// One answer for each index that was asked about. The server counts the places in the list.
+pub(super) fn by_index<T>(
+    indices: &[usize],
+    answers: impl IntoIterator<Item = (usize, T)>,
+) -> Result<BTreeMap<usize, T>> {
+    let mut checked = BTreeMap::new();
+    for (place, answer) in answers {
+        let index = *indices.get(place).ok_or_else(invalid_data)?;
+        if checked.insert(index, answer).is_some() {
+            return Err(invalid_data());
+        }
+    }
+    if checked.len() == indices.len() { Ok(checked) } else { Err(invalid_data()) }
+}
+
 pub fn matches_owner(
     focus: culprit_protocol::request_work::RequestOrigin<'_>,
-    epoch: &str,
+    epoch: Option<&str>,
     owner: &crate::local_source::Context,
 ) -> Result<()> {
-    owner.require_server()?;
-    if focus.database_writable.is_none() || !owner.is_qualified() {
+    owner.require_session_of(focus.partition)?;
+    let scope = CensusScope::of_request(&focus)?;
+    if focus.database_writable.is_some() != scope.is_database() {
         return Err(CollectionStop::SourceUnavailable.error());
     }
-    let context = owner.capture_context()?;
-    if focus.target.database() != Some(&context.database)
-        || *focus.partition != owner.source_partition()?
-        || context.epoch.as_deref() != Some(epoch)
-        || owner.activity.writable != focus.database_writable
+    let here = scope.native_context(owner, owner)?;
+    if *focus.target != here.target
+        || *focus.partition != here.partition
+        || here.partition.native_epoch() != epoch
+        || focus.database_writable != here.database_writable
         || ObservationBounds::new(focus.observed_at, &owner.activity.at).is_none()
     {
         return Err(CollectionStop::SourceChanged.error());

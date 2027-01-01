@@ -153,10 +153,9 @@ fn request_focus(captured: &Captured, session: &NativeActivityIdentity) -> Resul
         source: source.source.clone(),
         database_writable: context.database_writable,
         parent: captured.reference(*ordinal)?,
-        epoch: native
-            .epoch
-            .clone()
-            .ok_or_else(|| culprit_model::error::Error::invalid("native Activity epoch absent"))?,
+        epoch: Some(
+            native.epoch.clone().ok_or_else(|| culprit_model::error::Error::invalid("native Activity epoch absent"))?,
+        ),
         original_observed_at: native.at.clone(),
         statement_identity: row.statement_identity.clone(),
         original: (**row).clone(),
@@ -199,7 +198,7 @@ fn require_native_positive(captured: &Captured, focus: &ActivityRequestFocus) ->
             .into_iter()
             .any(|count| count.is_none())
         || !matches!(&work.current_plan, MssqlCurrentRequestPlan::Observed { .. })
-        || captured.manifest.source_queries != 10
+        || captured.manifest.source_queries != 11
     {
         return Err(culprit_model::error::Error::invalid("native request/cache fields were not genuinely observed"));
     }

@@ -38,7 +38,10 @@ pub(crate) use culprit_mssql_knowledge::session::SqlServerSession;
 pub(crate) use culprit_mssql_knowledge::session::one;
 use culprit_mssql_knowledge::session::{LOCK_WAIT_MS, lock_wait_ms, stops_remaining_reads};
 pub(crate) use culprit_mssql_knowledge::session::{ReadError, ReadResult};
-use culprit_protocol::{CollectionBudget, CollectionStop, recipes::ReadUse};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop,
+    recipes::{ReadUse, WhenBusy},
+};
 use culprit_read::{Connecting, Ended, until_ended};
 use futures_util::TryStreamExt;
 use tiberius::{Query, QueryItem};
@@ -60,6 +63,8 @@ pub(crate) fn bind_parameter<'a>(query: &mut Query<'a>, parameter: &'a Parameter
         Parameter::Integer(value) => query.bind(*value),
         Parameter::Text(value) => query.bind(value.as_str()),
         Parameter::Binary8(value) => query.bind(value.as_slice()),
+        Parameter::NullInteger => query.bind(None::<i64>),
+        Parameter::NullText => query.bind(None::<&str>),
     }
 }
 
@@ -185,6 +190,7 @@ pub(crate) struct ReadSession {
     session_setup: Option<qualification::SetupWork>,
     profile: Option<culprit_read::NativeProfileGuard>,
     uses: ReadUse,
+    when_busy: WhenBusy,
     observation: Option<culprit_read::ReaderObservation<crate::ReaderWork>>,
     /// Whoever no longer wants the read waits until this session is closed.
     unanswered: culprit_read::Unanswered,
@@ -250,6 +256,7 @@ impl ReadSession {
         budget.validate()?;
         let mut owner = Self::new(pool, Self::budget_after_setup(budget)?);
         owner.connection_work = Some(Default::default());
+        owner.when_busy = owner.pool.when_busy();
         Ok(owner)
     }
 
@@ -301,6 +308,7 @@ impl ReadSession {
             profile: None,
             // As long as it answers no declared read.
             uses: ReadUse::EVERYTHING,
+            when_busy: WhenBusy::default(),
             session_setup: observed.then(qualification::SetupWork::observation),
             observation,
             unanswered: culprit_read::Unanswered::begin(),
@@ -439,9 +447,6 @@ impl ReadSession {
         if self.streaming.is_some() {
             return Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed));
         }
-        if self.after_stop != AfterStop::Nothing {
-            return Err(ReadError::Stopped(CollectionStop::TimedOut));
-        }
         let (output, receiver) = Output::streaming(self.budget.page_rows as usize, self.budget.page_bytes as usize);
         #[cfg(all(feature = "native-test-support", debug_assertions))]
         if self.script.is_some() {
@@ -450,6 +455,7 @@ impl ReadSession {
             self.streaming = Some(StreamingCursor::new(owner, receiver, generation));
             return Ok(());
         }
+        self.prove_no_transaction().await?;
         let limits = AnswerLimits::of_statement(row_limit, self.budget.total_bytes);
         let owner = self.start(sql, parameters, limits, output, QueryDispatch::Monitoring).await?;
         self.streaming = Some(StreamingCursor::new(owner, receiver, Some(self.connection_generation)));
@@ -763,6 +769,10 @@ impl SqlServerSession for ReadSession {
         self.uses
     }
 
+    fn when_busy(&self) -> WhenBusy {
+        self.when_busy
+    }
+
     fn measured_loads(&mut self, loads: culprit_protocol::read_metrics::ReadLoads) {
         self.metrics.measured_loads(loads);
     }
@@ -784,6 +794,10 @@ impl SqlServerSession for ReadSession {
     }
     fn queries(&self) -> u32 {
         self.queries()
+    }
+    #[cfg(all(feature = "native-test-support", debug_assertions))]
+    fn now(&self) -> std::time::Instant {
+        self.script.as_ref().map_or_else(std::time::Instant::now, |script| script.clock.now())
     }
     fn connection_generation(&self) -> Option<u64> {
         self.owned_connection_generation()
@@ -1031,6 +1045,18 @@ mod tests {
         let recorded = ordinary.source_metrics().unwrap().client.measured_loads.passed;
         assert_eq!(recorded, [load], "its load check says what it measured");
         assert_eq!(ordinary.declared_use(), ReadUse::EVERYTHING, "it answers no declared read");
+    }
+
+    #[test]
+    fn only_the_reads_of_the_collector_go_past_a_busy_server_and_only_until_the_next_one_is_told_otherwise() {
+        let pool = Arc::new(Pool::new(tiberius::Config::new(), None));
+        let collected = || ReadSession::collection(pool.clone(), CollectionBudget::default()).unwrap().when_busy();
+        assert_eq!(collected(), WhenBusy::WaitsForRoom);
+        pool.next_read_when_busy(WhenBusy::GoesAnyway);
+        assert_eq!(collected(), WhenBusy::GoesAnyway);
+        assert_eq!(ReadSession::application(pool.clone()).when_busy(), WhenBusy::WaitsForRoom);
+        pool.next_read_when_busy(WhenBusy::WaitsForRoom);
+        assert_eq!(collected(), WhenBusy::WaitsForRoom);
     }
 
     #[test]

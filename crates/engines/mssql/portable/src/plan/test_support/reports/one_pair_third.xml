@@ -1,0 +1,46 @@
+<event name="xml_deadlock_report" package="sqlserver" timestamp="2026-12-30T22:14:28.357Z"><data name="xml_report"><value><deadlock>
+ <victim-list>
+  <victimProcess id="processe18dea108"/>
+ </victim-list>
+ <process-list>
+  <process id="processe18dea108" taskpriority="0" logused="240" waitresource="KEY: 5:72057594045726720 (6a526fd2904a)" waittime="2301" ownerId="12778" transactionname="user_transaction" lasttranstarted="2026-12-30T22:14:25.850" XDES="0xe16c34470" lockMode="X" schedulerid="1" kpid="892" status="suspended" spid="51" sbid="0" ecid="0" priority="0" trancount="2" lastbatchstarted="2026-12-30T22:14:18.323" lastbatchcompleted="2026-12-30T22:14:18.327" lastattention="1900-01-01T00:00:00.327" clientapp="measured collision" hostname="worker-1" hostpid="0" loginname="sa" isolationlevel="read committed (2)" xactid="12778" currentdb="5" currentdbname="measured" lockTimeout="4294967295" clientoption1="673185824" clientoption2="128056">
+   <executionStack>
+    <frame procname="adhoc" line="1" stmtstart="58" stmtend="198" sqlhandle="0x020000009e9d2f13abd892344bc8be83b8a7644e949547090000000000000000000000000000000000000000">
+unknown    </frame>
+    <frame procname="adhoc" line="1" stmtstart="346" stmtend="458" sqlhandle="0x02000000a8b56a28e84b87ff6245cfc819508dab93e572660000000000000000000000000000000000000000">
+unknown    </frame>
+   </executionStack>
+   <inputbuf>
+SET NOCOUNT ON; DECLARE @k int = 0; WHILE @k &lt; 3 BEGIN SET @k += 1; BEGIN TRY BEGIN TRAN; UPDATE app.locked SET value += 1 WHERE id = 100 + 0; WAITFOR DELAY &apos;00:00:00.200&apos;; UPDATE app.locked SET value += 1 WHERE id = 100 + (0 ^ 1); COMMIT; END TRY BEGIN CATCH IF @@TRANCOUNT &gt; 0 ROLLBACK; END CATCH; END   </inputbuf>
+  </process>
+  <process id="processe086304e8" taskpriority="0" logused="240" waitresource="KEY: 5:72057594045726720 (931e04457546)" waittime="2302" ownerId="12783" transactionname="user_transaction" lasttranstarted="2026-12-30T22:14:25.850" XDES="0xe16c48470" lockMode="X" schedulerid="1" kpid="764" status="suspended" spid="52" sbid="0" ecid="0" priority="0" trancount="2" lastbatchstarted="2026-12-30T22:14:18.323" lastbatchcompleted="2026-12-30T22:14:18.327" lastattention="1900-01-01T00:00:00.327" clientapp="measured collision" hostname="worker-1" hostpid="0" loginname="sa" isolationlevel="read committed (2)" xactid="12783" currentdb="5" currentdbname="measured" lockTimeout="4294967295" clientoption1="673185824" clientoption2="128056">
+   <executionStack>
+    <frame procname="adhoc" line="1" stmtstart="58" stmtend="198" sqlhandle="0x020000009e9d2f13abd892344bc8be83b8a7644e949547090000000000000000000000000000000000000000">
+unknown    </frame>
+    <frame procname="adhoc" line="1" stmtstart="346" stmtend="458" sqlhandle="0x02000000af687137170745a3043800c63182d3cde4fb74e10000000000000000000000000000000000000000">
+unknown    </frame>
+   </executionStack>
+   <inputbuf>
+SET NOCOUNT ON; DECLARE @k int = 0; WHILE @k &lt; 3 BEGIN SET @k += 1; BEGIN TRY BEGIN TRAN; UPDATE app.locked SET value += 1 WHERE id = 100 + 1; WAITFOR DELAY &apos;00:00:00.200&apos;; UPDATE app.locked SET value += 1 WHERE id = 100 + (1 ^ 1); COMMIT; END TRY BEGIN CATCH IF @@TRANCOUNT &gt; 0 ROLLBACK; END CATCH; END   </inputbuf>
+  </process>
+ </process-list>
+ <resource-list>
+  <keylock hobtid="72057594045726720" dbid="5" objectname="measured.app.locked" indexname="PK__locked__3213E83F7B4B8EA7" id="locke07995780" mode="X" associatedObjectId="72057594045726720">
+   <owner-list>
+    <owner id="processe086304e8" mode="X"/>
+   </owner-list>
+   <waiter-list>
+    <waiter id="processe18dea108" mode="X" requestType="wait"/>
+   </waiter-list>
+  </keylock>
+  <keylock hobtid="72057594045726720" dbid="5" objectname="measured.app.locked" indexname="PK__locked__3213E83F7B4B8EA7" id="locke07995800" mode="X" associatedObjectId="72057594045726720">
+   <owner-list>
+    <owner id="processe18dea108" mode="X"/>
+   </owner-list>
+   <waiter-list>
+    <waiter id="processe086304e8" mode="X" requestType="wait"/>
+   </waiter-list>
+  </keylock>
+ </resource-list>
+</deadlock>
+</value></data></event>

@@ -74,9 +74,18 @@ impl<Dataset, Settings, Request, Blocking, Scope, Fact>
     pub fn local_resource(snapshot: StateSnapshotDescription<Dataset>, database_writable: bool) -> Self {
         Self::Snapshot {
             snapshot,
-            header: Some(SnapshotCaptureHeader::LocalResource { database_writable }),
+            header: Some(SnapshotCaptureHeader::LocalResource { database_writable, shared_with: None }),
             scope: None,
         }
+    }
+
+    /// The same capture, and whose process answered it. Only the read of a database can say that.
+    pub fn shared_with(mut self, process: Option<SourcePartition>) -> Self {
+        if let Self::Snapshot { header: Some(SnapshotCaptureHeader::LocalResource { shared_with, .. }), .. } = &mut self
+        {
+            *shared_with = process.map(Box::new);
+        }
+        self
     }
 
     pub fn source_read(

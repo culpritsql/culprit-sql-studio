@@ -50,6 +50,8 @@ fn write_typescript(directory: &std::path::Path) -> Result<(), ts_rs::ExportErro
     crate::workload::family::FollowedAs::export(&config)?;
     crate::workload::family::WorkExtent::export(&config)?;
     crate::ledger::TextRules::export(&config)?;
+    crate::moment::MomentTime::export(&config)?;
+    crate::moment::MomentTrouble::export(&config)?;
     crate::workload::heavy::HeavyMeasure::export(&config)?;
     crate::workload::heavy::HeavyStatement::export(&config)?;
     crate::workload::heavy::HeavyWork::export(&config)?;
@@ -73,6 +75,8 @@ fn write_typescript(directory: &std::path::Path) -> Result<(), ts_rs::ExportErro
     crate::workload::sampled::SampledTime::export(&config)?;
     crate::workload::share::ShareOf::export(&config)?;
     crate::workload::share::WorkMeasure::export(&config)?;
+    crate::workload::share::StorageUse::export(&config)?;
+    crate::workload::share::StorageWork::export(&config)?;
     crate::workload::StatementTemporaryWork::export(&config)?;
     crate::workload::ParallelWorkerCounts::export(&config)?;
     crate::workload::StatementWorkBaseline::export(&config)?;
@@ -99,6 +103,9 @@ fn write_typescript(directory: &std::path::Path) -> Result<(), ts_rs::ExportErro
     crate::resources::ResourceUnit::export(&config)?;
     crate::StateSourceCoverage::export(&config)?;
     crate::coverage::UnreadCount::export(&config)?;
+    crate::coverage::UnreadValues::export(&config)?;
+    crate::coverage::WhyPartial::export(&config)?;
+    crate::coverage::ChosenBy::export(&config)?;
     crate::coverage::CostliestPart::export(&config)?;
     crate::index_parts::AttachedIndexPart::export(&config)?;
     crate::index_parts::MissingIndexPart::export(&config)?;
@@ -111,17 +118,21 @@ fn write_typescript(directory: &std::path::Path) -> Result<(), ts_rs::ExportErro
     crate::OriginalName::export(&config)?;
     crate::coverage::FailureKindsPart::export(&config)?;
     crate::coverage::CallsWithoutEntry::export(&config)?;
+    crate::coverage::UnreadFiles::export(&config)?;
     crate::coverage::UnreadLog::export(&config)?;
     crate::coverage::UnreadAnswer::export(&config)?;
     crate::coverage::QueryMemoryGap::export(&config)?;
     crate::coverage::UnlistedQueryMemory::export(&config)?;
     crate::coverage::UnlistedReservations::export(&config)?;
     crate::coverage::UnreadLockWaits::export(&config)?;
-    crate::coverage::UnplacedAnswer::export(&config)?;
+    crate::error::UnplacedAnswer::export(&config)?;
+    crate::coverage::HiddenStart::export(&config)?;
     crate::coverage::MissingRight::export(&config)?;
     crate::coverage::ClosedSource::export(&config)?;
     crate::coverage::ClosedSources::export(&config)?;
     crate::coverage::ListedTables::export(&config)?;
+    crate::coverage::UnopenedTables::export(&config)?;
+    crate::coverage::UnmatchedTables::export(&config)?;
     crate::coverage::OtherMember::export(&config)?;
     crate::coverage::OtherMembers::export(&config)?;
     crate::ActivityKey::export(&config)?;
@@ -479,6 +490,7 @@ fn write_typescript(directory: &std::path::Path) -> Result<(), ts_rs::ExportErro
     crate::refinement::RefinementDecision::export(&config)?;
     crate::refinement::RefinementOutcome::export(&config)?;
     crate::refinement::BeforeFix::export(&config)?;
+    crate::refinement::WhereToChange::export(&config)?;
     crate::refinement::HistoryBasis::export(&config)?;
     crate::refinement::FixWithholdingBasis::export(&config)?;
     crate::refinement::PresentationAspect::export(&config)?;

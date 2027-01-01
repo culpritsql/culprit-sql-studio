@@ -3,6 +3,7 @@
 //! Every busy database has short waits all the time. What stays below its limit isn't lost: its rows keep it, and other
 //! evidence can refer to it. It only opens no incident and asks no further question. An incident that is already open
 //! goes on below the limit.
+use crate::shared_incident::{NameInHistory, SharedIncident};
 use culprit_model::{
     Counter, Digest,
     resources::{CLEANUP_ATTENTION_AGE_SECONDS, REPLICA_BEHIND_BYTES},
@@ -11,7 +12,8 @@ use culprit_protocol::{
     activity::{ActivityCounters, ActivityProgress},
     blocking::{Contended, SampledWait},
     derived_diagnosis::responsibility::Responsibility,
-    recipes::{Asks, Trigger},
+    diagnostic_revision::{IncidentRecovery, Often, OldMoment, TroubleOf},
+    recipes::{SharedTrigger, Trigger},
 };
 use std::{borrow::Cow, time::Duration};
 
@@ -32,6 +34,8 @@ pub enum IncidentLimit {
     Once(&'static str),
     /// So many of the same: in one read of events, or new ones between two reads of a counter.
     Repeats(u64),
+    /// So many entries of a log that say the same, all of them within a time. Several reads can bring them.
+    Often(Often),
     Failures(FailureLimit),
     /// It has gone on for so long.
     Lasts(Duration),
@@ -46,6 +50,9 @@ impl IncidentLimit {
     pub const COUNTER: Self = Self::Repeats(NEW_ERRORS);
     /// So many of the same error of the same statement in one read, if nobody knows how often the statement ran.
     pub const SAME_EVENT: Self = Self::Repeats(5);
+    /// The same in a log, which goes back for days. Five in two days are nothing: a connection breaks now and then. Chosen,
+    /// not measured.
+    pub const SAME_ENTRY: Self = Self::Often(Often::new(5, 1));
     /// So many wait at once where the server itself has already measured that it takes too long.
     pub const CROWD: Self = Self::Repeats(AT_ONCE as u64);
     /// A statement that got slower and so takes so much more time in an hour.
@@ -59,13 +66,19 @@ impl IncidentLimit {
     /// What holds back the cleanup of old rows.
     pub const HOLDS_CLEANUP_BACK: Self = Self::Lasts(Duration::from_secs(CLEANUP_ATTENTION_AGE_SECONDS));
 
-    /// What nobody measured reaches no limit.
+    /// What nobody measured reaches no limit, and neither does what still needs the next read.
     pub fn is_reached_by(self, seen: &Extent) -> bool {
+        if seen.is_tried_again {
+            return false;
+        }
         match self {
-            // Whether many still wait takes a second read, so that is decided where both are known. See `is_crowd`.
+            // Whether many still wait takes a second read, so that is decided where both are known. See
+            // `opens_if_shown_again`.
             Self::Wait(limit) => limit.is_long(seen.lasts.and_then(milliseconds)),
             Self::Once(_) | Self::Decided(_) => true,
             Self::Repeats(least) => seen.count.is_some_and(|count| count >= least),
+            // Whether they lie close enough together takes their times, which the host has.
+            Self::Often(often) => seen.count.is_some_and(|count| count >= often.times() as u64),
             Self::Failures(limit) => seen.failures.is_some_and(|counted| {
                 // Counts beyond 2^53 lose their last digits here, which changes no share.
                 limit.is_reached_by(counted.failed as f64, counted.runs as f64)
@@ -75,20 +88,26 @@ impl IncidentLimit {
         }
     }
 
-    /// So many it takes, if it counts them one by one.
-    pub fn least_times(self) -> Option<usize> {
+    /// How many entries of a log it takes, if their times decide it.
+    pub fn often(self) -> Option<Often> {
         match self {
-            Self::Repeats(least) => Some(usize::try_from(least).unwrap_or(usize::MAX)),
-            Self::Wait(_) | Self::Once(_) | Self::Failures(_) | Self::Lasts(_) | Self::Bytes(_) | Self::Decided(_) => {
-                None
-            }
+            Self::Often(often) => Some(often),
+            Self::Wait(_)
+            | Self::Once(_)
+            | Self::Repeats(_)
+            | Self::Failures(_)
+            | Self::Lasts(_)
+            | Self::Bytes(_)
+            | Self::Decided(_) => None,
         }
     }
 
-    /// So many wait at once that it is worth an incident if the next read shows that too.
-    pub fn is_crowd(self, seen: &Extent) -> bool {
+    /// So many wait at once, or the server itself still tries again. That is worth an incident if the next read shows it
+    /// too.
+    pub fn opens_if_shown_again(self, seen: &Extent) -> bool {
         let waiting = seen.count.map(|count| u32::try_from(count).unwrap_or(u32::MAX));
-        matches!(self, Self::Wait(limit) if waiting.is_some_and(|waiting| limit.is_crowd(waiting)))
+        seen.is_tried_again
+            || matches!(self, Self::Wait(limit) if waiting.is_some_and(|waiting| limit.is_crowd(waiting)))
     }
 }
 
@@ -113,8 +132,11 @@ pub struct Extent {
     pub failures: Option<CountedFailures>,
     pub lasts: Option<Duration>,
     pub bytes: Option<u64>,
-    /// The wait that its rows are samples of, if a poll can have seen the same one.
-    pub sampled: Option<SampledWait>,
+    /// It failed, and the server tries it again by itself. The next try often helps, so one read alone opens nothing.
+    pub is_tried_again: bool,
+    /// One for each row that is a sample of a wait. A poll can have seen the same wait, and then its case can speak for
+    /// this one. It is `None` if the samples show that no poll can explain it.
+    pub sampled: Vec<Option<SampledWait>>,
 }
 
 impl Extent {
@@ -152,7 +174,8 @@ impl Extent {
             failures: self.failures.max(other.failures),
             lasts: self.lasts.max(other.lasts),
             bytes: sum(self.bytes, other.bytes),
-            sampled: self.sampled.or(other.sampled),
+            is_tried_again: self.is_tried_again || other.is_tried_again,
+            sampled: [self.sampled, other.sampled].concat(),
         }
     }
 }
@@ -185,6 +208,21 @@ pub struct LoggedFailure {
     pub only_at: Option<String>,
 }
 
+/// The log says when it was, and not whether there will be another one. The report lists all of them.
+const LOGGED: IncidentRecovery = IncidentRecovery::Moment(OldMoment::ShownElsewhere(()));
+
+impl LoggedFailure {
+    /// The log says which statement failed, and why.
+    pub const INCIDENT: SharedIncident = SharedIncident {
+        of: TroubleOf::Database,
+        trigger: SharedTrigger::LoggedFailure,
+        limit: IncidentLimit::Once("only failures that count once become this condition"),
+        responsible: crate::who::FAILED_STATEMENT,
+        over: LOGGED,
+        name: NameInHistory::Kind("failure"),
+    };
+}
+
 /// What the same failures have in common.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RepeatedFailure {
@@ -192,6 +230,17 @@ pub struct RepeatedFailure {
     pub error: String,
     /// The digest of the statement without its values. `None` if the log doesn't name one.
     pub statement: Option<Digest>,
+}
+
+impl RepeatedFailure {
+    pub const INCIDENT: SharedIncident = SharedIncident {
+        of: TroubleOf::Database,
+        trigger: SharedTrigger::LoggedFailure,
+        limit: IncidentLimit::SAME_ENTRY,
+        responsible: crate::who::FAILED_STATEMENT,
+        over: LOGGED,
+        name: NameInHistory::Kind("failure"),
+    };
 }
 
 /// Runs of a statement that didn't end normally. It takes both, because one failure in a hundred runs is a lot for a
@@ -224,34 +273,23 @@ pub trait LimitedIncident {
     }
 }
 
-/// What an engine declares about something that its server recorded. It says all of it at once, so none can be forgotten.
+/// What the kind of a trouble says about it, whichever case it is. All of it at once, so none can be forgotten.
 #[derive(Clone, Copy, Debug)]
-pub struct RecordedTrouble {
+pub struct DeclaredTrouble {
+    pub of: TroubleOf,
     /// From when on it opens an incident.
     pub limit: IncidentLimit,
     /// Who or what can be responsible for it, and what shows that.
     pub responsible: Responsibility,
     /// What opened a case with it, which decides what the collector asks the server.
     pub trigger: Trigger,
+    /// Whether it was a single moment, or how a later read shows that it's over.
+    pub over: IncidentRecovery,
 }
 
-impl RecordedTrouble {
-    /// An entry of a server's log that is a trouble even once. The log says which statement failed, and why.
-    pub const LOGGED_FAILURE: Self = Self {
-        limit: IncidentLimit::Once("only failures that count once become this condition"),
-        responsible: crate::who::FAILED_STATEMENT,
-        trigger: Trigger::Own(("LoggedFailure", Asks::OwnReport)),
-    };
-}
-
-/// What the owner of a trouble says about it.
+/// What a poll sees of a request in trouble.
 pub trait Trouble {
-    /// Who or what can be responsible for it, and what shows that.
-    fn responsible(&self) -> Responsibility;
-    /// What opened a case with it, which decides what the collector asks the server.
-    fn trigger(&self) -> Trigger;
-    /// From when on it opens an incident. `None` where nothing here has to decide that.
-    fn incident_limit(&self) -> Option<IncidentLimit>;
+    fn declared(&self) -> DeclaredTrouble;
     /// What this request has in common with others in the same trouble, in the words of its owner. It is only compared.
     /// `None` if it shares nothing.
     fn shared_trouble(&self) -> Option<Cow<'_, str>>;
@@ -273,7 +311,8 @@ pub struct WaitLimit {
     pub stands_still: Option<StandsStill>,
 }
 
-/// Two polls show the same request in the same wait, and by its own counters it did nothing in between.
+/// Two polls show the same request in the same wait, and by its own counters it did nothing in between. Where the poll has
+/// no such counters, nobody can say that. Then only a request that already takes too long can count.
 ///
 /// A server can start such a wait again and again. Its time then says the same of a client that has stopped and of one
 /// that reads slowly.
@@ -284,12 +323,14 @@ pub struct StandsStill {
     pub apart_ms: u64,
     /// A server needs a little CPU to start the wait again: at most one millisecond in so many.
     pub one_cpu_ms_in: u64,
+    /// Without counters it takes at least so many polls, and every one since the request has run for a minute.
+    pub polls_without_counters: u32,
 }
 
 impl StandsStill {
-    /// Without both of these the counters can't show that a request did nothing.
+    /// The rows that it has sent say it alone. Otherwise it takes both of the others to show that a request did nothing.
     pub fn can_judge(work: &ActivityCounters) -> bool {
-        work.cpu_ms.is_some() && work.logical_reads.is_some()
+        work.rows_sent.is_some() || work.cpu_ms.is_some() && work.logical_reads.is_some()
     }
 
     pub fn is_long(self, apart_ms: u64) -> bool {
@@ -300,11 +341,15 @@ impl StandsStill {
     pub fn did_nothing(self, before: &ActivityCounters, now: &ActivityCounters, apart_ms: u64) -> bool {
         // The server counts whole milliseconds, so one more can be only its rounding.
         let allowed = 1 + apart_ms / self.one_cpu_ms_in;
-        let cpu = now.cpu_ms.zip(before.cpu_ms).and_then(|(now, before)| now.get().checked_sub(before.get()));
+        let cpu = now.cpu_ms.zip(before.cpu_ms).map(|(now, before)| now.get().checked_sub(before.get()));
         let besides_cpu = |work: &ActivityCounters| ActivityCounters { cpu_ms: None, ..work.clone() };
-        Self::can_judge(before)
-            && Self::can_judge(now)
-            && cpu.is_some_and(|cpu| cpu <= allowed)
+        let both_say = |work: ActivityCounters| Self::can_judge(&work);
+        both_say(ActivityCounters {
+            cpu_ms: now.cpu_ms.and(before.cpu_ms),
+            logical_reads: now.logical_reads.and(before.logical_reads),
+            rows_sent: now.rows_sent.and(before.rows_sent),
+            ..ActivityCounters::default()
+        }) && cpu.is_none_or(|used| used.is_some_and(|used| used <= allowed))
             && besides_cpu(now).progress(&besides_cpu(before)) == ActivityProgress::NoObservedCounterChange
     }
 }
@@ -328,7 +373,7 @@ impl WaitLimit {
     /// many at once say nothing.
     pub const CLIENT: Self = Self {
         at_once: None,
-        stands_still: Some(StandsStill { apart_ms: 50_000, one_cpu_ms_in: 10_000 }),
+        stands_still: Some(StandsStill { apart_ms: 50_000, one_cpu_ms_in: 10_000, polls_without_counters: 3 }),
         ..Self::WAIT
     };
 
@@ -349,7 +394,7 @@ impl WaitLimit {
 mod tests {
     use super::{
         ActivityCounters, CountedFailures, Counter, Duration, Extent, FailureLimit, IncidentLimit, SampledWait,
-        WaitExtent, WaitLimit, is_empty_queue,
+        StandsStill, WaitExtent, WaitLimit, is_empty_queue,
     };
 
     fn seen(sessions: u32, longest: Option<u64>, crowded_before: bool) -> WaitExtent {
@@ -411,17 +456,33 @@ mod tests {
             assert_eq!(limit.did_nothing(&before, &now, apart_ms), nothing, "{now:?} after {apart_ms} ms");
         }
         assert!(!limit.did_nothing(&ActivityCounters::default(), &before, 60_000), "nobody knew it before");
+        let sent = |rows| ActivityCounters { rows_sent: Some(Counter::new(rows)), ..ActivityCounters::default() };
+        assert!(limit.did_nothing(&sent(800), &sent(800), 60_000), "the rows that it has sent say it alone");
+        assert!(!limit.did_nothing(&sent(800), &sent(801), 60_000));
+        assert!(!limit.did_nothing(&sent(800), &ActivityCounters::default(), 60_000));
+        assert!(StandsStill::can_judge(&sent(800)) && !StandsStill::can_judge(&work(Some(100), None, 5)));
         assert!(limit.is_long(limit.apart_ms) && !limit.is_long(limit.apart_ms - 1));
     }
 
     #[test]
     fn five_that_a_read_counts_at_once_are_a_crowd() {
         let wait = IncidentLimit::Wait(WaitLimit::WAIT);
-        assert!(wait.is_crowd(&Extent::times(5)) && !wait.is_crowd(&Extent::times(4)));
+        assert!(wait.opens_if_shown_again(&Extent::times(5)) && !wait.opens_if_shown_again(&Extent::times(4)));
         assert!(!wait.is_reached_by(&Extent::times(5)), "one read doesn't show that it goes on");
-        assert!(!wait.is_crowd(&Extent::default()), "nobody counted them");
-        assert!(!IncidentLimit::Wait(WaitLimit::CLIENT).is_crowd(&Extent::times(500)));
-        assert!(!IncidentLimit::COUNTER.is_crowd(&Extent::times(500)), "nobody waits here");
+        assert!(!wait.opens_if_shown_again(&Extent::default()), "nobody counted them");
+        assert!(!IncidentLimit::Wait(WaitLimit::CLIENT).opens_if_shown_again(&Extent::times(500)));
+        assert!(!IncidentLimit::COUNTER.opens_if_shown_again(&Extent::times(500)), "nobody waits here");
+    }
+
+    #[test]
+    fn what_the_server_tries_again_by_itself_counts_only_if_the_next_read_shows_it_too() {
+        let once = IncidentLimit::Once("one is enough");
+        let failed = Extent::default();
+        assert!(once.is_reached_by(&failed) && !once.opens_if_shown_again(&failed));
+        let again = Extent { is_tried_again: true, ..Extent::default() };
+        for seen in [again.clone(), again.clone().and(failed.clone()), failed.and(again)] {
+            assert!(!once.is_reached_by(&seen) && once.opens_if_shown_again(&seen), "{seen:?}");
+        }
     }
 
     #[test]
@@ -431,6 +492,7 @@ mod tests {
             (IncidentLimit::Wait(WaitLimit::WAIT), Extent::lasting(Some(Duration::from_millis(999))), seconds(1)),
             (IncidentLimit::COUNTER, Extent::times(9), Extent::times(10)),
             (IncidentLimit::SAME_EVENT, Extent::times(4), Extent::times(5)),
+            (IncidentLimit::SAME_ENTRY, Extent::times(4), Extent::times(5)),
             (IncidentLimit::HOLDS_CLEANUP_BACK, seconds(1_799), seconds(1_800)),
             (IncidentLimit::Bytes(1 << 30), Extent::of_bytes(Some((1 << 30) - 1)), Extent::of_bytes(Some(1 << 30))),
             (IncidentLimit::Failures(FailureLimit::STATEMENT), Extent::failed(5, 501), Extent::failed(5, 500)),
@@ -457,19 +519,21 @@ mod tests {
         let second = Duration::from_secs(1);
         let at = |time| culprit_model::UtcInstant::parse(time).unwrap();
         let (from, until) = (at("2026-12-26T07:00:00Z"), at("2026-12-26T07:00:05Z"));
-        let sampled = Some(SampledWait { session: "60".into(), from, until, can_be_unnamed: false });
+        let wait = SampledWait { session: Some("60".into()), from, until, can_be_unnamed: false };
         let one = Extent {
             count: Some(3),
             lasts: Some(second),
             bytes: Some(10),
-            sampled: sampled.clone(),
+            sampled: vec![Some(wait.clone())],
             ..Extent::failed(40, 100)
         };
         let other = Extent { count: Some(2), lasts: Some(second * 2), bytes: None, ..Extent::failed(40, 100) };
         let failures = Some(CountedFailures { failed: 40, runs: 100 });
-        let both = Extent { count: Some(5), failures, lasts: Some(second * 2), bytes: Some(10), sampled };
-        assert_eq!((one.clone().and(other.clone()), other.and(one.clone())), (both.clone(), both));
+        let both = Extent { count: Some(5), failures, lasts: Some(second * 2), bytes: Some(10), ..one.clone() };
+        assert_eq!((one.clone().and(other.clone()), other.clone().and(one.clone())), (both.clone(), both));
         assert_eq!(one.clone().and(Extent::default()), one);
+        let without = Extent { sampled: vec![None], ..other };
+        assert_eq!(one.and(without).sampled, [Some(wait), None], "nobody forgets the row that no poll can explain");
     }
 
     #[test]

@@ -272,7 +272,7 @@ impl BlockingFixture {
     }
 }
 pub use crate::connect::map_error as fixture_error;
-pub use mysql_async::{Conn, Error as NativeError, Opts, prelude::Queryable};
+pub use mysql_async::{Column, Conn, Error as NativeError, Opts, OptsBuilder, consts::ColumnType, prelude::Queryable};
 
 /// Open a control session only after proving the actual native disposable fixture.
 pub async fn open_operational_control(specification: &ConnectionSpec, owner: &str) -> Result<Conn> {
@@ -294,6 +294,7 @@ pub async fn open_operational_control(specification: &ConnectionSpec, owner: &st
 
 pub async fn require_owned_settings(specification: &ConnectionSpec, owner: &str) -> Result<()> {
     use crate::{connect::Scope, native::metadata, read::ReadSession};
+    use culprit_mysql_knowledge::reads::capture::profile::Approved;
     use culprit_protocol::{CollectionBudget, SourceShutdown};
     let connector = Arc::new(Connector::new(specification)?);
     let mut reader = ReadSession::new(connector.clone(), CollectionBudget::default(), Scope::Server);
@@ -305,7 +306,7 @@ pub async fn require_owned_settings(specification: &ConnectionSpec, owner: &str)
         || context.server_name != format!("culprit-smoke-mysql-{owner}")
         || context.database_name != "culprit_smoke"
         || context.read_only
-        || !culprit_mysql_knowledge::reads::capture::profile::supported(context.flavor, &context.version)
+        || !Approved::EVERY.covers(context.flavor, &context.version)
     {
         return Err(CollectionStop::SourceChanged.error());
     }

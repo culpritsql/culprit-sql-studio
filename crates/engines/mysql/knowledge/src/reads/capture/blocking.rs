@@ -73,6 +73,7 @@ use crate::{
 };
 use culprit_model::{
     Counter, ObservationBounds, Result,
+    coverage::{SourcePart, WhyPartial},
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
 };
 use culprit_protocol::{
@@ -99,6 +100,8 @@ struct Observation {
     gap: Option<ListGap>,
     /// Whether the locks were read without the whole list.
     gap_of_locks: Option<ListGap>,
+    /// At least so many more transactions were in front, before and after the sessions were read.
+    left_out: u64,
 }
 pub async fn capture<R: QueryRead>(
     reader: &mut R,
@@ -140,7 +143,7 @@ pub async fn capture<R: QueryRead>(
     if !metadata_locks && matches!(detail, Detail::MetadataLocks) {
         return Err(without_metadata_locks());
     }
-    if selection.execution.as_ref().is_some_and(|execution| !execution.matches_context(&initial)) {
+    if selection.execution.as_ref().is_some_and(|execution| !execution.accepts_answer(&initial, None)) {
         return Err(CollectionStop::SourceChanged.error());
     }
     let owner = host.owner();
@@ -159,7 +162,7 @@ pub async fn capture<R: QueryRead>(
     if let Some(profile) = host.profile() {
         profile.verify_final(&context, held.connection_generation())?;
     }
-    if selection.execution.as_ref().is_some_and(|execution| !execution.matches_context(&context)) {
+    if selection.execution.as_ref().is_some_and(|execution| !execution.accepts_answer(&context, None)) {
         return Err(CollectionStop::SourceChanged.error());
     }
     // Who waits for whom is complete and checked from here on. What follows only adds to it.
@@ -210,6 +213,7 @@ impl Observation {
             max_lookups: MAX_BLOCKING_LOOKUPS,
             max_depth: crate::blocking_capture::MAX_NATIVE_DEPTH,
             max_participants: budget.max_snapshot_rows,
+            missing: u32::try_from(self.left_out).ok().filter(|missing| *missing > 0 && self.status.is_limited()),
         };
         let count = u32::try_from(self.frame.rows.len()).map_err(|_| native::invalid())?;
         if !closure.is_valid() || count > closure.max_participants {
@@ -219,10 +223,8 @@ impl Observation {
             Detail::Blocking => self.status.is_limited(),
             Detail::MetadataLocks => metadata_context::limited(&self.frame),
         };
-        let mut coverage = StateSourceCoverage::observed(detail.source().into(), count, false);
-        if limited {
-            coverage.stopped = Some(CollectionStop::RowLimit);
-        }
+        let why = if limited { SourcePart::FirstRows { of: None } } else { SourcePart::Because(WhyPartial::OnlyAsked) };
+        let coverage = StateSourceCoverage::collected(detail.source().into(), count).with_part(Some(why));
         let snapshot = ActivitySnapshotDescription {
             epoch: Some(context.partition.native_epoch().ok_or_else(native::invalid)?.to_owned()),
             database_writable: context.database_writable,
@@ -269,6 +271,14 @@ fn reason(gap: ListGap) -> MissingReason {
     }
 }
 
+/// Why the locks were read without the whole list. If the queue isn't clearly short, the server says that it did without the
+/// list, although it can have given it. Whoever stands in front of the request proves that it did.
+fn gap_of_locks(rosters: [&edges::Roster; 2]) -> Option<ListGap> {
+    rosters
+        .into_iter()
+        .find_map(|roster| roster.gap().filter(|gap| !matches!(gap, ListGap::LeftOut { .. }) || roster.lists_nobody()))
+}
+
 /// Why the answer may not name everybody who was in the way. Whoever is missing in InnoDB's list can have a row or wait for
 /// one. It says nothing about the lock of a request that waits for a table.
 fn missing_holder(
@@ -279,7 +289,7 @@ fn missing_holder(
     let missing = unnamed(rosters, looks, focus);
     let lists_nobody = rosters.iter().all(|roster| roster.lists_nobody());
     let waits_for_a_table = looks.iter().any(|look| look.rows.iter().any(waits_for_metadata));
-    let gap = rosters.iter().find_map(|roster| roster.gap());
+    let gap = gap_of_locks(rosters);
     gap.filter(|_| !waits_for_a_table && (missing.is_some() || lists_nobody)).map(reason).or(missing)
 }
 
@@ -338,6 +348,7 @@ async fn observe<R: QueryRead>(
             unnamed: None,
             gap: None,
             gap_of_locks: None,
+            left_out: 0,
         });
     }
     if !metadata_locks && root.rows.iter().any(waits_for_metadata) {
@@ -355,7 +366,8 @@ async fn observe<R: QueryRead>(
     ordered(&first.at, &end.at)?;
     let request_end = participants::request_state(&end, focus);
     let unnamed = missing_holder([&rosters.before, &rosters.after], [&root, &end], focus);
-    let gap_of_locks = rosters.before.gap().or(rosters.after.gap());
+    let gap_of_locks = gap_of_locks([&rosters.before, &rosters.after]);
+    let left_out = rosters.before.left_out().min(rosters.after.left_out());
     let (frame, status) =
         edges::correlate(root, first.clone(), &end, rosters, selection.limited, focus, budget.max_snapshot_rows)?;
     let gap = participants::missing_transactions([&first, &end], &frame);
@@ -365,6 +377,7 @@ async fn observe<R: QueryRead>(
         unnamed,
         gap,
         gap_of_locks,
+        left_out,
         request_end,
         binding: FocusedRequestBinding::Matched,
         membership: FocusedRequestMembership::Observed,

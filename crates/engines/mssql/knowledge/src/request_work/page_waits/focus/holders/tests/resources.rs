@@ -30,7 +30,7 @@ fn original_native_task_coordinates_must_match_the_declared_address_and_header()
     for resource in ["5:1:43", "5:2:42", "6:1:42", "5:1:42 (unrecognized diagnostic text)"] {
         let (focus, _) = original_with_resource(resource);
         assert!(focus.task.is_valid(), "native task structure alone does not bind a supported physical address");
-        assert!(focus.address.matches_header(&focus.target.header));
+        assert!(focus.address.matches_header(&focus.target.as_ref().unwrap().header));
         assert!(!focus.is_valid(), "{resource}");
         assert!(focus.key().is_err(), "a contradictory original cannot name an admitted question");
     }

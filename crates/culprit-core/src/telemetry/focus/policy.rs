@@ -17,8 +17,10 @@ impl RequestFocusPolicy for ActivityRequestFocus {
     }
 
     fn is_readable_secondary_recovery_focus(&self) -> bool {
+        // The poll of a whole server names the role of no database. There an answer has to say it.
+        let role = self.target.database().map(|_| false);
         self.is_current_request_work_focus()
-            && self.database_writable == Some(false)
+            && self.database_writable == role
             && matches!(self.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) })
             && crate::telemetry::supports_readable_secondary_recovery(self.target.engine())
             && self.original.key.request.is_some()

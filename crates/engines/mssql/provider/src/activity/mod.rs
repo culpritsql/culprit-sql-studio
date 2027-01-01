@@ -14,13 +14,15 @@ pub(crate) fn open_collection(
     host: String,
     port: u16,
 ) -> Result<ActivityReader> {
+    let asks_for_a_replica = pool.asks_for_a_replica();
     let io = ReadSession::collection(pool, options.budget.clone())?;
-    Ok(ActivityReader::new(io, options, host, port))
+    Ok(ActivityReader::new(io, options, host, port).asking_for_a_replica(asks_for_a_replica))
 }
 pub(crate) fn open(pool: Arc<Pool>, options: ReadOptions, host: String, port: u16) -> Result<ActivityReader> {
     options.budget.validate()?;
+    let asks_for_a_replica = pool.asks_for_a_replica();
     let io = ReadSession::new(pool, options.budget.clone());
-    Ok(ActivityReader::new(io, options, host, port))
+    Ok(ActivityReader::new(io, options, host, port).asking_for_a_replica(asks_for_a_replica))
 }
 
 #[cfg(test)]

@@ -8,9 +8,9 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     t,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::operations::table_memory::{MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory, TableMemoryReport};
 use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_mssql_portable::reports::table_memory::MssqlTableMemoryMetadata;
 use culprit_protocol::CollectionStop;

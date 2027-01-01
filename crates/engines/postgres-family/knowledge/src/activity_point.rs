@@ -3,7 +3,7 @@ use crate::activity::ActivityRow;
 use culprit_model::identity::SessionLifecycle;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, Counter, GrammarProfile, NativeIdentity, Result,
-    derived_diagnosis::{DerivedUnseen, PreparedTransaction},
+    derived_diagnosis::{DerivedPartKind, DerivedUnseen, PreparedTransaction},
     identity::valid_activity_label,
     parse_utc_instant,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
@@ -15,6 +15,7 @@ use culprit_protocol::{
         ActivityBlockingStatus, ActivityCounters, ActivityPoint, ActivitySessionContext, ActivityWait,
         ActivityWaitClass, BareSession, CountedSessions, CountedWaiters, NativeSessionDetails, RunKey, RunningRequest,
     },
+    derived_diagnosis::responsibility::PartName,
 };
 use std::collections::BTreeMap;
 
@@ -213,6 +214,20 @@ impl NativeSessionDetails for BackendSample {
         None
     }
 
+    /// The server gives a worker of its own a type, and no client can choose one. TimescaleDB starts a worker with the name
+    /// of its job and the job's number in brackets, which PostgreSQL then shows as its type.
+    ///
+    /// <https://github.com/timescale/timescaledb/blob/main/src/bgw/job.c>, `ts_bgw_job_start`
+    fn works_for(&self) -> Option<(DerivedPartKind, PartName)> {
+        let worker = self.backend_type.as_deref()?;
+        if worker == "autovacuum worker" {
+            return Some((DerivedPartKind::Maintenance, PartName::new(worker)));
+        }
+        let (_, number) = worker.strip_suffix(']')?.rsplit_once(" [")?;
+        let is_job = !number.is_empty() && number.bytes().all(|digit| digit.is_ascii_digit());
+        is_job.then(|| (DerivedPartKind::Job, PartName::new(worker).identified(NativeIdentity::new(number))))
+    }
+
     /// The server doesn't name the plan of a statement that still runs.
     fn plan_id(&self) -> Option<&str> {
         None
@@ -341,6 +356,21 @@ pub async fn acquire_with_locks<
 mod tests {
     use super::*;
     use culprit_model::NativeActivityIdentity;
+
+    #[test]
+    fn a_worker_of_the_server_says_what_it_works_for() {
+        let work = |backend_type: Option<&str>| {
+            BackendSample { backend_type: backend_type.map(str::to_owned), ..BackendSample::default() }.works_for()
+        };
+        let vacuum = PartName::new("autovacuum worker");
+        assert_eq!(work(Some("autovacuum worker")), Some((DerivedPartKind::Maintenance, vacuum)));
+        let job = "Refresh Continuous Aggregate Policy [1001]";
+        let named = PartName::new(job).identified(NativeIdentity::new("1001"));
+        assert_eq!(work(Some(job)), Some((DerivedPartKind::Job, named)));
+        let others = ["client backend", "parallel worker", "autovacuum launcher", "logical replication worker", "x []"];
+        assert!(others.iter().all(|other| work(Some(other)).is_none()));
+        assert_eq!(work(None), None);
+    }
 
     #[test]
     fn a_session_names_its_transaction_and_says_who_waits_for_it_only_if_the_server_did() {

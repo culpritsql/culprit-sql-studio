@@ -10,14 +10,16 @@ use crate::{
         runtime::spills_report::CompletedSpillReference,
     },
     plan_capture::cache::CacheRead,
+    reads::DeclaredRead,
     test_support::saved::{Fact, Row, Source, admitted, capture, receipt},
 };
 use culprit_model::{MeasurementScope, t, valid_digest};
 use culprit_protocol::{NativeRecordIdentity, SourcePartition};
 
-pub(super) fn description(which: CacheRead, records: u32) -> Source {
-    let mut source = Source::snapshot(fixture::local().0, which.dataset(), which.source(), records, false);
-    source.name = which.name().into();
+pub(super) fn runtime(records: u32) -> Source {
+    let read = DeclaredRead::CachedRuntime;
+    let mut source = Source::snapshot(fixture::local().0, read.dataset(), read.source(), records, false);
+    source.name = read.capture().into();
     source
 }
 
@@ -30,7 +32,9 @@ fn runtime_row(source: &Source, generation: u32) -> Row {
 
 #[test]
 fn the_grant_belongs_to_a_database_statement_in_a_plain_read() {
-    let source = description(CacheRead::StatementGrants, 1);
+    let read = DeclaredRead::StatementGrants;
+    let mut source = Source::snapshot(fixture::local().0, read.dataset(), read.source(), 1, false);
+    source.name = read.capture().into();
     let id = capture("grant");
     let grant = grants::decode(&grants::fixture::row(), &grants::fixture::layout()).unwrap();
     let fact = Fact::MssqlStatementGrants(Box::new(grant));
@@ -53,7 +57,7 @@ fn the_grant_belongs_to_a_database_statement_in_a_plain_read() {
 
 #[test]
 fn a_runtime_read_must_be_a_well_formed_database_sample_from_one_member() {
-    let source = description(CacheRead::Runtime, 1);
+    let source = runtime(1);
     let id = capture("statement");
     let rows = [runtime_row(&source, 1)];
     let read = source.read(&id, &rows);
@@ -85,7 +89,7 @@ fn a_runtime_read_must_be_a_well_formed_database_sample_from_one_member() {
 
 #[test]
 fn a_native_spill_reference_is_a_pair_of_digests_even_when_sql_is_granted() {
-    let source = description(CacheRead::Runtime, 1);
+    let source = runtime(1);
     let id = capture("statement");
     let rows = [runtime_row(&source, 1)];
     let read = source.read(&id, &rows);
@@ -111,7 +115,7 @@ fn a_native_spill_reference_is_a_pair_of_digests_even_when_sql_is_granted() {
 
 #[test]
 fn the_short_spill_list_keeps_five_original_receipts_and_counts_the_rest() {
-    let source = description(CacheRead::Runtime, 6);
+    let source = runtime(6);
     let id = capture("statement");
     let rows: Vec<_> = (1..=6).map(|generation| runtime_row(&source, generation)).collect();
     let mut read = source.read(&id, &rows);
@@ -165,16 +169,18 @@ fn the_statement_that_explains_a_spill_must_come_from_its_own_definition_capture
     };
 
     let (observed, resolved) = (capture("runtime"), capture("definitions"));
-    let runtime = description(CacheRead::Runtime, 1);
+    let runtime = runtime(1);
     let rows = [runtime_row(&runtime, 1)];
     let read = runtime.read(&observed, &rows);
-    let definitions = description(CacheRead::Definitions, 1);
+    let cached = CacheRead::Definitions;
+    let mut definitions = Source::snapshot(fixture::local().0, cached.dataset(), cached.source(), 1, false);
+    definitions.name = cached.name().into();
     let limits = Limits::from_budget(&CollectionBudget::default()).unwrap();
     let statement = decode(&row(), &limits, None).unwrap();
     let key = statement.context.identity.row_name().unwrap().into_text();
     let version = capture_digest(&statement).unwrap().into();
     let fact = Fact::MssqlCachedDefinition(Box::new(statement));
-    let source = CacheRead::Definitions.source();
+    let source = cached.source();
     let original =
         receipt(&resolved, NativeRecordIdentity::ObjectDefinition { source: source.into(), key: key.clone() }, 0);
     let other = capture("other-definitions");

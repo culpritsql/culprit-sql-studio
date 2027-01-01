@@ -10,7 +10,7 @@ use culprit_model::{
     MeasurementScope,
     coverage::{SourceState, StateSourceCoverage},
 };
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_protocol::SourcePartition;
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription, QueryHistoryDescription};
@@ -250,11 +250,69 @@ fn local_resource_header_requires_instance_catalog_authority_but_preserves_node_
     }
 }
 
+/// Two incidents are taken for one because of this name, so nothing else may stand there.
 #[test]
-fn a_file_feed_cannot_gain_an_engine_scope_or_hide_its_range_at_partition_admission() {
-    use crate::{facts::EngineFact, telemetry::SnapshotCaptureHeader};
+fn a_database_can_only_share_a_known_run_of_a_pool_of_its_own_engine() {
+    let pool = |engine| SharedResourceIdentity {
+        engine,
+        kind: SharedResourceKind::Pool,
+        namespace: NativeIdentity::new("logical-server"),
+        native: NativeIdentity::new("pool"),
+    };
+    let run = |engine, epoch: Option<&str>| SourcePartition::InstanceLocal {
+        member: Some(pool(engine)),
+        epoch: epoch.map(str::to_owned),
+    };
+    let accepts = |process: Option<SourcePartition>| {
+        let mut read = source(local("member-a", "native-start"));
+        let snapshot = StateSnapshotDescription {
+            dataset: SnapshotDataset::Cleanup,
+            observed_from: "2020-01-01T12:00:00Z".into(),
+            observed_until: "2020-01-01T12:00:01Z".into(),
+            records: 0,
+            sources: vec![StateSourceCoverage::collected("native-observation".into(), 0)],
+        };
+        read.observation = SourceObservation::local_resource(snapshot, true).shared_with(process);
+        read.partition_is_consistent()
+    };
+    use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
+    assert!(accepts(None));
+    assert!(accepts(Some(run(MSSQL, Some("native-start")))));
+    assert!(!accepts(Some(run(MSSQL, None))), "without its start nobody knows which process it was");
+    assert!(!accepts(Some(run(POSTGRES, Some("native-start")))));
+    assert!(!accepts(Some(local("member-a", "native-start"))), "that is the database's own server");
+    assert!(!accepts(Some(SourcePartition::Target)));
+}
+
+/// A forecast needs weeks of levels. It would begin anew with every failover if each server had its own.
+#[test]
+fn the_levels_of_the_writable_copy_go_on_after_a_failover_and_each_readable_copy_has_its_own() {
+    use crate::retained_synthesis::collected_evidence::series_of;
+    let read = |name: &str, writable| {
+        let mut read = source(local(name, "native-start"));
+        let snapshot = StateSnapshotDescription {
+            dataset: SnapshotDataset::Operational,
+            observed_from: "2020-01-01T12:00:00Z".into(),
+            observed_until: "2020-01-01T12:00:01Z".into(),
+            records: 0,
+            sources: vec![StateSourceCoverage::collected("native-observation".into(), 0)],
+        };
+        read.observation = SourceObservation::local_resource(snapshot, writable);
+        read
+    };
+    let series = |name: &str, writable| series_of(&read(name, writable)).unwrap();
+    assert_eq!(series("member-a", true), series("member-b", true));
+    assert_ne!(series("member-a", false), series("member-b", false));
+    assert_ne!(series("member-a", false), series("member-a", true));
+    // Whoever looks for the newest state of each server still finds one for each.
+    let newest = |name: &str| read(name, true).logical_source_id().unwrap();
+    assert_ne!(newest("member-a"), newest("member-b"));
+}
+
+/// Three bytes of a log.
+fn followed_log() -> CollectionDescription {
+    use crate::telemetry::SnapshotCaptureHeader;
     use culprit_model::plan::digest;
-    use culprit_postgres_knowledge::facts::PostgresFact;
     use culprit_protocol::{CollectionTarget, FileFeedPosition, FileFeedRange};
 
     let resource = SharedResourceIdentity {
@@ -272,9 +330,10 @@ fn a_file_feed_cannot_gain_an_engine_scope_or_hide_its_range_at_partition_admiss
             offset: 3,
             anchor: digest(b"abc"),
             sealed: false,
+            began: None,
         },
     };
-    let mut source = CollectionDescription {
+    CollectionDescription {
         target: CollectionTarget::Shared(resource.clone()),
         source: range.source_id(),
         partition: SourcePartition::InstanceLocal { member: Some(resource), epoch: Some("native-start".into()) },
@@ -290,7 +349,15 @@ fn a_file_feed_cannot_gain_an_engine_scope_or_hide_its_range_at_partition_admiss
             header: Some(SnapshotCaptureHeader::FileFeed(Box::new(range))),
             scope: None,
         },
-    };
+    }
+}
+
+#[test]
+fn a_file_feed_cannot_gain_an_engine_scope_or_hide_its_range_at_partition_admission() {
+    use crate::facts::EngineFact;
+    use culprit_postgres_knowledge::facts::PostgresFact;
+
+    let mut source = followed_log();
     assert!(source.partition_is_consistent());
     assert!(source.captured_range().is_ok());
     let SourceObservation::Snapshot { scope, .. } = &mut source.observation else { unreachable!() };
@@ -300,6 +367,21 @@ fn a_file_feed_cannot_gain_an_engine_scope_or_hide_its_range_at_partition_admiss
         assert!(!invalid.partition_is_consistent());
         assert!(invalid.captured_range().is_err());
     }
+}
+
+#[test]
+fn a_read_of_a_followed_log_ends_after_it_began_and_has_no_more_records_than_bytes() {
+    let read = |observed_until: &str, records| {
+        let mut source = followed_log();
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
+        snapshot.observed_until = observed_until.into();
+        snapshot.records = records;
+        snapshot.sources = vec![StateSourceCoverage::collected("native-failures".into(), records)];
+        source.observation.covers_request()
+    };
+    assert!(read("2026-11-28T01:00:01Z", 3));
+    assert!(!read("2026-11-28T00:59:59Z", 3));
+    assert!(!read("2026-11-28T01:00:01Z", 4));
 }
 
 #[test]

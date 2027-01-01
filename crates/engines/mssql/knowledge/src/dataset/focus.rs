@@ -79,25 +79,25 @@ impl<N: RequestSession, L: ActivityLock> FocusedSelection<'_, RequestPoint<N, L>
     pub fn validate(&self, subject: &CollectionSubject) -> Result<()> {
         let valid = match *self {
             Self::BlockingStatements { focus, chain } => {
-                subject.require_database()?;
-                crate::activity::blocking::accepts(focus, chain)
+                focus.was_seen_in(subject) && crate::activity::blocking::accepts(focus, chain)
             }
             Self::RequestMemory { focus, others } => {
-                subject.require_database()?;
-                focus.is_request_memory_focus() && others.is_none_or(|others| focus.accepts_chain(others))
+                focus.was_seen_in(subject)
+                    && focus.is_request_memory_focus()
+                    && others.is_none_or(|others| focus.accepts_chain(others))
             }
             Self::CompilationAdmission { focus, waiters, partition } => {
                 if let Some(partition) = partition {
                     focus.validate_shared_participant(subject, partition)?;
-                } else {
-                    subject.require_database()?;
+                } else if !focus.was_seen_in(subject) {
+                    return Err(locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 focus.is_compilation_admission_focus() && waiters.is_none_or(|waiters| focus.accepts_chain(waiters))
             }
             Self::PageWait { focus, waiters, partition } => {
                 if let Some(partition) = partition {
                     focus.participant().validate_shared_participant(subject, partition)?;
-                } else if *subject != CollectionSubject::Database {
+                } else if !focus.participant().was_seen_in(subject) {
                     return Err(locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 focus.participant().target.engine() == crate::ID

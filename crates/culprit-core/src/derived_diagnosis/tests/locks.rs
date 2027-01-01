@@ -23,10 +23,10 @@ use culprit_protocol::{
 const PLANTED: &str = "47114711";
 const AT: &str = "2026-10-11T11:00:00Z";
 
-/// The incident of a deadlock as it is written to the warehouse, the archive and every export.
-fn published(graph: Deadlock, engine: &EngineId) -> String {
+/// The incident of a report as it is written to the warehouse, the archive and every export.
+fn published(deadlocks: Vec<Deadlock>, engine: &EngineId) -> String {
     let owner = culprit_portable_roster::builtin_roster().require(engine).unwrap();
-    let explained = culprit_checks::deadlocks::incident::retained(graph, owner, &reference("original")).unwrap();
+    let explained = culprit_checks::deadlocks::incident::retained(deadlocks, owner, &reference("original")).unwrap();
     let mut row = incident();
     assert!(!explained.claims.is_empty());
     row.case.claims =
@@ -63,27 +63,59 @@ fn an_advisory_lock_of_postgresql_leaves_its_key_behind() {
     };
     let graph = parse_deadlock_details(&detail, context).unwrap();
     assert!(graph.resources[0].id.contains(PLANTED));
-    shows(&published(graph, &culprit_postgres_portable::ID), &["539", "545", "orders", "advisory", "ExclusiveLock"]);
+    shows(
+        &published(vec![graph], &culprit_postgres_portable::ID),
+        &["539", "545", "orders", "advisory", "ExclusiveLock"],
+    );
 }
 
-#[test]
-fn an_application_lock_of_sql_server_leaves_its_name_behind() {
-    let xml = format!(
-        r#"<deadlock><victim-list><victimProcess id="process1"/></victim-list><process-list>
-<process id="process1" spid="61" currentdbname="shop" loginname="shop_app" lockMode="X"><executionStack>
+/// One report of SQL Server. In each deadlock, the first session waits for an application lock and is rolled back.
+fn report(deadlocks: &[[u32; 2]]) -> Deadlock {
+    let [mut victims, mut processes, mut locks] = [const { String::new() }; 3];
+    for [victim, other] in deadlocks {
+        victims += &format!(r#"<victimProcess id="process{victim}"/>"#);
+        processes += &format!(
+            r#"
+<process id="process{victim}" spid="{victim}" currentdbname="shop" loginname="shop_app" lockMode="X"><executionStack>
 <frame procname="adhoc">EXEC sp_getapplock @Resource = 'account {PLANTED}', @LockMode = 'Exclusive'</frame></executionStack></process>
-<process id="process2" spid="62" currentdbname="shop" loginname="shop_app" lockMode="U"><executionStack>
-<frame procname="adhoc">UPDATE dbo.orders SET state = 1 WHERE id = {PLANTED}</frame></executionStack></process></process-list>
-<resource-list><applicationlock hash="account {PLANTED}" dbid="5" id="APPLICATION: 5:0:[account {PLANTED}]:(8dc3a1f2)" mode="X">
-<owner-list><owner id="process2" mode="X"/></owner-list><waiter-list><waiter id="process1" mode="X"/></waiter-list></applicationlock>
-<keylock objectname="shop.dbo.orders" indexname="by_state" id="lock1" mode="X"><owner-list><owner id="process1" mode="X"/></owner-list>
-<waiter-list><waiter id="process2" mode="U"/></waiter-list></keylock></resource-list></deadlock>"#
+<process id="process{other}" spid="{other}" currentdbname="shop" loginname="shop_app" lockMode="U"><executionStack>
+<frame procname="adhoc">UPDATE dbo.orders SET state = 1 WHERE id = {PLANTED}</frame></executionStack></process>"#
+        );
+        locks += &format!(
+            r#"
+<applicationlock hash="account {PLANTED}" dbid="5" id="APPLICATION: 5:0:[account {PLANTED}]:(8dc3a1f{victim})" mode="X">
+<owner-list><owner id="process{other}" mode="X"/></owner-list><waiter-list><waiter id="process{victim}" mode="X"/></waiter-list></applicationlock>
+<keylock objectname="shop.dbo.orders" indexname="by_state" id="lock{victim}" mode="X"><owner-list><owner id="process{victim}" mode="X"/></owner-list>
+<waiter-list><waiter id="process{other}" mode="U"/></waiter-list></keylock>"#
+        );
+    }
+    let xml = format!(
+        "<deadlock><victim-list>{victims}</victim-list><process-list>{processes}</process-list>\
+         <resource-list>{locks}</resource-list></deadlock>"
     );
     let mut graph = culprit_mssql_portable::plan::deadlocks::parse_deadlock_xml(&xml, "pasted").unwrap().remove(0);
     graph.at = Some(AT.into());
     assert!(graph.resources[0].id.contains(PLANTED));
-    let names = ["61", "62", "shop.dbo.orders", "by_state", "shop_app", "applicationlock", "keylock"];
-    shows(&published(graph, &culprit_mssql_portable::ID), &names);
+    graph
+}
+
+const NAMES: [&str; 5] = ["shop.dbo.orders", "by_state", "shop_app", "applicationlock", "keylock"];
+
+#[test]
+fn an_application_lock_of_sql_server_leaves_its_name_behind() {
+    let published = published(vec![report(&[[61, 62]])], &culprit_mssql_portable::ID);
+    shows(&published, &["61", "62"]);
+    shows(&published, &NAMES);
+}
+
+/// The incident then has sentences about each kind of deadlock, with an example.
+#[test]
+fn several_deadlocks_of_one_report_leave_the_names_of_their_locks_behind() {
+    let deadlocks = culprit_mssql_portable::plan::deadlocks::separate(report(&[[61, 62], [63, 64]]));
+    assert_eq!(deadlocks.len(), 2);
+    let published = published(deadlocks, &culprit_mssql_portable::ID);
+    shows(&published, &["61", "62", "63", "64", "check.deadlocks.incident.several"]);
+    shows(&published, &NAMES);
 }
 
 #[test]
@@ -112,7 +144,10 @@ fn a_record_lock_of_innodb_leaves_the_key_of_its_row_behind() {
         transaction(2, 75, "orders", "customers")
     );
     let graph = culprit_mysql_portable::plan::deadlocks::parse_at(&status, Some(AT.into())).remove(0);
-    shows(&published(graph, &culprit_mysql_portable::ID), &["74", "75", "shop.orders", "shop.customers", "by_code"]);
+    shows(
+        &published(vec![graph], &culprit_mysql_portable::ID),
+        &["74", "75", "shop.orders", "shop.customers", "by_code"],
+    );
 }
 
 fn edge(resource: DerivedWaitResource, name: &str, mode: &str) -> DerivedWaitEdge {

@@ -52,6 +52,7 @@ fn the_load_that_a_measured_read_checked_is_recorded_with_its_source() {
     let uses = ReadUse { workers: false, ..ReadUse::EVERYTHING };
     reader.owner.as_mut().unwrap().declare(uses);
     assert_eq!(reader.declared_use(), uses, "its check goes by the row of the read that is measured");
+    assert_eq!(reader.when_busy(), culprit_protocol::recipes::WhenBusy::GoesAnyway);
     reader.owner = None;
     reader.measured_loads(culprit_protocol::read_metrics::ReadLoads::passed(vec![database]));
     assert_eq!(reader.declared_use(), ReadUse::EVERYTHING);

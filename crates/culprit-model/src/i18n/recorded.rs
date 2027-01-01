@@ -144,6 +144,15 @@ impl Message {
                 *value = MessageValue::Keyword(MessageKeyword::declared(word, declared));
             }
         }
+        // A plural goes by the exact number. With a rounded one the sentence would be refused as soon as somebody checks it.
+        for (name, kind) in template.iter().flat_map(|template| &template.kinds) {
+            if *kind == "plural"
+                && let Some(value) = arguments.get_mut(name)
+                && let MessageValue::Count(number) = value
+            {
+                *value = MessageValue::Number(*number);
+            }
+        }
         Self::Catalog { key, arguments }
     }
 
@@ -389,6 +398,11 @@ impl MessageValue {
         Self::joined(&Self::each_name(items), crate::catalog_key!("common.list.pair"))
     }
 
+    /// The same for values that say themselves whether they are names.
+    pub fn each(items: &[Self]) -> Self {
+        Self::joined(items, crate::catalog_key!("common.list.pair"))
+    }
+
     /// As [`Self::names`], for a choice between them.
     pub fn names_or<T: AsRef<str>>(items: &[T]) -> Self {
         Self::joined(&Self::each_name(items), crate::catalog_key!("common.list.pair_or"))
@@ -591,6 +605,18 @@ mod tests {
         let restored: Message = serde_json::from_str(&saved).unwrap();
         assert_eq!(restored, message);
         assert_eq!(restored.render(), key);
+    }
+
+    #[cfg(not(culprit_browser_catalog))]
+    #[test]
+    fn a_plural_goes_by_the_exact_number_also_if_it_got_a_rounded_one() {
+        let count = MessageValue::Count(1234.0);
+        let message = crate::message!("engine.query_log.statements", n = count.clone(), count = count);
+        assert_eq!(
+            message,
+            crate::message!("engine.query_log.statements", n = 1234, count = MessageValue::Count(1234.0))
+        );
+        assert!(message.matches_rendering(&message.render()));
     }
 
     #[cfg(not(culprit_browser_catalog))]

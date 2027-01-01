@@ -2,7 +2,8 @@
 use super::scheduler::{FleetSchedule, ScheduleClass, ScheduledCollection, native_reservation};
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use culprit_protocol::{
-    CollectionBudget, DatasetFields, MAX_HISTORY_WINDOW_SECONDS, collector_fleet::MIN_ACTIVITY_POLL_SECONDS,
+    CollectionBudget, DatasetFields, MAX_HISTORY_WINDOW_SECONDS, NativeDatasetRules,
+    collector_fleet::MIN_ACTIVITY_POLL_SECONDS,
 };
 use std::time::Duration;
 
@@ -10,17 +11,24 @@ pub const STANDARD_PERIOD_SECONDS: u32 = 300;
 pub const QUERY_STEP_SECONDS: u32 = 120;
 pub const CATALOG_PERIOD_SECONDS: u32 = 6 * 3_600;
 pub const STATISTICS_PERIOD_SECONDS: u32 = 3_600;
+pub const SEQUENCES_PERIOD_SECONDS: u32 = 3_600;
 const MAX_STANDARD_PERIOD_SECONDS: u32 = 86_400;
 pub const CAPACITY_UNITS: u64 = 1_000_000;
 
-pub fn preferred_period<N>(collection: &ScheduledCollection<N>, budget: &CollectionBudget) -> u32 {
+/// The read of an engine's own dataset says itself how often it repeats. What several engines read has one time for all.
+pub fn preferred_period<N: NativeDatasetRules>(collection: &ScheduledCollection<N>, budget: &CollectionBudget) -> u32 {
     if ScheduleClass::for_read(collection, budget) == ScheduleClass::Incident {
         return MIN_ACTIVITY_POLL_SECONDS;
     }
     match collection {
         // Discovery and the first closed interval each need a turn.
         ScheduledCollection::QueryHistory { .. } => QUERY_STEP_SECONDS,
+        ScheduledCollection::Snapshot { dataset: DatasetFields::Native(dataset) } => {
+            dataset.repeats_every().unwrap_or(STANDARD_PERIOD_SECONDS)
+        }
         ScheduledCollection::Snapshot { dataset: DatasetFields::Statistics } => STATISTICS_PERIOD_SECONDS,
+        // A sequence without a next number stops every insert, so its incident can't wait for the rest of the catalog.
+        ScheduledCollection::Snapshot { dataset: DatasetFields::Sequences } => SEQUENCES_PERIOD_SECONDS,
         ScheduledCollection::Snapshot { dataset }
             if dataset.supports_standalone_catalog() || matches!(dataset, DatasetFields::Objects) =>
         {
@@ -122,7 +130,8 @@ impl SchedulingScope {
         let allowance = if other.is_empty() { available } else { available / 2 };
         let history_period = fit(QUERY_STEP_SECONDS, allowance, |period| self.cost(&history, period));
         let available = available - history_period.map_or(0, |period| self.cost(&history, period));
-        let background = fit(STANDARD_PERIOD_SECONDS, available, |period| self.cost(&other, period));
+        // A read that asks for a shorter time than the others gets it, as long as all of them fit.
+        let background = fit(MIN_ACTIVITY_POLL_SECONDS, available, |period| self.cost(&other, period));
         Ok(Some(Periods { incident, history: history_period, background }))
     }
 
@@ -192,14 +201,68 @@ mod tests {
     fn shared_pool_cooldown_does_not_consume_the_other_pools_workspace_time() {
         let jobs = (0..100).map(|_| resource_history()).collect::<Vec<_>>();
         let jobs = jobs.iter().collect::<Vec<_>>();
-        let workspace = SchedulingScope::Workspace.periods(&[], &jobs).unwrap().unwrap().background.unwrap();
-        let shared = SchedulingScope::Resource.periods(&[], &jobs).unwrap().unwrap().background.unwrap();
-        assert_eq!(workspace, STANDARD_PERIOD_SECONDS);
-        assert!(shared > workspace);
+        let period = |scope: SchedulingScope| scope.periods(&[], &jobs).unwrap().unwrap().minimum(jobs[0]).unwrap();
+        let (workspace, shared) = (period(SchedulingScope::Workspace), period(SchedulingScope::Resource));
+        assert!(workspace <= STANDARD_PERIOD_SECONDS, "every job keeps the period that it asks for");
+        assert!(shared > STANDARD_PERIOD_SECONDS);
         for (period, fits) in [(shared, true), (shared - 1, false)] {
             let used = jobs.iter().map(|job| SchedulingScope::Resource.reservation(job, period)).sum::<u64>();
             assert_eq!(used <= CAPACITY_UNITS, fits);
         }
+    }
+
+    /// A dataset that only one engine has, with the time that it asks for.
+    #[derive(Clone, Copy)]
+    struct OwnDataset(Option<u32>);
+
+    impl NativeDatasetRules for OwnDataset {
+        fn validate_plain_subject(self, _: &culprit_protocol::CollectionSubject) -> culprit_model::Result<()> {
+            Ok(())
+        }
+        fn streams(self) -> &'static [culprit_protocol::TelemetryStream] {
+            &[]
+        }
+        fn permits_plain_capture(self) -> bool {
+            true
+        }
+        fn retained_point_family(self) -> Option<culprit_protocol::RetainedPointFamily> {
+            None
+        }
+        fn repeats_every(self) -> Option<u32> {
+            self.0
+        }
+    }
+
+    #[test]
+    fn sequences_are_read_more_often_than_the_catalog_that_they_are_in() {
+        let period = |dataset| {
+            let collection = ScheduledCollection::Snapshot { dataset };
+            preferred_period(&collection, &CollectionBudget::default())
+        };
+        assert_eq!(period(DatasetFields::Native(OwnDataset(Some(60)))), 60);
+        assert_eq!(period(DatasetFields::Native(OwnDataset(None))), STANDARD_PERIOD_SECONDS);
+        assert_eq!(period(DatasetFields::Tables), CATALOG_PERIOD_SECONDS);
+        assert_eq!(period(DatasetFields::Sequences), SEQUENCES_PERIOD_SECONDS);
+        const { assert!(SEQUENCES_PERIOD_SECONDS < CATALOG_PERIOD_SECONDS) };
+    }
+
+    #[test]
+    fn a_read_keeps_a_minute_beside_slower_ones_until_they_dont_fit_any_more() {
+        let of = |every_seconds| FleetSchedule { every_seconds, ..resource_history() };
+        let period = |slower: usize| {
+            let jobs = std::iter::once(of(60)).chain((0..slower).map(|_| of(STANDARD_PERIOD_SECONDS)));
+            let jobs = jobs.collect::<Vec<_>>();
+            let periods = SchedulingScope::Resource.periods(&[], &jobs.iter().collect::<Vec<_>>()).unwrap().unwrap();
+            [0, 1].map(|job| {
+                let mut job = of(jobs[job].every_seconds);
+                let minimum = periods.minimum(&job).unwrap();
+                apply_period(&mut job, minimum)
+            })
+        };
+        assert_eq!(period(5), [60, STANDARD_PERIOD_SECONDS]);
+        let [first, others] = period(100);
+        assert_eq!(first, others, "all of them have the shortest period in which they fit");
+        assert!(first > STANDARD_PERIOD_SECONDS);
     }
 
     #[test]

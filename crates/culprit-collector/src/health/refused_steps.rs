@@ -31,6 +31,9 @@ impl RefusedSteps {
                 ReasonCode::IncidentForgotten,
                 t!("collector.ready.incident_forgotten", connection = connection, kind = kind),
             ),
+            DiagnosisRefusal::ServerForgotten => {
+                (ReasonCode::ServerForgotten, t!("collector.server_forgotten", connection = connection))
+            }
             DiagnosisRefusal::ClockWentBack
             | DiagnosisRefusal::HistoryMissing
             | DiagnosisRefusal::Content { .. }
@@ -103,6 +106,16 @@ mod tests {
         let text = t!("collector.ready.incident_without_room", connection = "orders", kind = "PageWait");
         let said = steps.reasons(now);
         assert_eq!(said, [Reason::new(ReasonCode::IncidentWithoutRoom, text)]);
+        assert!(!said[0].code.blocks());
+    }
+
+    #[test]
+    fn a_server_whose_last_polls_are_forgotten_is_named_with_its_connection() {
+        let (mut steps, now) = (RefusedSteps::default(), Instant::now());
+        steps.note("orders", &DiagnosisRefusal::ServerForgotten, now);
+        let text = t!("collector.server_forgotten", connection = "orders");
+        let said = steps.reasons(now);
+        assert_eq!(said, [Reason::new(ReasonCode::ServerForgotten, text)]);
         assert!(!said[0].code.blocks());
     }
 

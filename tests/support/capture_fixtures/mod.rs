@@ -5,7 +5,7 @@ use culprit_model::Counter;
 use culprit_mssql::query_store::compilation::{MssqlCompilationStage, MssqlCompilationTimings, MssqlQueryCompilation};
 use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use culprit_core::evidence::RangeManifest;
 use culprit_core::telemetry::*;
@@ -118,6 +118,7 @@ pub mod session_census;
 pub mod session_memory;
 #[cfg(any(test, feature = "collector"))]
 pub mod settings_findings;
+pub mod slow_files;
 pub mod source_overhead;
 pub mod source_partitions;
 pub mod statement_grants;
@@ -338,7 +339,7 @@ pub fn fixture() -> (RangeManifest, ExportedRecord) {
 pub fn query_compilation_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut manifest, _) = fixture();
     let source = culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id;
-    manifest.source.source = "query-compilation-fixture".into();
+    manifest.source.source = culprit_mssql::source_read::logical::LogicalRead::QueryCompilation.name().into();
     manifest.source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
         dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation)),
         observed_from: "2020-01-01T12:00:00Z".into(),
@@ -347,6 +348,7 @@ pub fn query_compilation_evidence() -> (CollectionDescription, Vec<TelemetryReco
         sources: vec![StateSourceCoverage::collected(source.into(), 1)],
     });
     let compilation = MssqlQueryCompilation {
+        query_ids: culprit_protocol::QueryIdGeneration::InTarget,
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         origin: StatementOrigin::Unknown,
         identity: NativeQueryIdentity {

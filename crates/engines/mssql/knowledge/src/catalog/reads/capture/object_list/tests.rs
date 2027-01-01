@@ -1,43 +1,66 @@
-use super::super::fixture::known_objects;
+use super::super::{CatalogRecipe, fixture::known_objects, statements};
 use super::*;
+use crate::catalog::{
+    self,
+    check_constraints::reads::CheckConstraints,
+    objects::reads::Objects,
+    reads::{
+        self, columns::Columns, foreign_keys::ForeignKeys, indexes::Indexes, partitions::Partitions,
+        statistics::Statistics, tables::Tables, triggers::Triggers,
+    },
+};
 use crate::row::{Val, replace};
 use std::collections::BTreeSet;
 
-const LISTS: [CatalogRead; 9] = [
-    CatalogRead::Tables,
-    CatalogRead::Indexes,
-    CatalogRead::Statistics,
-    CatalogRead::Columns,
-    CatalogRead::CheckConstraints,
-    CatalogRead::ForeignKeys,
-    CatalogRead::Objects,
-    CatalogRead::Triggers,
-    CatalogRead::Partitions,
-];
 const QUICK: StreamTime = StreamTime { statement: Duration::from_millis(20), capture: Duration::from_millis(100) };
 
-fn a_row(read: CatalogRead) -> NativeRow {
-    match read {
-        CatalogRead::Tables => crate::catalog::reads::tables::fixture::row(),
-        CatalogRead::Indexes => crate::catalog::reads::indexes::fixture::row(),
-        CatalogRead::Statistics => crate::catalog::reads::statistics::fixture::row(),
-        CatalogRead::Columns => crate::catalog::reads::columns::fixture::row(),
-        CatalogRead::CheckConstraints => crate::catalog::check_constraints::fixture::row(),
-        CatalogRead::ForeignKeys => crate::catalog::reads::foreign_keys::fixture::row(),
-        CatalogRead::Objects => crate::catalog::objects::fixture::row(),
-        CatalogRead::Triggers => crate::catalog::reads::triggers::fixture::row(),
-        CatalogRead::Partitions => crate::catalog::reads::partitions::fixture::row(),
-        CatalogRead::IndexOperations => crate::catalog::reads::index_operations::fixture::row(),
-    }
+/// One of the lists, with a row that a server can send for it.
+struct Listed {
+    name: &'static str,
+    objects: ObjectsOf,
+    asked: u32,
+    row: NativeRow,
+    statements: Vec<String>,
+}
+
+fn listed<R: CatalogRecipe>(row: NativeRow) -> Listed {
+    let statements = statements::<R>(&CollectionBudget::upper_limits());
+    let (name, asked) = (std::any::type_name::<R>(), R::layout_sql().len() as u32);
+    Listed { name, objects: R::LIST.unwrap(), asked, row, statements }
+}
+
+fn tables() -> Listed {
+    listed::<Tables>(reads::tables::fixture::row())
+}
+
+fn indexes() -> Listed {
+    listed::<Indexes>(reads::indexes::fixture::row())
+}
+
+fn objects() -> Listed {
+    listed::<Objects>(catalog::objects::fixture::row())
+}
+
+fn every_list() -> [Listed; 9] {
+    [
+        tables(),
+        indexes(),
+        objects(),
+        listed::<Statistics>(reads::statistics::fixture::row()),
+        listed::<Columns>(reads::columns::fixture::row()),
+        listed::<CheckConstraints>(catalog::check_constraints::fixture::row()),
+        listed::<ForeignKeys>(reads::foreign_keys::fixture::row()),
+        listed::<Triggers>(reads::triggers::fixture::row()),
+        listed::<Partitions>(reads::partitions::fixture::row()),
+    ]
 }
 
 /// One row for each of these tables.
-fn rows(read: CatalogRead, tables: impl Iterator<Item = i64>) -> Vec<NativeRow> {
-    let number = Owner::of(read).unwrap().number;
-    tables.map(|table| replace(&a_row(read), &[(number, Val::Int(table))])).collect()
+fn rows(read: &Listed, tables: impl Iterator<Item = i64>) -> Vec<NativeRow> {
+    tables.map(|table| replace(&read.row, &[(read.objects.number, Val::Int(table))])).collect()
 }
 
-fn list(read: CatalogRead, change: impl Fn(&mut CollectionBudget)) -> ObjectList {
+fn list(read: &Listed, change: impl Fn(&mut CollectionBudget)) -> ObjectList {
     let mut budget = CollectionBudget {
         max_queries: MAX_QUERIES,
         statement_timeout_ms: 1_000,
@@ -48,7 +71,7 @@ fn list(read: CatalogRead, change: impl Fn(&mut CollectionBudget)) -> ObjectList
         ..CollectionBudget::default()
     };
     change(&mut budget);
-    ObjectList::new(read, &budget).unwrap()
+    ObjectList::new(read.objects, read.asked, &budget)
 }
 
 /// What the list asks for next: the first word tells the kind of statement.
@@ -71,31 +94,28 @@ const HIGHEST: i64 = i32::MAX as i64;
 
 #[test]
 fn every_list_finds_the_object_of_its_rows_and_a_few_objects_need_two_statements() {
-    for read in LISTS {
+    for read in &every_list() {
         let mut list = list(read, |_| {});
         let rows = rows(read, -3..4);
-        assert_eq!(asked(&list), ("SELECT".to_owned(), vec![1_000, LOWEST]), "{read:?}");
-        assert_eq!(answer(&mut list, &known_objects(read, &rows).unwrap()), 0, "nobody saves them");
+        assert_eq!(asked(&list), ("SELECT".to_owned(), vec![1_000, LOWEST]), "{}", read.name);
+        assert_eq!(answer(&mut list, &known_objects(&rows)), 0, "nobody saves them");
         assert_eq!(list.complete(QUICK), Some(QUICK.statement));
-        assert_eq!(asked(&list), ("Between".to_owned(), vec![10_001, LOWEST, HIGHEST]), "{read:?}");
+        assert_eq!(asked(&list), ("Between".to_owned(), vec![10_001, LOWEST, HIGHEST]), "{}", read.name);
         assert_eq!(answer(&mut list, &rows), 7);
-        assert_eq!((list.complete(QUICK), list.part()), (None, None), "{read:?}");
+        assert_eq!((list.complete(QUICK), list.part()), (None, None), "{}", read.name);
     }
-    assert!(ObjectList::new(CatalogRead::IndexOperations, &CollectionBudget::default()).is_none());
 }
 
 /// Every scripted server answers with these rows, whatever the statement asks for. A column that no statement names would
 /// be missing only on a real server.
 #[test]
 fn a_scripted_row_has_only_columns_that_its_statement_names() {
-    for read in LISTS {
-        let row = a_row(read);
-        let object = known_objects(read, [&row]).unwrap().remove(0);
-        let statements = crate::safety::streams::catalog(read, &CollectionBudget::upper_limits());
-        for (row, sql) in [object, row].iter().zip(&statements) {
+    for read in &every_list() {
+        let object = known_objects([&read.row]).remove(0);
+        for (row, sql) in [&object, &read.row].into_iter().zip(&read.statements) {
             let named: BTreeSet<_> = sql.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').collect();
             let unknown: Vec<_> = row.columns().map(|(name, _)| name).filter(|name| !named.contains(name)).collect();
-            assert!(unknown.is_empty(), "{read:?}: {unknown:?}");
+            assert!(unknown.is_empty(), "{}: {unknown:?}", read.name);
         }
     }
 }
@@ -104,22 +124,23 @@ fn a_scripted_row_has_only_columns_that_its_statement_names() {
 /// for each part: with 2,000 tables, that made a part of the statistics 30 times as expensive.
 #[test]
 fn a_part_limits_each_view_that_has_rows_about_all_tables() {
-    let views: [(CatalogRead, &[&str]); 4] = [
-        (CatalogRead::Tables, &["object_id", "t.object_id"]),
-        (CatalogRead::Indexes, &["object_id", "i.object_id", "o.object_id", "native_table.object_id", "us.object_id"]),
-        (CatalogRead::Statistics, &["t.object_id", "st.object_id"]),
-        (CatalogRead::Columns, &["t.object_id", "c.object_id"]),
+    let columns = listed::<Columns>(reads::columns::fixture::row());
+    let statistics = listed::<Statistics>(reads::statistics::fixture::row());
+    let views: [(Listed, &[&str]); 4] = [
+        (tables(), &["object_id", "t.object_id"]),
+        (indexes(), &["object_id", "i.object_id", "o.object_id", "native_table.object_id", "us.object_id"]),
+        (statistics, &["t.object_id", "st.object_id"]),
+        (columns, &["t.object_id", "c.object_id"]),
     ];
     for (read, views) in views {
-        let statements = crate::safety::streams::catalog(read, &CollectionBudget::upper_limits());
         let assert_window = |between: &str, these: &str, fields: &[&str]| {
             for field in fields {
-                assert!(between.contains(&format!(" {field} BETWEEN CONVERT(int,@P2)")), "{read:?}: {field}");
-                assert!(these.contains(&format!(" {field} IN(CONVERT(int,@P2)")), "{read:?}: {field}");
+                assert!(between.contains(&format!(" {field} BETWEEN CONVERT(int,@P2)")), "{}: {field}", read.name);
+                assert!(these.contains(&format!(" {field} IN(CONVERT(int,@P2)")), "{}: {field}", read.name);
             }
         };
-        match (read, statements.as_slice()) {
-            (CatalogRead::Indexes, [_, between, use_denied, these, other_denied, probe]) => {
+        match read.statements.as_slice() {
+            [_, between, use_denied, these, other_denied, probe] => {
                 assert_window(between, these, views);
                 assert_window(
                     use_denied,
@@ -133,17 +154,17 @@ fn a_part_limits_each_view_that_has_rows_about_all_tables() {
                 assert!(probe.contains("TOP (1)"));
                 assert!(probe.contains("WHERE database_id=DB_ID()"));
             }
-            (_, [_, between, these]) => assert_window(between, these, views),
-            _ => panic!("{read:?}: {}", statements.len()),
+            [_, between, these] => assert_window(between, these, views),
+            _ => panic!("{}: {}", read.name, read.statements.len()),
         }
     }
 }
 
 #[test]
 fn many_tables_come_in_parts_and_what_changed_meanwhile_is_read_again_or_named() {
-    let read = CatalogRead::Tables;
+    let read = &tables();
     let mut list = list(read, |_| {});
-    let numbered = |tables: std::ops::RangeInclusive<i64>| known_objects(read, &rows(read, tables)).unwrap();
+    let numbered = |tables: std::ops::RangeInclusive<i64>| known_objects(&rows(read, tables));
     answer(&mut list, &numbered(1..=120));
     list.complete(QUICK).unwrap();
     let mut parts = Vec::new();
@@ -171,26 +192,24 @@ fn many_tables_come_in_parts_and_what_changed_meanwhile_is_read_again_or_named()
 fn a_cut_list_says_how_far_it_came_in_tables_or_that_most_of_its_rows_are_none() {
     let first =
         |read, of| Some(SourcePart::Tables(ListedTables::First { read, of, stopped: CollectionStop::RowLimit }));
-    for (read, part) in
-        [(CatalogRead::Indexes, first(3, 5)), (CatalogRead::Objects, Some(SourcePart::FirstRows { of: Some(5) }))]
-    {
+    for (read, part) in [(&indexes(), first(3, 5)), (&objects(), Some(SourcePart::FirstRows { of: Some(5) }))] {
         let mut list = list(read, |budget| budget.max_snapshot_rows = 3);
         let rows = rows(read, 1..6);
-        answer(&mut list, &known_objects(read, &rows).unwrap());
+        answer(&mut list, &known_objects(&rows));
         list.complete(QUICK).unwrap();
         assert_eq!(asked(&list).1[0], 4, "one row more than there is a place for");
         assert_eq!(answer(&mut list, &rows[..4]), 3);
-        assert_eq!((list.complete(QUICK), list.part()), (None, part), "{read:?}");
+        assert_eq!((list.complete(QUICK), list.part()), (None, part), "{}", read.name);
     }
 }
 
 /// The file would refuse the page and with it the whole capture.
 #[test]
 fn a_list_ends_in_order_before_the_file_has_no_room_for_a_row_or_a_page() {
-    let read = CatalogRead::Tables;
+    let read = &tables();
     let begun = || {
         let mut list = list(read, |budget| budget.total_bytes = 3 * 2_000);
-        answer(&mut list, &known_objects(read, &rows(read, 1..6)).unwrap());
+        answer(&mut list, &known_objects(&rows(read, 1..6)));
         list.complete(QUICK).unwrap();
         list
     };
@@ -212,15 +231,13 @@ fn a_list_ends_in_order_before_the_file_has_no_room_for_a_row_or_a_page() {
 #[test]
 fn only_indexes_need_a_statement_for_usage_visibility_before_listing_rows() {
     let without_probe = AUTHORITY_AND_RECHECK + 4 * QUERIES_OF_A_STATEMENT;
-    for (read, queries, first_part_fits) in [
-        (CatalogRead::Tables, without_probe, true),
-        (CatalogRead::Indexes, without_probe, false),
-        (CatalogRead::Indexes, without_probe + 1, true),
-    ] {
+    for (read, queries, first_part_fits) in
+        [(&tables(), without_probe, true), (&indexes(), without_probe, false), (&indexes(), without_probe + 1, true)]
+    {
         let mut list = list(read, |budget| budget.max_queries = queries);
-        let tables = known_objects(read, &rows(read, 1..=120)).unwrap();
+        let tables = known_objects(&rows(read, 1..=120));
         answer(&mut list, &tables);
-        assert_eq!(list.complete(QUICK).is_some(), first_part_fits, "{read:?} with {queries} queries");
+        assert_eq!(list.complete(QUICK).is_some(), first_part_fits, "{} with {queries} queries", read.name);
         if !first_part_fits {
             assert!(matches!(
                 list.part(),

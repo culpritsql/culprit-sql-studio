@@ -14,9 +14,9 @@ use culprit_evidence::delivery::mutations::Fence;
 use culprit_model::{
     CaptureIdentity, coverage::StateSourceCoverage, error_detail::DeliveryProblem, plan::digest, time::SourceContinuity,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, PageWaitResolution};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::{
     CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, SourceWorkState,
@@ -189,7 +189,7 @@ impl CapturedInvestigation {
             input: self.original.capture_ref(),
             part: 0,
             parts: 1,
-            watch: None,
+            watches: Default::default(),
             ended: vec![],
             recorded: vec![],
             episodes: vec![revision.episode.clone()],

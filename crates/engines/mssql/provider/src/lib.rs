@@ -61,7 +61,6 @@ mod lost_read;
 mod memory_clerks {
     mod native_tests;
 }
-mod native_failures;
 pub use culprit_mssql_knowledge::source_read::logical::{LogicalFocus, LogicalRead};
 pub use telemetry::LogicalCapture;
 #[cfg(test)]
@@ -124,21 +123,13 @@ pub use culprit_mssql_knowledge::{
         resources::{GrantRequest, TaskSpaceRequest},
     },
     agent_jobs::reads::inventory::AgentJobsRequest,
-    backup_history::reads::BackupHistoryRequest,
+    backup_history::reads::BackupHistory,
     capture_recipes,
-    catalog::{
-        capture::CatalogRead,
-        reads::{
-            missing_indexes::capture::MissingIndexesRequest, settings::capture::SettingsRequest,
-            table_memory::capture::TableMemoryRequest,
-        },
-    },
-    columnstore_rowgroups::MssqlColumnstoreTarget,
+    catalog::reads::settings::capture::SettingsRequest,
     local_point::LocalPoint,
     native_failures::reads::NativeFailuresRequest,
     operations::{
         change_capture::MssqlChangeCaptureFamily,
-        full_text_populations::MssqlFullTextPopulationTarget,
         reads::{cleanup::CleanupRequest, current::OperationalRequest},
     },
     plan_cache::{memory::CacheEntryMemoryFocus, reads::capture::CacheRequest},
@@ -146,8 +137,8 @@ pub use culprit_mssql_knowledge::{
     replication::reads::capture::ReplicationRequest,
     request_work::{self, execution_profile::NativeExecutionFocus},
     resources::{
-        counter_capture::CounterRead, processor_capture::ProcessorRead,
-        reads::history::pool::settings::capture::PoolSettingsRequest,
+        processor_capture::ProcessorRead,
+        reads::{counters::WaitCounterRequest, history::pool::settings::capture::PoolSettingsRequest},
     },
     session::{FrozenDeclaration, FrozenRequest, Opening, StreamRequest},
     source_read::logical::capture::LogicalRequest,
@@ -174,8 +165,9 @@ use culprit_model::{
     interactive::{ExplainMode, ResultSet},
     limits::{OBSERVE_TIMEOUT, PREVIEW_TIMEOUT, QUERY_TIMEOUT},
     snapshot_options::SnapshotOptions,
+    statement_end::LeftBehind,
 };
-use culprit_mssql_knowledge::activity::live::LiveReading;
+use culprit_mssql_knowledge::activity::{live::LiveReading, locks::waited};
 use culprit_protocol::{SessionActionOutcome, SessionActionTarget, connection::ConnectionSpec};
 
 use conn::Pool;
@@ -239,6 +231,10 @@ impl MssqlProvider {
     }
     pub fn journal_sessions(&self, journal: std::sync::Arc<dyn culprit_protocol::lost_read::SessionJournal>) {
         self.pool.journal_sessions(journal);
+    }
+    /// What the next read of the collector does when the server is too busy.
+    pub fn next_read_when_busy(&self, when_busy: culprit_protocol::recipes::WhenBusy) {
+        self.pool.next_read_when_busy(when_busy);
     }
     pub fn idle_sessions(&self) -> Vec<culprit_protocol::lost_read::RecordedSession> {
         self.pool.idle_sessions()
@@ -332,6 +328,7 @@ impl MssqlProvider {
             host: self.endpoint_host.clone(),
             port: self.endpoint_port,
             approval: approval.as_ref().map(ActivityApproval::binding),
+            kept_failures: self.pool.kept_failures.clone(),
         };
         let guard = approval.map(|approval| approval.guard().clone());
         telemetry::frozen::open(self.pool.clone(), read, request, requested, guard)
@@ -351,6 +348,7 @@ impl MssqlProvider {
             host: self.endpoint_host.clone(),
             port: self.endpoint_port,
             approval: None,
+            kept_failures: self.pool.kept_failures.clone(),
         };
         telemetry::open_streamed(self.pool.clone(), read, request, requested, guard)
     }
@@ -397,7 +395,7 @@ impl MssqlProvider {
 
 /// Neither of the two is a recipe, so nobody else names what they lack.
 fn query_store_right(error: culprit_model::Error) -> culprit_model::Error {
-    culprit_read::name_missing_right(error, culprit_mssql_knowledge::rights::QUERY_STORE)
+    culprit_read::name_missing_right(error, culprit_mssql_knowledge::rights::QUERY_STORE.named)
 }
 
 impl MssqlProvider {
@@ -434,7 +432,7 @@ impl MssqlProvider {
     pub async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<mssql::MssqlPlan> {
         let sql = sql.to_owned();
         let within = if mode == ExplainMode::Analyze { QUERY_TIMEOUT } else { OBSERVE_TIMEOUT };
-        interactive::until_settled(&self.pool, within, move |client, progress| {
+        interactive::until_settled(&self.pool, within, LeftBehind::OnlyRead, move |client, progress| {
             Box::pin(async move {
                 match mode {
                     ExplainMode::Estimated => statement::estimated_plan(client, &sql, progress).await,
@@ -462,7 +460,7 @@ impl MssqlProvider {
 
     pub async fn lock_waits(&self) -> Result<culprit_protocol::activity::ListedLocks<std::convert::Infallible>> {
         let mut reader = read::ReadSession::new(self.pool.clone(), execution::live_locks_budget());
-        let result = deadlocks::lock_waits(&mut reader).await;
+        let result = waited::lock_waits(&mut reader).await;
         reader.finish(result).await
     }
 
@@ -546,7 +544,7 @@ impl MssqlProvider {
 
     async fn read_only(&self, sql: &str, limit: usize, within: std::time::Duration) -> Result<ResultSet> {
         let sql = culprit_model::sql::read_only_statement_for_grammar(sql, self.pool.engine())?.to_owned();
-        interactive::until_settled(&self.pool, within, move |client, progress| {
+        interactive::until_settled(&self.pool, within, LeftBehind::OnlyRead, move |client, progress| {
             Box::pin(async move { statement::run_read_only(client, &sql, limit, progress).await })
         })
         .await
@@ -554,7 +552,7 @@ impl MssqlProvider {
 
     pub async fn statement_types(&self, sql: &str) -> Result<Option<Vec<String>>> {
         let sql = sql.to_owned();
-        interactive::until_settled(&self.pool, OBSERVE_TIMEOUT, move |client, progress| {
+        interactive::until_settled(&self.pool, OBSERVE_TIMEOUT, LeftBehind::OnlyRead, move |client, progress| {
             Box::pin(async move { statement::statement_types(client, &sql, progress).await })
         })
         .await
@@ -565,7 +563,7 @@ impl MssqlProvider {
     pub async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         let returns_rows = statement::returns_rows(sql, self.pool.engine());
         let sql = sql.to_owned();
-        interactive::until_settled(&self.pool, QUERY_TIMEOUT, move |client, progress| {
+        interactive::until_settled(&self.pool, QUERY_TIMEOUT, LeftBehind::Unknown, move |client, progress| {
             Box::pin(async move {
                 if !returns_rows {
                     // "2 rows changed, committed." — the same words MySQL and PostgreSQL use.

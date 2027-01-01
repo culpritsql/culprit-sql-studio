@@ -13,7 +13,7 @@ pub fn a_second_earlier(source: &CollectionDescription, input: &DiagnosticCaptur
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: source.target.clone(),
         input: input.clone(),
-        watch: Some(watched(None, &input.source_scope_id, &earlier, true)),
+        watches: watched(None, (&source.partition, &input.source_scope_id), &earlier, true).into(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![],

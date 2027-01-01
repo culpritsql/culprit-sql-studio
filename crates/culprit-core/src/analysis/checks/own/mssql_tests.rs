@@ -34,6 +34,7 @@ pub(in crate::analysis::checks) mod compilation_helpers {
 
     pub(crate) fn observation(count: u64) -> crate::Observation {
         let native = MssqlQueryCompilation {
+            query_ids: culprit_protocol::QueryIdGeneration::InTarget,
             statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
             origin: StatementOrigin::Unknown,
             identity: NativeQueryIdentity {

@@ -4,10 +4,12 @@ use super::{ReadError, ReadResult, SqlServerSession, stops_remaining_reads};
 use crate::{row::NativeRow, sql_parameter::SqlParameter};
 use culprit_model::{
     Error, ErrorCode,
+    coverage::UnplacedAnswer,
     error::{DatabaseCode, DatabaseFailure},
 };
-use culprit_protocol::{CollectionStop, NativeReadContext, SourceShutdown, recipes::ReadUse, text_query::ReadBinding};
-use std::collections::VecDeque;
+use culprit_protocol::recipes::{ReadUse, WhenBusy};
+use culprit_protocol::{CollectionStop, NativeReadContext, SourceShutdown, text_query::ReadBinding};
+use std::{collections::VecDeque, time::Instant};
 
 #[cfg(test)]
 mod tests;
@@ -32,6 +34,21 @@ pub fn refused_only_this_statement(error: &ReadError) -> bool {
     let ReadError::Source(error) = error else { return false };
     let answered = error.diagnostic().and_then(|diagnostic| diagnostic.native_code()).is_some();
     answered && !stops_remaining_reads(error)
+}
+
+/// The clock of a server that only says what was written down. It stands still. So a read that goes by the time of its
+/// answers asks for the same on every machine, however busy that is.
+#[derive(Clone, Copy)]
+pub struct StandingClock(Instant);
+impl Default for StandingClock {
+    fn default() -> Self {
+        Self(Instant::now())
+    }
+}
+impl StandingClock {
+    pub fn now(self) -> Instant {
+        self.0
+    }
 }
 
 /// The connection a scripted session holds. It is lost by the same rule as the driver's.
@@ -91,10 +108,20 @@ impl ReadBinding for Pinned {
     fn check_connection(&self, generation: Option<u64>) -> culprit_model::Result<()> {
         if generation == Some(1) { Ok(()) } else { Err(CollectionStop::SourceChanged.error()) }
     }
-    fn bind_native(&self, _: &NativeReadContext, _: Option<u64>) -> culprit_model::Result<()> {
+    fn bind_server(
+        &self,
+        _: &NativeReadContext,
+        _: Option<&UnplacedAnswer>,
+        _: Option<u64>,
+    ) -> culprit_model::Result<()> {
         Ok(())
     }
-    fn verify_final(&self, _: &NativeReadContext, _: Option<u64>) -> culprit_model::Result<()> {
+    fn verify_server(
+        &self,
+        _: &NativeReadContext,
+        _: Option<&UnplacedAnswer>,
+        _: Option<u64>,
+    ) -> culprit_model::Result<()> {
         Ok(())
     }
 }
@@ -106,15 +133,18 @@ pub struct FakeRead {
     /// What the load checks of this read told its session.
     pub measured_loads: culprit_protocol::read_metrics::ReadLoads,
     uses: ReadUse,
+    when_busy: WhenBusy,
     pub closed: u32,
     pub shutdown: SourceShutdown,
     pub pause_at: Option<usize>,
     query_limit: Option<u32>,
+    answer_bytes: usize,
     held: Held,
     generation_change_at: Option<u32>,
     binding: Option<Box<dyn ReadBinding>>,
     /// The replies that a statement took beside its first one.
     joined: u32,
+    clock: StandingClock,
 }
 impl FakeRead {
     /// How far the script is, counted in its replies. One statement can take several of them: the question which server
@@ -141,19 +171,27 @@ impl FakeRead {
             calls: Vec::new(),
             measured_loads: Default::default(),
             uses: ReadUse::EVERYTHING,
+            when_busy: WhenBusy::default(),
             closed: 0,
             shutdown: SourceShutdown::Quiescent,
             pause_at: None,
             query_limit: None,
+            answer_bytes: usize::MAX,
             held: Held::new(1),
             generation_change_at: None,
             binding: None,
             joined: 0,
+            clock: StandingClock::default(),
         }
     }
     /// The session of a read whose row says this.
     pub fn declaring(mut self, uses: ReadUse) -> Self {
         self.uses = uses;
+        self
+    }
+    /// The session of a read that was put off for too long.
+    pub fn going_anyway(mut self) -> Self {
+        self.when_busy = WhenBusy::GoesAnyway;
         self
     }
     /// The statement that takes this reply of the script gets no answer.
@@ -164,6 +202,11 @@ impl FakeRead {
     }
     pub fn with_generation(mut self, generation: u64) -> Self {
         self.held = Held::new(generation);
+        self
+    }
+    /// As the driver is before its first statement, which opens connection 1.
+    pub fn before_it_connects(mut self) -> Self {
+        self.held = Held { generation: Some(0), lost: true, ..Held::default() };
         self
     }
     /// A session that never says which connection it holds.
@@ -184,6 +227,18 @@ impl FakeRead {
         self.query_limit = Some(limit);
         self
     }
+    /// As much as the driver takes in one answer.
+    pub fn with_answer_limit(mut self, bytes: u32) -> Self {
+        self.answer_bytes = bytes as usize;
+        self
+    }
+}
+/// The driver drops an answer that is too large as a whole.
+fn within(answer_bytes: usize, rows: Vec<NativeRow>) -> ReadResult<Vec<NativeRow>> {
+    if rows.iter().map(NativeRow::value_bytes).sum::<usize>() > answer_bytes {
+        return Err(ReadError::Stopped(CollectionStop::ByteLimit));
+    }
+    Ok(rows)
 }
 #[async_trait::async_trait]
 impl SqlServerSession for FakeRead {
@@ -192,6 +247,9 @@ impl SqlServerSession for FakeRead {
     }
     fn declared_use(&self) -> ReadUse {
         self.uses
+    }
+    fn when_busy(&self) -> WhenBusy {
+        self.when_busy
     }
     fn measured_loads(&mut self, loads: culprit_protocol::read_metrics::ReadLoads) {
         self.measured_loads.record(loads);
@@ -216,6 +274,7 @@ impl SqlServerSession for FakeRead {
         }
         let everybody = crate::activity::reads::roster::fixture::answer(sql, self.replies.front()).map(Ok);
         let reply = everybody.or_else(|| self.replies.pop_front()).expect("unexpected native resource read");
+        let reply = reply.and_then(|rows| within(self.answer_bytes, rows));
         self.held.after_query(&reply, self.binding.as_deref());
         reply
     }
@@ -243,6 +302,9 @@ impl SqlServerSession for FakeRead {
     fn queries(&self) -> u32 {
         self.calls.len() as u32 + self.held.checks()
     }
+    fn now(&self) -> Instant {
+        self.clock.now()
+    }
     fn connection_generation(&self) -> Option<u64> {
         let changed = self.generation_change_at.is_some_and(|at| self.position() >= at);
         self.held.generation().map(|value| value + u64::from(changed))
@@ -261,6 +323,9 @@ impl SqlServerSession for &mut FakeRead {
     }
     fn declared_use(&self) -> ReadUse {
         <FakeRead as SqlServerSession>::declared_use(self)
+    }
+    fn when_busy(&self) -> WhenBusy {
+        <FakeRead as SqlServerSession>::when_busy(self)
     }
     fn measured_loads(&mut self, loads: culprit_protocol::read_metrics::ReadLoads) {
         <FakeRead as SqlServerSession>::measured_loads(self, loads);
@@ -286,6 +351,9 @@ impl SqlServerSession for &mut FakeRead {
     }
     fn queries(&self) -> u32 {
         <FakeRead as SqlServerSession>::queries(self)
+    }
+    fn now(&self) -> Instant {
+        <FakeRead as SqlServerSession>::now(self)
     }
     fn connection_generation(&self) -> Option<u64> {
         <FakeRead as SqlServerSession>::connection_generation(self)

@@ -4,6 +4,7 @@ mod record;
 pub mod scan;
 
 use super::activity::ActivitySource;
+use crate::dataset::MssqlDataset;
 use crate::{
     activity::{MssqlActivityPoint, locks::MssqlActivityLock, session_context::MssqlSessionContext},
     facts::snapshot::FactIn,
@@ -12,7 +13,7 @@ use culprit_model::{
     EngineAccess, EngineOwners, Result, SourceContinuity, SourceState, StateSourceCoverage,
     error_detail::DeliveryProblem,
 };
-use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     ActivitySnapshotDescription, CapturedRange, CollectionTarget, DatasetFields, DiagnosticCaptureRef,
     NativeReadContext, ObservedSample, ObservedSourceId, SourcePartition, StateSnapshotDescription, TelemetryRange,
@@ -34,7 +35,7 @@ use culprit_protocol::{
     source_observation::{CollectionSource, ReadSays, StateRead},
 };
 use record::Record;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub type Fact = FactIn<Row>;
 pub type Read<'a> = OwnRead<'a, Fact, Source>;
@@ -44,7 +45,7 @@ pub fn admitted<'a>() -> Companions<'a> {
     Companions::none().with_access(EngineAccess::admitted(super::engine()))
 }
 
-#[derive(Clone, PartialEq, Serialize, EngineOwners)]
+#[derive(Clone, PartialEq, Serialize, Deserialize, EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub struct Source {
     pub name: String,
@@ -143,7 +144,7 @@ impl Lends<Fact> for Source {
     }
 }
 
-#[derive(Clone, PartialEq, Serialize, EngineOwners)]
+#[derive(Clone, PartialEq, Serialize, Deserialize, EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub struct Row {
     source: ObservedSourceId,
@@ -231,6 +232,7 @@ impl HeaderSource for Source {
             dataset: &header.dataset,
             observed_from: &header.observed_from,
             observed_until: Some(&header.observed_until),
+            hidden_start: None,
             says: if self.is_bare() { ReadSays::Nothing } else { ReadSays::More },
         })
     }

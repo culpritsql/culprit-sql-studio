@@ -20,7 +20,7 @@ impl CaptureBinding for WorkerReadScope {
 
     fn bind(read: WorkerStarvationRead, request: &CollectionRequest) -> Result<FrozenObservation> {
         let coverage = read.coverage();
-        let focus = request.selection.captured_read(&read.point.context)?;
+        let focus = request.selection.captured_read(&read.point.context, coverage.hidden_start.as_deref())?;
         let point = read.point.map_requests(bind_activity_point);
         let description =
             culprit_core::adapter_capture::read_description(focus, QUESTION, point.context.clone(), coverage)?;

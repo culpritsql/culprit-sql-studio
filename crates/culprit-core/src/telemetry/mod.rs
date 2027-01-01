@@ -80,7 +80,7 @@ pub(crate) use mssql::{
     MssqlDiagnosticFocus, MssqlDiagnosticSignal, MssqlPageTaskHolder, MssqlPrerequisite,
     MssqlReadableSecondaryRecoveryPoint, MssqlWorkerStarvationPoint, PageTaskHolderFocus, PageWaitObservation,
     PageWaitSnapshot, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, RequestMemorySnapshot,
-    StatementGrantSnapshot, StorageRead, TaskSpaceObservation, TaskSpaceSnapshot,
+    StatementGrantSnapshot, StorageRead, TaskSpaceObservation, TaskSpaceSnapshot, WaitingRequest,
 };
 #[cfg(test)]
 mod native_failures;
@@ -115,7 +115,7 @@ mod query_populations {
 mod read_metrics;
 mod readable_secondary_recovery;
 use readable_secondary_recovery::supports_readable_secondary_recovery;
-pub use readable_secondary_recovery::{ReadableSecondaryRecoveryReport, recovery_source_read};
+pub use readable_secondary_recovery::{ReadableSecondaryRecoveryReport, no_recovery_to_read, recovery_source_read};
 mod recipes;
 mod recorded_history;
 mod replication;
@@ -170,6 +170,7 @@ pub(crate) use diagnostic_focus::{FocusedAnalysis, FocusedAnalysisInput};
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub use diagnostic_observation::a_second_earlier;
+pub(crate) use diagnostic_observation::observe_one_of_several;
 pub use diagnostic_observation::{
     DiagnosticActivityRow, DiagnosticObservationUpdate, DiagnosticOriginalEvidence, DiagnosticOriginalRow,
     HeavyStatementEvidence, OriginalEvidence, ReplicationHistoryFrame, can_change_incidents,
@@ -282,10 +283,7 @@ impl<'a> FocusedSnapshot<'a> {
                 subject.require_database()?;
                 request.is_valid()
             }
-            Self::CurrentWork(request) => {
-                subject.require_database()?;
-                request.is_current_request_work_focus()
-            }
+            Self::CurrentWork(request) => request.was_seen_in(subject) && request.is_current_request_work_focus(),
         };
         eligible.then_some(()).ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
     }

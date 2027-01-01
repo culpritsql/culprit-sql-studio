@@ -453,10 +453,19 @@ async fn bound_replica_members_process_restarts_and_missing_authority_preserve_l
         assert_eq!(description.server_started_at(), None, "{missing}");
         assert!(description.partition_is_consistent());
         let native = description.observation.activity().unwrap();
+        assert!(native.epoch.is_none());
+        if missing == "process" {
+            // The copy says which one it is, so its sessions can be followed. The poll only says what stays open.
+            assert_eq!((native.coverage.state, native.coverage.complete_scope), (SourceState::Collected, true));
+            assert_eq!(native.coverage.stopped, None);
+            let hidden = native.coverage.hidden_start.as_ref().unwrap();
+            assert_eq!(hidden.answer.right.as_deref(), Some("##MS_ServerStateReader##"));
+            continue;
+        }
         assert_eq!(native.coverage.state, SourceState::Partial);
         assert!(!native.coverage.complete_scope);
         assert_eq!(native.coverage.stopped, Some(CollectionStop::SourceUnavailable));
-        assert!(native.epoch.is_none());
+        assert_eq!(native.coverage.hidden_start, None);
     }
 }
 

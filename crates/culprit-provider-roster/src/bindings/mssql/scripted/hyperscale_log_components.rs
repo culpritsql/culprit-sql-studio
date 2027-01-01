@@ -3,7 +3,12 @@
 use crate::mssql::telemetry::{EngineSignal, MssqlDiagnosticSignal};
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::Counter;
-use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+use culprit_mssql::{
+    dataset::MssqlDataset,
+    diagnostic_signal::LogWriteLimit,
+    resources::hyperscale_log_components::fixture::{layout_row, native_row},
+};
+use culprit_mssql_portable::capture::MssqlQuestion;
 
 use super::*;
 use crate::mssql::captures::LogicalBinding;
@@ -22,34 +27,6 @@ use scripted::{StreamScript, cache as cache_rows};
 const STANDALONE_QUERY_COUNT: u32 = 8;
 
 type Source = SnapshotSource<BuiltinCaptureFiles, LogicalCapture, LogicalBinding>;
-
-fn layout_row() -> NativeRow {
-    NativeRow::of(&[
-        ("edition", Val::Int(5)),
-        ("database_edition", Val::Text("Hyperscale".into())),
-        ("updateability", Val::Text("READ_WRITE".into())),
-        ("database_id", Val::Int(5)),
-        ("performance_visibility", Val::Int(1)),
-        ("supported_columns", Val::Int(10)),
-        ("configured_rate_columns", Val::Int(1)),
-    ])
-}
-
-fn native_row() -> NativeRow {
-    NativeRow::of(&[
-        ("database_id", Val::Int(5)),
-        ("replica_id", Val::Null),
-        ("file_id", Val::Int(1)),
-        ("component_id", Val::Text("00000001-2222-3333-4444-555555555555".into())),
-        ("role", Val::Int(1)),
-        ("role_desc", Val::Null),
-        ("current_max_log_rate_bps", Val::Int(9_007_199_254_740_993)),
-        ("catchup_rate_bps", Val::Int(0)),
-        ("catchup_distance_bytes", Val::Int(i64::MAX)),
-        ("last_reported_time_without_offset", Val::Null),
-        ("configured_max_log_rate_bps", Val::Int(9_007_199_254_740_995)),
-    ])
-}
 
 fn bind(request: &CollectionRequest, script: StreamScript) -> (Source, Arc<ReadTrace>) {
     let (binding, focus) = LogicalBinding::admit(request, HyperscaleLogComponents).unwrap();
@@ -160,7 +137,7 @@ fn log_rate_request() -> CollectionRequest {
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             database_writable: original.database_writable,
-            epoch: Some(original.epoch),
+            epoch: original.epoch,
             at: original.original_observed_at.clone(),
             observed_from: original.original_observed_at.clone(),
             observed_until: original.original_observed_at.clone(),
@@ -194,6 +171,7 @@ fn log_rate_request() -> CollectionRequest {
             key: actor.key,
             statement_identity: actor.statement_identity,
             code: None,
+            limit: LogWriteLimit::Database,
         })),
         culprit_model::UtcInstant::try_from(original.original_observed_at).unwrap(),
         basis,

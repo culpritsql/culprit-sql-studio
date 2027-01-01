@@ -117,13 +117,7 @@ impl Synthesizer for ControlledAnalysis {
             findings: vec![DerivedFinding {
                 advice_engine: None,
                 analysis_id: description.analysis_id.clone(),
-                database: input
-                    .primary()
-                    .source()
-                    .target
-                    .database()
-                    .map(IncidentDatabaseSelector::from_route)
-                    .transpose()?,
+                database: IncidentDatabaseSelector::of(&input.primary().source().target)?,
                 display: input.display().clone(),
                 identity: culprit_checks::cause::identify(
                     culprit_checks::cause::Places {

@@ -31,7 +31,7 @@ fn bind_extended_events(frame: ExtendedEventsFrame) -> Result<FrozenObservation>
             Ok(TelemetryRecord::Operational(Observation::engine_sample(
                 NATIVE_FAILURES.id,
                 row.key()?,
-                super::EngineFact::Mssql(super::MssqlFact::MssqlExtendedEvent(Box::new(row))),
+                super::EngineFact::Mssql(super::MssqlFact::MssqlExtendedEvent(Box::new(row.into()))),
             )))
         })
         .collect::<Result<Vec<_>>>()?;

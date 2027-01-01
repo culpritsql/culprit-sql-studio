@@ -1,7 +1,7 @@
 use super::fixture::{STATEMENT, payload, plan_xml, replies, write_plan};
 use super::*;
 use crate::activity::reads::held::page_targets::fixture::{
-    context, header, page_wait, participant, reader, successful_replies,
+    context, header, page_wait, participant, reader, successful_replies, without_objects,
 };
 use crate::activity::reads::held::page_targets::writers::plan;
 use crate::request_work::page_waits::writers::{MssqlPageWriteAccess, PageWriteOperation, PageWriterTargetState};
@@ -9,12 +9,13 @@ use crate::row::{NativeRow, Val, lacks, replace};
 use crate::session::ReadError;
 use crate::session::scripted::FakeRead;
 use crate::sql_parameter::SqlParameter;
+use crate::test_support::page_waits::hide_object;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{CaptureIdentity, CaptureRevision, Result};
 use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 use culprit_protocol::{
     CollectionBudget, CollectionStop, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
-    REPRESENTATION_VERSION, SourceShutdown, TelemetryStream, batch_id,
+    REPRESENTATION_VERSION, SourcePartition, SourceShutdown, TelemetryStream, batch_id,
 };
 
 fn native_wire_size(row: &NativeWriterObservation, limit: usize) -> Result<usize> {
@@ -102,6 +103,21 @@ async fn writer_investigation_reads_only_original_handles_and_keeps_waiters_sepa
     assert_eq!(owner.query_count(), 17);
     assert_eq!(owner.close().await, SourceShutdown::Quiescent);
     assert_eq!(owner.session().closed, 1);
+}
+
+#[tokio::test]
+async fn a_login_that_sees_no_objects_learns_who_writes_but_not_whether_to_this_page() {
+    let mut focus = writer_lookup().await;
+    hide_object(&mut focus.target);
+    let mut owner = reader(without_objects(replies()));
+    let observation = owner.read_page_wait_writers(&focus, native_wire_size).await.unwrap().read.observation;
+    assert!(observation.is_valid());
+    assert_eq!(observation.target_state, PageWriterTargetState::CurrentMapped);
+    let writer = &observation.candidates[0];
+    assert_eq!((writer.relation, &writer.binding), (PageWriterRelation::UnnamedTarget, &None));
+    assert!(writer.plan.is_available() && writer.request.as_ref().unwrap().statement.is_available());
+    assert!(observation.page.unwrap().target.unwrap().object_lookup.is_some(), "the answer names the right");
+    assert_eq!(owner.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]
@@ -391,6 +407,31 @@ async fn selected_native_access_binding_distinguishes_read_other_unsupported_and
         PageWriterRelation::Unsupported,
         "missing index metadata is not proof of another target"
     );
+}
+
+#[tokio::test]
+async fn a_plan_is_read_only_for_a_known_server_and_a_page_that_can_be_told_again() {
+    let focus = writer_lookup().await;
+    let native = crate::activity::reads::held::database_context::fixture::test_azure_authority(&context()).unwrap();
+    let known = NativeReadContext {
+        target: focus.waiter.origin.as_origin().target.clone(),
+        partition: native.source_partition().unwrap(),
+        observed_from: "2020-01-01T06:00:00Z".into(),
+        observed_until: "2020-01-01T06:00:00Z".into(),
+        database_writable: Some(true),
+    };
+    let unknown = NativeReadContext { partition: SourcePartition::Target, ..known.clone() };
+    assert!(unknown.is_valid() && unknown.target.database().is_some());
+    let mut unexplained = focus.target.clone();
+    hide_object(&mut unexplained);
+    unexplained.object_lookup = None;
+    let stop = |target, context| match plan::classify(&write_plan(), STATEMENT, target, context) {
+        Ok(access) => panic!("{:?}", access.relation),
+        Err(error) => CollectionStop::from_error(&error),
+    };
+    assert!(plan::classify(&write_plan(), STATEMENT, &focus.target, &known).is_ok());
+    assert_eq!(stop(&focus.target, &unknown), CollectionStop::InvalidPage);
+    assert_eq!(stop(&unexplained, &known), CollectionStop::InvalidPage);
 }
 
 #[tokio::test]

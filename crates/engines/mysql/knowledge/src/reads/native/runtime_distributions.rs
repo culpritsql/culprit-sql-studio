@@ -2,6 +2,7 @@
 //! Histogram resets are independent and digest-summary truncation also removes its histogram. Neither a native
 //! statement clock nor retained positive bins establishes an atomic or continuous execution population.
 //! https://dev.mysql.com/doc/refman/8.4/en/performance-schema-statement-histogram-summary-tables.html
+use crate::names::Names;
 use crate::workload::{HistogramRow, SummaryRow};
 use crate::{reads::session::QueryRead, reads::session::Rec};
 use culprit_model::workload::{
@@ -139,17 +140,19 @@ pub struct HistogramObservation {
 /// it does not prove the cost of iterating a Performance Schema container under production concurrency.
 pub async fn read_histograms<R: QueryRead>(
     reader: &mut R,
-    database: &str,
+    names: Names<'_>,
     digests: &[String],
     max_bins: usize,
 ) -> Result<Vec<HistogramObservation>> {
+    let database = names.database;
     if digests.is_empty() {
         return Ok(Vec::new());
     }
     let sql = crate::workload::histogram_query(digests, max_bins)?;
-    let mut parameters = vec![crate::reads::session::Value::from(database)];
+    let mut parameters = vec![crate::reads::session::Value::from(names.of_statements()?)];
     parameters.extend(digests.iter().map(|digest| crate::reads::session::Value::from(digest.as_str())));
-    let rows = reader.read(&sql, parameters, max_bins + 1).await?;
+    let mut rows = reader.read(&sql, parameters, max_bins + 1).await?;
+    names.as_in_the_catalog(&mut rows, &["schema_name"])?;
     if rows.len() > max_bins {
         return Err(CollectionStop::RowLimit.error());
     }
@@ -193,12 +196,15 @@ pub async fn read_histograms<R: QueryRead>(
 
 pub async fn read_summary<R: QueryRead>(
     reader: &mut R,
-    database: &str,
+    names: Names<'_>,
     columns: &BTreeSet<String>,
     max_digests: usize,
 ) -> Result<Vec<Rec>> {
     let sql = crate::workload::summary_query(columns, max_digests)?;
-    reader.read(&sql, vec![crate::reads::session::Value::from(database)], max_digests + 1).await
+    let parameters = vec![crate::reads::session::Value::from(names.of_statements()?)];
+    let mut rows = reader.read(&sql, parameters, max_digests + 1).await?;
+    names.as_in_the_catalog(&mut rows, &["schema_name"])?;
+    Ok(rows)
 }
 
 pub fn identity(row: &Rec, database: &str) -> Result<NativeIdentity> {
@@ -261,7 +267,14 @@ mod tests {
                 u64::MAX,
                 9_007_199_254_740_993,
             )])]);
-            let points = read_histograms(&mut reader, "db", &[digest.into()], 512).await.unwrap();
+            let points = read_histograms(
+                &mut reader,
+                crate::names::stored(crate::reads::Flavor::Mysql, "db"),
+                &[digest.into()],
+                512,
+            )
+            .await
+            .unwrap();
             assert_eq!(points.len(), 1);
             assert_eq!(points[0].observed_at, at);
             assert_eq!(points[0].distribution.histogram[0].samples.get(), 9_007_199_254_740_993);
@@ -291,9 +304,14 @@ mod tests {
                 }
                 let mut reader = crate::reads::testing::Read::with(vec![Ok(rows)]);
                 assert!(
-                    read_histograms(&mut reader, "db", &[digest.into()], if shape == "rows" { 1 } else { 512 })
-                        .await
-                        .is_err(),
+                    read_histograms(
+                        &mut reader,
+                        crate::names::stored(crate::reads::Flavor::Mysql, "db"),
+                        &[digest.into()],
+                        if shape == "rows" { 1 } else { 512 }
+                    )
+                    .await
+                    .is_err(),
                     "{shape}"
                 );
                 assert_eq!(reader.queries.len(), 1);
@@ -306,7 +324,17 @@ mod tests {
         crate::reads::testing::complete(async {
             let digest = "0123456789abcdef0123456789abcdef";
             let mut reader = crate::reads::testing::Read::with(vec![Ok(vec![])]);
-            assert!(read_histograms(&mut reader, "db", &[digest.into()], 512).await.unwrap().is_empty());
+            assert!(
+                read_histograms(
+                    &mut reader,
+                    crate::names::stored(crate::reads::Flavor::Mysql, "db"),
+                    &[digest.into()],
+                    512
+                )
+                .await
+                .unwrap()
+                .is_empty()
+            );
         });
     }
     #[test]

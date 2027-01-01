@@ -14,9 +14,11 @@ pub(crate) mod idle_sessions;
 pub(crate) mod owned_case;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod owned_control;
-mod owned_source;
+pub(crate) mod owned_source;
 #[cfg(feature = "native-test-support")]
 pub use owned_source::agent::AgentJob;
+#[cfg(feature = "native-test-support")]
+pub use owned_source::limited_login::{HeldRights, LimitedLogin, LoginChange, ON_ITS_DATABASE};
 #[cfg(feature = "native-test-support")]
 pub use owned_source::replica_workload::{ReplicaWorkload, with_replica_workload};
 #[cfg(feature = "native-test-support")]
@@ -42,6 +44,8 @@ pub(crate) use actual_plans::actual_plan_capture;
 pub(crate) use actual_plans::actual_plan_capture_admitted;
 #[cfg(test)]
 pub(crate) use actual_plans::actual_plans;
+#[cfg(feature = "native-test-support")]
+pub(crate) use actual_plans::metadata_plans;
 pub use cost_receipts::receipt_directory;
 pub use cost_receipts::save_cost_receipt;
 #[cfg(any(test, feature = "native-test-support"))]

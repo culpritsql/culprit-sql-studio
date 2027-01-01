@@ -21,11 +21,12 @@ use ts_rs::TS;
 use crate::{
     maintenance::FreezeAge,
     maintenance_progress::PostgresMaintenanceProgressObservation,
-    native_failures::log::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot},
+    native_failures::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot},
     request_work::copy::PostgresCopyWorkObservation,
     retention::{RetentionCoverage, RetentionObservation, RetentionSnapshot},
     settings::cohort::PostgresSettingsRead,
     source_question::PostgresQuestion,
+    subscription_writers::{SUBSCRIPTION_WRITERS_SOURCE, SubscriptionWriters},
     timescale::jobs::evidence::{
         SchedulerRow, TimescaleContinuousAggregate, TimescaleJobRun, TimescaleJobState, TimescaleJobsMetadata,
         TimescaleJobsSnapshot,
@@ -49,6 +50,7 @@ pub enum PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay> {
     LogFailures(Box<PostgresLogFailuresSnapshot>),
     MaintenanceProgressRead(Box<MaintenanceProgressSnapshot<Focus, Row>>),
     PostgresTransactionMetadata(Box<PostgresTransactionMetadata<Actor>>),
+    SubscriptionWriters(Box<SubscriptionWriters>),
     PostgresLog(Box<PostgresLogFailureObservation>),
     TimescaleJobState(Box<TimescaleJobState>),
     TimescaleJobRun(Box<TimescaleJobRun>),
@@ -75,7 +77,7 @@ enum PublishedSnapshot<'a, D> {
 impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay> {
     pub fn failure_weight(&self) -> Option<FailureWeight> {
         let Self::PostgresLog(row) = self else { return None };
-        crate::native_failures::incident_weight(row)
+        family_knowledge::server_log::words::incident_weight(row)
     }
 
     pub fn settings_read(&self) -> Option<&PostgresSettingsRead> {
@@ -88,7 +90,7 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
 
     pub fn recorded_failure(&self) -> Option<RecordedFailure<'_>> {
         let Self::PostgresLog(row) = self else { return None };
-        Some(crate::native_failures::recorded_failure(row))
+        Some(family_knowledge::server_log::words::recorded_failure(row))
     }
 
     /// What this row adds to the trouble that it shows.
@@ -124,6 +126,7 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
                     fields.add_request(format_args!("caches/{index}/actor"), &cache.actor);
                 }
             }
+            Self::SubscriptionWriters(value) => value.record_definitions(fields),
             Self::PostgresLog(value) => fields.add(Sql, "statement", &value.statement),
             Self::ReadableSecondaryRecovery(value) => fields.add_request("focus/original", &*value.focus),
             Self::CurrentRequestWork(value) => fields.add(Sql, "statement", &value.statement),
@@ -166,6 +169,10 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
         Some(Self::TimescaleJobs { snapshot, read_complete })
     }
 
+    pub fn subscription_writers(&self) -> Option<&SubscriptionWriters> {
+        if let Self::SubscriptionWriters(writers) = self { Some(writers) } else { None }
+    }
+
     pub fn is_jobs_scope(&self) -> bool {
         matches!(self, Self::TimescaleJobsScope { .. })
     }
@@ -200,7 +207,7 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
         &self,
     ) -> Option<culprit_check_kit::sections::failures::FailureView<'_, PostgresLogFailureObservation>> {
         let Self::LogFailures(buffer) = self else { return None };
-        Some(crate::native_failures::view(buffer))
+        Some(family_knowledge::server_log::words::view(buffer))
     }
 
     pub fn maintenance_progress(&self) -> Option<&MaintenanceProgressSnapshot<Focus, Row>> {
@@ -254,6 +261,7 @@ where
     fn valid_sample_from(&self, source: &str) -> bool {
         match self {
             Self::PostgresTransactionMetadata(obs) => source == POSTGRES_TRANSACTION_METADATA_SOURCE && obs.is_valid(),
+            Self::SubscriptionWriters(writers) => source == SUBSCRIPTION_WRITERS_SOURCE && writers.is_valid(),
             Self::PostgresLog(obs) => obs.is_valid(),
             Self::TimescaleJobState(point) => source == TIMESCALE_JOBS_SOURCE && point.is_valid(),
             Self::TimescaleJobRun(point) => source == TIMESCALE_JOB_RUNS_SOURCE && point.is_valid(),
@@ -274,6 +282,7 @@ where
     fn matches_sample_key(&self, key: &str) -> bool {
         let expected = match self {
             Self::PostgresTransactionMetadata(obs) => obs.key(),
+            Self::SubscriptionWriters(writers) => writers.key(),
             Self::PostgresLog(obs) => obs.key(),
             Self::TimescaleJobState(point) => point.key(),
             Self::TimescaleJobRun(point) => point.key(),

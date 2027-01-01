@@ -248,6 +248,11 @@ fn capture(
             }
         })
         .collect();
+    let capture = if engine == culprit_portable_roster::engine_ids::POSTGRES {
+        culprit_postgres_knowledge::paged_capture::POSTGRES_OPERATIONAL_STATE_SOURCE
+    } else {
+        culprit_mysql_knowledge::incidents::GLOBAL_STATUS_CAPTURE
+    };
     let source = CollectionDescription {
         target: culprit_model::DatabaseIdentity::server(
             engine.clone(),
@@ -258,7 +263,7 @@ fn capture(
         )
         .into(),
         partition: SourcePartition::Target,
-        source: "native-operational-outcome-fixture".into(),
+        source: capture.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Operational,

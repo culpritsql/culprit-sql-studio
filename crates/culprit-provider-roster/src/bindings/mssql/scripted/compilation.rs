@@ -2,7 +2,8 @@
 
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::Counter;
-use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+use culprit_mssql::dataset::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 
 use super::*;
@@ -18,7 +19,7 @@ use culprit_protocol::{
 };
 use scripted::compilation::{self, FIRST, LAST, Script, authority};
 mod after_a_wait;
-mod selected;
+pub(in crate::bindings::mssql) mod selected;
 
 pub(super) fn original_focus() -> ActivityRequestFocus {
     original_wait().focus
@@ -79,7 +80,7 @@ fn original_wait() -> OriginalWait {
         partition: source.partition.clone(),
         database_writable: context.database_writable,
         source: source.source.clone(),
-        epoch,
+        epoch: Some(epoch),
         original_observed_at: at.clone(),
         statement_identity: original.statement_identity.clone(),
         original,
@@ -181,12 +182,12 @@ fn source(before: NativeRow, after: NativeRow, shutdown: SourceShutdown) -> (Box
 }
 
 #[tokio::test]
-async fn qualified_source_read_preserves_logical_namespace_and_existing_nine_query_held_lifecycle() {
+async fn qualified_source_read_preserves_logical_namespace_and_existing_seven_query_held_lifecycle() {
     let request = request();
     let (mut source, trace) = source(authority(FIRST), authority(LAST), SourceShutdown::Quiescent);
     assert_eq!(source.query_count(), 0);
     let initial = source.describe().await.unwrap();
-    assert_eq!(source.query_count(), 4);
+    assert_eq!(source.query_count(), 3);
     assert_eq!(trace.stream_count(), 0);
     assert_eq!(initial.partition, SourcePartition::Target);
     assert!(initial.observation.execution_context().unwrap().has_qualified_local_owner());
@@ -215,7 +216,7 @@ async fn qualified_source_read_preserves_logical_namespace_and_existing_nine_que
     let data = final_source.snapshot_read_context().unwrap();
     assert_eq!(data.partition, SourcePartition::Target);
     assert_eq!(data.database_writable, None);
-    assert_eq!(source.query_count(), 9);
+    assert_eq!(source.query_count(), 7);
     assert_eq!(trace.stream_count(), 1);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
@@ -253,7 +254,7 @@ async fn final_owner_change_withholds_all_provisional_rows_and_preserves_uncerta
     source.describe().await.unwrap();
     source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
-    assert_eq!(source.query_count(), 9);
+    assert_eq!(source.query_count(), 7);
     assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
     assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
 }

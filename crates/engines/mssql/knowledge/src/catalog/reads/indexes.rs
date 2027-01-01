@@ -1,20 +1,37 @@
 //! Catalog indexes retain native column identities and distinguish absent usage rows from unsupported counters.
+use super::capture::{CatalogRecipe, ObjectsOf, expression_limit, statements};
+use crate::capture_recipes::{CaptureLimit, limits};
+use crate::catalog::EDITIONS;
 use crate::catalog::indexes::{
     MAX_CURRENT_MSSQL_INDEX_ROWS, MAX_MSSQL_INDEX_COLUMNS, MssqlIndexSnapshot, mssql_index_rows_are_consistent,
 };
 use crate::catalog::projection::{MssqlIndexPresentation, ProjectedIndex};
 use crate::catalog::sql::{CatalogWindow, INDEX_USE};
+use crate::dataset::DatabaseAnalysis;
+use crate::reads::{
+    Cost, DatasetRead, DeclaredRecipe, Hidden, Lacking, MaskedText, OnStandby, PartWithRights, Process, ReadId,
+    ReadRow, Recipe, Repeats, Saved, Shared, Texts, WithoutRights,
+};
 use crate::row::{
     NativeRow, RowError, boolean, decode_rows, invalid_data, optional_boolean, optional_count, optional_text,
     optional_text_count, text,
 };
+use crate::safety::{Admission, DeclaredSql, Owner};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
+use crate::{read_sources, rights};
 use culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
 use culprit_model::dialect::GrammarProfile;
-use culprit_model::{ErrorCode, ResetMarker, Result, coverage::UnreadCount};
+use culprit_model::{ErrorCode, MeasurementScope, ResetMarker, Result, coverage::UnreadCount};
 use culprit_mssql_portable::reports::catalog::{MssqlIndexParentKind, MssqlIndexUsage, MssqlIndexUsageCounters};
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, DefinitionContentKind, RecipePurpose, recipes::RecipeSubject, saved_scan::ScanUse,
+};
+#[cfg(any(test, feature = "native-test-support"))]
+use {
+    super::capture::fixture::{recording, with_text},
+    crate::reads::{Answers, CUSTOMER_VALUE},
+};
 
 mod columnstore;
 pub(super) mod configuration;
@@ -199,6 +216,100 @@ impl NativeIndex {
                 created_at_latest: None,
             })
             .ok_or_else(invalid_data)
+    }
+}
+
+/// Every index with its columns, its size and how often it was used.
+pub struct Indexes;
+
+impl DeclaredRecipe for Indexes {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.indexes"),
+        version: 8,
+        purpose: RecipePurpose::Baseline,
+        subjects: &[RecipeSubject::Database],
+        editions: EDITIONS,
+        rights: rights::STATE_AND_DEFINITION,
+        without_rights: WithoutRights::ObjectsHidden,
+        parts: &[PartWithRights {
+            rights: rights::INDEX_USE,
+            hides: &[Hidden::View("sys.dm_db_index_usage_stats")],
+            lacks: &[Lacking::Field("usage")],
+        }],
+        limit: CaptureLimit::List(limits::catalog_list),
+        cost: Cost::ApprovedUnmeasured(
+            "a read of 10,000 tables took 4.4 seconds of processor time, so it has to become cheaper first",
+        ),
+        repeats: Repeats::AsForEveryEngine,
+        on_standby: OnStandby::Answers,
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureDatabase, Owner::LocalDatabase]),
+            statements: |_, budget| Ok(statements::<Self>(budget)),
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        let filter = format!("([owner]=N'{CUSTOMER_VALUE}')");
+        vec![recording(with_text(fixture::row(), "filter_value", "filter_bytes", &filter))]
+    }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "name": "ix_child", "parent_name": "Child", "type_code": 2 })
+    }
+}
+
+impl DatasetRead for Indexes {
+    type Row = MssqlIndexSnapshot;
+    const SAVED: Saved =
+        Saved { source: read_sources::catalog::INDEXES.id, capture: "index-state", process: Process::IfKnown };
+    const READ_BY: ScanUse<DatabaseAnalysis> = ScanUse::Shared;
+}
+
+impl ReadRow for MssqlIndexSnapshot {
+    const TEXTS: Texts<Self> = Texts::Masked(&[MaskedText {
+        kind: DefinitionContentKind::Expression,
+        at: "filter/payload",
+        text: |index| index.filter.as_ref().map(|filter| &filter.payload),
+        mask: MssqlIndexSnapshot::redact,
+    }]);
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
+    fn key(&self) -> Result<String> {
+        MssqlIndexSnapshot::key(self)
+    }
+    fn is_valid(&self) -> bool {
+        MssqlIndexSnapshot::is_valid(self)
+    }
+}
+
+#[async_trait::async_trait]
+impl CatalogRecipe for Indexes {
+    type Layout = Layout;
+    type Row = MssqlIndexSnapshot;
+    const LIST: Option<ObjectsOf> = Some(ObjectsOf::TABLES_AND_VIEWS);
+    fn layouts(budget: &CollectionBudget) -> Vec<Layout> {
+        let expression_limit = expression_limit(budget);
+        [IndexState::Use, IndexState::Size].map(|state| Layout { state, expression_limit }).into()
+    }
+    fn layout_sql() -> Vec<String> {
+        vec![INDEX_USE.to_owned()]
+    }
+    async fn layout<R: SqlServerSession>(reader: &mut R, budget: &CollectionBudget) -> Result<Layout> {
+        Ok(Layout { state: shown_state(reader).await?, expression_limit: expression_limit(budget) })
+    }
+    fn query(layout: &Layout, window: CatalogWindow) -> String {
+        window_sql(layout, window)
+    }
+    fn decode(row: &NativeRow, layout: &Layout, grammar: &GrammarProfile) -> Result<MssqlIndexSnapshot, RowError> {
+        Ok(decode_in(row, layout, grammar)?.snapshot)
+    }
+    fn usage_withheld(index: &MssqlIndexSnapshot) -> bool {
+        index.usage == MssqlIndexUsage::NotCollected
+    }
+    fn is_whole(row: &MssqlIndexSnapshot) -> bool {
+        row.configuration.as_ref().is_none_or(|configuration| configuration.partitions_complete)
     }
 }
 

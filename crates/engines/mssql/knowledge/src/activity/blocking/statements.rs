@@ -1,8 +1,15 @@
 //! SQL fetched for participants of one recorded wait. The original poll alone says who waited for whom.
+mod declared;
+pub use declared::ChainStatements;
+
 use super::validate_blocking_focus;
 use crate::activity::reads::held::blocking::RecordedWork;
 use crate::request_work::asked_texts::AskedTexts;
-use culprit_model::{ObservationBounds, Result, StateSourceCoverage};
+use crate::rights;
+use culprit_model::{
+    ObservationBounds, Result, StateSourceCoverage,
+    coverage::{SourceFailure, SourcePart, WhyPartial},
+};
 use culprit_protocol::{
     CollectionStop, DiagnosticCaptureRef, NativeReadContext, StateSnapshotDescription,
     activity::{
@@ -19,16 +26,15 @@ pub const SOURCE: &str = "mssql-blocking-statements";
 pub(crate) fn accepts_focus<N: RequestSession, L: ActivityLock>(
     focus: &ActivityRequestFocus<RequestPoint<N, L>>,
 ) -> bool {
-    focus.target.database().is_some()
-        && validate_blocking_focus(
-            focus.is_blocking_focus(),
-            &focus.source,
-            &focus.target,
-            focus.original.has_session_generation_authority_for_profile(&culprit_mssql_portable::PROFILE),
-            focus.database_writable,
-            &focus.partition,
-        )
-        .is_ok()
+    validate_blocking_focus(
+        focus.is_blocking_focus(),
+        &focus.source,
+        &focus.target,
+        focus.original.has_session_generation_authority_for_profile(&culprit_mssql_portable::PROFILE),
+        focus.database_writable,
+        &focus.partition,
+    )
+    .is_ok()
 }
 
 pub(crate) fn accepts<N: RequestSession, L: ActivityLock>(
@@ -36,6 +42,13 @@ pub(crate) fn accepts<N: RequestSession, L: ActivityLock>(
     chain: &AskedChain,
 ) -> bool {
     accepts_focus(focus) && focus.accepts_chain(chain)
+}
+
+/// A refused lookup names its right. Without it, the gap would look like texts that the server no longer has.
+fn coverage(said: &ChainAnswers) -> StateSourceCoverage {
+    let refused = said.refused_statements().map(|code| SourceFailure::coded(code, rights::ONE_RUN.named));
+    let why = (said.has_gaps() && refused.is_none()).then_some(SourcePart::Because(WhyPartial::LeftOut));
+    StateSourceCoverage::collected(SOURCE.into(), 0).with_part(why).with_failure(refused)
 }
 
 /// Decide only after the poll has named the whole chain. A client batch on either side is worth saving.
@@ -128,7 +141,7 @@ impl<N: RequestSession, L: ActivityLock> BlockingStatements<RequestPoint<N, L>> 
     }
 
     pub fn coverage(&self) -> StateSourceCoverage {
-        StateSourceCoverage::observed(SOURCE.into(), 0, !self.statements.has_gaps())
+        coverage(&self.statements)
     }
 
     pub(crate) fn matches_snapshot<D>(&self, snapshot: &StateSnapshotDescription<D>) -> bool {
@@ -161,5 +174,32 @@ impl<N: RequestSession, L: ActivityLock> BlockingStatements<RequestPoint<N, L>> 
         }
         (!self.statements.answers.iter().any(|answer| answer.has_text()))
             .then_some(DiagnosticAnalysisIssue::EvidenceUnavailable)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::{ErrorCode, SourceState};
+    use culprit_protocol::activity::{MissingPart, MissingReason};
+
+    fn without_texts(reason: MissingReason) -> StateSourceCoverage {
+        let missing = vec![MissingPart { part: AnswerPart::Statements, reason }];
+        coverage(&ChainAnswers { missing, ..ChainAnswers::default() })
+    }
+
+    #[test]
+    fn only_a_refused_lookup_names_the_right() {
+        let refused = without_texts(MissingReason::Refused { code: ErrorCode::PermissionDenied });
+        assert!(refused.is_valid());
+        assert_eq!(
+            (refused.state, refused.failure()),
+            (SourceState::Partial, Some(SourceFailure::missing(rights::ONE_RUN.named)))
+        );
+        let late = without_texts(MissingReason::NotInTime);
+        assert_eq!((late.state, late.failure()), (SourceState::Partial, None));
+        // Texts that got no room are a reason of their own. Next to a missing right they would only hide it.
+        let reasons = [refused, late, coverage(&ChainAnswers::default())].map(|source| source.why_partial);
+        assert_eq!(reasons, [None, Some(WhyPartial::LeftOut), None]);
     }
 }

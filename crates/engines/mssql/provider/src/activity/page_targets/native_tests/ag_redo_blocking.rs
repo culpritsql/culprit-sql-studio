@@ -14,6 +14,7 @@ use crate::{
 };
 use culprit_model::{NativeActivityIdentity, Result};
 use culprit_protocol::CollectionStop;
+use culprit_read::stopped_client::row_bytes;
 use futures_util::{FutureExt, TryStreamExt, future::BoxFuture};
 use std::{panic::AssertUnwindSafe, time::Duration};
 use tokio::{sync::oneshot, task::JoinHandle};
@@ -188,11 +189,12 @@ impl AgRedoBlockingFixture {
         let task = tokio::spawn(async move {
             let outcome = AssertUnwindSafe(async {
                 owned_case::require_active(&task_cancel)?;
+                let payload = row_bytes(AG_REDO_STREAM_ROWS);
                 let mut stream = reader_client
-                    .simple_query(
-                        "SET NOCOUNT ON; SELECT id, REPLICATE(CAST('R' AS varchar(max)), 65536) AS payload \
+                    .simple_query(format!(
+                        "SET NOCOUNT ON; SELECT id, REPLICATE(CAST('R' AS varchar(max)), {payload}) AS payload \
                          FROM dbo.culprit_ag_redo_items ORDER BY id OPTION(MAXDOP 1)",
-                    )
+                    ))
                     .await
                     .map_err(map_error)?;
                 let mut rows = 0u32;

@@ -150,7 +150,9 @@ fn native_instance_profiles_bind_only_their_own_retained_datasets() {
         ),
         (
             vec![InstanceRead::Galera, InstanceRead::ThreadPool],
-            vec![SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::Galera)), SnapshotDataset::Operational],
+            [MysqlDataset::Galera, MysqlDataset::ThreadPool]
+                .map(|dataset| SnapshotDataset::Native(NativeDataset::Mysql(dataset)))
+                .into(),
         ),
     ] {
         let at = "2026-11-13T10:00:00.123456Z";

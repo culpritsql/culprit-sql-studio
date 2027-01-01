@@ -11,20 +11,21 @@ use crate::telemetry::SnapshotInput;
 use crate::telemetry::{ActivityWaitFocus, ActivityWaitFocusResult};
 use crate::telemetry::{
     BuiltinRecipeSafety, CollectionManifest, CollectionRequest, CollectionSelection, DiagnosticInvestigationIntent,
-    DiagnosticInvestigationLineage, DiagnosticScope, FocusedRecipeKind, ReadWorkMetrics, RecipeAdmission,
-    RecipeCostReceipt, RecipeCostScope, RecipeDescriptor, RecipeExecutionAdmission, RecipeSelector,
-    SnapshotSelectionFocus,
+    DiagnosticInvestigationLineage, DiagnosticInvestigationOutcome, DiagnosticScope, FocusedRecipeKind,
+    ReadWorkMetrics, RecipeAdmission, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor, RecipeExecutionAdmission,
+    RecipeSelector, RecordedExecutionFocus, SnapshotSelectionFocus,
 };
+use culprit_clickhouse_knowledge::evidence::{ClickHouseInvestigation, ClickHouseRequestIdentity, ClickhouseFact};
 use culprit_model::native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet};
 use culprit_model::{ComponentVersion, SharedResourceIdentity, SharedResourceKind, UtcInstant};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::resources::session_read::{
     NativeReadSettlement, NativeReadWorkIssue, qualification::accounting::RecordedSessionWork,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::ReadQueryMetrics;
 use culprit_protocol::RecipePurpose;
-use culprit_protocol::diagnostic_revision::UnseenEnd;
+use culprit_protocol::diagnostic_revision::{FocusIntent, UnseenEnd};
 use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::{
     CollectedFile, CollectionBudget, CollectionStatus, CollectionStop, CollectionSubject, EXPORT_FORMAT_VERSION,
@@ -415,6 +416,30 @@ fn full_intent_identity_binds_receipt_revision_and_budget_while_stage_identity_d
     assert_ne!(exchanged.proof().unwrap(), first.proof().unwrap());
     assert!(DiagnosticInvestigationLineage::from_intent(&first).unwrap().is_of(&first));
     assert!(!DiagnosticInvestigationLineage::from_intent(&exchanged).unwrap().is_of(&first));
+}
+
+/// The row of a run answers the question about it. Until the episode has it, the capture belongs to nobody.
+#[test]
+fn a_captured_run_is_only_accepted_by_an_episode_that_has_it() {
+    let scenario = scenario();
+    let mut episode = scenario.episode.clone();
+    let target = episode.scope.target.database().unwrap().clone();
+    let (node, database, query_id) = ("node-1".into(), "shop".into(), "the-run".into());
+    let request = ClickHouseRequestIdentity { node, database, query_id, started_us: 1, ended_us: 2 };
+    let asked = ClickHouseInvestigation { target, request, mentioned: None, table: None, earlier_request: None };
+    let lookup = ClickhouseFact::ClickHouseInvestigationScope { focus: Box::new(asked) };
+    let (parent, scope) = (episode.latest.clone(), episode.scope.clone());
+    let focus = RecordedExecutionFocus { parent, scope, lookup: Box::new(lookup.into()) };
+    let focus = DiagnosticFocus::RecordedExecution { focus: Box::new(focus) };
+    let intent = DiagnosticInvestigationIntent { focus, ..scenario.intent() };
+    let capture = episode.latest.capture_ref();
+    let captured = DiagnosticInvestigationOutcome::Captured { capture: capture.clone(), found: None };
+    let stopped = DiagnosticInvestigationOutcome::Stopped { issue: DiagnosticAnalysisIssue::Interrupted };
+    assert!(!intent.accepts_outcome(&episode, &captured));
+    assert!(intent.accepts_outcome(&episode, &stopped));
+    episode.recorded_run = Some(capture);
+    assert!(intent.accepts_outcome(&episode, &captured));
+    assert!(intent.accepts_outcome(&episode, &stopped));
 }
 
 #[test]

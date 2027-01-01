@@ -5,12 +5,12 @@ use crate::telemetry::{
 };
 use culprit_model::plan::{DefinitionPayload, REDACTION_VERSION, digest};
 use culprit_model::{NativeActivityIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::resources::session_read::qualification::accounting::RecordedSessionWork;
 use culprit_mssql::resources::session_read::{
     MssqlSessionReadInterval, MssqlSessionReadPoint, NativeReadOwnerBinding, NativeReadSettlement, NativeReadWorkIssue,
     NativeReadWorkState, NativeSessionIntervalSummary, NativeSessionReadSummary, SessionReadSource,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::ReadQueryMetrics;
 use culprit_protocol::read_metrics::{NativeSummary, NativeWork, session_work::HoldsSessionWork};
 use culprit_protocol::{CollectionTarget, SourcePartition};

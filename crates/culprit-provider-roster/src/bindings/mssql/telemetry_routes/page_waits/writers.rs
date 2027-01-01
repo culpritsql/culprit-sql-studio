@@ -5,7 +5,7 @@ use culprit_model::{CaptureIdentity, CaptureRevision, coverage::SourceState, pla
 use culprit_mssql::request_work::page_waits::writers::PageWaitWriterRequest;
 use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, NativeRecordIdentity, SourceShutdown, TelemetryStream,
 };

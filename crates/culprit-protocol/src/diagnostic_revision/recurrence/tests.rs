@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceOrigin,
     NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition, TelemetryStream, batch_id,
-    blocking::CaseLink,
+    blocking::{CaseLink, KnownBy},
     diagnostic_revision::{
         EarlierIncident, EpisodeRevision, NotFollowed, ReadLacks, Told, TransitionViolation, UnseenEnd,
     },
@@ -62,6 +62,7 @@ fn open() -> History {
             measurement_scope: MeasurementScope::Database,
             native_epoch: None,
             only_writer: false,
+            hidden_start: None,
         },
         signal: (),
         revision: EpisodeRevision::FIRST,
@@ -81,6 +82,7 @@ fn open() -> History {
         whole_hour: Vec::new(),
         answers: Vec::new(),
         earlier_texts: None,
+        recorded_run: None,
         query_history: None,
         can_be_named_later: false,
         has_every_text: false,
@@ -90,6 +92,7 @@ fn open() -> History {
         not_followed: None,
         unseen_end: None,
         earlier: None,
+        hidden_run: None,
         investigation_event: None,
     }
 }
@@ -235,16 +238,16 @@ fn it_can_come_back_for_two_days() {
 
 #[test]
 fn an_incident_never_forgets_which_other_one_follows_the_same_lock() {
-    let link = |name: &str, is_named| Some(CaseLink { id: digest(name), first_seen_at: at(1), is_named });
+    let link = |name: &str, known_by| Some(CaseLink { id: digest(name), first_seen_at: at(1), known_by });
     let with = |goes_on_in| History { goes_on_in, last_seen_at: at(2), latest: seen_in(1), ..open() };
-    let known = with(link("other", false));
+    let known = with(link("other", KnownBy::Count));
     assert!(open().has_valid_ids() && known.has_valid_ids());
-    assert!(!with(link("incident", true)).has_valid_ids(), "that is itself");
+    assert!(!with(link("incident", KnownBy::Name)).has_valid_ids(), "that is itself");
     assert!(!History { id: "incident".into(), ..open() }.has_valid_ids());
     assert_eq!(open().check_successor(&known), Ok(()));
     let after =
         |goes_on_in| known.check_successor(&History { last_seen_at: at(3), latest: seen_in(2), ..with(goes_on_in) });
-    assert_eq!((after(link("other", false)), after(link("other", true))), (Ok(()), Ok(())));
+    assert_eq!((after(link("other", KnownBy::Count)), after(link("other", KnownBy::Name))), (Ok(()), Ok(())));
     assert_eq!(after(None), Err(TransitionViolation::GoesOnIn));
 }
 

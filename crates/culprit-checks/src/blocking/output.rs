@@ -214,7 +214,7 @@ mod tests {
         }
     }
 
-    const RULES: WaitRules = WaitRules { client_output: Some("SENDING_RESULTS"), ..WaitRules::NONE };
+    const RULES: WaitRules = WaitRules { client_output: &["SENDING_RESULTS"], ..WaitRules::NONE };
 
     /// Request 42 waits for session 43, which is sending results to its client.
     fn sending() -> ([Point<Recorded>; 2], NativeBlockingOwnerContext) {

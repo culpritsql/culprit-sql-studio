@@ -1,9 +1,9 @@
 use super::*;
-use crate::operations::native::test_support::temp_space_row;
 use crate::resources::test_support::FakeRead;
 use crate::resources::test_support::refusal;
 use crate::value::Rec;
 use culprit_model::{DatabaseIdentity, ErrorCode, ServerInfo};
+use culprit_mssql_knowledge::operations::reads::fixture::temp_space_row;
 use culprit_mssql_knowledge::operations::reads::fixture::{file_row, space_row};
 use culprit_protocol::{CollectionStop, CollectionTarget, SourceShutdown};
 

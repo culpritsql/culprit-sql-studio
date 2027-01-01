@@ -1,0 +1,2 @@
+{"kind":"transaction-metadata-wait","key":{"session":{"id":"7","generation":"2020-01-01T05:00:00Z"},"request":{"id":"statement","generation":"2020-01-01T05:00:00Z"},"transaction":null},"statement_identity":{"id":"native statement","qualifiers":{}},"mechanism":"subtransaction"}
+{"kind":"transaction-metadata-wait","key":{"session":{"id":"7","generation":"2020-01-01T05:00:00Z"},"request":{"id":"statement","generation":"2020-01-01T05:00:00Z"},"transaction":null},"statement_identity":null,"mechanism":"multi-xact"}

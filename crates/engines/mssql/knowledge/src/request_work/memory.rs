@@ -1,10 +1,10 @@
 //! Current execution reservations are distinct from allocation classes, retained plan bytes and historical peaks.
 //! A generation-checked request is an observed participant. Its current statement is context, not proof of which
 //! statement acquired the reservation, and a waiting participant is affected rather than a memory owner.
-use super::participant::{RequestCapture, RequestObservation};
-use crate::{dataset::MssqlDataset, facts::snapshot::OwnSource};
+use super::participant::{Place, RequestCapture, RequestObservation, measured_in};
+use crate::{dataset::MssqlDataset, facts::snapshot::OwnSource, request_work::works_there};
 use culprit_model::{
-    ActivityScopeBasis, Counter, MeasurementScope, NativeIdentity, NativeValue, Result,
+    Counter, MeasurementScope, NativeIdentity, NativeValue, Result,
     dialect::GrammarProfile,
     identity::MAX_NATIVE_QUALIFIERS,
     ids::valid_evidence_key as valid_key,
@@ -46,7 +46,7 @@ pub struct RequestMemorySnapshot<Request> {
 impl<Request: RequestObservation> RequestMemorySnapshot<Request> {
     /// Check the original request's database claim before publication can collapse detached labels.
     pub fn is_valid_for_database(&self, database: &str) -> bool {
-        self.is_valid() && self.observations.iter().all(|row| row.fits_database_capture(database))
+        self.is_valid() && self.observations.iter().all(|row| row.fits_place(Place::Database(database)))
     }
 
     pub fn is_valid(&self) -> bool {
@@ -234,11 +234,11 @@ impl<Request: RequestObservation> ExecutionGrantObservation<Request> {
     }
 
     /// Source-checked request context, not proof that its current statement acquired the reservation.
-    pub fn is_admission_participant(&self, database: &str) -> bool {
+    pub fn is_admission_participant(&self, place: Place<'_>) -> bool {
         self.is_valid()
             && self.request_association == RequestGrantAssociation::GenerationChecked
-            && self.scope == Some(MeasurementScope::Database)
-            && self.fits_database_capture(database)
+            && self.scope.is_some()
+            && self.fits_place(place)
             && self
                 .request
                 .as_ref()
@@ -246,10 +246,10 @@ impl<Request: RequestObservation> ExecutionGrantObservation<Request> {
     }
 
     /// Same-read candidates, never blockers or a complete resource population. Caller owns the read context.
-    pub fn shares_admission_resource(&self, other: &Self, database: &str) -> bool {
+    pub fn shares_admission_resource(&self, other: &Self, place: Place<'_>) -> bool {
         self.request.as_ref().map(|request| request.key()) != other.request.as_ref().map(|request| request.key())
-            && self.is_admission_participant(database)
-            && other.is_admission_participant(database)
+            && self.is_admission_participant(place)
+            && other.is_admission_participant(place)
             && self.same_resource_point(other)
     }
 
@@ -263,15 +263,9 @@ impl<Request: RequestObservation> ExecutionGrantObservation<Request> {
                 .is_some_and(|(first, later)| first == later)
     }
 
-    /// Database captures retain unresolved native reservations without claiming them as database demand.
-    pub fn fits_database_capture(&self, database: &str) -> bool {
-        match self.scope {
-            None => true,
-            Some(MeasurementScope::Database) => self.request.as_ref().is_some_and(|request| {
-                request.scope() == ActivityScopeBasis::RequestDatabase && request.fits_database(database)
-            }),
-            Some(_) => false,
-        }
+    /// A capture keeps reservations whose request isn't known, without counting them as demand of its database or server.
+    pub fn fits_place(&self, place: Place<'_>) -> bool {
+        self.scope.is_none() || self.request.as_ref().is_some_and(|request| place.holds(request))
     }
 
     pub fn key(&self) -> Result<String> {
@@ -297,12 +291,11 @@ impl<Request: RequestObservation> ExecutionGrantObservation<Request> {
             && (self.state == ExecutionGrantState::Granted) == self.granted_without_offset.is_some()
             && associated == self.request.is_some()
             && associated == self.scope.is_some()
-            && self.scope != Some(MeasurementScope::Unknown)
             && self.request.as_ref().is_none_or(|request| {
                 request.is_valid()
                     && request.key().request.is_some()
-                    && (self.scope != Some(MeasurementScope::Database)
-                        || request.scope() == ActivityScopeBasis::RequestDatabase)
+                    && works_there(request.scope())
+                    && self.scope == Some(measured_in(request.scope()))
             })
             && (self.statement_relationship != GrantStatementRelationship::ObservedCurrentStatement || associated)
             && self.available_columns.len() <= 64
@@ -316,13 +309,13 @@ impl<Request: RequestObservation> ExecutionGrantObservation<Request> {
         }
     }
 
-    /// Every output follow-up has its own point clock and database boundary, even when the
+    /// Every output follow-up has its own point clock and its database or server, even when the
     /// optional workload-group observation was unavailable.
     pub fn fits_output_read(&self, execution: &NativeReadContext, target: &CollectionTarget) -> bool {
-        execution.has_qualified_local_owner()
-            && execution.database_writable.is_some()
+        execution.has_local_owner()
+            && execution.database_writable.is_some() == target.database().is_some()
             && execution.target.same_resource(target)
-            && target.database().is_some_and(|database| self.fits_database_capture(&database.database))
+            && Place::of(target).is_some_and(|place| self.fits_place(place))
             && self.fits_context(execution)
     }
 
@@ -332,8 +325,8 @@ impl<Request: RequestObservation> ExecutionGrantObservation<Request> {
 
     fn matches_capture(&self, capture: &RequestCapture<'_>) -> bool {
         capture.bounds.contains(&self.observed_at)
-            && self.fits_database_capture(capture.database)
-            && self.workload_group_tempdb.as_ref().is_none_or(|group| group.matches_context(capture.context))
+            && self.fits_place(capture.place)
+            && (self.workload_group_tempdb.is_none() || capture.context.names_its_instance())
     }
 }
 

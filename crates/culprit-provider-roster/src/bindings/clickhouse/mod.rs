@@ -31,7 +31,6 @@ use culprit_clickhouse_host::ClickHouseHost;
 pub fn declaration() -> ProviderDeclaration {
     ClickHouseBinding::declaration(
         recipes::telemetry_recipes(),
-        recipes::telemetry_profile_selectors(),
         Some(BuiltinSafety { component: component_version(), verifier: Arc::new(recipes::verify_builtin_safety) }),
         None,
     )

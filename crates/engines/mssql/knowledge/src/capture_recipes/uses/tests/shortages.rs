@@ -1,6 +1,7 @@
 //! What Culprit asks while a server is short of something, for each resource that a limit measures.
 //!
 //! A question that makes the shortage worse is stopped by the same limit, and then nobody says what causes it.
+use super::WORK;
 use crate::{
     capture_recipes::{CaptureRead, DECLARED},
     platform::{ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_ENTERPRISE, INSTANCE_RESOURCE_EDITIONS},
@@ -14,7 +15,7 @@ use culprit_model::{
     MeasuredLoad, SharedResourceKind,
 };
 use culprit_protocol::{RecipePurpose, recipes::RecipeSubject};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const DOCS: &str = include_str!("../../../../../../../../docs/collector.md");
 
@@ -35,8 +36,6 @@ struct Shortage {
     on_azure: Answer,
     on_own_server: Answer,
 }
-
-const WORK: &str = "mssql.current-request-work";
 
 const SHORTAGES: [Shortage; 6] = [
     Shortage { resource: Cpu, says: "CPU", on_azure: By(&[WORK]), on_own_server: By(&[WORK]) },
@@ -62,7 +61,7 @@ const SHORTAGES: [Shortage; 6] = [
         resource: MemoryGrants,
         says: "Memory grants",
         on_azure: NoLimit,
-        on_own_server: By(&["mssql.focused-request-memory"]),
+        on_own_server: By(&["mssql.focused-request-memory", "mssql.blocking"]),
     },
     Shortage {
         resource: ServerMemory,
@@ -89,7 +88,7 @@ fn wrong(shortage: &Shortage, answer: &Answer, edition: i64, is_measured: bool) 
         By([]) => vec![format!("{says} on {edition}: nobody")],
         By(ids) => {
             let stopped = ids.iter().map(|id| question(id)).filter(|read| {
-                read.purpose != RecipePurpose::Investigation
+                !read.purpose.serves(RecipePurpose::Investigation)
                     || !read.advertised_on(edition)
                     || read.uses.added().waits_for(shortage.resource)
             });
@@ -100,9 +99,23 @@ fn wrong(shortage: &Shortage, answer: &Answer, edition: i64, is_measured: bool) 
 
 #[test]
 fn cold_costs_gate_data_reads_and_the_full_lock_and_worker_queries_also_wait_for_the_log() {
-    let measured: super::Measured = serde_json::from_str(super::MEASURED).unwrap();
-    for (id, _) in measured.reads.iter().filter(|(_, read)| !read.sizes.is_empty()) {
-        assert!(question(id).uses.added().waits_for(DataReads), "{id}");
+    let mut from_disk = BTreeMap::new();
+    for (id, read) in super::measured().into_values().flat_map(|measured| measured.reads) {
+        let of_this = read.sizes.values().any(|cost| cost.physical_reads.max(cost.cold_physical_reads) > 0);
+        *from_disk.entry(id).or_insert(false) |= of_this;
+    }
+    for (id, from_disk) in from_disk {
+        let uses = question(&id).uses;
+        let waits = from_disk && uses.at_busy_disk.is_none();
+        assert_eq!(uses.added().waits_for(DataReads), waits, "{id}");
+    }
+    // Whoever causes one of these shortages is found through these two, so they may not add to it.
+    for id in ["mssql.activity", "mssql.instance-activity"] {
+        let load = question(id).uses.added();
+        assert!(
+            [Workers, DataReads, LogWrites, MemoryGrants].iter().all(|resource| !load.waits_for(*resource)),
+            "{id}"
+        );
     }
     assert!(question("mssql.blocking").uses.added().waits_for(LogWrites));
     assert!(question("mssql.worker-starvation").uses.added().waits_for(LogWrites));
@@ -137,10 +150,10 @@ fn the_standard_settings_have_a_read_that_looks_at_each_load() {
     ] {
         for edition in editions {
             let is_standard = |read: &&CaptureRead| {
-                let is_regular = read.purpose == RecipePurpose::Baseline && read.builtin_safety;
+                let is_regular = read.purpose.serves(RecipePurpose::Baseline) && read.builtin_safety;
                 is_regular && read.subjects.contains(&subject) && read.advertised_on(*edition)
             };
-            let looks = |read: &&CaptureRead| super::statements(read).contains(&check);
+            let looks = |read: &&CaptureRead| read.statements().contains(&check);
             let ids: Vec<_> = DECLARED.iter().filter(is_standard).filter(looks).map(|read| read.id).collect();
             assert!(
                 ids.contains(&one),

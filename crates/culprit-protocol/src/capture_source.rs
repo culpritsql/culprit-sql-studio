@@ -7,6 +7,7 @@ use crate::{
 use async_trait::async_trait;
 use culprit_model::{
     EngineId, Error, ErrorCode, ErrorDetail, Result,
+    coverage::UnplacedAnswer,
     error::{ReadInterval, StoppedRead},
     t,
 };
@@ -155,6 +156,8 @@ pub trait ProfileDomain: SourceDomain {
         description: &Self::Description,
         bound: Option<&NativeReadContext>,
     ) -> Result<NativeReadContext>;
+    /// Why the server that answered isn't fully known, if the description says it.
+    fn unplaced(description: &Self::Description) -> Option<&UnplacedAnswer>;
     fn verified_execution<'a>(
         completion: &'a Self::Completion,
         original: &'a NativeReadContext,

@@ -117,34 +117,11 @@ impl JobExecutionAssessment {
             && self.sources.len() <= MAX_JOB_EXECUTION_SOURCES
             && self.sources.iter().all(|source| {
                 StateSourceCoverage {
-                    source: source.source.clone(),
                     state: source.state,
-                    records: source.native_rows,
                     complete_scope: source.complete_scope,
                     stopped: source.stopped,
                     error_code: source.error_code,
-                    missing_right: None,
-                    unread_counts: Vec::new(),
-                    costliest: None,
-                    failure_kinds: None,
-                    calls_without_entry: None,
-                    refused: None,
-                    unread_log: None,
-                    unread_lock_waits: None,
-                    unplaced: None,
-                    unread_blockers: Vec::new(),
-                    unread_transactions: None,
-                    query_memory: None,
-                    unread_texts: None,
-                    unread_use: None,
-                    unproven_right: None,
-                    unknown_rest: false,
-                    server_started_at: None,
-                    all_rows: None,
-                    tables: None,
-                    other_members: None,
-                    time_limit_ms: None,
-                    only_writer: false,
+                    ..StateSourceCoverage::collected(source.source.clone(), source.native_rows)
                 }
                 .is_valid()
                     && sources.insert(&source.source)

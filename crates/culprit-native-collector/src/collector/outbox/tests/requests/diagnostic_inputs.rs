@@ -91,7 +91,7 @@ impl ArchivedFocus {
                 controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
                 target: input.controller_target().unwrap().clone(),
                 input: input.parent.clone(),
-                watch: None,
+                watches: Default::default(),
                 ended: vec![],
                 recorded: vec![],
                 episodes: vec![],

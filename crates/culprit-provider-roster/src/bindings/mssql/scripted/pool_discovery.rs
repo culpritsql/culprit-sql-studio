@@ -3,7 +3,7 @@ use crate::mssql::recipes::tests::in_any_order;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::error::{ErrorCode, Result};
 use culprit_model::identity::SharedResourceKind;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_protocol::CollectionBudget;
 
 async fn discover(membership: std::result::Result<Vec<NativeRow>, ScriptError>) -> Result<Vec<CollectionResource>> {

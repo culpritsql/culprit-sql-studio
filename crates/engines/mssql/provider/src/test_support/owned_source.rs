@@ -18,6 +18,8 @@ mod backup;
 #[cfg(feature = "native-test-support")]
 mod catalog;
 #[cfg(feature = "native-test-support")]
+pub mod limited_login;
+#[cfg(feature = "native-test-support")]
 pub mod replica_workload;
 #[cfg(feature = "native-test-support")]
 pub mod state_witness;
@@ -131,6 +133,11 @@ impl OwnedSourceFixture {
 
     pub(crate) fn password(&self) -> &culprit_model::Secret {
         &self.password
+    }
+
+    /// The same database for the login that `dev/smoke-providers.py` makes beside the administrator.
+    pub(crate) fn limited_pool(&self, application: &str) -> Arc<Pool> {
+        Arc::new(Pool::new(limited_login::signs_in(self.connection_config(&self.database, application)), None))
     }
 
     #[cfg(feature = "native-test-support")]

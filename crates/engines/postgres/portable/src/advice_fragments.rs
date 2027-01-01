@@ -61,7 +61,15 @@ culprit_model::declare_advice_fragments! {
     };
 }
 
-pub const ADVICE_FRAGMENTS: AdviceFragmentSet = AdviceFragmentSet::new(&[family::SHARED_FRAGMENTS, ENGINE_FRAGMENTS]);
+pub const ADVICE_FRAGMENTS: AdviceFragmentSet = AdviceFragmentSet::new(&[family::SHARED_FRAGMENTS, ENGINE_FRAGMENTS])
+    .changing_no_data(&[
+        PGSTATTUPLE,
+        TERMINATE_BACKEND_OPEN,
+        ALTER_SYSTEM_SET,
+        SET_SHARED_BUFFERS,
+        family::DEADLOCK_FOR_UPDATE,
+        family::INSPECT_SLOT,
+    ]);
 
 pub static ADVICE_SYNTAX: AdviceSyntax = AdviceSyntax {
     dot: family::DOT,

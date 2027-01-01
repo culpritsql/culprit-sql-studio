@@ -13,7 +13,7 @@ use culprit_model::{
     plan::deadlock::{Deadlock, DeadlockGroup, RepeatedDeadlock},
     t,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Raise it when two of them are the same by another rule than before. A restart of the server changes nothing.
 const DEADLOCKS: &str = "deadlocks-1";
@@ -77,7 +77,10 @@ pub fn see_deadlocks(read: &ReadInterval, deadlocks: &[ReadDeadlock<'_>], saved:
     }
     let repeated = newest.into_iter().map(|(group, until)| {
         let events = until_then(&known, &group, &until);
+        // Several deadlocks can have one incident, if the server wrote one report about them.
+        let mut told = BTreeSet::new();
         let incidents = events.iter().filter_map(|event| event.incident.clone());
+        let incidents = incidents.filter(|incident| told.insert(incident.clone()));
         let own = deadlocks.iter().filter(|deadlock| group.contains(deadlock.graph));
         RepeatedDeadlock {
             times: count(&events),

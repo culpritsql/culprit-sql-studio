@@ -17,13 +17,13 @@ use culprit_mysql_knowledge::session_context::MysqlSessionContext;
 use culprit_portable_roster::engine_ids::{MYSQL, POSTGRES, YUGABYTE};
 use culprit_postgres_knowledge::family::activity_point::BackendSample;
 use culprit_protocol::{
-    ActivityWaitOwner, CollectionStop, DiagnosticAnalysisStatus, UnknownWaitOwner,
+    ActivityWaitOwner, CollectionStop, DiagnosticAnalysisStatus, SourcePartition, UnknownWaitOwner,
     activity::{ChainAnswer, ChainAnswers, ChainMember, CountedSessions, CountedWaiters, UnnamedWaiters},
-    blocking::{CaseLink, WaitHead},
+    blocking::{CaseLink, KnownBy, WaitHead},
     collector_fleet::DiagnosticAnalysisIssue,
 };
 
-fn session(id: &str) -> ActivityWaitOwner {
+pub(super) fn session(id: &str) -> ActivityWaitOwner {
     ActivityWaitOwner::Session { id: id.into(), generation: Some(actor().key.session.generation) }
 }
 
@@ -44,7 +44,7 @@ pub(super) fn behind(id: &str, owner: &str) -> ActivityObservation {
 }
 
 /// A session that runs nothing and still has this transaction open.
-fn idle(id: &str, transaction: &str) -> ActivityObservation {
+pub(super) fn idle(id: &str, transaction: &str) -> ActivityObservation {
     let mut row = actor();
     row.key.session.id = id.into();
     row.key.request = None;
@@ -297,7 +297,9 @@ fn opened_with<'e>(id: &str, update: &'e DiagnosticObservationUpdate) -> &'e Dia
 
 fn ended_in(episode: &DiagnosticEpisode, case: &DiagnosticEpisode) {
     assert_eq!(episode.lifecycle, DiagnosticLifecycle::Resolved);
-    let Some(CaseLink { id, first_seen_at, is_named: true }) = &episode.goes_on_in else { panic!("where it goes on") };
+    let Some(CaseLink { id, first_seen_at, known_by: KnownBy::Name }) = &episode.goes_on_in else {
+        panic!("where it goes on")
+    };
     assert_eq!((id, first_seen_at), (&case.id, &case.first_seen_at));
 }
 
@@ -354,6 +356,7 @@ fn only_counted(row: ActivityObservation, at_least: u32) -> ActivityObservation 
             last_statement_ms: None,
             unseen_owners: Default::default(),
             unnamed_waiters: Some(unnamed),
+            waiters: None,
         }))),
     }));
     row
@@ -598,11 +601,11 @@ fn a_poll_remembers_whose_wait_already_has_an_incident() {
     let first = of(1, 5_000, None);
     let case = only(&first.checkpoint.episodes);
     let spoken = |update: &DiagnosticObservationUpdate| {
-        let known = update.checkpoint.watch.as_ref().unwrap().spoken_for.iter();
+        let known = update.checkpoint.watches.of(&SourcePartition::Target).unwrap().spoken_for.iter();
         known.map(|one| (one.request.session.id.clone(), one.case.clone())).collect::<Vec<_>>()
     };
-    let link = |is_named| CaseLink { id: case.id.clone(), first_seen_at: case.first_seen_at.clone(), is_named };
-    assert_eq!(spoken(&first), [("60".to_owned(), link(true)), ("61".to_owned(), link(false))]);
+    let link = |known_by| CaseLink { id: case.id.clone(), first_seen_at: case.first_seen_at.clone(), known_by };
+    assert_eq!(spoken(&first), [("60".to_owned(), link(KnownBy::Name)), ("61".to_owned(), link(KnownBy::Count))]);
     assert_eq!(spoken(&of(2, 65_000, Some(&first.checkpoint))), spoken(&first), "the incident goes on");
     let saved = serde_json::to_string(&first.checkpoint).unwrap();
     assert_eq!(serde_json::from_str::<DiagnosticCheckpoint>(&saved).unwrap(), first.checkpoint);
@@ -719,7 +722,7 @@ fn a_new_case_with_a_known_statement_says_which_read_has_its_text() {
     let result = ActivityBlockingFocusResult { focus: focus.as_ref().clone(), chain, ..result };
     let (mut before, mut capture) = (first.checkpoint.clone(), first.checkpoint.input.clone());
     capture.capture.observation_id = "texts".into();
-    let watch = before.watch.as_mut().unwrap();
+    let watch = before.watches.of_mut(&SourcePartition::Target).unwrap();
     let read_at = watch.at.as_str().to_owned();
     let read = result.read(Vec::new(), &read_at, &capture);
     remember_texts(&read, watch).unwrap();

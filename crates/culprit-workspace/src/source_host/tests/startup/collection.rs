@@ -132,7 +132,7 @@ async fn bounded_service_reports_an_empty_enrollment_without_requesting_a_creden
     let mut config = external_config(root.path());
     config.health_listen.set_port(0);
     config.inventory.targets[0].schedules.clear();
-    config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
+    config.monitoring = MonitoringPolicy::default();
     let (runtime, _) = provision(&config).await;
     let service = ActivityService::new();
 

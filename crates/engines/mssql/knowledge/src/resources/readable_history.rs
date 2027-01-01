@@ -5,7 +5,9 @@ use culprit_model::{
     time::{ObservationBounds, SourceContinuity},
     valid_digest,
 };
-use culprit_protocol::{CollectionTarget, NativeReadContext, SampleHistoryDescription, SourcePartition};
+use culprit_protocol::{
+    CollectionTarget, NativeReadContext, SampleHistoryDescription, SourcePartition, collector_fleet::MissingIdentity,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -72,9 +74,11 @@ impl MssqlReadableResourceHistory {
             && self.current_reader.target.engine() == crate::ID
             && self.current_reader.target.database().is_some_and(|database| database.incarnation.is_some())
             && self.current_reader.database_writable == Some(false)
-            && matches!(&self.current_reader.partition, SourcePartition::InstanceLocal { epoch: Some(epoch), .. } if valid_digest(epoch))
+            && match &self.current_reader.partition {
+                SourcePartition::InstanceLocal { epoch: Some(epoch), .. } => valid_digest(epoch),
+                partition => partition.hidden_part() == Some(MissingIdentity::Epoch),
+            }
             && ObservationBounds::new(&self.current_reader.observed_until, &self.history.observed_at).is_some()
-            && self.observed_role != Some(MssqlResourceReplicaRole::Primary)
             && (self.observed_role.is_some() || self.history.expected_samples == 0)
     }
 
@@ -196,11 +200,34 @@ pub(crate) mod tests {
         let mut history = valid_history();
         assert_eq!(history.coverage_state().unwrap(), SourceState::Partial);
         history.observed_role = Some(MssqlResourceReplicaRole::Primary);
-        assert!(history.coverage_state().is_err());
+        assert_eq!(history.coverage_state().unwrap(), SourceState::Partial, "its database is set to read-only");
+        history.observed_role = None;
+        assert!(history.coverage_state().is_err(), "its samples name no role");
         let mut missing_incarnation = valid_history();
         if let CollectionTarget::Database(database) = &mut missing_incarnation.current_reader.target {
             database.incarnation = None;
         }
         assert!(missing_incarnation.coverage_state().is_err());
+    }
+
+    #[test]
+    fn a_reader_that_hides_its_start_has_to_say_which_copy_it_is() {
+        let read_by = |change: fn(&mut Option<SharedResourceIdentity>, &mut Option<String>)| {
+            let mut history = valid_history();
+            let SourcePartition::InstanceLocal { member, epoch } = &mut history.current_reader.partition else {
+                unreachable!()
+            };
+            change(member, epoch);
+            history
+        };
+        let nobody_knows = |history: &MssqlReadableResourceHistory| {
+            history.limitations().contains(&MssqlReadableResourceLimitation::CurrentMemberUnknown)
+        };
+        assert!(!nobody_knows(&valid_history()));
+        let hidden = read_by(|_, epoch| *epoch = None);
+        assert!(hidden.is_valid() && nobody_knows(&hidden));
+        assert!(read_by(|member, _| *member = None).is_valid(), "only Hyperscale names its copies");
+        assert!(!read_by(|member, epoch| (*member, *epoch) = (None, None)).is_valid());
+        assert!(!read_by(|_, epoch| *epoch = Some("started".into())).is_valid());
     }
 }

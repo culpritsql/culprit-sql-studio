@@ -28,7 +28,7 @@ impl<S: RecipeSelection> RecipeExecutionAdmission<S, S::Scope, S::Work> {
         scope: S::Scope,
         caller: &CollectionBudget,
     ) -> Result<Self> {
-        if recipe.purpose != RecipePurpose::Investigation || !recipe.is_valid() || caller.validate().is_err() {
+        if !recipe.purpose.serves(RecipePurpose::Investigation) || !recipe.is_valid() || caller.validate().is_err() {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         match &recipe.admission {

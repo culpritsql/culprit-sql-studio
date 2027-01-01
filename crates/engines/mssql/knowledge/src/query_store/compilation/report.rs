@@ -14,7 +14,8 @@ use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext};
 use super::{
     MssqlQueryCompilation,
     baseline::{CompilationBaseline, CompilationCounterPoint, MAX_QUERY_COMPILATION_OBSERVATIONS, readable},
-    compilation_namespace,
+    capture::recorded_query_ids,
+    compilation_owner,
     view::{
         RepeatedRecompile, compilation_summary, coverage, invalid, metrics, recompile_statement, recompile_title,
         repeated_recompile_with_statement,
@@ -240,11 +241,13 @@ fn compare_cases(
     let (Some(before), Some(after)) = (&previous.context, context) else {
         return Ok(unavailable_comparison(report, CompilationComparisonIssue::NativeContextUnavailable));
     };
-    let (Some(before_namespace), Some(after_namespace)) = (compilation_namespace(before), compilation_namespace(after))
+    let query_ids = recorded_query_ids(context, cases.iter().map(|case| case.native))?;
+    let (Some(before_owner), Some(after_owner)) =
+        (compilation_owner(before, &previous.query_ids), compilation_owner(after, &query_ids))
     else {
         return Ok(unavailable_comparison(report, CompilationComparisonIssue::NativeNamespaceUnavailable));
     };
-    if before_namespace != after_namespace {
+    if before_owner != after_owner {
         return Ok(unavailable_comparison(report, CompilationComparisonIssue::DifferentSource));
     }
     if instant(&before.observed_until)? > instant(&after.observed_from)?
@@ -495,6 +498,7 @@ pub(super) mod tests {
 
     pub(in crate::query_store::compilation) fn sample(count: u64) -> MssqlQueryCompilation {
         MssqlQueryCompilation {
+            query_ids: culprit_protocol::QueryIdGeneration::InTarget,
             identity: NativeQueryIdentity {
                 query_id: "42".into(),
                 qualifiers: [

@@ -17,7 +17,7 @@
     "partition": {
       "kind": "target"
     },
-    "source": "statement-counter-capture",
+    "source": "postgres-statement-counters",
     "observation": {
       "kind": "snapshot",
       "data": {
@@ -28,7 +28,7 @@
           "records": 2,
           "sources": [
             {
-              "source": "native-statement-counters",
+              "source": "pg_stat_statements",
               "state": "collected",
               "records": 2,
               "complete_scope": true,
@@ -45,7 +45,7 @@
     {
       "stream": "operational-samples",
       "data": {
-        "source": "native-statement-counters",
+        "source": "pg_stat_statements",
         "key": "024408b6786b0b116828e96eb0d20c4445cb1235b6c2f8b073afb7c5b47b9aff",
         "scope": "database",
         "body": {
@@ -122,7 +122,7 @@
     {
       "stream": "operational-samples",
       "data": {
-        "source": "native-statement-counters",
+        "source": "pg_stat_statements",
         "key": "d8070ea64d9be435648c2c027beb18b6ce1ab8ad0cff83f6c7855db377462ed6",
         "scope": "database",
         "body": {

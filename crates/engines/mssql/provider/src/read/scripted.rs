@@ -8,7 +8,7 @@ use culprit_model::{Environment, Result};
 use culprit_mssql_knowledge::row::NativeRow;
 use culprit_mssql_knowledge::session::{
     SqlServerSession,
-    scripted::{FakeRead, Held, refused_only_this_statement, traced::ReadTrace},
+    scripted::{FakeRead, Held, StandingClock, refused_only_this_statement, traced::ReadTrace},
 };
 use culprit_protocol::{CollectionStop, SourceShutdown, connection::ConnectionSpec};
 use culprit_read::ReadTaskOutcome;
@@ -62,6 +62,8 @@ pub type ScanReply = (std::result::Result<Vec<NativeRow>, ReadError>, Option<Sou
 pub type ScanHandler = Arc<dyn Fn(&str, &[Parameter], usize) -> ScanReply + Send + Sync>;
 type BatchReply = (ReadResult<Vec<Vec<NativeRow>>>, Option<SourceShutdown>);
 pub type BatchHandler = Arc<dyn Fn(&str, &[Parameter], &[usize]) -> BatchReply + Send + Sync>;
+/// Gives each connection a script of its own, for reads that ask the same server at the same moment.
+pub type ConnectionHandler = Arc<dyn Fn() -> BatchHandler + Send + Sync>;
 
 pub fn provider(
     host: &str,
@@ -99,7 +101,11 @@ pub fn scan_provider(host: &str, port: u16, handler: ScanHandler) -> Result<Mssq
 
 /// A script handles one dispatch at a time, including statements with several results.
 pub fn batch_provider(host: &str, port: u16, handler: BatchHandler) -> Result<MssqlProvider> {
-    install_slot(host, port, Environment::Development, Slot(SlotKind::Scan(handler)))
+    connected_provider(host, port, Arc::new(move || handler.clone()))
+}
+
+pub fn connected_provider(host: &str, port: u16, connects: ConnectionHandler) -> Result<MssqlProvider> {
+    install_slot(host, port, Environment::Development, Slot(SlotKind::Scan(connects)))
 }
 
 pub(crate) fn with_reader(host: &str, port: u16, reader: impl NativeRead + Sync + 'static) -> Result<MssqlProvider> {
@@ -118,6 +124,15 @@ fn with_boxed(host: &str, port: u16, reader: Reader) -> Result<MssqlProvider> {
     install_slot(host, port, Environment::Development, Slot::single(reader))
 }
 
+impl MssqlProvider {
+    /// As if the connection had the option for it.
+    pub fn asking_for_a_replica(mut self) -> Self {
+        let pool = Arc::get_mut(&mut self.pool).expect("a new provider uniquely owns its native pool");
+        pool.redirect.read_only_intent = true;
+        self
+    }
+}
+
 fn install_slot(host: &str, port: u16, environment: Environment, slot: Slot) -> Result<MssqlProvider> {
     let mut provider = MssqlProvider::new(&ConnectionSpec {
         engine: Some(culprit_mssql_knowledge::ID),
@@ -134,7 +149,7 @@ fn install_slot(host: &str, port: u16, environment: Environment, slot: Slot) -> 
 
 enum SlotKind {
     Single(Mutex<Option<Reader>>),
-    Scan(BatchHandler),
+    Scan(ConnectionHandler),
 }
 
 pub(crate) struct Slot(SlotKind);
@@ -149,7 +164,7 @@ impl Slot {
         let measured = matches!(self.0, SlotKind::Scan(_));
         let reader = match &self.0 {
             SlotKind::Single(slot) => slot.lock().unwrap().take(),
-            SlotKind::Scan(handler) => Some(Reader::Stream(Box::new(RoutedRead::new(handler.clone())))),
+            SlotKind::Scan(connects) => Some(Reader::Stream(Box::new(RoutedRead::new(connects())))),
         };
         Session {
             reader,
@@ -159,6 +174,7 @@ impl Slot {
             active_generation: None,
             pending: false,
             shutdown: None,
+            clock: StandingClock::default(),
         }
     }
 }
@@ -245,6 +261,7 @@ pub(super) struct Session {
     active_generation: Option<u64>,
     pending: bool,
     shutdown: Option<SourceShutdown>,
+    pub(super) clock: StandingClock,
 }
 
 impl Session {

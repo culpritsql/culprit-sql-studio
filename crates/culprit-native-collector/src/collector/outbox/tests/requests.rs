@@ -10,7 +10,7 @@ use culprit_collector_host::outbox::room::Kept;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::SnapshotInput;
 use culprit_model::{CaptureIdentity, error_detail::OutboxProblem, plan::DefinitionPayload};
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, OutboxCaptureState, OutboxLimits, SourceWorkState,

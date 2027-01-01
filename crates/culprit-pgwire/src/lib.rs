@@ -6,7 +6,8 @@ pub mod tls;
 mod transport;
 
 pub use transport::{
-    ObservedSession, Outcome, Response, SettledClient, StopRequest, WireClient, cancel, connect, send_read,
+    Login, ObservedSession, Outcome, READY_AFTER_ERROR, Response, SettledClient, StopRequest, WireClient, cancel,
+    connect, send_read,
 };
 
 #[cfg(any(test, feature = "native-test-support"))]

@@ -7,8 +7,14 @@ use crate::{
     published_resources::field,
 };
 use culprit_model::{
-    Result, UtcInstant, changes::QueryChange, derived_diagnosis::CollectedQueryPopulation,
-    error_detail::DeliveryProblem, format::short_when, i18n::MessageValue, message,
+    LocalizedText, Result, SharedResourceIdentity, UtcInstant,
+    changes::QueryChange,
+    coverage::UnreadFiles,
+    derived_diagnosis::CollectedQueryPopulation,
+    error_detail::DeliveryProblem,
+    format::short_when,
+    i18n::{Message, MessageValue},
+    message,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -133,7 +139,7 @@ pub struct WindowOriginal<Collection> {
     pub native_clock: WindowNativeClock,
     pub read_complete: bool,
 }
-#[derive(Clone, Debug, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
@@ -191,8 +197,13 @@ pub enum WarehouseWindowGap {
         original: DiagnosticCaptureRef,
         gaps: Vec<EvidenceGap>,
     },
+    /// Nobody knows for certain when this was measured.
     UnplacedNativeClock {
         original: DiagnosticCaptureRef,
+    },
+    /// This analysis compares measurements of different times, and each of them says when it was. So nothing is missing.
+    AnalysisOfSeveralTimes {
+        analysis: DiagnosticCaptureRef,
     },
     /// The warehouse holds this many collected query-history intervals of the window that no published analysis covers.
     UnanalyzedIntervals {
@@ -217,7 +228,41 @@ pub enum WarehouseWindowGap {
     DamagedRows {
         damaged: DamagedRows,
     },
+    /// Some troubles of this server are only in its log, and this window has nothing of the log.
+    LogNotRead {
+        server: SharedResourceIdentity,
+        only_there: LocalizedText,
+        /// What was in the log, if somebody read it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        left_out: Option<LeftOutEntries>,
+    },
+    /// This window has only a part of what the log of this server says.
+    LogEntriesMissing {
+        server: SharedResourceIdentity,
+        left_out: LeftOutEntries,
+    },
 }
+
+/// Entries of a server's log that no read could use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct LeftOutEntries {
+    pub files: UnreadFiles,
+    /// Other reads of this window left out more than these.
+    pub has_more: bool,
+}
+
+impl LeftOutEntries {
+    fn message(&self) -> Message {
+        let entries = self.files.message();
+        match self.has_more {
+            true => Message::append_paragraph(entries, message!("window.reader.more_log_entries")),
+            false => entries,
+        }
+    }
+}
+
 /// A case whose newest answer this page can't show. Whoever reads the page still learns which one it is, and why.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
@@ -437,6 +482,7 @@ impl WarehouseWindowGap {
             Self::UnsupportedOriginal { .. } => culprit_model::t!("window.reader.unsupported"),
             Self::OriginalUnavailable { .. } => culprit_model::t!("window.reader.unavailable"),
             Self::UnplacedNativeClock { .. } => culprit_model::t!("window.reader.unplaced"),
+            Self::AnalysisOfSeveralTimes { .. } => culprit_model::t!("window.reader.several_times"),
             Self::UnanalyzedIntervals { intervals } => {
                 let intervals = culprit_model::format::count(f64::from(*intervals));
                 culprit_model::t!("window.reader.unanalyzed", intervals = intervals)
@@ -449,6 +495,21 @@ impl WarehouseWindowGap {
                 culprit_model::t!("window.reader.index_columns_not_read", n = *indexes, count = count)
             }
             Self::DamagedRows { damaged } => damaged.explanation(),
+            Self::LogNotRead { server, only_there, left_out } => {
+                let why = left_out.iter().map(LeftOutEntries::message).chain([only_there.message()]);
+                culprit_model::t!(
+                    "window.reader.log_not_read",
+                    server = server.native.id.as_str(),
+                    only_there = Message::paragraph(why.collect()).render()
+                )
+            }
+            Self::LogEntriesMissing { server, left_out } => {
+                culprit_model::t!(
+                    "window.reader.log_entries_missing",
+                    server = server.native.id.as_str(),
+                    left_out = left_out.message().render()
+                )
+            }
         }
     }
 }

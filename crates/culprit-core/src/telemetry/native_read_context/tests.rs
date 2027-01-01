@@ -7,7 +7,7 @@ use culprit_model::{
     ActivityKey, NativeActivityIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
     StateSourceCoverage,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_protocol::CollectionTarget;
 use culprit_protocol::QueryHistoryPopulationBindingEntry;
 use culprit_protocol::SourcePartition;

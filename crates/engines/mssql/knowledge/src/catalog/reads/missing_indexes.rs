@@ -1,17 +1,32 @@
 //! Database-scoped recommendations and optional query associations share strict native decoding.
-pub mod capture;
 use crate::catalog::missing_indexes::MssqlMissingIndexSnapshot;
 use crate::row::{
-    NativeRow, RowError, count, decode_rows, invalid_data, optional_text, required_nonnegative_number, text,
+    NativeRow, RowError, count, decode_rows, invalid_data, optional_integer, optional_text,
+    required_nonnegative_number, text,
 };
 use culprit_model::catalog::MissingIndex;
-use culprit_model::{Error, Result, coverage::UnreadCount};
+use culprit_model::{Error, ErrorCode, Result, coverage::UnreadCount};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::CollectionStop;
 
-use crate::session::{ReadError, SqlServerSession};
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::reads::Answers;
 use crate::sql_parameter::SqlParameter;
 use crate::sql_time::utc_local_iso;
+use crate::{
+    capture_recipes::{CaptureLimit, limits},
+    dataset::DatabaseAnalysis,
+    reads::{
+        Asked, Cost, DatasetRead, DeclaredRecipe, Found, OnStandby, PointRead, Process, Proof, ReadId, ReadRow, Recipe,
+        Repeats, Saved, WithoutRights,
+    },
+    rights,
+    safety::{Admission, DeclaredSql, Owner},
+    session::{ReadError, SqlServerSession},
+    subject::DatabaseAuthority,
+};
+use culprit_model::SourceFailure;
+use culprit_protocol::{RecipePurpose, recipes::RecipeSubject, saved_scan::ScanUse};
 
 /// The server's own view of the statistics sorts them, so this statement always asks for a little query memory. `sys.tables`
 /// would look up much more of each table than its name.
@@ -122,6 +137,12 @@ pub async fn read_for_database(
         Err(error) if crate::session::stops_remaining_reads(&error) => return Err(error),
         Err(error) => return Ok(NativeRecommendations { indexes, unread_counts, query_link_failure: Some(error) }),
     };
+    if let [row] = &links[..]
+        && optional_integer(row, "group_handle")?.is_none()
+    {
+        let unsupported = Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported"));
+        return Ok(NativeRecommendations { indexes, unread_counts, query_link_failure: Some(unsupported) });
+    }
     let mut hashes = vec![Vec::new(); indexes.len()];
     for row in links {
         let group: u32 = crate::row::code(&row, "group_handle")?;
@@ -152,6 +173,65 @@ pub async fn application(reader: &mut impl SqlServerSession) -> Result<Recommend
     let read = read(reader, APPLICATION_RECOMMENDATIONS).await?;
     let indexes = read.indexes.into_iter().map(MissingIndex::from).collect();
     Ok(Recommendations { indexes, unread_counts: read.unread_counts, query_link_failure: read.query_link_failure })
+}
+
+/// The recommendations for the selected database.
+pub struct MissingIndexes;
+
+impl DeclaredRecipe for MissingIndexes {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.missing-indexes"),
+        version: 3,
+        purpose: RecipePurpose::Baseline,
+        subjects: &[RecipeSubject::Database],
+        editions: crate::catalog::EDITIONS,
+        rights: rights::SERVER_STATE_AND_DEFINITION,
+        without_rights: WithoutRights::ObjectsHidden,
+        parts: &[],
+        limit: CaptureLimit::Source(limits::catalog),
+        cost: Cost::ApprovedUnmeasured(
+            "with room a statement takes up to 130 ms, and on an overloaded server with 2025 one took 926",
+        ),
+        repeats: Repeats::EverySeconds(300),
+        on_standby: OnStandby::Answers,
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureDatabase, Owner::LocalDatabase]),
+            statements: |_, _| Ok(templates()),
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        vec![vec![(&["query_hash"], vec![fixture::link()]), (&["avg_user_impact"], vec![fixture::row()])]]
+    }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "equality": ["owner, name"], "include": ["payload"], "estimated_impact_percent": 85.0 })
+    }
+}
+
+impl DatasetRead for MissingIndexes {
+    type Row = MssqlMissingIndexSnapshot;
+    const SAVED: Saved = Saved {
+        source: crate::read_sources::catalog::MISSING_INDEXES.id,
+        capture: "missing-index-state",
+        process: Process::IfKnown,
+    };
+    const READ_BY: ScanUse<DatabaseAnalysis> = ScanUse::Read(DatabaseAnalysis::SuggestedIndexes);
+}
+
+#[async_trait::async_trait]
+impl PointRead for MissingIndexes {
+    const PROOF: Proof = Proof::Database(DatabaseAuthority::Catalog);
+    async fn rows<S: SqlServerSession>(
+        io: &mut S,
+        asked: &Asked<'_>,
+    ) -> Result<Option<Found<MssqlMissingIndexSnapshot>>> {
+        let found = read_for_database(io, asked.limit(), asked.database_id()).await?;
+        let gap = found.query_link_failure.map(|error| SourceFailure::of(&error, rights::SERVER_STATE.named));
+        Ok(Some(Found { unread_counts: found.unread_counts, gap, ..found.indexes.into() }))
+    }
 }
 
 #[cfg(any(test, feature = "native-test-support"))]

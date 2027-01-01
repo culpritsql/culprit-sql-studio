@@ -7,7 +7,7 @@ use culprit_model::{
     coverage::SourceState,
     error::{Error, Result},
 };
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql_provider::native_test_support::{
     PageFixture, QUIET_QUERIES, TopologyMapping, receipt_directory, run_page_case, save_cost_receipt,
 };

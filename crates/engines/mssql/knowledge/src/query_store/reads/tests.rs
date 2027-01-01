@@ -19,6 +19,7 @@ async fn raw_fragments_and_database_aggregates_preserve_native_units_and_exact_c
             ("engine_edition", Val::Int(3)),
             ("tempdb", Val::Int(0)),
             ("replicas", Val::Int(1)),
+            ("no_secondary", Val::Int(0)),
             ("actual_state_desc", Val::Text("READ_CAPTURE_SECONDARY".into())),
             ("log_bytes", Val::Int(0)),
             ("waits", Val::Int(1)),
@@ -94,6 +95,7 @@ async fn source_budget_and_cancellation_errors_are_not_retried_as_schema_fallbac
             ("engine_edition", Val::Int(3)),
             ("tempdb", Val::Int(1)),
             ("replicas", Val::Int(0)),
+            ("no_secondary", Val::Int(0)),
             ("actual_state_desc", Val::Text("READ_WRITE".into())),
             ("log_bytes", Val::Int(0)),
             ("waits", Val::Int(1)),
@@ -170,7 +172,7 @@ fn optional_runtime_costs_preserve_nulls_and_reject_invalid_values() {
 #[test]
 fn compilation_lifetime_is_exact_and_never_borrows_the_runtime_window() {
     let native = crate::query_store::compilation::Compilation::decode(&compilation_row()).unwrap();
-    let exported = native.observation();
+    let exported = native.observation(&culprit_protocol::QueryIdGeneration::InTarget);
     assert_eq!(exported.compilations, Counter::new(9_007_199_254_740_993));
     assert_eq!(exported.average_duration_us, 1500.5);
     assert_eq!(exported.memory, native.memory);
@@ -191,7 +193,7 @@ fn compilation_lifetime_is_exact_and_never_borrows_the_runtime_window() {
         &[("compiling_s", Val::Int(-1))],
     ))
     .unwrap();
-    assert!(skewed.observation().is_valid());
+    assert!(skewed.observation(&culprit_protocol::QueryIdGeneration::InTarget).is_valid());
     assert!(!skewed.within_window(60), "a future initial compile cannot establish in-window totals");
     for (column, value) in [
         ("count_compiles", Val::Null),
@@ -229,7 +231,9 @@ fn compilation_export_keeps_the_exact_definition_identity_and_distinguishes_reus
         &[("query_initial_compile_at", Val::Text("2020-01-01T06:00:00.1533333Z".into()))],
     );
     let identity = crate::query_store::identity::query_identity(&query).unwrap();
-    let original = crate::query_store::compilation::Compilation::decode(&native).unwrap().observation();
+    let original = crate::query_store::compilation::Compilation::decode(&native)
+        .unwrap()
+        .observation(&culprit_protocol::QueryIdGeneration::InTarget);
     assert_eq!(original.identity, identity, "scan and collected facts must authorize the same native SQL association");
     for (column, value) in [
         ("context_settings_id", Val::Int(6)),
@@ -239,7 +243,7 @@ fn compilation_export_keeps_the_exact_definition_identity_and_distinguishes_reus
     ] {
         let changed = crate::query_store::compilation::Compilation::decode(&replace(&native, &[(column, value)]))
             .unwrap()
-            .observation();
+            .observation(&culprit_protocol::QueryIdGeneration::InTarget);
         assert!(changed.is_valid());
         assert_eq!(changed.identity.query_id, original.identity.query_id);
         assert_ne!(changed.identity, identity, "{column} cannot attach the earlier SQL");

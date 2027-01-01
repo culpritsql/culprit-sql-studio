@@ -3,6 +3,7 @@ use crate::{
     member_log::{MemberLogEntry, MemberLogEvent, MemberLogRequest},
     member_loss::test_support::lost_member,
     reads::Flavor,
+    source_question::{MysqlAnswer, MysqlPrerequisite},
 };
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
 use culprit_protocol::{CollectionTarget, NativeRecordIdentity, SourcePartition, batch_id};
@@ -118,4 +119,16 @@ fn the_answer_comes_from_the_process_that_made_the_lists() {
     let mut answer = answer_of("start", &[], SourceState::Collected).unwrap();
     answer.log.address = "b.example:3306".into();
     assert!(!answer.is_valid(), "its row was about another member");
+}
+
+#[test]
+fn an_answer_is_about_the_member_that_was_asked_about() {
+    let answered = |loss| {
+        let answer = answer_of("start", &[], SourceState::Collected).unwrap();
+        MysqlPrerequisite::<()>::MemberGone { loss: Box::new(loss) }.is_answered_by(&MysqlAnswer::from(answer))
+    };
+    assert!(answered(lost_member()));
+    let mut another = lost_member();
+    another.member.address = Some("d.example:3306".into());
+    assert!(!answered(another));
 }

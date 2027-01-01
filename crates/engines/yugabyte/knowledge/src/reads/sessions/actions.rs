@@ -59,7 +59,7 @@ pub async fn interrupt_from<R: QueryRead>(
     if action == SessionAction::Cancel {
         params.push(target.activity.request.as_ref().ok_or_else(SessionActionTarget::changed)?.generation.clone());
     }
-    let sql = ysql_activity::signal_backend_sql(action, after.probe.oid, pid);
+    let sql = ysql_activity::signal_backend_sql(after.probe.own_node(), action, after.probe.oid, pid);
     let rows = reader.query_array_rows(&sql, ArrayParameter::Text(params), 2).await?;
     let [row] = rows.as_slice() else {
         return Err(SessionActionTarget::changed());

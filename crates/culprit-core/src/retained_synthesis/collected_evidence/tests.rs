@@ -308,7 +308,7 @@ async fn a_closed_hour_hands_every_query_with_its_plans_and_waits_to_the_ranking
             assert_eq!(query.work, interval.whole.work);
             let plans: Vec<_> = query.plans.iter().map(|plan| plan.plan_id.clone()).collect();
             seen.borrow_mut().push((query.query.query_id.clone(), plans, query.work.clone()));
-            answer.clone().map(|(ranked, id)| RecognizedStatements { ranked, ids: vec![Some(id)] })
+            answer.clone().map(|(ranked, id)| RecognizedStatements { ranked, ids: vec![Some(id)], without_text: None })
         };
         let [prepared] = &history.prepare(owner, |_| Ok(None), rank).unwrap().collect::<Result<Vec<_>>>().unwrap()[..]
         else {
@@ -359,7 +359,7 @@ async fn a_closed_hour_in_which_nothing_ran_is_ranked_too() {
         assert!(hour.queries.is_empty() && hour.undescribed.is_empty());
         let mut ranked = RankedStatements::without_work(hour.whole.interval.clone());
         ranked.whole = vec![hour.whole];
-        Some(RecognizedStatements { ranked, ids: vec![] })
+        Some(RecognizedStatements { ranked, ids: vec![], without_text: None })
     };
     let [quiet] = &history.prepare(owner, |_| Ok(None), rank).unwrap().collect::<Result<Vec<_>>>().unwrap()[..] else {
         panic!("one population")
@@ -1055,7 +1055,7 @@ async fn revision_capture() -> EvidenceCapture {
         input: parent,
         part: 0,
         parts: 1,
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![revision.episode.clone()],

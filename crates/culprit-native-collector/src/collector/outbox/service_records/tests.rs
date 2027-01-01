@@ -78,7 +78,9 @@ async fn the_status_of_a_running_outbox_names_what_failed_and_nothing_else() {
     let last = Failed { is_final: true, ..Failed::new(Stage::Questions, "question") };
     records.failed(last, &locate_error!(odd(), "test.question")).await.unwrap();
     records.failed(Failed::new(Stage::Analysis, "sample"), &locate_error!(odd(), "test.sample")).await.unwrap();
-    let example = |piece: &str, rule: &str| Some(FailedPiece { piece: piece.into(), rule: rule.into() });
+    let example = |piece: &str, rule: &str| {
+        Some(FailedPiece { piece: piece.into(), connection: None, read_at: None, rule: rule.into() })
+    };
     let analysis = FailedStage {
         stage: "analysis".into(),
         resting: 1,

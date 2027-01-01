@@ -34,6 +34,11 @@ impl RequestSession for SessionNativeContext {
     fn waits_between_statements(engine: &culprit_model::EngineId) -> bool {
         crate::own_policies(engine).requests.is_some_and(|policy| policy.waits_between_statements)
     }
+
+    fn reads_one_as_a_chain(engine: &culprit_model::EngineId) -> bool {
+        crate::facts::RequestWorkRules::of(engine)
+            .is_some_and(crate::facts::RequestWorkRules::needs_the_statement_first)
+    }
 }
 
 /// The host supplies the owner when inspecting a row read back from heterogeneous storage.

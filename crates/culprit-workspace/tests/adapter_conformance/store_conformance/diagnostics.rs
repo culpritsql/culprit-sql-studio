@@ -7,6 +7,7 @@ use std::sync::atomic::Ordering;
 pub async fn diagnostic_revisions_keep_private_targets_out_of_warehouse_rows_and_restore_exact_originals<
     H: StoreEvidenceHarness,
 >() {
+    let mut seen = Vec::new();
     for (source, records) in crate::capture_fixtures::diagnostics::diagnostic_evidence_cases() {
         let fixture = Fixture::new::<H>(source.clone(), records.clone()).await;
         let encoded = serde_json::to_string(&fixture.rows).unwrap();
@@ -24,17 +25,20 @@ pub async fn diagnostic_revisions_keep_private_targets_out_of_warehouse_rows_and
         crate::capture_fixtures::diagnostics::assert_diagnostic_capture(&captured, &source, &records);
         assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
 
-        assert_eq!(native["episode"]["scope"].as_object().unwrap().len(), 1);
-        assert!(native["episode"]["scope"]["key"].is_string());
+        let mut scope = native["episode"]["scope"].as_object().unwrap().clone();
+        assert!(scope.remove("key").unwrap().is_string());
+        seen.extend(scope.remove("seen"));
+        assert!(scope.is_empty(), "nothing else of the scope is in the row: {scope:?}");
         let published = serde_json::to_string(&fixture.publication).unwrap();
         assert!(!published.contains("private-diagnostic"));
-        for field in ["target", "partition", "key"] {
+        for field in ["target", "partition", "key", "seen"] {
             let mut injected = fixture.rows[0].clone();
             let mut changed = native.clone();
             changed["episode"]["scope"][field] = match field {
                 "target" => serde_json::to_value(&source.target).unwrap(),
                 "partition" => json!({"kind":"instance-local","member":null,"epoch":null}),
                 "key" => json!(digest(b"unbound native scope")),
+                "seen" => json!({"only_writer": true, "target": source.target}),
                 _ => unreachable!(),
             };
             injected[details] = json!(serde_json::to_string(&changed).unwrap());
@@ -42,6 +46,7 @@ pub async fn diagnostic_revisions_keep_private_targets_out_of_warehouse_rows_and
             assert!(matches!(*fixture.recovery.fault.lock().unwrap(), Fault::Stall));
         }
     }
+    assert_eq!(seen, [json!({"only_writer": true})], "what one poll found out is in the row of its own incident");
 }
 
 pub async fn shared_investigation_provenance_stays_private_and_requires_explicit_native_recovery<

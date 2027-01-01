@@ -17,6 +17,9 @@ use culprit_protocol::{
 
 /// A read may have a confirmed header but no readable response row.
 pub fn baseline<Change>(source_state: SourceState) -> ReadableSecondaryRecoveryReport<Change> {
+    if source_state == SourceState::NotApplicable {
+        return in_no_group();
+    }
     let mut report = ReadableSecondaryRecoveryReport {
         source_state,
         summary: ReportText::from(message!("view.secondary_recovery.unavailable")),
@@ -36,6 +39,20 @@ pub fn baseline<Change>(source_state: SourceState) -> ReadableSecondaryRecoveryR
     report
 }
 
+/// Its server says that the database takes no writes and is in no group. That's a whole answer, so nothing limits it. Nobody
+/// asked whether it's a standby that gets restores, so that stays open.
+fn in_no_group<Change>() -> ReadableSecondaryRecoveryReport<Change> {
+    ReadableSecondaryRecoveryReport {
+        source_state: SourceState::NotApplicable,
+        summary: ReportText::from(message!("view.secondary_recovery.in_no_group")),
+        investigation: ReportText::from(message!("view.secondary_recovery.in_no_group_action")),
+        verify: ReportText::from(message!("view.secondary_recovery.in_no_group_verify")),
+        readers: vec![],
+        conflict_changes: vec![],
+        limitations: vec![],
+    }
+}
+
 pub fn qualify<Change>(report: &mut ReadableSecondaryRecoveryReport<Change>, request_end: BlockingRequestState) {
     if request_end != BlockingRequestState::SameStatement {
         report.limitations.push(ReportText::from(message!("view.secondary_recovery.limit.request")));
@@ -45,7 +62,14 @@ pub fn qualify<Change>(report: &mut ReadableSecondaryRecoveryReport<Change>, req
     }
 }
 
-pub fn answer_reasons(retained: bool) -> Vec<Message> {
+pub fn answer_reasons(source_state: SourceState, retained: bool) -> Vec<Message> {
+    if source_state == SourceState::NotApplicable {
+        return vec![
+            message!("view.secondary_recovery.question"),
+            message!("view.secondary_recovery.in_no_group"),
+            message!("view.secondary_recovery.in_no_group_action"),
+        ];
+    }
     vec![
         message!("view.secondary_recovery.question"),
         if retained {

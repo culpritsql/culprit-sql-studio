@@ -2,7 +2,7 @@
 
 use super::capture_binding::{CaptureBinding, requested};
 use culprit_core::telemetry::NativeDataset;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use culprit_core::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
@@ -43,7 +43,7 @@ fn bind_frame(frame: LocalPointFrame, request: &CollectionRequest) -> Result<Fro
         Some(LocalPointSample::DatabasePerformanceCounters(read)) => bind_performance_counters(read)?,
         Some(LocalPointSample::SuspectPages(sample)) => {
             let (source, key) = (sample.source.as_str().to_owned(), sample.key.clone());
-            let fact = super::MssqlFact::MssqlSuspectPages(Box::new(sample));
+            let fact = super::MssqlFact::from(sample);
             vec![culprit_core::Observation::engine_sample(source, key, fact.into())]
         }
         None => vec![],

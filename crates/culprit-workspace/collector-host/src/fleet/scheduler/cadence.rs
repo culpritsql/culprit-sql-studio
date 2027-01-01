@@ -15,7 +15,8 @@ const MAX_BATCH_MS: u32 = 30_000;
 const MAX_POLL_STATEMENT_MS: u32 = 1_000;
 const MAX_POLL_TOTAL_MS: u32 = 15_000;
 /// A read that sends more statements is too much for each minute, so it waits with the background reads and loses its
-/// precedence over them. The largest is MySQL's poll: 21 at most, and 5 more while somebody waits for a table or a row.
+/// precedence over them. The largest is MySQL's poll. It sends 16 while nobody waits, and this many if some sessions wait for a
+/// table, others for a row and others for their client, and some of its answers lack something.
 const MAX_POLL_QUERIES: u32 = 26;
 pub(super) const CONTINUATION_DELAY: Duration = Duration::from_secs(30);
 /// Between a follow-up in a database and the first question about a new incident of that kind. Chosen, not measured.

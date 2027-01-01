@@ -20,13 +20,16 @@ const HIDES_FINDINGS: Readonly<Record<WindowGap, boolean>> = {
   "original-limit": true,
   "unsupported-original": true,
   "original-unavailable": true,
-  "unplaced-native-clock": false, // the analysis was read; one with several inputs never has a single time
+  "unplaced-native-clock": false, // the analysis was read, and only its time isn't known
+  "analysis-of-several-times": false, // nothing is missing: it compares several hours
   "unanalyzed-intervals": true, // collected data that nobody analyzed can hold the finding
   "unavailable-analysis-inputs": true,
   "incomplete-published-analysis": true,
   "not-visible-yet": true,
   "index-columns-not-read": false, // no finding rests on the list of indexes
   "damaged-rows": true, // any of them can hold the finding
+  "log-not-read": false, // only failures come from the log, and their check says that it had nothing to read
+  "log-entries-missing": false,
 };
 
 /** Both windows are read again up to the newer report's cutoff, so neither one knows more than the other. */

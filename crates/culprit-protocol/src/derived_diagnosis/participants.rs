@@ -6,7 +6,11 @@
 //!
 //! Every engine uses these types. Its owner decides when its evidence is one of the proofs, and `culprit-checks` decides
 //! who has which role, what two readings amount to and what is confirmed. Nothing here does.
-use super::{valid_derived_utc as utc, validation::valid_receipts};
+use super::{
+    responsibility::{NamedSession, SeenSession, SeenStatement, WhenItRan},
+    valid_derived_utc as utc,
+    validation::valid_receipts,
+};
 use crate::{
     ActivityWaitOwner, DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceOrigin, NativeRecordIdentity,
     UnknownWaitOwner,
@@ -22,7 +26,7 @@ use culprit_model::{
     error_detail::DeliveryProblem,
     identity::{NativeActivityIdentity, SharedResourceKind},
     locate_error,
-    plan::{ActivityClient, DefinitionPayload},
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
     valid_digest,
     wait_resources::ObservedWaitResource,
 };
@@ -81,6 +85,10 @@ pub struct DerivedParticipants {
     pub small_holders: Option<DerivedSmallHolders>,
     /// How many were the end of a wait at one look, where not all of them are listed.
     pub counted_ends: Vec<DerivedEndCount>,
+    /// At one look the server could show only a part of those who waited, so there were more than anybody counted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub misses_waiters: bool,
     /// Those who are listed were seen more often than it says here. The first and the last look at whatever was seen of them
     /// stay.
     pub omits_looks: bool,
@@ -425,12 +433,60 @@ impl DerivedParticipant {
         participant
     }
 
+    /// A statement whose own work is what its measurement shows.
+    pub fn did_the_work(statement: DerivedStatement, when: DerivedWhen, row: DiagnosticEvidenceRef) -> Result<Self> {
+        let identity =
+            statement.identity.clone().ok_or_else(|| locate_error!(DeliveryProblem::InvalidContract.error()))?;
+        let (relations, proof) = (vec![DerivedRelation::at(when.clone())], DerivedStatementProof::MeasuredWork);
+        let statement = ResponsibleStatement::new(identity, statement, relations, proof, vec![row.clone()])?;
+        let mut participant = Self::new(None, when, [Role::Contributor]).reported_by(None, row);
+        participant.statements.push(DerivedParticipantStatement::Responsible { statement });
+        Ok(participant)
+    }
+
     /// The client that a row names, without the passwords that it can have in its name.
     pub fn reported_by(mut self, client: Option<ActivityClient>, evidence: DiagnosticEvidenceRef) -> Self {
         self.client = client;
         self.evidence.push(evidence);
         self.hide_secrets();
         self
+    }
+
+    /// A session that the row of an incident names. `text` is what the capture has of its statement.
+    pub fn of_a_row(
+        named: NamedSession,
+        observed_at: &str,
+        row: DiagnosticEvidenceRef,
+        text: Option<DefinitionPayload>,
+    ) -> Result<Self> {
+        let NamedSession { role, session } = named;
+        let SeenSession { actor, client, state, native_state, database, transaction_age_ms, statement } = session;
+        let when = DerivedWhen::look(observed_at);
+        let mut participant = Self::new(Some(actor), when, [role]).reported_by(client, row.clone());
+        participant.sightings.push(DerivedSighting {
+            state,
+            native_state,
+            database,
+            transaction: transaction_age_ms
+                .map(|age| DerivedTransaction { age_ms: Some(age), ..DerivedTransaction::default() }),
+            ..DerivedSighting::new(observed_at, None, row.clone())
+        });
+        let Some(SeenStatement { identity, ran, row: _ }) = statement else { return Ok(participant) };
+        let unread = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+        let statement = DerivedStatement {
+            identity: Some(DerivedStatementIdentity::Native(identity)),
+            observed_at: Some(observed_at.into()),
+            ..DerivedStatement::new(text.unwrap_or(unread))
+        };
+        participant.statements.push(match ran {
+            WhenItRan::Before => DerivedParticipantStatement::Previous { statement },
+            WhenItRan::Then | WhenItRan::WholeTransaction => DerivedParticipantStatement::Current { statement },
+        });
+        if ran != WhenItRan::WholeTransaction {
+            return Ok(participant);
+        }
+        let own = participant.own_look();
+        participant.responsible(&own, &DerivedStatementProof::WholeTransaction, &[row])
     }
 
     /// Gives a reason why the statement that it ran at that moment may be responsible, seen with the same look. What waited,
@@ -537,6 +593,13 @@ impl DerivedParticipant {
             .chain(self.narrowed.iter().flat_map(DerivedNarrowing::receipts))
     }
 
+    /// A later look at the same statement of the same request can have the text that the first one was missing.
+    pub fn add_missing_text(&mut self, statement: &DefinitionPayload) {
+        if let Some(text) = self.texts_mut().find(|text| !text.is_available()) {
+            text.clone_from(statement);
+        }
+    }
+
     /// Every text of a statement or a batch, as far as they were read.
     pub fn texts_mut(&mut self) -> impl Iterator<Item = &mut DefinitionPayload> {
         let narrowed = self.narrowed.iter_mut().flat_map(|narrowing| &mut narrowing.statements);
@@ -614,7 +677,7 @@ impl DerivedParticipant {
             && self.narrowed.iter().all(DerivedNarrowing::is_valid)
             && self.unproven.iter().all(DerivedUnprovenAt::is_valid)
             && self.client.as_ref().is_none_or(ActivityClient::is_valid)
-            && self.client_library.as_deref().is_none_or(|library| library.len() <= MAX_TEXT_BYTES)
+            && self.client_library.as_ref().is_none_or(ClientName::fits)
             && self.client_process_id.as_deref().is_none_or(bounded)
             && valid_receipts(&self.evidence)
             && self.receipts().next().is_some()
@@ -767,22 +830,25 @@ impl DerivedParticipants {
                 .iter()
                 .any(|entry| entry.is_identified() && entry.roles.iter().any(|at| had_part_of(entry, at))),
             Status::Ring => self.entries.iter().any(|entry| entry.roles.iter().any(|at| in_ring(entry, at))),
-            Status::CandidatesOnly => self.entries.iter().any(|entry| {
-                let had_part = |at: &DerivedRolesAt| had_part_of(entry, at);
-                entry.statements.iter().any(|known| match known {
-                    Known::Supported { support, .. } => support
-                        .iter()
-                        .any(|reason| self.counts_in(entry, &reason.relations, reason.why.shown_for(), had_part)),
-                    Known::Responsible { statement } | Known::Disputed { statement, .. } => {
-                        self.counts_in(entry, statement.relations(), statement.proof().shown_for(), had_part)
-                    }
-                    Known::Suffered { .. }
-                    | Known::Current { .. }
-                    | Known::Previous { .. }
-                    | Known::InRing { .. }
-                    | Known::InLine { .. } => false,
-                })
-            }),
+            Status::CandidatesOnly => {
+                self.parts.iter().any(ResponsiblePart::is_only_likely)
+                    || self.entries.iter().any(|entry| {
+                        let had_part = |at: &DerivedRolesAt| had_part_of(entry, at);
+                        entry.statements.iter().any(|known| match known {
+                            Known::Supported { support, .. } => support.iter().any(|reason| {
+                                self.counts_in(entry, &reason.relations, reason.why.shown_for(), had_part)
+                            }),
+                            Known::Responsible { statement } | Known::Disputed { statement, .. } => {
+                                self.counts_in(entry, statement.relations(), statement.proof().shown_for(), had_part)
+                            }
+                            Known::Suffered { .. }
+                            | Known::Current { .. }
+                            | Known::Previous { .. }
+                            | Known::InRing { .. }
+                            | Known::InLine { .. } => false,
+                        })
+                    })
+            }
             Status::Narrowed => self.entries.iter().any(|entry| {
                 let had_part = |at: &DerivedRolesAt| had_part_of(entry, at);
                 entry.narrowed.iter().any(|few| self.counts_in(entry, &few.relations, few.shown_for(), had_part))
@@ -793,13 +859,17 @@ impl DerivedParticipants {
                     self.get(participant)
                         .is_some_and(|worker| worker.roles.iter().any(|at| worked(at) && had_part_of(worker, at)))
                 }
-                DerivedPartProof::EngineReported | DerivedPartProof::ReachedLimit | DerivedPartProof::FoundByCheck => {
-                    true
-                }
+                DerivedPartProof::EngineReported
+                | DerivedPartProof::ReachedLimit
+                | DerivedPartProof::FoundByCheck
+                | DerivedPartProof::Listed { .. } => true,
+                DerivedPartProof::Likely => false,
             }),
             Status::StatementConfirmed => self.entries.iter().any(|entry| {
                 let ends = |at: &DerivedRolesAt| {
-                    [Role::HeadBlocker, Role::Holder, Role::Contributor].iter().any(|role| at.roles.contains(role))
+                    [Role::HeadBlocker, Role::Holder, Role::Retainer, Role::Contributor]
+                        .iter()
+                        .any(|role| at.roles.contains(role))
                 };
                 entry.statements.iter().any(|known| {
                     matches!(known, Known::Responsible { statement }

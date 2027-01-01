@@ -16,4 +16,8 @@ omitted_queries: number, evidence: Array<DiagnosticEvidenceRef>, } | { "kind": "
 /**
  * How many more there are.
  */
-omitted_queries: number, evidence: Array<DiagnosticEvidenceRef>, } | { "kind": "exact", query: NativeQueryIdentity, plans: Array<DerivedHistoryPlan>, evidence: Array<DiagnosticEvidenceRef>, } | { "kind": "recorded", family: StatementFamily, evidence: Array<DiagnosticEvidenceRef>, };
+omitted_queries: number, evidence: Array<DiagnosticEvidenceRef>, } | { "kind": "exact", query: NativeQueryIdentity, plans: Array<DerivedHistoryPlan>, evidence: Array<DiagnosticEvidenceRef>, } | { "kind": "recorded", family: StatementFamily, evidence: Array<DiagnosticEvidenceRef>, 
+/**
+ * The source writes the text next to the numbers, as a log of finished queries does. So no other row defines it.
+ */
+has_its_text?: boolean, };

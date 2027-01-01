@@ -9,14 +9,29 @@ use culprit_model::{
     MeasurementScope::{self, Database, Pool},
     error::PressureReading,
 };
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{CollectionStop, recipes::WhenBusy};
 
 const MAX_SAMPLE_AGE_SECONDS: u32 = 60;
 const PRESSURE_CPU_PERCENT: f64 = 70.0;
 const PRESSURE_WORKER_PERCENT: f64 = 50.0;
 const PRESSURE_IO_PERCENT: f64 = 80.0;
 
+/// A read that was put off for too long goes on whatever its check found. The check has already reported every load that
+/// is too high, and none of them counts as low enough. If the server itself refused the check, that still ends the read.
+pub(super) fn unless_it_goes_anyway(reader: &impl SqlServerSession, checked: ReadResult<()>) -> ReadResult<()> {
+    checked.or_else(|error| {
+        let is_the_check = matches!(&error, ReadError::Source(error)
+            if error.diagnostic().is_some_and(|diagnostic| diagnostic.pressure.is_some()));
+        if is_the_check && reader.when_busy() == WhenBusy::GoesAnyway { Ok(()) } else { Err(error) }
+    })
+}
+
 pub async fn admit_resources<R: SqlServerSession>(reader: &mut R) -> ReadResult<()> {
+    let checked = check_database(reader).await;
+    unless_it_goes_anyway(reader, checked)
+}
+
+async fn check_database(reader: &mut impl SqlServerSession) -> ReadResult<()> {
     let latest = super::latest(reader).await.map_err(|error| match error.stop() {
         Some(CollectionStop::InvalidPage) => without_sample(Database, None),
         _ => error,
@@ -62,6 +77,11 @@ fn admit_values(
 
 /// The pool route checks the pool, never substitutes an idle anchor's database pressure.
 pub async fn admit_pool_resources(reader: &mut impl SqlServerSession) -> ReadResult<()> {
+    let checked = check_pool(reader).await;
+    unless_it_goes_anyway(reader, checked)
+}
+
+async fn check_pool(reader: &mut impl SqlServerSession) -> ReadResult<()> {
     let rows = reader.query(&super::sql::POOL.latest(), vec![], 1).await?;
     let [row] = rows.as_slice() else {
         return Err(without_sample(Pool, None));
@@ -77,6 +97,9 @@ pub async fn admit_pool_resources(reader: &mut impl SqlServerSession) -> ReadRes
         sample.metric_for_column(metric.native_column()).map_or((Pool, None), |metric| (metric.scope, metric.value))
     })
 }
+
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 
 #[cfg(test)]
 pub(crate) mod tests;

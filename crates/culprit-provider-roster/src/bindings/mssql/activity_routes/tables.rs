@@ -7,11 +7,14 @@ use culprit_core::ObservationBody;
 use culprit_model::Counter;
 use culprit_mssql::{
     catalog::{MssqlCatalogAvailability, tables::MssqlTableSnapshot},
+    reads::DeclaredRead,
     row::{NativeRow, Val},
 };
 use culprit_mssql_provider::{
-    CatalogRead,
-    native_test_support::scripted::{catalog as native, replace},
+    native_test_support::scripted::{
+        catalog::{self as native, Catalog},
+        replace,
+    },
     sources,
 };
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
@@ -22,7 +25,7 @@ async fn bind_table_row(row: NativeRow) -> (TelemetryRecord, MssqlTableSnapshot)
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Tables),
         budget: CollectionBudget::default(),
     };
-    let script = scheduled::script(CatalogRead::Tables, scheduled::EDITIONS[0], vec![row]);
+    let script = scheduled::script(DeclaredRead::Tables, scheduled::EDITIONS[0], vec![row]);
     let (provider, trace) = script.provider("fixture.invalid", 1433).unwrap();
     let mut source = MssqlBinding::bind(provider).telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
     let initial = source.describe().await.unwrap();
@@ -55,7 +58,7 @@ async fn bind_table_row(row: NativeRow) -> (TelemetryRecord, MssqlTableSnapshot)
 
 #[tokio::test]
 async fn table_operational_telemetry_record_roundtrips_with_available_denied_and_temporal_rows_through_binding() {
-    let (_, available) = bind_table_row(native::row(CatalogRead::Tables)).await;
+    let (_, available) = bind_table_row(DeclaredRead::Tables.row()).await;
     assert_eq!(available.full_text.availability, MssqlCatalogAvailability::Available);
     let index = available.full_text.index.as_ref().expect("decoded full-text index");
     assert_eq!(index.enabled, Some(false));

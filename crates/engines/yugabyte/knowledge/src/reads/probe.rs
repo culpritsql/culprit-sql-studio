@@ -56,8 +56,8 @@ async fn one(
 pub async fn read_from(reader: &mut impl culprit_protocol::text_query::QueryRead) -> Result<Probe> {
     let row = one(reader, &crate::probe::probe_sql()).await?;
     // Validate the mandatory probe fields before issuing the optional local-node read.
-    let _ = crate::probe::decode_probe(&row, None)?;
-    let node = match one(reader, crate::probe::LOCAL_NODE_SQL).await {
+    let server = crate::probe::decode_probe(&row, None)?;
+    let node = match one(reader, &server.own_node().sql()).await {
         Ok(row) => crate::probe::decode_local_node(&row),
         Err(error)
             if error.detail.is_none()

@@ -1,6 +1,6 @@
 //! What every engine promises about a statement a person started. Each provider runs this suite against a server it
 //! scripts, so the promises are written once and a new engine starts from all of them.
-use culprit_model::{Error, Result, error::ErrorCode, limits::QUERY_TIMEOUT};
+use culprit_model::{Error, Result, error::ErrorCode, limits::QUERY_TIMEOUT, statement_end::LeftBehind, t};
 use culprit_protocol::{CollectionStop, SourceShutdown};
 use std::{fmt::Debug, future::Future, sync::Arc, time::Duration};
 
@@ -42,6 +42,8 @@ pub(crate) trait Engine: Send + Sync + Sized + 'static {
     fn can_happen(_behavior: Behavior, _call: Self::Call) -> bool {
         true
     }
+    /// What is known about the database once the server has confirmed that this call was stopped.
+    fn leaves(call: Self::Call) -> LeftBehind;
     fn start(behavior: Behavior) -> impl Future<Output = Self> + Send;
     fn call(&self, call: Self::Call) -> impl Future<Output = Result<()>> + Send;
     fn source_shutdown(&self) -> SourceShutdown;
@@ -104,7 +106,31 @@ async fn stopped<E: Engine>(started: Started<E>, behavior: Behavior, call: E::Ca
     let error = answer.unwrap_err();
     let confirmed = behavior == Behavior::RunUntilStopped;
     assert_eq!(has_ended(&*engine, &error), confirmed, "{behavior:?} {call:?}: {error:?}");
-    assert!(!confirmed || CollectionStop::from_error(&error) == reason, "{call:?}: {error:?}");
+    if confirmed {
+        assert_eq!(CollectionStop::from_error(&error), reason, "{call:?}: {error:?}");
+        assert_eq!(told(&error), expected_words(reason, E::leaves(call)), "{call:?}");
+    }
+}
+
+/// A time that passes in a test is another one on each machine.
+fn told(error: &Error) -> (String, Option<String>) {
+    let words = &error.message;
+    let time = words.split_once(" after ").and_then(|(_, rest)| rest.split_once(','));
+    (time.map_or_else(|| words.clone(), |(time, _)| words.replace(time, "TIME")), error.hint.clone())
+}
+
+fn expected_words(reason: CollectionStop, left: LeftBehind) -> (String, Option<String>) {
+    let message = match reason {
+        CollectionStop::Cancelled => t!("model.statement_end.stopped"),
+        _ => t!("model.statement_end.out_of_time", after = "TIME"),
+    };
+    let hint = match left {
+        LeftBehind::OnlyRead if reason == CollectionStop::Cancelled => None,
+        LeftBehind::OnlyRead => Some(t!("model.statement_end.only_read")),
+        LeftBehind::RolledBack => Some(t!("model.statement_end.rolled_back")),
+        LeftBehind::Unknown => Some(t!("model.statement_end.may_have_written")),
+    };
+    (message, hint)
 }
 
 pub(crate) async fn a_statement_the_server_answered_leaves_the_connection_usable<E: Engine>() {

@@ -75,14 +75,9 @@ impl<'a, Episode: RevisionEpisode + Clone> FocusedCheckpoint<'a, Episode> {
         if input.source_scope_id != source_scope_id || intent.is_some_and(|intent| !matches_result_source(intent)) {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
-        let logical_owner = match (source_target, intent) {
-            (CollectionTarget::Database(_), None) => source_target,
-            (CollectionTarget::Database(_), Some(intent)) if intent.target().same_resource(source_target) => {
-                intent.target()
-            }
-            (CollectionTarget::Shared(_), Some(intent)) if intent.shared_owner().is_some() => intent.target(),
-            _ => return Err(culprit_model::locate_error!(invalid_page())),
-        };
+        let asked = intent.map(|intent| (intent.target(), intent.shared_owner()));
+        let logical_owner =
+            whose_incidents(source_target, asked).ok_or_else(|| culprit_model::locate_error!(invalid_page()))?;
         Self::admit(previous, input, logical_owner, analyzed_at, intent)
     }
 
@@ -122,7 +117,25 @@ impl<'a, Episode: RevisionEpisode + Clone> FocusedCheckpoint<'a, Episode> {
             }
             revisions.push(revision);
         }
-        let DiagnosticCheckpoint { target, watch, ended, recorded, .. } = self.previous.clone();
-        DiagnosticCommit::publish(&target, self.input, watch, ended, recorded, episodes, revisions)
+        let DiagnosticCheckpoint { target, watches, ended, recorded, .. } = self.previous.clone();
+        DiagnosticCommit::publish(&target, self.input, watches, ended, recorded, episodes, revisions)
     }
 }
+
+/// Whose incidents an answer can change: those of the database or the whole server that gave it. A server can also be asked
+/// about the incident of one of its databases. Then the question names the row that allowed that.
+fn whose_incidents<'t>(
+    answered: &'t CollectionTarget,
+    asked: Option<(&'t CollectionTarget, Option<&DiagnosticEvidenceRef>)>,
+) -> Option<&'t CollectionTarget> {
+    let (asked_for, allowed_by) = match (answered, asked) {
+        (CollectionTarget::ConfiguredConnection(_), _) => return None,
+        (_, None) => return Some(answered),
+        (_, Some(asked)) => asked,
+    };
+    let is_allowed = matches!(answered, CollectionTarget::Shared(_)) && allowed_by.is_some();
+    (is_allowed || asked_for.same_resource(answered)).then_some(asked_for)
+}
+
+#[cfg(test)]
+mod tests;

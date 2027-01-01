@@ -6,7 +6,7 @@ use culprit_model::{LocalizedText, message, parse_utc_instant};
 use crate::{
     galera::{ClusterHealth, GroupMember, MariadbGaleraPoint, RecentPause},
     group_replication::MysqlGroupMember,
-    incidents::group_recovered,
+    incidents::group_member,
 };
 
 /// A share of a shorter time says little: a single flow-control pause can fill it.
@@ -54,10 +54,10 @@ fn recent_pause(now: &MariadbGaleraPoint, before: &MariadbGaleraPoint) -> Option
 
 /// `before` is `None` if there is no complete list from the capture before.
 pub fn of_group(now: &[&MysqlGroupMember], before: Option<&[&MysqlGroupMember]>) -> Lasting {
-    let absent: Vec<_> = now.iter().filter(|member| !group_recovered(member)).collect();
+    let absent: Vec<_> = now.iter().filter(|member| !group_member::recovered(member)).collect();
     let was_absent = |member: &MysqlGroupMember| {
         let same = |earlier: &&&MysqlGroupMember| earlier.member_id == member.member_id;
-        before.and_then(|before| before.iter().find(same)).is_some_and(|earlier| !group_recovered(earlier))
+        before.and_then(|before| before.iter().find(same)).is_some_and(|earlier| !group_member::recovered(earlier))
     };
     let lasting: Vec<_> = absent
         .iter()
@@ -82,15 +82,16 @@ fn can_lose(members: usize) -> usize {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use culprit_model::Counter;
 
-    fn node(at: &str, paused_seconds: u64, primary: bool) -> MariadbGaleraPoint {
+    pub(crate) fn node(at: &str, paused_seconds: u64, primary: bool) -> MariadbGaleraPoint {
         MariadbGaleraPoint {
             observed_from: format!("2026-10-11T{at}:00Z"),
             observed_until: format!("2026-10-11T{at}:01Z"),
             available_variables: Vec::new(),
+            node_name: None,
             ready: Some(primary),
             connected: Some(true),
             component_status: Some(if primary { "Primary" } else { "Non-Primary" }.into()),
@@ -108,6 +109,7 @@ mod tests {
             local_commits: None,
             paused_fraction: Some("0.5".into()),
             paused_nanoseconds: Some(Counter::new(paused_seconds * 1_000_000_000)),
+            pauses_sent: None,
         }
     }
 

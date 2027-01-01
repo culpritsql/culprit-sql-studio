@@ -17,13 +17,13 @@ use culprit_model::{
     runtime_measurement::{NativeDefinitionReference, NativeMeasurementKey, StatementReferences},
     workload::StatementOrigin,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::query_store::compilation::{
     MssqlCompilationTimings, MssqlQueryCompilation, baseline::MAX_QUERY_COMPILATION_OBSERVATIONS,
 };
 use culprit_mssql::source_read::query_compilation::{
     QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{
@@ -120,6 +120,7 @@ fn query() -> NativeQueryIdentity {
 }
 fn point() -> MssqlQueryCompilation {
     MssqlQueryCompilation {
+        query_ids: culprit_protocol::QueryIdGeneration::InTarget,
         identity: query(),
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         origin: StatementOrigin::Application,

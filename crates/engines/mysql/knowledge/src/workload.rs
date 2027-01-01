@@ -21,7 +21,7 @@ use crate::{
 pub const SUMMARY: &str = "performance_schema.events_statements_summary_by_digest";
 /// MySQL 8.0 can expose several slots for one digest when sessions first execute it concurrently.
 /// Only the slot with calls is evidence. Use the same population before ranking, paging or taking a sample.
-pub(crate) const EXECUTED_DIGEST: &str = "SCHEMA_NAME=? AND DIGEST IS NOT NULL AND COUNT_STAR>0";
+pub(crate) const EXECUTED_DIGEST: &str = "SCHEMA_NAME=CAST(? AS BINARY) AND DIGEST IS NOT NULL AND COUNT_STAR>0";
 pub const HISTOGRAM: &str = "performance_schema.events_statements_histogram_by_digest";
 pub const SLOW_LOG: &str = "slow query log";
 pub const MAX_DIGESTS: usize = 128;
@@ -110,15 +110,16 @@ fn ms_of(column: &str) -> String {
 }
 
 /// Bind database, lower clock and, if present, upper clock in that order. The SQL never contains captured text.
-pub fn slow_log_query(upper_bound: bool, max_rows: u32) -> String {
+pub fn slow_log_query(flavor: crate::reads::Flavor, upper_bound: bool, max_rows: u32) -> String {
     let limit = (max_rows as usize).min(MAX_SLOW_LOG_ROWS);
     let bound = server_clock::as_logged("?");
     format!(
         "/* culprit */ SELECT DATE_FORMAT({utc}, '%Y-%m-%dT%H:%i:%sZ') AS at, UNIX_TIMESTAMP({utc}) AS epoch,
                 {query} AS ms, {lock} AS lock_ms, rows_sent, rows_examined, CONVERT(sql_text USING utf8mb4) AS sql_text
            FROM mysql.slow_log
-          WHERE db = ? AND start_time >= {bound} {until}
+          WHERE {database} = CAST(? AS BINARY) AND start_time >= {bound} {until}
           ORDER BY start_time DESC LIMIT {limit}",
+        database = crate::names::typed(flavor, "db"),
         utc = server_clock::logged_utc("start_time"),
         query = ms_of("query_time"),
         lock = ms_of("lock_time"),
@@ -149,7 +150,7 @@ pub fn sample_history_sql(table: &str, digest_count: usize) -> String {
     let marks = vec!["?"; digest_count].join(", ");
     format!(
         "SELECT DIGEST AS digest, SQL_TEXT AS sql_text FROM performance_schema.{table}
-          WHERE CURRENT_SCHEMA = ? AND DIGEST IN ({marks}) AND SQL_TEXT IS NOT NULL
+          WHERE CURRENT_SCHEMA = CAST(? AS BINARY) AND DIGEST IN ({marks}) AND SQL_TEXT IS NOT NULL
           ORDER BY TIMER_START DESC"
     )
 }
@@ -190,12 +191,9 @@ pub fn decode_statement_consumers(rows: &[impl crate::reads::NativeEvidenceRow])
     })
 }
 
-pub(crate) fn statement_definitions_query(
-    available: &BTreeSet<String>,
-    list: &DigestList,
-    max_rows: u32,
-    sql_limit: usize,
-) -> String {
+/// What tells an entry from the others, and its SQL if it isn't longer than this. The server has put a mark in place of each
+/// value. Its column with a sample of the statement has the values, so nobody reads that one here.
+fn definition_columns(available: &BTreeSet<String>, sql_limit: usize) -> String {
     let mut columns = vec![
         "DIGEST AS digest".to_owned(),
         "SCHEMA_NAME AS schema_name".into(),
@@ -208,8 +206,26 @@ pub(crate) fn statement_definitions_query(
     columns
         .push(format!("CASE WHEN OCTET_LENGTH(DIGEST_TEXT)<={sql_limit} THEN DIGEST_TEXT ELSE NULL END AS sql_text"));
     columns.push("OCTET_LENGTH(DIGEST_TEXT) AS source_text_bytes".into());
-    let list = list.clause(available, max_rows);
-    format!("SELECT {} FROM {SUMMARY} WHERE {EXECUTED_DIGEST}{list}", columns.join(","))
+    columns.join(",")
+}
+
+pub(crate) fn statement_definitions_query(
+    available: &BTreeSet<String>,
+    list: &DigestList,
+    max_rows: u32,
+    sql_limit: usize,
+) -> String {
+    let (columns, list) = (definition_columns(available, sql_limit), list.clause(available, max_rows));
+    format!("SELECT {columns} FROM {SUMMARY} WHERE {EXECUTED_DIGEST}{list}")
+}
+
+/// Bind the schema, then this many digests.
+pub(crate) fn statement_texts_query(available: &BTreeSet<String>, digests: usize, sql_limit: usize) -> String {
+    let (columns, marks) = (definition_columns(available, sql_limit), vec!["?"; digests].join(","));
+    format!(
+        "/* culprit */ SELECT {columns},CAST(GREATEST({TOOK},0) AS UNSIGNED) AS took_us FROM {SUMMARY} \
+         WHERE {EXECUTED_DIGEST} AND DIGEST IN ({marks}) LIMIT {digests}"
+    )
 }
 
 /// Caller must have validated `statement` as a single statement for the engine grammar.
@@ -337,7 +353,7 @@ pub(crate) fn histogram_template(digests: usize, max_bins: usize) -> String {
         "/* culprit */ SELECT DIGEST AS digest, SCHEMA_NAME AS schema_name,
             DATE_FORMAT(UTC_TIMESTAMP(6),'%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at,
             BUCKET_TIMER_LOW AS low_ps, BUCKET_TIMER_HIGH AS high_ps, COUNT_BUCKET AS runs
-         FROM {HISTOGRAM} WHERE SCHEMA_NAME=? AND DIGEST IN ({marks}) AND COUNT_BUCKET>0
+         FROM {HISTOGRAM} WHERE SCHEMA_NAME=CAST(? AS BINARY) AND DIGEST IN ({marks}) AND COUNT_BUCKET>0
          ORDER BY DIGEST, BUCKET_NUMBER LIMIT {}",
         max_bins + 1
     )

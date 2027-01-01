@@ -8,7 +8,7 @@ use crate::{
         session::QueryRead,
     },
 };
-use culprit_model::{Result, SharedResourceIdentity, StateSourceCoverage};
+use culprit_model::{Result, SharedResourceIdentity, StateSourceCoverage, coverage::SourcePart};
 use culprit_protocol::{CollectionBudget, CollectionStop};
 
 /// One server, and the member that its list lacks.
@@ -55,10 +55,8 @@ impl DatabaseQuery for MemberLog {
         if before != after {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let mut coverage = StateSourceCoverage::observed(MEMBER_LOG_SOURCE.into(), 1, found.complete);
-        if !found.complete {
-            coverage.stopped = Some(CollectionStop::RowLimit);
-        }
+        let coverage = StateSourceCoverage::collected(MEMBER_LOG_SOURCE.into(), 1)
+            .with_part((!found.complete).then_some(SourcePart::FirstRows { of: None }));
         let log = Box::new(self.asked.clone().answer(from.clone(), found.entries)?);
         let owner = InstanceCapture {
             member: before.instance.resource.clone(),

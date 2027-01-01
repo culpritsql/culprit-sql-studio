@@ -1,7 +1,7 @@
 //! Driver execution for PostgreSQL replication scan; SQL and context validation live in Knowledge.
 use super::*;
-use crate::replication as knowledge;
-use culprit_model::{Platform, StateSourceCoverage};
+use crate::{family::rights::ALL_STATS, replication as knowledge};
+use culprit_model::{Platform, SourceFailure, StateSourceCoverage};
 use culprit_protocol::{MAX_REPLICATION_OBSERVATIONS, ObservationReadContext};
 use std::time::SystemTime;
 
@@ -57,7 +57,8 @@ pub async fn acquire<R: QueryRead>(reader: &mut R, platform: Option<Platform>) -
                 return StateSourceCoverage::not_applicable(source);
             }
             let records = observations.iter().filter(|row| row.source == source).count() as u32;
-            StateSourceCoverage::observed(source, records, complete_visibility)
+            StateSourceCoverage::collected(source, records)
+                .with_failure((!complete_visibility).then(|| SourceFailure::missing(ALL_STATS)))
         })
         .collect();
     let snapshot =

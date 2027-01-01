@@ -2,6 +2,7 @@
 //! These DMV rows are not an atomic snapshot. A native reservation is not proof that its current statement caused
 //! another request's wait, and absent/masked Resource Governor identifiers never become Azure pool identities.
 //! https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-exec-query-memory-grants-transact-sql
+mod declared;
 pub mod fields;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -9,7 +10,9 @@ pub mod focus;
 pub mod resource;
 pub mod sql;
 pub mod workload_group;
+pub use declared::{CurrentRequestMemory, FocusedRequestMemory};
 
+use super::census_scope::CensusScope;
 use super::{ActivityContext, ActivityFrame, ActivityReader, ActivityRecord, IdentityDetail, rows};
 use crate::request_work::memory::NativeExecutionGrant;
 use crate::request_work::memory::{
@@ -20,6 +23,7 @@ use crate::request_work::memory::{
     choice::{Choice, Reservation, listed_at_most},
     queue::{QueuePlace, Queues},
 };
+use crate::request_work::{participant::measured_in, works_there};
 use crate::row::{
     NativeRow, RowError, decode_row, decode_rows, integer, invalid_data, optional_boolean, optional_count,
     optional_counter, optional_text,
@@ -28,17 +32,18 @@ use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::coverage::UnreadCount;
 use culprit_model::plan::DefinitionPayload;
-use culprit_model::{Counter, MeasurementScope, NativeIdentity, Result, SharedResourceKind};
+use culprit_model::{Counter, NativeIdentity, Result, SharedResourceKind};
 use culprit_mssql_portable::Handle;
 use culprit_protocol::activity::ActivityDetailStatus;
 use culprit_protocol::{CollectionStop, NativeReadContext};
 use std::collections::{BTreeMap, BTreeSet};
 
-const MIN_NATIVE_MAJOR: i64 = 11;
 const NATIVE_EDITIONS: &[i64] = crate::platform::CATALOG_EDITIONS;
 
 pub struct MemoryFrame {
     pub owner: crate::local_source::Context,
+    /// Whom the question is about.
+    pub scope: CensusScope,
     pub context: ActivityContext,
     pub complete_scope: bool,
     /// Set if there were more requests than the read describes.
@@ -50,6 +55,8 @@ pub struct MemoryFrame {
 }
 pub struct MemoryCapture {
     pub owner: crate::local_source::Context,
+    /// Whom the question is about.
+    pub scope: CensusScope,
     pub context: ActivityContext,
     pub complete_scope: bool,
     /// Set if there were more requests than the read describes.
@@ -69,11 +76,12 @@ impl MemoryFrame {
         let choice = self.choice.take();
         let context = self.context.clone();
         let owner = self.owner.clone();
+        let scope = self.scope.clone();
         let complete_scope = self.complete_scope;
         let unread_counts =
             crate::row::unread_counts(self.grants.iter().filter_map(|grant| self.unread.get(&grant.identity)));
         let observations = self.into_observations()?;
-        Ok(MemoryCapture { context, owner, complete_scope, choice, observations, unread_counts })
+        Ok(MemoryCapture { context, owner, scope, complete_scope, choice, observations, unread_counts })
     }
     pub fn into_observations(self) -> Result<Vec<NativeExecutionGrant>> {
         let mut requests = self
@@ -105,29 +113,33 @@ impl MemoryFrame {
 }
 
 impl<R: SqlServerSession> ActivityReader<R> {
-    pub async fn capture_memory(&mut self) -> Result<MemoryCapture> {
-        let mut frame = self.observe_memory().await?;
+    pub async fn capture_memory(&mut self, scope: CensusScope) -> Result<MemoryCapture> {
+        let mut frame = self.observe_memory(scope).await?;
         self.enrich_memory(&mut frame).await?;
         frame.finish()
     }
-    pub async fn observe_memory(&mut self) -> Result<MemoryFrame> {
-        self.observe_memory_for(None).await
+    pub async fn observe_memory(&mut self, scope: CensusScope) -> Result<MemoryFrame> {
+        self.observe_memory_for(scope, None).await
     }
-    async fn observe_memory_for(&mut self, focus: Option<&GrantLookup>) -> Result<MemoryFrame> {
+    async fn observe_memory_for(&mut self, scope: CensusScope, focus: Option<&GrantLookup>) -> Result<MemoryFrame> {
         if self.observed {
             return Err(invalid_data());
         }
         self.observed = true;
-        let (initial, native_context) = crate::local_source::read_initial(
-            &mut self.io,
-            &self.host,
-            self.port,
+        let (initial, native_context) = super::database_context::read_initial_as(
+            self,
             IdentityDetail::Endpoint,
             crate::local_source::Detail::Activity,
         )
         .await?;
         if !initial.database_wide {
             return Err(ActivityContext::visibility_error(&native_context, &initial.activity)?);
+        }
+        if initial.activity.writable.is_none() {
+            return Err(culprit_model::Error::new(
+                culprit_model::ErrorCode::Unsupported,
+                culprit_model::t!("collection.unsupported"),
+            ));
         }
         let identity = IdentityDetail::for_native_edition(initial.activity.edition);
         if self.options.identity == IdentityDetail::AzureDatabase && identity != IdentityDetail::AzureDatabase {
@@ -136,19 +148,18 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 culprit_model::t!("collection.azure_sql_only"),
             ));
         }
-        if identity == IdentityDetail::AzureDatabase {
-            crate::row::require_primary(initial.activity.writable)?;
+        match focus {
+            Some(focus) => {
+                super::participants::matches_owner(focus.origin.as_origin(), focus.epoch.as_deref(), &initial)?;
+            }
+            None => scope.validate_authority(Some(&initial), initial.connection_generation())?,
         }
-        if let Some(focus) = focus {
-            super::participants::matches_owner(focus.origin.as_origin(), &focus.epoch, &initial)?;
-        }
-        if let Some(expected) = focus.and_then(|focus| focus.execution.as_ref())
-            && !expected.matches_context(&initial.completed(&initial)?)
-        {
-            return Err(CollectionStop::SourceChanged.error());
+        if let Some(expected) = focus.and_then(|focus| focus.execution.as_ref()) {
+            initial.require_source(expected)?;
         }
         let layout = fields::Layout::read(&mut self.io, &initial).await?;
         let limit = (self.options.budget.max_snapshot_rows as usize).min(MAX_REQUEST_MEMORY_OBSERVATIONS);
+        let asked_about = SqlParameter::Integer(scope.native_parameter());
         let observation = |described| {
             sql::observation(&layout, identity, initial.activity.request_page_server_read_capability, described)
         };
@@ -156,16 +167,16 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let mut chosen = None;
         let mut native = self
             .io
-            .query(&observation(sql::Described::Everybody), vec![most.clone()], limit + 1)
+            .query(&observation(sql::Described::Everybody), vec![most.clone(), asked_about.clone()], limit + 1)
             .await
             .map_err(ReadError::into_error)?;
         if native.len() > limit {
-            let (choice, queues) = self.choose_requests(focus, limit).await?;
+            let (choice, queues) = self.choose_requests(focus, &asked_about, limit).await?;
             let requests = choice.requests.iter().map(|(session, request)| format!("{session}:{request},"));
             let requests = SqlParameter::Text(std::iter::once(",".to_owned()).chain(requests).collect());
             native = self
                 .io
-                .query(&observation(sql::Described::Chosen), vec![most, requests], limit + 1)
+                .query(&observation(sql::Described::Chosen), vec![most, asked_about, requests], limit + 1)
                 .await
                 .map_err(ReadError::into_error)?;
             chosen = Some((choice, queues));
@@ -204,16 +215,21 @@ impl<R: SqlServerSession> ActivityReader<R> {
         }
         let activity = ActivityFrame { context: context.clone(), records };
         activity.validate()?;
-        let complete_scope = initial.is_qualified()
+        let complete_scope = initial.require_database().is_ok()
             && grants.iter().all(|row| row.request_association == RequestGrantAssociation::GenerationChecked);
-        Ok(MemoryFrame { context, owner: initial, complete_scope, choice, activity, grants, unread })
+        Ok(MemoryFrame { context, owner: initial, scope, complete_scope, choice, activity, grants, unread })
     }
     /// The list has no sort and no texts, because a statement that needs memory would wait behind those that it is about.
-    async fn choose_requests(&mut self, focus: Option<&GrantLookup>, described: usize) -> Result<(Choice, Queues)> {
+    async fn choose_requests(
+        &mut self,
+        focus: Option<&GrantLookup>,
+        asked_about: &SqlParameter,
+        described: usize,
+    ) -> Result<(Choice, Queues)> {
         let most = listed_at_most(described) + 1;
         let rows = self
             .io
-            .query(&sql::reservations(), vec![SqlParameter::Integer(most as i64)], most)
+            .query(&sql::reservations(), vec![SqlParameter::Integer(most as i64), asked_about.clone()], most)
             .await
             .map_err(ReadError::into_error)?;
         // Memory that can't be read counts as none here. If the request is described, its answer names the column.
@@ -234,9 +250,13 @@ impl<R: SqlServerSession> ActivityReader<R> {
     pub async fn enrich_memory(&mut self, frame: &mut MemoryFrame) -> Result<ActivityDetailStatus> {
         let selected = frame.activity.keys();
         let limit = self.options.budget.max_sql_bytes.min(16 * 1024);
-        self.enrich(&mut frame.activity, &selected, false, limit).await
+        self.enrich(&mut frame.activity, &selected, limit).await
     }
-    pub async fn verify_memory_context(&mut self, initial: &crate::local_source::Context) -> Result<NativeReadContext> {
+    pub async fn verify_memory_context(
+        &mut self,
+        initial: &crate::local_source::Context,
+        scope: &CensusScope,
+    ) -> Result<NativeReadContext> {
         let (current, native_context) = crate::local_source::read_again(
             &mut self.io,
             &self.host,
@@ -248,10 +268,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if !current.database_wide {
             return Err(ActivityContext::visibility_error(&native_context, &current.activity)?);
         }
-        initial.completed(&current)
+        scope.native_context(initial, &current)
     }
     fn decode_memory_context(&self, row: &NativeRow, identity: IdentityDetail) -> Result<ActivityContext> {
-        if !NATIVE_EDITIONS.contains(&integer(row, "edition")?) || integer(row, "major")? < MIN_NATIVE_MAJOR {
+        if !NATIVE_EDITIONS.contains(&integer(row, "edition")?) {
             return Err(culprit_model::Error::new(
                 culprit_model::ErrorCode::Unsupported,
                 culprit_model::t!("collection.unsupported"),
@@ -300,14 +320,15 @@ fn association(row: &NativeRow, session: &str, request: &str, requested: &str) -
     let start = parse(&start)?;
     let requested = parse(requested)?;
     let observed = parse(&native_time(row, "grant_observed_without_offset")?.ok_or_else(invalid_data)?)?;
-    if requested > observed || integer(row, "scope_basis")? != 1 {
+    if requested > observed || !works_there(super::roster::Presence::in_row(row)?.scope) {
         return Ok(RequestGrantAssociation::InsufficientEvidence);
     }
     // The request asked for its memory before Culprit began to read, and still ran then. So whoever has its number now and
-    // is somebody else signed in later. The start of the request and the time at which it asked don't tell them apart:
-    // SQL Server writes the login time with a delay, also when a connection pool hands the session out again.
+    // is somebody else signed in or began later than that. The time at which it asked doesn't tell them apart: SQL Server
+    // writes the login time with a delay, also when a connection pool hands the session out again, and a request can seem
+    // to have asked a moment before it began.
     if login >= observed
-        || start > requested
+        || start >= observed
         || !grant_sql.eq_ignore_ascii_case(&request_sql)
         || !grant_plan.eq_ignore_ascii_case(&request_plan)
     {
@@ -366,7 +387,7 @@ fn decode(
         request_association,
         statement_relationship: GrantStatementRelationship::Unresolved,
         request: request.as_ref().map(|record| record.facts.clone()),
-        scope: request.as_ref().map(|_| MeasurementScope::Database),
+        scope: request.as_ref().map(|record| measured_in(record.facts.scope)),
         requested_without_offset: requested,
         granted_without_offset: granted,
         requested_kibibytes: None,

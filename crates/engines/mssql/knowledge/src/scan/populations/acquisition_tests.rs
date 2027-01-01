@@ -5,7 +5,7 @@ use crate::query_store::reads::replicas::fixture::row as replica;
 use crate::query_store::reads::window_sql::fixture::{azure_row, layout_row, row as window_row};
 use crate::row::{NativeRow, Val, replace};
 use crate::session::scripted::{FakeRead, refusal};
-use crate::session::{ReadResult, SqlServerSession};
+use crate::session::{ReadError, ReadResult, SqlServerSession};
 use crate::{ID as MSSQL, sources};
 use culprit_model::workload::RuntimePopulationMembership;
 use culprit_model::{Counter, Coverage, DatabaseIdentity, Error, ErrorCode, SourceState};
@@ -247,6 +247,24 @@ async fn every_group_uses_its_own_runtime_with_one_shared_definition_and_final_n
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
+/// SQL Server 2025 lists four groups for every database. A scan must not ask a user to choose one of three empty ones.
+#[tokio::test]
+async fn a_scan_shows_the_workload_of_the_only_group_that_wrote() {
+    let listed = || (1..=4).map(|id| replica(id, id, None)).collect::<Vec<_>>();
+    let mut script = replies(Ok(vec![window()]), listed());
+    script[1] = Ok(listed());
+    script[3] = Ok(vec![runtime(1, 4_000.0)]);
+    let mut reader = Reader::new(FakeRead::new(script));
+    let workloads = acquire(&mut reader, &options()).await;
+    let workload = workloads.requested.workload.as_ref().expect("the primary's workload");
+    assert_eq!((workload.population.as_ref().unwrap().id.as_str(), workload.total_time_ms), ("1", 4.0));
+    let catalog = workloads.catalog.as_ref().unwrap();
+    assert!(catalog.has_complete_membership() && !catalog.requires_selection);
+    assert_eq!(workloads.populations.len(), 1);
+    assert_eq!(reader.queries(), 14);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
 #[tokio::test]
 async fn empty_or_partial_readable_groups_do_not_start_an_unrelated_native_cache_read() {
     let mut script = replies(Ok(vec![window()]), groups());
@@ -297,6 +315,36 @@ async fn cache_fallback_remains_available_when_all_groups_have_a_nonterminal_nat
     assert!(workloads.allows_cache_fallback(), "real source failure can still use the existing independent fallback");
     assert_eq!(reader.queries(), 7, "the failed dataset is not retried once per group");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+/// SQL Server 2025 lists four groups for every database. If their rows can't be read, a user without a secondary has nothing to
+/// choose and needs the reason. With an availability group, one of its groups can still be readable.
+#[tokio::test]
+async fn an_unreadable_history_gives_its_reason_instead_of_a_choice_when_there_is_no_secondary() {
+    let too_slow = CollectionStop::TimedOut.message().render();
+    let refused = || refusal(ErrorCode::PermissionDenied, 300);
+    let too_late = || ReadError::Stopped(CollectionStop::TimedOut);
+    let listed = || (1..=4).map(|id| replica(id, id, None)).collect::<Vec<_>>();
+    for (no_secondary, expected) in [(1, &["1"][..]), (0, &["1", "2", "3", "4"][..])] {
+        for (failure, reason) in [(refused(), "VIEW DATABASE PERFORMANCE STATE"), (too_late(), &too_slow)] {
+            let layout = || replace(&layout(), &[("no_secondary", Val::Int(no_secondary))]);
+            let end = [Ok(vec![window()]), Ok(vec![layout()]), Ok(listed())];
+            let start = [Ok(vec![layout()]), Ok(listed()), Ok(vec![window()]), Err(failure)];
+            let mut reader = Reader::new(FakeRead::new(start.into_iter().chain(end).collect()));
+            let workloads = acquire(&mut reader, &options()).await;
+            assert!(workloads.requested.workload.is_none());
+            let catalog = workloads.requested.catalog.as_ref().unwrap();
+            let groups: Vec<_> = catalog.populations.iter().map(|group| group.identity.id.as_str()).collect();
+            assert_eq!((groups.as_slice(), catalog.requires_selection), (expected, no_secondary == 0));
+            if no_secondary == 1 {
+                let outcomes = workloads.requested.outcome.outcomes();
+                let source = outcomes.iter().find(|source| source.source == sources::QUERY_STORE.name).unwrap();
+                let said = source.reason_text().unwrap();
+                assert!(said.contains(reason), "{said}");
+            }
+            assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+        }
+    }
 }
 
 #[tokio::test]

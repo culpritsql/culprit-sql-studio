@@ -7,6 +7,11 @@ pub fn points(
     first: &Snapshot,
     last: &Snapshot,
 ) -> Result<BTreeMap<usize, Vec<LockWait<MssqlObjectLockPoint>>>> {
+    let asked = waited_objects(frame);
+    let is_asked = |lock: &&NativeLock| {
+        let MssqlObjectLockResource { database_id, associated_entity_id: object, .. } = &lock.resource;
+        i32::try_from(*database_id).ok().zip(object.parse().ok()).is_some_and(|object| asked.contains(&object))
+    };
     let mut result = BTreeMap::new();
     for (ordinal, row) in frame.records.iter().enumerate().filter(|(_, row)| row.facts.waiting_on_lock == Some(true)) {
         let existing = row.facts.wait.as_ref().and_then(|wait| wait.resources.as_ref()).map_or(0, Vec::len);
@@ -29,7 +34,8 @@ pub fn points(
                     && matches!(lock.status.as_deref(), Some("WAIT" | "CONVERT"))
             })
             .collect::<Vec<_>>();
-        if locks.len() > MAX_ACTIVITY_LOCK_RESOURCES.saturating_sub(existing) {
+        // It waits for something else since its session was read, and nobody asked who holds that.
+        if locks.len() > MAX_ACTIVITY_LOCK_RESOURCES.saturating_sub(existing) || !locks.iter().all(is_asked) {
             result.insert(ordinal, unread(MssqlObjectLockAvailability::Limited)?);
             continue;
         }

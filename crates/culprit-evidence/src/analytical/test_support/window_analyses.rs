@@ -19,7 +19,7 @@ type Values = Map<String, Value>;
 const DERIVED: [TelemetryStream; 3] =
     [TelemetryStream::DerivedIncidents, TelemetryStream::DerivedFindings, TelemetryStream::DerivedChanges];
 
-/// `published` are the publications of the database of the request, and `rows` gives the rows of a batch.
+/// `published` are the publications of the database of the request and of its servers, and `rows` gives the rows of a batch.
 pub fn window_analyses(
     published: &[Values],
     rows: impl Fn(&str, TelemetryStream) -> Vec<Values>,
@@ -79,7 +79,8 @@ pub fn window_analyses(
         held.entry(range).or_insert((rank, vec![])).1.push(case_text);
     }
 
-    let (mut listed, mut analyzed, mut unread) = (vec![], 0, 0);
+    let database = request.database.as_ref().unwrap().key();
+    let (mut listed, mut analyzed, mut own, mut unread) = (vec![], 0, 0, 0);
     for (values, description, rows) in &analyses {
         let range = text(values, "RangeId");
         let read = |id: &&str| description.inputs.iter().any(|input| input.capture.capture.observation_id == **id);
@@ -91,6 +92,7 @@ pub fn window_analyses(
         let announced = [counts.incidents, counts.findings, counts.changes].map(u64::from).iter().sum::<u64>();
         let stored = rows.iter().map(Vec::len).sum::<usize>() as u64;
         analyzed += u32::from(has_looked);
+        own += u32::from(has_looked && text(values, "DatabaseSelector") == database);
         let seen = time(values, "ObservedUntil");
         // One that doesn't say what time it looked at may have looked at this one.
         unread += u32::from(has_looked && (stored < announced || seen.is_none()));
@@ -114,6 +116,7 @@ pub fn window_analyses(
             json!(range),
             json!(ranked.cases),
             json!(analyzed),
+            json!(own),
             json!(unread),
             json!(cases_until),
             json!(serde_json::to_string(cases).unwrap()),

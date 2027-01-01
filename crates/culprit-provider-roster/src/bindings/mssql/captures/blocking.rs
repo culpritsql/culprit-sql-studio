@@ -32,10 +32,12 @@ impl CaptureBinding for BlockingRequest {
     const ENVELOPE_BYTES: Option<usize> = None;
 
     fn admit(request: &CollectionRequest) -> Result<Self> {
-        request.subject.require_database()?;
         let CollectionSelection::Activity { focus: Some(focus), chain } = &request.selection else {
             return Err(CollectionStop::InvalidPage.error());
         };
+        if !focus.was_seen_in(&request.subject) {
+            return Err(CollectionStop::InvalidPage.error());
+        }
         Ok(Self { lookup: blocking_lookup(focus, chain)?, profile: None })
     }
 

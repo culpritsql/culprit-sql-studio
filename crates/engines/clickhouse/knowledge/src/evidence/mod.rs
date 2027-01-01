@@ -4,10 +4,11 @@ use chrono::{DateTime, TimeDelta, Utc};
 use culprit_model::{
     DatabaseIdentity, DatabaseLocation, NativeIdentity, ObservationBounds, Result,
     ids::valid_evidence_key as valid_key,
-    plan::{DefinitionPayload, digest},
+    plan::{ActivityClient, DefinitionPayload, digest},
 };
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
+use std::ops::RangeInclusive;
 use ts_rs::TS;
 
 /// The reads for slow executions and for slower ones look no further back, however much a scan asks for.
@@ -32,7 +33,7 @@ pub use execution_context::{
 mod activity;
 pub use activity::{
     ActivityClocks, CURRENT_REQUEST_WORK, ClickHouseProcessInterval, CurrentRequestWork, RequestCounters,
-    RequestWorkDeclaration, RequestWorkScope, clickhouse_running_actor, clickhouse_running_statement,
+    RequestWorkDeclaration, RequestWorkScope, Unnamed, clickhouse_running_actor, clickhouse_running_statement,
     observed_partition, verifies_partition,
 };
 mod async_failures;
@@ -46,24 +47,29 @@ pub use worker_pool::{
     ClickHouseWorkerPoolWindow,
 };
 mod incident;
+mod node_work;
 mod performance;
 mod plan_comparison;
+mod sending_stop;
 mod storage;
 use health::closed_minute;
 pub(crate) use health::minute_precedes_capture;
 pub use health::{
     ClickHouseActivityMinute, ClickHouseDiskSpace, ClickHouseNodeMinute, ClickHousePartLimit, ClickHousePartsMinute,
 };
+pub(crate) use node_work::NODE_WORK_MINUTES;
+pub use node_work::{ClickHouseNodeStatement, ClickHouseNodeWork};
 pub use performance::{ClickHouseQueryResources, valid_clickhouse_endpoint};
 pub use plan_comparison::{
     CLICKHOUSE_MAX_PLAN_NODES, CLICKHOUSE_PLAN_COMPARISON_SOURCE, ClickHouseOperatorShape, ClickHousePlanComparison,
 };
+pub use sending_stop::ClickHouseSendingStop;
 mod validation;
 mod workload;
-pub use workload::{CapturedWorkload, ClickHousePopulation};
+pub use workload::{CapturedWorkload, ClickHouseLoggedWork, ClickHousePopulation, ClickHousePopulationPart};
 mod sharing;
 pub(crate) use incident::table_argument;
-pub use incident::{CLICKHOUSE_INCIDENT_SOURCES, ClickHouseIncident};
+pub use incident::{CLICKHOUSE_INCIDENT_SOURCES, ClickHouseIncident, ClickHouseKind, InClickHouse, ItsOwnWork};
 
 /// Additional pressure counters are governed by the same policy that interprets them.
 pub fn clickhouse_profile_events() -> impl Iterator<Item = &'static str> {
@@ -94,6 +100,10 @@ pub enum ClickHouseObservation {
     NodeMinute(ClickHouseNodeMinute),
     NodePressure(ClickHouseNodePressure),
     WorkerPoolWindow(ClickHouseWorkerPoolWindow),
+    /// Its runs have ended.
+    NodeStatement(ClickHouseNodeStatement),
+    /// It still ran.
+    RunningStatement(ClickHouseNodeStatement),
     ActivityMinute(ClickHouseActivityMinute),
     DiskSpace(ClickHouseDiskSpace),
     PartsMinute(ClickHousePartsMinute),
@@ -115,6 +125,7 @@ pub enum ClickHouseObservation {
     Replica(ClickHouseReplica),
     ReplicationTask(ClickHouseReplicationTask),
     DistributedQueue(ClickHouseDistributedQueue),
+    SendingStop(ClickHouseSendingStop),
     AsyncInsert(ClickHouseAsyncInsert),
 }
 
@@ -231,6 +242,10 @@ pub struct ClickHouseReplicationTask {
     pub node_name: String,
     #[serde(rename = "type")]
     pub task_type: String,
+    /// The replica that the task comes from. It can be this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source_replica: Option<String>,
     pub num_tries: u64,
     pub num_postponed: u64,
     pub created_seconds: u64,
@@ -300,6 +315,8 @@ macro_rules! observation_sources {
 }
 observation_sources! {
     WorkerPoolWindow => CLICKHOUSE_WORKER_POOL_SOURCE,
+    NodeStatement => source_id::CLICKHOUSE_NODE_STATEMENTS,
+    RunningStatement => source_id::CLICKHOUSE_RUNNING_STATEMENTS,
     NodePressure => source_id::CLICKHOUSE_NODE_MINUTES,
     NodeMinute => source_id::CLICKHOUSE_NODE_MINUTES,
     ActivityMinute => source_id::CLICKHOUSE_ACTIVITY_MINUTES,
@@ -324,6 +341,7 @@ observation_sources! {
     ReplicationTask => source_id::CLICKHOUSE_REPLICATION_QUEUE,
     AsyncInsert => source_id::CLICKHOUSE_ASYNC_INSERTS,
     DistributedQueue => source_id::CLICKHOUSE_DISTRIBUTION_QUEUE,
+    SendingStop => source_id::CLICKHOUSE_SENDING_STOPS,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -376,6 +394,14 @@ pub struct ClickHouseExecution {
     pub endpoint: Option<String>,
     pub focus: ClickHouseRequestIdentity,
     pub family: String,
+    /// Who ran it. Only the answer about this one run says it, and not the example of a family.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub client: Option<ActivityClient>,
+    /// Its text, which only that answer has, too. The server has taken the values out of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub statement: Option<DefinitionPayload>,
     pub outcome: String,
     pub exception_code: u32,
     pub query_duration_ms: u64,
@@ -429,6 +455,10 @@ pub struct ClickHouseQueryFamily {
     pub from: String,
     pub until: String,
     pub population: ClickHousePopulation,
+    /// What it did in the same parts as its population.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<ClickHouseLoggedWork>>", optional)]
+    pub parts: Vec<ClickHouseLoggedWork>,
     pub first_seen: String,
     pub last_seen: String,
     pub sample: DefinitionPayload,
@@ -440,6 +470,35 @@ pub struct ClickHouseQueryFamily {
     pub bytes_read: u64,
     pub rows_returned: u64,
 }
+/// What the row that leads to a run says about it.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
+pub enum ClickHouseMention {
+    /// Another log than the one of queries says that the server did something for it.
+    Ran,
+    /// Another log says that the server can't read the rows that it sent.
+    SentMalformedRows,
+    /// The log of queries says that its query got slower because each run read more rows.
+    ReadMoreRows,
+}
+impl ClickHouseMention {
+    /// Whether the query itself did what is wrong.
+    pub(crate) fn blames_the_query(self) -> bool {
+        matches!(self, Self::SentMalformedRows | Self::ReadMoreRows)
+    }
+
+    /// Whether the row has only its own time and not those of the run.
+    fn is_in_another_log(self) -> bool {
+        matches!(self, Self::Ran | Self::SentMalformedRows)
+    }
+}
+
+/// Another log can have its entry some time before the run ends, or just after it.
+const LONGEST_AFTER_A_MENTION_US: i64 = 10 * 60 * 1_000_000;
+const LONGEST_BEFORE_A_MENTION_US: i64 = 60 * 1_000_000;
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
@@ -447,6 +506,11 @@ pub struct ClickHouseQueryFamily {
 pub struct ClickHouseInvestigation {
     pub target: DatabaseIdentity,
     pub request: ClickHouseRequestIdentity,
+    /// If only another log names the run, both times of `request` are the one of its entry, and the log of queries says when
+    /// the run began and ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mentioned: Option<ClickHouseMention>,
     /// Part activity is independent context. The source accepts a table only when the original exception named it.
     pub table: Option<String>,
     /// The original coordinator request from the earlier half of a recorded regression.
@@ -471,6 +535,24 @@ impl ClickHouseInvestigation {
                 .earlier_request
                 .as_ref()
                 .is_none_or(|prior| self.table.is_none() && prior.precedes_for_plan_comparison(&self.request))
+    }
+
+    /// When the run that is asked for can have begun, and when it can have ended.
+    pub fn times(&self) -> [RangeInclusive<i64>; 2] {
+        let ClickHouseRequestIdentity { started_us, ended_us, .. } = self.request;
+        if !self.mentioned.is_some_and(ClickHouseMention::is_in_another_log) {
+            return [started_us..=started_us, ended_us..=ended_us];
+        }
+        let earliest = ended_us.saturating_sub(LONGEST_BEFORE_A_MENTION_US).max(0);
+        [0..=started_us, earliest..=ended_us.saturating_add(LONGEST_AFTER_A_MENTION_US)]
+    }
+
+    pub fn is_about(&self, run: &ClickHouseRequestIdentity) -> bool {
+        let asked = &self.request;
+        let [began, ended] = self.times();
+        (&run.node, &run.database, &run.query_id) == (&asked.node, &asked.database, &asked.query_id)
+            && began.contains(&run.started_us)
+            && ended.contains(&run.ended_us)
     }
 }
 

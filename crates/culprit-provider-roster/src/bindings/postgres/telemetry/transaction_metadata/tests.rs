@@ -14,9 +14,8 @@ use culprit_pgwire_host::QueryRead;
 use culprit_portable_roster::engine_ids;
 use culprit_postgres_knowledge::{
     retention::RetentionCoverage,
-    transaction_metadata::{
-        TransactionMetadataWait, continuation::TransactionMetadataContinuation, prerequisite::PostgresPrerequisite,
-    },
+    source_question::PostgresPrerequisite,
+    transaction_metadata::{TransactionMetadataWait, continuation::TransactionMetadataContinuation},
 };
 use culprit_postgres_portable::capture::PostgresDataset;
 use culprit_postgres_portable::capture::PostgresQuestion;
@@ -302,7 +301,7 @@ async fn permission_version_original_owner_and_final_native_role_or_clock_cannot
     let mut foreign = request.clone();
     let CollectionSelection::SourceRead { execution, .. } = &mut foreign.selection else { panic!() };
     let SourceReadExecutionScope::Local(scope) = execution.as_mut() else { panic!() };
-    scope.database_writable = false;
+    scope.database_writable = Some(false);
     let mut source = frozen(scripted(), &foreign);
     assert!(source.describe().await.is_err());
     assert_eq!(source.query_count(), 2);
@@ -344,7 +343,7 @@ fn source_budget_intersects_every_existing_caller_ceiling_without_baseline_or_co
     let recipes = super::super::recipes::declarations();
     let recipe = recipes.iter().find(|recipe| recipe.id == "postgres.transaction-metadata").unwrap();
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
-    assert_eq!(recipe.version, 4);
+    assert_eq!(recipe.version, 5);
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!(recipe.selector, SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata).selector());
 }
@@ -505,7 +504,7 @@ async fn continuation_uses_the_same_native_reader_query_envelope_and_completed_o
     let selected_recipes = recipes.iter().filter(|recipe| recipe.accepts(&request)).collect::<Vec<_>>();
     assert_eq!(selected_recipes.len(), 1);
     assert_eq!(selected_recipes[0].id, "postgres.transaction-metadata");
-    assert_eq!(selected_recipes[0].version, 4);
+    assert_eq!(selected_recipes[0].version, 5);
     assert!(matches!(selected_recipes[0].admission, RecipeAdmission::BuiltinSafety(_)));
     let selected = super::super::recipes::open(&driver, &request).unwrap();
     assert_eq!(selected.query_count(), 0, "the catalog routes the same closed constructor without native work");

@@ -1,13 +1,16 @@
 //! Sessions of the scripted server that wait for each other's locks. One poll finds them. By the time that the collector
 //! asks for more they are gone, and the server knows only what it still keeps about them.
 
-use super::scripted_server::{Server, native, text, with};
+use super::scripted_server::{Server, text, with};
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_mssql::activity::reads::held::fixture::census_row;
+use culprit_mssql::activity::reads::roster::fixture::OF_THE_SERVER;
+use culprit_mssql::replication::recovery::is_redo;
 use culprit_mssql::request_work::lock_proof::recorded;
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql::sql_parameter::SqlParameter;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 /// What a session does while others wait for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,7 +121,7 @@ impl Member {
 
     /// `knows` is whether our login sees a session. Of any other one SQL Server says only the number.
     fn row(&self, server: &Server, now: DateTime<Utc>, knows: impl Fn(i64) -> bool) -> NativeRow {
-        let began = text(native(now - TimeDelta::milliseconds(self.ms)));
+        let began = text(server.native(now - TimeDelta::milliseconds(self.ms)));
         if self.state == State::Sleeps {
             let idle = server.row(&census_row(self.session, None, "Sleeping"), now);
             let transaction = [
@@ -134,9 +137,9 @@ impl Member {
             State::Sleeps => unreachable!(),
         };
         let request = server.row(&census_row(self.session, Some(0), "Running"), now);
-        let since = if knows(blocker) { text(native(server.since)) } else { Val::Null };
+        let since = if knows(blocker) { text(server.native(server.since)) } else { Val::Null };
         let waited = if matches!(wait, Val::Null) { Val::Null } else { Val::Int(self.ms) };
-        with(
+        let request = with(
             &request,
             &[
                 ("request_generation", began.clone()),
@@ -154,8 +157,18 @@ impl Member {
                 ("blocking_session_id", Val::Int(blocker)),
                 ("blocker_generation", since),
             ],
-        )
+        );
+        if is_redo(self.command) { of_the_server(request) } else { request }
     }
+}
+
+/// SQL Server names no program and no text for what it does itself.
+fn of_the_server(request: NativeRow) -> NativeRow {
+    let unnamed =
+        ["program_name", "host_name", "client_interface_name", "sql_handle", "statement_start", "statement_end"];
+    let mut columns: Vec<_> = unnamed.into_iter().map(|name| (name, Val::Null)).collect();
+    columns.extend([("login_name", text("sa")), ("state", text("background")), (OF_THE_SERVER, Val::Bool(true))]);
+    with(&request, &columns)
 }
 
 impl Chain {
@@ -182,9 +195,18 @@ impl Chain {
     }
 
     /// The answer about what the poll saw, if this is a question about it.
-    pub(super) fn recalled(&self, parameters: &[SqlParameter], now: DateTime<Utc>) -> Option<Vec<NativeRow>> {
-        let Some(SqlParameter::Text(asked)) = parameters.first() else { return None };
+    pub(super) fn recalled(
+        &self,
+        sql: &str,
+        parameters: &[SqlParameter],
+        now: DateTime<Utc>,
+    ) -> Option<Vec<NativeRow>> {
         let read_at = text(now.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string());
+        if recorded::asks_about_heads(sql) {
+            let heads = recorded::heads_asked_about(parameters);
+            return Some(heads.iter().map(|head| self.transaction_of(head, &read_at)).collect());
+        }
+        let Some(SqlParameter::Text(asked)) = parameters.first() else { return None };
         // A question says its own number. They don't have to come in that order.
         let numbered = |element: &str| {
             let start = format!("<{element} ");
@@ -196,8 +218,6 @@ impl Chain {
         };
         Some(if asked.starts_with("<texts>") {
             numbered("text").into_iter().map(|(wanted, ordinal)| self.text_of(&wanted, ordinal)).collect()
-        } else if asked.starts_with("<heads>") {
-            numbered("head").into_iter().map(|(head, ordinal)| self.transaction_of(&head, ordinal, &read_at)).collect()
         } else if asked.starts_with("<locks>") {
             let name = |ordinal| {
                 NativeRow::of(&[
@@ -238,9 +258,13 @@ impl Chain {
 
     /// As SQL Server 2025 answered in the recorded cases of `request_work::lock_proof`. These servers are databases in
     /// Azure, which show nobody but their owner how a request was started.
-    fn transaction_of(&self, head: &str, ordinal: i64, read_at: &Val) -> NativeRow {
-        let session = attribute(head, "session").and_then(|session| session.parse().ok());
-        let Some(member) = self.member(session.unwrap_or_else(|| panic!("{head}"))) else {
+    fn transaction_of(&self, head: &BTreeMap<&str, &SqlParameter>, read_at: &Val) -> NativeRow {
+        let number = |name: &str| match head[name] {
+            SqlParameter::Integer(number) => *number,
+            missing => panic!("{name} is {missing:?}"),
+        };
+        let ordinal = number("ordinal");
+        let Some(member) = self.member(number("session_id")) else {
             return not_visible(ordinal, read_at);
         };
         if let Some(answer) = self.played() {
@@ -263,7 +287,6 @@ impl Chain {
             ("ordinal", Val::Int(ordinal)),
             ("read_at", read_at.clone()),
             ("list", text("read")),
-            ("locks_held", Val::Int(6_266)),
             ("all_visible", Val::Bool(true)),
             ("clr_enabled", Val::Int(0)),
             ("started", text("not-asked")),
@@ -328,7 +351,6 @@ fn not_visible(ordinal: i64, read_at: &Val) -> NativeRow {
     ];
     let unknown = [
         "requests",
-        "locks_held",
         "command",
         "nest_level",
         "transaction_name",

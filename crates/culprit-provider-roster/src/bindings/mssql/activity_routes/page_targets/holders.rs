@@ -324,8 +324,8 @@ async fn a_withheld_token_keeps_the_actual_rechecks_null_native_fields_and_origi
         ],
     );
     let mut replies = native::task_replies(vec![task.clone()]);
-    let after = &mut replies[native::TASK_CHECK_AFTER].as_mut().unwrap()[0];
-    *after = replace(after, &[("checked_task_wait_type", Val::Null), ("checked_task_resource", Val::Null)]);
+    // The request is still there, and its task doesn't wait any more.
+    replies[native::TASK_CHECK_AFTER].as_mut().unwrap().pop();
     let mut scenario = RetainedScenario::from_task(task, replies).await;
     scenario.rows = original.rows;
     scenario.rebind_originals();

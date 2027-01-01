@@ -5,7 +5,10 @@ use super::{
     long_runs::{LongRequest, MAX_LONG_REQUESTS},
     spoken_for::{MAX_SPOKEN_FOR, SpokenFor},
 };
-use crate::{ActivityWaitClass, DiagnosticCaptureRef, UnknownWaitOwner, activity::ActivityCounters};
+use crate::{
+    ActivityWaitClass, DiagnosticCaptureRef, SourcePartition, UnknownWaitOwner, activity::ActivityCounters,
+    collector_fleet::MissingIdentity,
+};
 use culprit_model::{
     ActivityKey, Counter, UtcInstant, identity::valid_activity_label, valid_digest,
     wait_resources::ObservedWaitResource,
@@ -25,10 +28,16 @@ pub const MAX_PAUSING_REQUESTS: usize = 64;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct PollWatch {
     /// The source scope that the polls read.
     pub scope_id: String,
+    /// The server that was polled, in the run that it was in.
+    pub partition: SourcePartition,
+    /// The last poll didn't say when its server was started, and the sessions are followed all the same.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub hides_its_start: bool,
     /// When the last one was taken.
     pub at: UtcInstant,
     pub reached: WatchMark,
@@ -173,6 +182,7 @@ pub struct WaitRecurrence {
 impl PollWatch {
     pub fn is_valid(&self) -> bool {
         valid_digest(&self.scope_id)
+            && (!self.hides_its_start || self.partition.hidden_part() == Some(MissingIdentity::Epoch))
             && self.reached.polls > 0
             && self.ended.len() <= MAX_ENDED_CASES
             && self.ended.iter().all(EndedCase::is_valid)
@@ -205,7 +215,7 @@ impl PollWatch {
     }
 
     /// Some cases didn't take what this poll said about them: these didn't end, and those never opened.
-    pub(crate) fn take_back(&mut self, didnt_end: &BTreeSet<&str>, didnt_open: &BTreeSet<&str>) {
+    pub(super) fn take_back(&mut self, didnt_end: &BTreeSet<&str>, didnt_open: &BTreeSet<&str>) {
         self.ended.retain(|case| !didnt_end.contains(case.id.as_str()));
         self.spoken_for.retain(|one| !didnt_open.contains(one.case.id.as_str()));
     }
@@ -370,6 +380,8 @@ mod tests {
     fn watch() -> PollWatch {
         PollWatch {
             scope_id: "a".repeat(64),
+            partition: SourcePartition::Target,
+            hides_its_start: false,
             at: UtcInstant::parse("2026-08-02T10:00:00Z").unwrap(),
             reached: WatchMark { polls: 1, covered_ms: Counter::new(0) },
             ended: vec![],

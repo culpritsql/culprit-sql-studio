@@ -7,6 +7,7 @@ use crate::collector::{fleet::UnsettledReads, outbox::UnsettledCapture};
 
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::SnapshotInput;
+use culprit_mssql::read_sources::activity::PAGE_WAIT_TARGETS;
 use culprit_mssql::request_work::page_waits::{
     PageReadOnce, PageWaitAddress, PageWaitRecheck, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
 };
@@ -46,7 +47,7 @@ use culprit_model::{
     plan::digest,
     time::SourceContinuity,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mysql_knowledge::{facts::MysqlFact, source_question::MysqlQuestion};
 use culprit_postgres_portable::capture::PostgresQuestion;
@@ -56,6 +57,7 @@ use culprit_protocol::{
     collector_fleet::{ActivityPolicy, DiagnosticAttemptReceipt, IntervalDiscoveryPage, IntervalDiscoveryRequest},
 };
 use culprit_read::{FrozenSource, ObservationReader};
+use culprit_yugabyte_knowledge::source_question::YugabyteQuestion;
 use std::{
     sync::{
         Arc,
@@ -168,13 +170,8 @@ impl ObservationReader<BuiltinCaptureFiles> for Reader {
     }
 }
 
-/// Without optimization, whoever builds a future keeps its room on the stack while it waits. Here the room is free again
-/// before that. The futures of many incidents together are too large for the stack of a test.
-pub(in crate::collector::fleet::investigations) fn boxed<F: Future>(
-    build: impl FnOnce() -> F,
-) -> std::pin::Pin<Box<F>> {
-    Box::pin(build())
-}
+/// The futures of many incidents together are too large for the stack of a test.
+pub(in crate::collector::fleet::investigations) use culprit_protocol::boxed;
 
 /// Another saved connection to the same database. Its login may ask no question.
 pub(in crate::collector::fleet::investigations) const WITHOUT_RECIPES: &str = "without-recipes";
@@ -419,7 +416,8 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     let intent = admission.investigation.as_ref().expect("only an incident asks about a chain");
                     assert_eq!(intent.selection().unwrap(), request.selection);
                     assert_eq!(intent.qualification.budget(), &request.budget);
-                    assert!(self.focus_failure.is_some(), "this server only plays a read that fails");
+                    let fails = self.focus_failure.is_some() || self.focus_refusal.is_some();
+                    assert!(fails, "this server only plays a read that fails");
                     self.activity.clone()
                 }
                 CollectionSelection::DeadlockHistory { from, until, .. } => {
@@ -587,8 +585,20 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                             | SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext) => {
                                 return Err(DeliveryProblem::Integrity.error());
                             }
+                            SourceReadQuestion::Postgres(PostgresQuestion::SubscriptionWriters) => {
+                                super::source_reads::subscription_writers::frame(focus, execution)
+                            }
                             SourceReadQuestion::Mysql(MysqlQuestion::GroupMemberLog) => {
                                 super::source_reads::group_members::frame(focus, execution)
+                            }
+                            SourceReadQuestion::Yugabyte(YugabyteQuestion::NodeWork) => {
+                                super::source_reads::node_work::frame(focus, execution)
+                            }
+                            SourceReadQuestion::Mysql(MysqlQuestion::ConflictLosers) => {
+                                super::source_reads::group_conflicts::frame(focus, execution)
+                            }
+                            SourceReadQuestion::Mysql(MysqlQuestion::ReplicaWriters) => {
+                                super::source_reads::stopped_replicas::frame(focus, execution)
                             }
                             SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors) => {
                                 super::source_reads::temporary::frame(focus, execution)
@@ -807,14 +817,14 @@ impl Harness {
     }
 
     pub(in crate::collector::fleet::investigations) async fn with_activity(activity: Frame) -> Self {
-        Self::build(0, None, FixtureRoutes::Database, Some(activity)).await
+        boxed(|| Self::build(0, None, FixtureRoutes::Database, Some(activity))).await
     }
 
     pub(in crate::collector::fleet::investigations) async fn with_archived_activity(
         activity: Frame,
         fence: &Fence,
     ) -> Self {
-        Self::build(0, Some(fence), FixtureRoutes::Database, Some(activity)).await
+        boxed(|| Self::build(0, Some(fence), FixtureRoutes::Database, Some(activity))).await
     }
 
     pub(in crate::collector::fleet::investigations) async fn with_shared_original(original: Frame) -> Self {
@@ -1085,7 +1095,7 @@ fn focused_frame(
     let at = chrono::DateTime::parse_from_rfc3339(&focus.participant().original_observed_at).unwrap();
     let from = (at + chrono::Duration::seconds(1)).to_rfc3339();
     let until = (at + chrono::Duration::seconds(2)).to_rfc3339();
-    let source = "fixture-focused-pages".to_owned();
+    let source = PAGE_WAIT_TARGETS.id.to_owned();
     // Nobody waited for the page any more when it was read.
     let is_late = resolution == Some(PageWaitResolution::ReadOnce);
     let wait = if is_late { PageWaitRelation::Unqualified } else { PageWaitRelation::OriginalObserved };
@@ -1245,7 +1255,8 @@ async fn capture_artifact(outbox: &mut Outbox, frame: Frame) -> (CollectionManif
             ))),
             SourceObservation::Snapshot {
                 snapshot,
-                header: None | Some(SnapshotCaptureHeader::LocalResource { .. }),
+                header:
+                    None | Some(SnapshotCaptureHeader::LocalResource { .. } | SnapshotCaptureHeader::Acquisition { .. }),
                 scope:
                     None
                     | Some(culprit_core::facts::EngineFact::Mssql(

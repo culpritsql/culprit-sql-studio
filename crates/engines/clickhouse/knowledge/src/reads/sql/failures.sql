@@ -16,7 +16,7 @@ WITH (
                         AND event_time >= toDateTime({since:DateTime64(6, 'UTC')}) AND event_time <= toDateTime({until:DateTime64(6, 'UTC')})
                         AND event_time_microseconds >= {since:DateTime64(6, 'UTC')} AND event_time_microseconds < {until:DateTime64(6, 'UTC')}
                         AND type != 'QueryStart' AND is_initial_query = 1
-                    WHERE databases = [currentDatabase()]
+                    WHERE has(databases, currentDatabase()) AND length(databases) = 1 + has(databases, '_table_function')
                     GROUP BY kind, code)
                 WHERE failures > 0) AS counted
             ON normalized_query_hash = kind AND exception_code = code
@@ -24,7 +24,7 @@ WITH (
                 AND event_time >= toDateTime({since:DateTime64(6, 'UTC')}) AND event_time <= toDateTime({until:DateTime64(6, 'UTC')})
                 AND event_time_microseconds >= {since:DateTime64(6, 'UTC')} AND event_time_microseconds < {until:DateTime64(6, 'UTC')}
                 AND type IN ('ExceptionWhileProcessing', 'ExceptionBeforeStart') AND is_initial_query = 1
-            WHERE databases = [currentDatabase()] AND NOT match(query_id, {culprit_id_pattern:String}) AND NOT startsWith(query, '/* culprit */'))
+            WHERE has(databases, currentDatabase()) AND length(databases) = 1 + has(databases, '_table_function') AND NOT match(query_id, {culprit_id_pattern:String}) AND NOT startsWith(query, '/* culprit */'))
         ORDER BY place, enough DESC, failures DESC, kind, code
         LIMIT {row_limit:UInt32})) AS picked,
     indexOf(picked.1, cityHash64(query_id, event_time_microseconds)) AS nth

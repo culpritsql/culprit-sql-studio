@@ -12,6 +12,7 @@ use crate::reads::{
 };
 use culprit_model::{
     Error, ErrorCode, GrammarProfile, MeasurementScope, Result, SourceFailure, StateSourceCoverage, UtcInstant,
+    coverage::WhyPartial,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
     time::canonical_time,
 };
@@ -69,6 +70,7 @@ pub async fn capture<R: culprit_protocol::text_query::MeteredQuery>(
     let waits = is_there && current.is_some_and(|row| row.waiting_on_lock == Some(true));
     let mut status = BlockingClosureStatus::NotRead;
     let mut asked = BTreeSet::new();
+    let mut left_out = 0;
     let mut end = None;
     if waits {
         let walk = native_activity::observe_blocking(
@@ -82,7 +84,7 @@ pub async fn capture<R: culprit_protocol::text_query::MeteredQuery>(
             },
         )
         .await?;
-        (status, asked) = (walk.status, walk.asked);
+        (status, asked, left_out) = (walk.status, walk.asked, walk.left_out);
     } else if is_there {
         for row in &mut frame.records {
             if let Some(facts) = &mut row.facts {
@@ -148,7 +150,8 @@ pub async fn capture<R: culprit_protocol::text_query::MeteredQuery>(
     let membership = if is_there { FocusedRequestMembership::Observed } else { FocusedRequestMembership::NotObserved };
     let observations = if membership == FocusedRequestMembership::Observed { frame.observations() } else { vec![] };
     let count = observations.len().try_into().map_err(|_| native::invalid())?;
-    let mut coverage = StateSourceCoverage::observed(SOURCE.into(), count, false);
+    let why = if is_there { WhyPartial::OnlyAsked } else { WhyPartial::RequestsGone };
+    let mut coverage = StateSourceCoverage::partial(SOURCE.into(), count, why);
     if !completion.full_visibility {
         coverage = coverage.with_failure(Some(SourceFailure::missing(ALL_STATS)));
     }
@@ -179,6 +182,7 @@ pub async fn capture<R: culprit_protocol::text_query::MeteredQuery>(
             max_lookups: MAX_BLOCKING_LOOKUPS,
             max_depth: MAX_BLOCKING_DEPTH,
             max_participants: budget.max_snapshot_rows,
+            missing: u32::try_from(left_out).ok().filter(|missing| *missing > 0),
         },
         detail: maintenance_progress,
     })

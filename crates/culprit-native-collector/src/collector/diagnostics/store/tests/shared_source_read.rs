@@ -6,7 +6,7 @@ use crate::capture_fixtures::worker_starvation::worker_starvation_basis;
 use crate::capture_fixtures::worker_starvation::worker_starvation_result;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::{CaptureIdentity, CaptureRevision, identity::SharedResourceKind, plan::digest};
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::{CollectionBudget, CollectionTarget, DiagnosticEvidenceRef, SourcePartition, SourceReadHeader};

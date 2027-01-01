@@ -4,7 +4,8 @@ use culprit_check_kit::wait_policy::{DashboardWaitPolicy, WaitPolicy};
 use culprit_protocol::wait_semantics::WaitRules;
 
 pub static RULES: WaitRules = WaitRules {
-    client_output: None,
+    // YSQL has it from PostgreSQL.
+    client_output: &["Client: ClientWrite"],
     mechanism_for: |_| None,
     class_for: crate::activity::native_wait_class,
     commit_stage_for: |_| None,

@@ -52,17 +52,7 @@ async fn hints_keep_replica_identity_and_hide_oversized_payloads_before_fetching
         &facts[0],
         TuningRow::Hint(value) if value.scope == QueryStoreScope::Unknown
     ));
-    let local_layout = partial_layout(false, &["hint_replica", "runtime_replica"]);
-    let facts = read_kind(&mut FakeRead::new(vec![Ok(vec![null_scope.clone()])]), Kind::Hints, &local_layout, 3)
-        .await
-        .unwrap()
-        .unwrap()
-        .rows;
-    assert!(matches!(
-        &facts[0],
-        TuningRow::Hint(value) if value.scope == QueryStoreScope::Local
-    ));
-    let local_layout = partial_layout(true, &["hint_replica", "runtime_replica"]);
+    let local_layout = partial_layout(&["hint_replica", "runtime_replica"]);
     let facts = read_kind(&mut FakeRead::new(vec![Ok(vec![null_scope])]), Kind::Hints, &local_layout, 3)
         .await
         .unwrap()
@@ -70,6 +60,6 @@ async fn hints_keep_replica_identity_and_hide_oversized_payloads_before_fetching
         .rows;
     assert!(matches!(
         &facts[0],
-        TuningRow::Hint(value) if value.scope == QueryStoreScope::Unknown
+        TuningRow::Hint(value) if value.scope == QueryStoreScope::Local
     ));
 }

@@ -218,7 +218,7 @@ pub(crate) fn focus_from(source: &CollectionDescription, original: ActivityObser
         partition: source.partition.clone(),
         database_writable: snapshot.database_writable,
         source: source.source.clone(),
-        epoch: snapshot.epoch.clone().unwrap(),
+        epoch: snapshot.epoch.clone(),
         original_observed_at: snapshot.at.clone(),
         statement_identity: original.statement_identity.clone(),
         original,

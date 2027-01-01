@@ -2681,7 +2681,7 @@
                   "key": "who.yugabyte.ended",
                   "kind": "catalog"
                 },
-                "text": "YugabyteDB says which statement was ended and how. It doesn't say what else used the memory at that time."
+                "text": "YugabyteDB says which statement was ended and how. No reading shows what else used the memory at that time."
               }
             ]
           },
@@ -2860,7 +2860,7 @@
                   "key": "who.yugabyte.ended",
                   "kind": "catalog"
                 },
-                "text": "YugabyteDB says which statement was ended and how. It doesn't say what else used the memory at that time."
+                "text": "YugabyteDB says which statement was ended and how. No reading shows what else used the memory at that time."
               }
             ]
           },
@@ -3039,7 +3039,7 @@
                   "key": "who.yugabyte.ended",
                   "kind": "catalog"
                 },
-                "text": "YugabyteDB says which statement was ended and how. It doesn't say what else used the memory at that time."
+                "text": "YugabyteDB says which statement was ended and how. No reading shows what else used the memory at that time."
               }
             ]
           },
@@ -3639,7 +3639,7 @@
                   "key": "who.yugabyte.ended",
                   "kind": "catalog"
                 },
-                "text": "YugabyteDB says which statement was ended and how. It doesn't say what else used the memory at that time."
+                "text": "YugabyteDB says which statement was ended and how. No reading shows what else used the memory at that time."
               }
             ]
           },
@@ -3984,6 +3984,7 @@
         "a finding whose statements stopped has nothing to check",
         "query-driven index changes need measured work",
         "what to end or to look at before an index changes",
+        "a fix that can't run where the scan was says where it can",
         "query evidence leads with absolute cost and period",
         "names without the database",
         "identical complete caveats are shown once"

@@ -1,5 +1,5 @@
 //! Observe settings on the selected database and retain per-family coverage.
-use super::{Kind, read, read_current};
+use super::{FamilyRead, Kind, read_family, settle_for_replica};
 use crate::{
     activity::profile::ActivityBinding,
     catalog::settings::{LocalSettingsVersion, MssqlSettingsFormat, SettingRow, SettingsFrame},
@@ -46,7 +46,7 @@ impl Capture {
     fn admit_owner(&self, owner: &Identity) -> Result<()> {
         let (edition, major) = match owner {
             Identity::LocalDatabase(local) => (local.activity.edition, local.activity.major),
-            Identity::Database { .. } => (ENGINE_EDITION_AZURE_SQL_DATABASE, AZURE_SQL_DATABASE_MAJOR),
+            Identity::Database(_) => (ENGINE_EDITION_AZURE_SQL_DATABASE, AZURE_SQL_DATABASE_MAJOR),
             _ => return Err(unsupported()),
         };
         if let Some(profile) = &self.profile {
@@ -54,7 +54,6 @@ impl Capture {
         }
         if let Identity::LocalDatabase(local) = owner
             && !(local.is_qualified()
-                && local.activity.writable == Some(true)
                 && (edition == ENGINE_EDITION_MANAGED_INSTANCE
                     || crate::platform::BOXED_EDITIONS.contains(&edition) && major >= 13))
         {
@@ -68,6 +67,7 @@ impl Capture {
         owner: &Identity,
         kind: Kind,
         rows: &mut Vec<SettingRow>,
+        of_replica: &mut bool,
     ) -> Result<StateSourceCoverage> {
         let source = kind.source().name.to_owned();
         if kind == Kind::Server && !matches!(owner, Identity::LocalDatabase(_)) {
@@ -79,16 +79,18 @@ impl Capture {
         }
         let held = HeldSubject::new(owner, self.profile.as_ref());
         held.admit(io).await?;
-        let result = match owner {
-            Identity::LocalDatabase(local) => read_current(io, kind, remaining, local).await,
-            _ => read(io, kind, remaining).await,
+        let local = match owner {
+            Identity::LocalDatabase(local) => Some(local.as_ref()),
+            _ => None,
         };
+        let result = read_family(io, kind, remaining, local).await;
         held.confirm_after(io, &result)?;
-        let batch = match result {
-            Ok(batch) => batch,
-            Err(error) => return source_failure(source, error, crate::rights::STATE),
+        let FamilyRead { values: batch, properties } = match result {
+            Ok(read) => read,
+            Err(error) => return source_failure(source, error, crate::rights::STATE.named),
         };
         let count = crate::row::narrow::<u32>(batch.len())?;
+        *of_replica |= properties.is_some_and(|point| point.is_readable_replica());
         rows.extend(batch);
         Ok(StateSourceCoverage::collected(source, count))
     }
@@ -124,12 +126,12 @@ impl crate::session::FrozenDeclaration for Capture {
             partition: owner.partition()?,
             observed_from: from.clone(),
             observed_until: from.clone(),
-            database_writable: Some(true),
+            database_writable: owner.database_writable(),
         };
         if let Some(approval) = &self.profile
             && local.is_none()
         {
-            approval.guard().bind_native(&context, io.connection_generation())?;
+            approval.guard().bind_server(&context, owner.unplaced().as_ref(), io.connection_generation())?;
         }
         let version = match local {
             Some(local) => self.profile.as_ref().map(|_| LocalSettingsVersion {
@@ -147,8 +149,12 @@ impl crate::session::FrozenDeclaration for Capture {
         };
         let mut values = Vec::new();
         let mut coverage = Vec::new();
+        let mut of_replica = false;
         for kind in Kind::ALL {
-            coverage.push(self.family(io, &owner, kind, &mut values).await?);
+            coverage.push(self.family(io, &owner, kind, &mut values, &mut of_replica).await?);
+        }
+        if of_replica {
+            settle_for_replica(&mut values);
         }
         context.observed_until = held.clock(io).await?.0;
         if !owner.accepts_observation_bounds(&from, &context.observed_until) {
@@ -170,7 +176,7 @@ impl crate::session::FrozenDeclaration for Capture {
                 (Identity::LocalDatabase(before), Identity::LocalDatabase(after)) => before.completed(after)?,
                 _ => original.context.clone(),
             };
-            approval.guard().verify_final(&context, io.connection_generation())?;
+            approval.guard().verify_server(&context, after.unplaced().as_ref(), io.connection_generation())?;
         }
         Ok(true)
     }

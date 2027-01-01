@@ -1,5 +1,5 @@
 //! A question after the graph costs only its own part. A second time limit ends the questions, and never the answer.
-use super::fixture::{asked, lookup_of, reader};
+use super::fixture::{asked, locked_object, lookup_of, reader};
 use super::metadata_locks::fixture as schema_locks;
 use super::*;
 use crate::request_work::lock_proof::recorded::{recorded, row};
@@ -13,15 +13,18 @@ use std::collections::BTreeMap;
 
 const PROCEDURE: &str = "OBJECT: 5:245575913:0 ";
 const LATE: MissingReason = MissingReason::NotInTime;
-use schema_locks::{AFTER_LOCKS as PROOF, FIRST_LOCKS, LAST_LOCKS, TEXTS};
+use schema_locks::TEXTS;
+const PROOF: usize = TEXTS + 1;
 const OBJECT_NAME: usize = PROOF + 1;
+const FIRST_LOCKS: usize = OBJECT_NAME + 1;
+const LAST_LOCKS: usize = FIRST_LOCKS + 1;
 /// The position of each question among the replies, and the part that depends on it.
 const QUESTIONS: [(usize, AnswerPart); 5] = [
-    (FIRST_LOCKS, AnswerPart::Locks),
-    (LAST_LOCKS, AnswerPart::Locks),
     (TEXTS, AnswerPart::Statements),
     (PROOF, AnswerPart::LockTaker),
     (OBJECT_NAME, AnswerPart::ObjectName),
+    (FIRST_LOCKS, AnswerPart::Locks),
+    (LAST_LOCKS, AnswerPart::Locks),
 ];
 
 fn late() -> ReadError {
@@ -37,14 +40,8 @@ fn everything_arrives() -> (Vec<NativeRow>, Vec<ReadResult<Vec<NativeRow>>>) {
     // The lock belongs to the transaction in which the poll saw the idle session.
     let mut proof = recorded("8v");
     proof["locks"][0]["owner_id"] = "1066".into();
-    replies.push(Ok(vec![row(0, &proof)]));
-    replies.push(Ok(vec![NativeRow::of(&[
-        ("ordinal", Val::Int(0)),
-        ("name", Val::Text("dbo.close_day".into())),
-        ("index_name", Val::Null),
-        ("type", Val::Text("P".into())),
-        ("read_at", Val::Text("2026-11-13T11:00:02.1234567Z".into())),
-    ])]));
+    let named = locked_object(0, "dbo.close_day", None, "P");
+    replies.splice(PROOF..PROOF, [Ok(vec![row(0, &proof)]), Ok(vec![named])]);
     (sessions, replies)
 }
 
@@ -135,13 +132,13 @@ async fn a_question_that_runs_out_of_time_or_is_refused_costs_only_its_own_part(
             // Without the first list of locks, nobody asks for the second one.
             if part == AnswerPart::Locks {
                 // A failed list never returns the trailing source proof.
-                replies.drain(position + 1..PROOF);
+                replies.truncate(position + 1);
             }
             let (read, queries) = follow_up(&sessions, replies).await;
             assert_eq!(read.missing, [MissingPart { part, reason }], "{case}");
             assert_only_this_part_differs(&read, &whole, part, &case);
             // Nothing follows the last question, so nobody has to know the state of the session.
-            let check = u32::from(reason == LATE && position != OBJECT_NAME);
+            let check = u32::from(reason == LATE && part != AnswerPart::Locks);
             assert_eq!(queries, 15 + check - u32::from(position == FIRST_LOCKS), "{case}");
         }
     }
@@ -160,25 +157,39 @@ async fn any_other_stop_ends_the_question_and_nothing_more_is_sent() {
             let error = read.err().unwrap_or_else(|| panic!("question {position} goes on after {stop:?}"));
             assert_eq!(CollectionStop::from_error(&error), stop, "question {position}");
             // Two queries read the sessions, and one reply answers both.
-            let proof_results = if position >= PROOF { 3 } else { 0 };
-            assert_eq!(queries as usize, position + 2 - proof_results, "{stop:?}");
+            assert_eq!(queries as usize, position + 2, "{stop:?}");
         }
     }
 }
 
 #[tokio::test]
 async fn after_the_second_time_limit_nothing_more_is_asked_and_the_graph_stays() {
-    let (sessions, replies) = everything_arrives();
-    let (whole, _) = follow_up(&sessions, replies).await;
-    let (_, mut replies) = everything_arrives();
+    let (sessions, mut replies) = everything_arrives();
     (replies[TEXTS], replies[PROOF]) = (Err(late()), Err(late()));
     replies.truncate(OBJECT_NAME);
     let (read, queries) = follow_up(&sessions, replies).await;
-    let lost = [AnswerPart::Statements, AnswerPart::LockTaker, AnswerPart::ObjectName];
+    let lost = [AnswerPart::Statements, AnswerPart::LockTaker, AnswerPart::ObjectName, AnswerPart::Locks];
     assert_eq!(read.missing, lost.map(|part| MissingPart { part, reason: LATE }));
-    assert_eq!(what_it_says(&read, AnswerPart::Locks), what_it_says(&whole, AnswerPart::Locks));
     assert_eq!((read.frame.rows.len(), read.request_end), (3, BlockingRequestState::SameStatement));
-    assert_eq!(queries, 15, "fourteen questions and the one about the open transaction");
+    assert_eq!(queries, 13, "twelve questions and the one about the open transaction");
+}
+
+/// Their list takes longer the more locks the server holds. So it comes last, and its time limit costs nothing else, even if
+/// it's the second one.
+#[tokio::test]
+async fn a_list_of_schema_locks_that_runs_out_of_time_costs_nothing_else_and_isnt_asked_for_again() {
+    let (sessions, replies) = everything_arrives();
+    let (whole, _) = follow_up(&sessions, replies).await;
+    let (_, mut replies) = everything_arrives();
+    (replies[TEXTS], replies[FIRST_LOCKS]) = (Err(late()), Err(late()));
+    replies.truncate(LAST_LOCKS);
+    let (read, queries) = follow_up(&sessions, replies).await;
+    let lost = [AnswerPart::Statements, AnswerPart::Locks];
+    assert_eq!(read.missing, lost.map(|part| MissingPart { part, reason: LATE }));
+    for part in [AnswerPart::LockTaker, AnswerPart::ObjectName] {
+        assert_eq!(what_it_says(&read, part), what_it_says(&whole, part));
+    }
+    assert_eq!(queries, 15, "one list of locks instead of two, and the question about the open transaction");
 }
 
 /// The chain is gone by the time of the read, and the texts of what the poll saw take too long. What is left still
@@ -186,7 +197,7 @@ async fn after_the_second_time_limit_nothing_more_is_asked_and_the_graph_stays()
 #[tokio::test]
 async fn a_wait_that_is_over_keeps_the_other_parts_too() {
     let (sessions, mut replies) = everything_arrives();
-    let last = replies.split_off(PROOF);
+    let last = replies.drain(PROOF..FIRST_LOCKS).collect::<Vec<_>>();
     let mut replies = super::fixture::replies(vec![], false, false);
     replies.push(Err(late()));
     replies.extend(last);

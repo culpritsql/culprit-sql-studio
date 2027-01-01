@@ -21,6 +21,7 @@ use culprit_protocol::{
     SourcePartition, SourceWorkState,
     collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
     query_definitions::seen::SeenStatement,
+    recipes::WhenBusy,
 };
 use std::{
     collections::BTreeMap,
@@ -67,6 +68,8 @@ pub(super) struct Backend {
     pub(super) keeps_seconds: Mutex<Option<u32>>,
     /// What the sessions of the next read show of a statement.
     pub(super) shows: Mutex<Option<SeenStatement>>,
+    /// The check before each read finds this load too high.
+    pub(super) too_high: Mutex<Option<culprit_model::error::PressureReading>>,
 }
 impl Backend {
     fn database_of(&self, connection: &str) -> DatabaseIdentity {
@@ -125,6 +128,7 @@ impl Backend {
             ended: Mutex::default(),
             keeps_seconds: Mutex::default(),
             shows: Mutex::default(),
+            too_high: Mutex::default(),
         }
     }
 }
@@ -217,6 +221,10 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
         let result = async {
             admission.start.admit(&request.budget).await?.check_start()?;
             self.start(connection)?;
+            let too_high = self.too_high.lock().unwrap().clone();
+            if let Some(load) = too_high.filter(|_| admission.when_busy == WhenBusy::WaitsForRoom) {
+                return Err(load.refusal());
+            }
             self.requests.lock().unwrap().push(request.clone());
             let shown = self.shows.lock().unwrap().take();
             if let (Some(statement), Some(seen)) = (shown, &admission.statements) {

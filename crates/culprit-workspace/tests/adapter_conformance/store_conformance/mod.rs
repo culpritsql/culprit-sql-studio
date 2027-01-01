@@ -35,6 +35,57 @@ pub fn worst_first(output: &culprit_core::DerivedDiagnosis) -> Vec<Value> {
     answers.iter().map(|answer| json!([answer.kind, answer.case_id, "complete", cases, true, true])).collect()
 }
 
+/// Three reads of the log of one server, as the collector makes them. The first one has a failure, the second one only an
+/// entry whose time has no zone, and the third one both.
+pub fn reads_of_a_log() -> [(CollectionDescription, Vec<TelemetryRecord>); 3] {
+    use culprit_native_collector::collector_service::test_support::file_feed::{Fixture, line_at};
+    let entry = |zone| line_at("53200", &format!("2026-11-28 02:00:00.000 {zone}"));
+    [entry("UTC"), entry("CET"), entry("CET") + &entry("UTC")].map(|log| {
+        let folder = Fixture::in_folder("*.json");
+        std::fs::write(folder.path("log").join("server.json"), log).unwrap();
+        folder.read().unwrap()
+    })
+}
+
+/// Which of the reads of a log a store finds for each question about it, asked on a server that has these three.
+pub async fn assert_a_log_is_found_by_what_it_lacks(reader: &EvidenceReader, reads: [&CommittedRange; 3]) {
+    use PublishedResourceContent::{FoundFailures, LoggedFailures, UnusableEntries};
+    let manifest = reads[0].manifest();
+    let mut asked = PublishedResourceQuery {
+        selection: PublishedResourceRequest {
+            as_of: "2030-01-01T00:00:00Z".into(),
+            window: Some(PublishedResourceWindow {
+                from: "2019-01-01T00:00:00Z".into(),
+                until: "2030-01-01T00:00:00Z".into(),
+            }),
+            after: None,
+            page_rows: 8,
+        },
+        recovery_store_id: reads[0].store_id().into(),
+        database: IncidentDatabaseSelector::of(&manifest.source.target).unwrap(),
+        servers: vec![],
+        clock: PublishedResourceClock::Acquisition,
+        content: LoggedFailures,
+        rules: culprit_evidence::analytical::test_support::reader_rules(),
+    };
+    for (content, expected) in [(LoggedFailures, &[0, 1, 2][..]), (FoundFailures, &[0, 2]), (UnusableEntries, &[1, 2])]
+    {
+        asked.content = content;
+        let page = reader.resource_candidates(&manifest.contract, &asked, EvidenceReadBudget::default()).await.unwrap();
+        assert!(page.damaged.told().is_none(), "{content:?}");
+        let mut found = Vec::new();
+        for hint in &page.candidates {
+            let place = reads.iter().position(|read| read.manifest().range_id == hint.position.range_id).unwrap();
+            let read = hint.log.unwrap();
+            let without_zone = read.unusable.map_or(0, |entries| entries.without_zone);
+            assert_eq!((read.failures, without_zone), [(1, 0), (0, 1), (1, 1)][place]);
+            found.push(place);
+        }
+        found.sort_unstable();
+        assert_eq!(found, expected, "{content:?}");
+    }
+}
+
 /// Which analyses a window's read opens first, asked on a server that has one published analysis. They hold the cases of
 /// its answer view in the same order, and the database is found by the name that a person sees.
 pub async fn assert_the_read_begins_with_the_worst(
@@ -56,6 +107,7 @@ pub async fn assert_the_read_begins_with_the_worst(
         },
         recovery_store_id: range.store_id().into(),
         database: Some(IncidentDatabaseSelector::from_route(database).unwrap()),
+        servers: vec![],
         clock: PublishedResourceClock::NativeWindowCandidates,
         content: PublishedResourceContent::DerivedDiagnosis,
         rules: rules.clone(),
@@ -63,7 +115,7 @@ pub async fn assert_the_read_begins_with_the_worst(
     let page = reader.window_analyses(contract, &asked, budget).await.unwrap();
     let told: Vec<_> = worst_first(output).iter().map(|row| json!([row[0], row[1]])).collect();
     let cases = u32::try_from(told.len()).unwrap();
-    assert_eq!(page.counted, CountedWindow { cases, analyses: 1, unread: 0 });
+    assert_eq!(page.counted, CountedWindow { cases, analyses: 1, own: 1, unread: 0 });
     let [listed] = page.listed.as_slice() else { panic!("one analysis: {:?}", page.listed) };
     assert_eq!((listed.range_id.as_str(), listed.cases_until, page.has_more), (range.range_id(), cases, false));
     let held: Vec<_> = listed.cases.iter().map(|case| json!([case.kind, case.case_id])).collect();
@@ -79,6 +131,17 @@ pub async fn assert_the_read_begins_with_the_worst(
     let next = reader.window_analyses(contract, &asked, budget).await.unwrap();
     assert!(next.listed.is_empty() && !next.has_more, "nothing follows the last one");
 
+    // The same analysis, if it is about the server of the database that somebody asks for.
+    let elsewhere = IncidentDatabaseSelector::from_key(&"0".repeat(64)).unwrap();
+    asked.selection.after = None;
+    asked.servers.extend(asked.database.replace(elsewhere));
+    let of_the_server = reader.window_analyses(contract, &asked, budget).await.unwrap();
+    assert_eq!(of_the_server.counted, CountedWindow { own: 0, ..page.counted });
+    assert_eq!(of_the_server.listed, page.listed);
+    asked.servers.clear();
+    let nobody = reader.window_analyses(contract, &asked, budget).await.unwrap();
+    assert!(nobody.listed.is_empty(), "{:?}", nobody.listed);
+
     let display = &output.description.display;
     let alias = &display.connection_alias;
     let mut names = vec![(None, 1), (Some(alias.clone()), 1), (Some(format!("{alias}?")), 0)];
@@ -87,6 +150,7 @@ pub async fn assert_the_read_begins_with_the_worst(
         let asked = FleetResourceQuery {
             selection: WarehouseFleetRequest { as_of: as_of.clone(), ..Default::default() },
             recovery_store_id: range.store_id().into(),
+            content: PublishedResourceContent::All,
             name: name.clone(),
             rules: rules.clone(),
         };

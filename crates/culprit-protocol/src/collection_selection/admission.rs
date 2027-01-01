@@ -70,11 +70,13 @@ where
 
     /// The frozen result must have been collected on the admitted owner.
     /// The reader still names its actual operation when describing the snapshot.
-    pub fn captured_read(&self, context: &crate::NativeReadContext) -> Result<&Focus> {
+    pub fn captured_read(
+        &self,
+        context: &crate::NativeReadContext,
+        hidden_start: Option<&culprit_model::coverage::HiddenStart>,
+    ) -> Result<&Focus> {
         let Self::SourceRead { focus, execution } = self else { return Err(invalid_page()) };
-        if !execution.matches_context(context) {
-            return Err(crate::CollectionStop::SourceChanged.error());
-        }
+        execution.check_answer(context, hidden_start)?;
         Ok(focus)
     }
 }
@@ -123,8 +125,7 @@ where
             }
             CollectionSelection::Activity { focus: None, chain } => chain.is_empty(),
             CollectionSelection::Activity { focus: Some(focus), chain } => {
-                self.subject.require_database()?;
-                focus.has_others_to_ask_about() && focus.accepts_chain(chain)
+                focus.was_seen_in(&self.subject) && focus.starts_a_chain() && focus.accepts_chain(chain)
             }
             CollectionSelection::Snapshot { dataset, input } => {
                 return validate_snapshot(*dataset, input.as_ref(), &self.subject);
@@ -168,3 +169,6 @@ fn validate_snapshot<D: SnapshotAdmission<Row>, Row, Target: SelectionTarget<D, 
     };
     valid.then_some(()).ok_or_else(|| locate_error!(invalid_page()))
 }
+
+#[cfg(test)]
+mod tests;

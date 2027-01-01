@@ -80,7 +80,7 @@ fn bind_frame(frame: OperationalFrame) -> Result<FrozenObservation> {
                 super::MssqlFact::MssqlPoolCurrentScope { authority: Box::new(authority) },
             )
         }
-        None => SourceObservation::snapshot_with_role(snapshot, writable),
+        None => SourceObservation::snapshot_with_role(snapshot, writable).shared_with(frame.shared_with),
     };
     let description =
         CollectionDescription::of_read(frame.context.target, frame.context.partition, source, observation);

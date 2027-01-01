@@ -35,6 +35,42 @@ fn native_attention_and_error_fields_are_exact_and_free_form_messages_never_beco
     assert!(!text.contains("private-sql"));
     assert!(!text.contains("private-message"));
 }
+/// Only the server knows which parts of a batch are values. If it didn't, a value can look like a name.
+#[test]
+fn a_batch_that_the_server_did_not_understand_is_left_out_and_the_event_says_why() {
+    const BROKEN: &str = "SELECT 1 FROM people WHERE name = 'O'Canary'";
+    const BARE: &str = "SELECT 1 FROM people WHERE name = Canary";
+    let understood = |sql: &str| DefinitionPayload::sql_with_grammar(sql, &crate::GRAMMAR);
+    let left_out = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotUnderstood };
+    for (number, severity, sql, expected) in [
+        (102, 15, BROKEN, left_out.clone()),
+        (105, 15, BROKEN, left_out.clone()),
+        (128, 15, "INSERT INTO people VALUES (Canary)", left_out.clone()),
+        (207, 16, BARE, left_out.clone()),
+        (4104, 16, "SELECT 1 FROM people WHERE mail = canary.smith@example.com", left_out.clone()),
+        (213, 16, "INSERT INTO people VALUES (7, Canary, Mary)", left_out.clone()),
+        (243, 16, "SELECT 1 FROM people WHERE name = canary::Mary", left_out.clone()),
+        (4121, 16, "SELECT 1 FROM people WHERE name = J.Canary (2)", left_out.clone()),
+        (8101, 16, "INSERT INTO guests VALUES (Canary, Mary)", left_out.clone()),
+        (8144, 16, "SELECT dbo.greet(Canary, Mary)", left_out.clone()),
+        (10709, 16, "INSERT INTO people (id, name) VALUES (7, Canary, Mary), (8, 'Bob')", left_out.clone()),
+        (8180, 16, BROKEN, left_out),
+        (208, 16, "SELECT 1 FROM people WHERE name = 'Mary'", understood("SELECT ? FROM people WHERE name = '?'")),
+        (2627, 14, "INSERT INTO people VALUES ('Mary')", understood("INSERT INTO people VALUES ('?')")),
+        (50_000, 15, "EXEC dbo.check_name 'Mary'", understood("EXEC dbo.check_name '?'")),
+    ] {
+        let fields = [("error_number", number), ("severity", severity), ("state", 1)]
+            .map(|(name, value)| format!("<data name=\"{name}\"><value>{value}</value></data>"));
+        let said = [("sql_text", sql), ("username", "shop")].map(|(name, value)| {
+            format!("<action name=\"{name}\" package=\"sqlserver\"><value>{value}</value></action>")
+        });
+        let batch = parse(&event("error_reported", None, &(fields.concat() + &said.concat())));
+        assert_eq!(batch.records[0].statement, expected, "{number}: {:?}", batch.issues);
+        let user = batch.records[0].client.as_ref().and_then(|client| client.user.as_deref());
+        assert_eq!(user, Some("shop"), "the event still says who it was");
+        assert!(!serde_json::to_string(&batch.records).unwrap().to_lowercase().contains("canary"));
+    }
+}
 #[test]
 fn deadlocks_reuse_the_native_graph_classifier_and_redaction_without_invented_utc_or_current_actors() {
     let xml = event(

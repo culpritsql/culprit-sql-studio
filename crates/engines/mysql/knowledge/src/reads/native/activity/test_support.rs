@@ -13,6 +13,7 @@ pub fn metadata() -> Metadata {
         connection: ConnectionContext {
             database: DatabaseIdentity::server(crate::ID, "shop", "fixture.invalid", 3306, None),
             database_name: "shop".into(),
+            spelling: crate::names::Spelling::Stored,
             server_id: 1,
             server_name: "fixture".into(),
             connection_id: 90,
@@ -44,6 +45,7 @@ pub fn text(id: u64, event: u64, sql: &str) -> Rec {
         ("thread_id", Value::from(id + 100)),
         ("event_id", Value::from(event)),
         ("timer_start", Value::from(4u64)),
+        ("error", Value::from(0u64)),
         ("info", Value::Null),
         ("sql_text", Value::from(sql)),
         ("sql_text_bytes", Value::from(sql.len() as u64)),
@@ -51,6 +53,11 @@ pub fn text(id: u64, event: u64, sql: &str) -> Rec {
 }
 pub fn row(id: u64, command: &str, current: bool) -> Rec {
     row_with(id, command, current, &[])
+}
+/// The question about some sessions of a chain, as this server gets it.
+pub fn participants_query(sessions: usize, flavor: crate::reads::Flavor, version: &str) -> String {
+    let lists = crate::innodb_transactions::lists::InnodbLists::of(flavor, version);
+    selected_participants_query(sessions, sessions + 1, lists).unwrap()
 }
 /// InnoDB lists an open transaction of the session, which waits for a row if `row_wait_ms` is there.
 pub fn in_transaction(row: Rec, transaction: u64, age_ms: u64, row_wait_ms: Option<u64>) -> Rec {
@@ -74,6 +81,7 @@ pub fn row_with(id: u64, command: &str, current: bool, changes: &[(&str, Value)]
         ("state", Value::from("executing")),
         ("seconds", Value::from(0u64)),
         ("instrumented", Value::from("YES")),
+        ("statement_thread_id", Value::from(id + 100)),
         ("event_id", Value::from(3u64)),
         ("timer_start", Value::from(4u64)),
         ("elapsed_ps", Value::from(10_000_000_000u64)),

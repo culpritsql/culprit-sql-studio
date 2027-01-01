@@ -17,6 +17,8 @@ mod replication;
 mod scripted_profile;
 #[cfg(feature = "native-test-support")]
 pub use replication::{ReplicationQualificationHost, run_replication_qualification};
+#[cfg(all(feature = "native-test-support", debug_assertions))]
+pub mod recorded;
 mod streamed;
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub use streamed::compilation_script;

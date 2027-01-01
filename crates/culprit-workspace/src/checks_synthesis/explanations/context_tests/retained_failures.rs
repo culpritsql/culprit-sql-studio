@@ -41,7 +41,7 @@ async fn history_many(episodes: Vec<DiagnosticEpisode>, sequence: u64) -> Eviden
         input: parent.clone(),
         part: 0,
         parts: 1,
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: revisions
@@ -82,11 +82,14 @@ async fn history_many(episodes: Vec<DiagnosticEpisode>, sequence: u64) -> Eviden
     retained(source, records, sequence).await
 }
 
-/// The report explains what failed. The incident adds when, because a failure like this is over at once.
-fn told_with_its_time(incident: &DerivedIncident, explained: &str) -> String {
+/// The report explains what failed. The incident adds when, because a failure like this is over at once, and the database
+/// if it's about a whole server.
+fn told_with_its_time(incident: &DerivedIncident, explained: &str, database: Option<&str>) -> String {
     let moments = incident.entry.moments.as_ref().expect("a failure of one moment");
     let when = culprit_checks::moments::happened(moments);
-    let sentences: Vec<_> = iter::once(explained.to_owned()).chain(when.iter().map(Message::render)).collect();
+    let place = database.map(|name| format!("It happened in database {name}."));
+    let sentences: Vec<_> =
+        iter::once(explained.to_owned()).chain(place).chain(when.iter().map(Message::render)).collect();
     sentences.join("\n\n")
 }
 
@@ -115,7 +118,7 @@ async fn retained_oom_originals_project_memory_failure_mechanisms_to_gold_withou
                 .entries
                 .iter()
                 .map(|entry| {
-                    let explained = told_with_its_time(incident, entry.explanation.as_str());
+                    let explained = told_with_its_time(incident, entry.explanation.as_str(), None);
                     [entry.title.as_str(), &explained, entry.investigation.as_str(), entry.verify.as_str()]
                         .map(str::to_owned)
                 })
@@ -134,12 +137,12 @@ async fn retained_oom_originals_project_memory_failure_mechanisms_to_gold_withou
 
 #[tokio::test]
 async fn retained_native_failures_across_mssql_postgres_and_mysql_project_to_gold_without_false_timeout_or_ownership() {
-    for (sequence, case, expected_count, names_the_failed) in [
+    for (sequence, case, expected_count, names_the_failed, database) in [
         // Three entries of the same time with the same code.
-        (941_010u64, Case::MysqlError, 1usize, false),
-        (941_020u64, Case::PostgresFailure, 2usize, true),
-        (941_030u64, Case::MssqlExtendedEvent, 2usize, true),
-        (941_040u64, Case::MssqlDatabaseExtendedEvent, 2usize, true),
+        (941_010u64, Case::MysqlError, 1usize, false, None),
+        (941_020u64, Case::PostgresFailure, 2usize, true, Some("affected-app")),
+        (941_030u64, Case::MssqlExtendedEvent, 2usize, true, Some("native-context-only")),
+        (941_040u64, Case::MssqlDatabaseExtendedEvent, 2usize, true, None),
     ] {
         let (source, records) = diagnostic_original_evidence(case);
         let basis = retained(source, records, sequence).await;
@@ -156,15 +159,18 @@ async fn retained_native_failures_across_mssql_postgres_and_mysql_project_to_gol
         assert!(!serialized.contains("private-xe-canary"));
 
         for incident in &output.incidents {
+            // Only its graph says which databases took part in a deadlock of SQL Server.
+            let database = database.filter(|_| incident.victim_summary != t!("native_logs.mssql.deadlock.title"));
             assert!(
                 expected.entries.iter().any(|entry| {
                     incident.victim_summary == entry.title.as_str()
-                        && incident.claimed() == told_with_its_time(incident, entry.explanation.as_str())
+                        && incident.claimed() == told_with_its_time(incident, entry.explanation.as_str(), database)
                         && incident.developer_action == entry.investigation.as_str()
                         && incident.verification == entry.verify.as_str()
                 }),
-                "{case:?}: {}",
-                incident.victim_summary
+                "{case:?}: {} {}",
+                incident.victim_summary,
+                incident.claimed()
             );
             assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished, "{case:?}");
             assert!(incident.blames_no_statement(), "{case:?}");

@@ -1,3 +1,8 @@
 {
-  "_meta": {}
+  "_meta": {
+    "source_hashes": {
+      "incident.native.channel.receiver": "247227bc957e65f77f2adfcd855429fd273dd390118c06f46a9d8e6746e52a23"
+    }
+  },
+  "incident.native.channel.receiver": "Le canal {channel} ne reçoit aucune transaction. Sa dernière erreur d’E/S était {code}."
 }

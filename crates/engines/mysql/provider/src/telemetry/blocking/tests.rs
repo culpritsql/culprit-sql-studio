@@ -6,7 +6,7 @@ use crate::{native::activity::test_support as actor, read::test_support::Read};
 #[cfg(test)]
 use culprit_model::{Counter, plan::DefinitionPayload};
 #[cfg(test)]
-use culprit_mysql_knowledge::reads::capture::profile::measured;
+use culprit_mysql_knowledge::reads::capture::profile::Approved;
 #[cfg(test)]
 use culprit_protocol::{
     CollectionReadFields,
@@ -66,7 +66,12 @@ pub(super) fn waiter(at: &str, payload: bool) -> Rec {
 }
 /// It sleeps in a transaction.
 pub(super) fn holder(at: &str, thread: u64) -> Rec {
-    let row = actor::row_with(2, "Sleep", false, &[("thread_id", thread.into()), ("observed_at", at.into())]);
+    let row = actor::row_with(
+        2,
+        "Sleep",
+        false,
+        &[("thread_id", thread.into()), ("statement_thread_id", thread.into()), ("observed_at", at.into())],
+    );
     actor::in_transaction(row, 420, 90_000, None)
 }
 /// The server keeps the last statement of its thread.
@@ -774,10 +779,10 @@ async fn source_owned_admission_binds_compiled_profile_and_refuses_a_foreign_epo
         let mut native = reader(&request);
         let guard = NativeProfileGuard::new(Arc::new(Approval {
             active: active.clone(),
-            allows_context: move |context: &NativeReadContext| scope.matches_context(context),
+            allows_context: move |context: &NativeReadContext| scope.is_place_of(context),
         }));
         native.connector = Arc::new(
-            native.connector.with_profile(NativeProfile::builtin(guard, || Ok(true)).approved_for(measured::EVERY)),
+            native.connector.with_profile(NativeProfile::builtin(guard, || Ok(true)).approved_for(Approved::EVERY)),
         );
         if admitted {
             let capture = observe_blocking(&mut native).await.unwrap();
@@ -801,7 +806,7 @@ async fn source_owned_admission_binds_compiled_profile_and_refuses_a_foreign_epo
     }));
     let mut native = reader(&request);
     native.connector = Arc::new(
-        native.connector.with_profile(NativeProfile::builtin(guard, || Ok(true)).approved_for(measured::EVERY)),
+        native.connector.with_profile(NativeProfile::builtin(guard, || Ok(true)).approved_for(Approved::EVERY)),
     );
     assert!(native.observe().await.is_err());
     assert_eq!(native.query_count(), 7, "the only charges are the fixture's already accounted setup");

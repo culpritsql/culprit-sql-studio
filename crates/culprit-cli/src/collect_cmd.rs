@@ -87,7 +87,10 @@ pub(crate) struct ResourcesArgs {
 
 impl ResourcesArgs {
     async fn run(self, out: &Out, roster: std::sync::Arc<culprit_model::Roster>) -> Result<u8> {
-        let request = culprit_protocol::ResourceDiscoveryRequest { kind: self.kind, budget: self.budget.budget() };
+        let request = culprit_protocol::ResourceDiscoveryRequest {
+            kind: self.kind,
+            budget: self.budget.budget(CollectionBudget::default()),
+        };
         request.budget.validate()?;
         let workspace = self.identity.configure(Workspace::open(roster)?)?;
         let connections = workspace.connections();
@@ -163,14 +166,15 @@ pub(crate) struct BudgetArgs {
     statement_timeout_ms: u32,
     #[arg(long,default_value_t=CollectionBudget::default().total_timeout_ms,help=culprit_model::t!("collection.cli.timeout"))]
     timeout_ms: u32,
-    #[arg(long,default_value_t=CollectionBudget::default().max_snapshot_rows,help=culprit_model::t!("activity.cli.max_rows"))]
-    max_snapshot_rows: u32,
+    #[arg(long,help=culprit_model::t!("activity.cli.max_rows",sessions=culprit_protocol::activity::MOST_SESSIONS,rows=CollectionBudget::default().max_snapshot_rows))]
+    max_snapshot_rows: Option<u32>,
 }
 impl BudgetArgs {
-    pub(crate) fn budget(&self) -> CollectionBudget {
+    /// `standard` says how many rows the read takes if nobody chose a number.
+    pub(crate) fn budget(&self, standard: CollectionBudget) -> CollectionBudget {
         CollectionBudget {
             page_rows: self.page_rows,
-            max_snapshot_rows: self.max_snapshot_rows,
+            max_snapshot_rows: self.max_snapshot_rows.unwrap_or(standard.max_snapshot_rows),
             page_bytes: self.page_bytes,
             total_bytes: self.max_bytes,
             max_sql_bytes: self.max_sql_bytes,
@@ -241,8 +245,8 @@ impl OnceArgs {
         };
         let request = CollectionRequest {
             subject: requested_subject(self.resource.as_deref())?,
+            budget: self.budget.budget(selection.collection().standard_budget()),
             selection,
-            budget: self.budget.budget(),
         };
         request.validate()?;
         Ok(request)

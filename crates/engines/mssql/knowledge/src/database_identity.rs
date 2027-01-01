@@ -1,12 +1,14 @@
 //! SQL Server logical/physical database authority and fixed governance projections.
 pub mod acquisition;
+pub mod azure;
 pub mod catalog;
 pub mod profile;
 use crate::activity::reads::{IdentityDetail, visibility::MISSING_RIGHT_ERRORS};
 use crate::resources::log_rates;
 use crate::row::{NativeRow, database_writable, integer, invalid_data, optional_text, text};
-use crate::session::{ReadError, SqlServerSession};
-use culprit_model::{DatabaseIdentity, Result};
+use crate::session::SqlServerSession;
+use culprit_model::error::SourceRefusal;
+use culprit_model::{DatabaseIdentity, Error, Result};
 use culprit_protocol::CollectionStop;
 
 /// Existing collector identity admission stays strict even though ordinary history can retain unknown identity.
@@ -36,7 +38,8 @@ pub async fn read_azure_detail(
     reader: &mut impl SqlServerSession,
     detail: GovernanceProjection,
 ) -> Result<GovernanceRead> {
-    let rows = reader.query(&azure_query_detail(detail), vec![], 2).await.map_err(ReadError::into_error)?;
+    let rows =
+        reader.query(&azure_query_detail(detail), vec![], 2).await.map_err(|error| refused(error.into_error()))?;
     let row = current_database_row(&rows, IdentityDetail::AzureDatabase)?;
     let context = DatabaseAuthority::from_governance(row)?;
     let configured_log_rates = if detail == GovernanceProjection::ConfiguredLogRates {
@@ -57,15 +60,37 @@ pub enum GovernanceProjection {
 }
 
 const AZURE_COLUMNS: &str = "database_name,CONVERT(varchar(36),logical_database_guid) AS incarnation,CONVERT(varchar(36),physical_database_guid) AS physical_incarnation,CAST(DATABASEPROPERTYEX(DB_NAME(),'Updateability') AS nvarchar(32)) AS updateability";
+/// Azure SQL Database says here which database this is. Its name alone could belong to another one tomorrow.
+const AZURE_VIEW: &str = "sys.dm_user_db_resource_governance";
 const AZURE_RELATION: &str = "sys.dm_user_db_resource_governance WHERE database_id=DB_ID() AND database_name=DB_NAME()";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DatabaseAuthority {
     pub database: String,
+    /// `logical_database_guid` of Azure SQL Database, "a unique identifier for a user database that remains unchanged through
+    /// the life of a user database". A restart, a failover and another service objective leave it as it is.
+    /// <https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-views/sys-dm-user-db-resource-governor-azure-sql-database>
+    /// No page says what a copy or a restored database gets, so the address of the server has to be the same as well. If a
+    /// database restored under its old name on its old server gets the same one, it counts as the one before. Any other SQL
+    /// Server has none, because its `database_id` is given out again.
     pub incarnation: Option<String>,
     physical_incarnation: Option<String>,
     pub writable: Option<bool>,
     pub edition: i64,
+}
+
+/// Every read of Azure SQL Database asks [`AZURE_VIEW`] in its first statement. If the login lacks a right for that
+/// statement, it's this one.
+pub fn refused(error: Error) -> Error {
+    if !error.is_about_a_right() {
+        return error;
+    }
+    let refused =
+        SourceRefusal::missing_for_every_read(AZURE_VIEW, crate::rights::AZURE_SERVER_STATE.named).into_error();
+    match error.diagnostic().and_then(|diagnostic| diagnostic.class) {
+        Some(class) => refused.with_class(class),
+        None => refused,
+    }
 }
 
 impl DatabaseAuthority {

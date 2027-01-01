@@ -13,8 +13,8 @@ use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_model::Result;
 use culprit_protocol::TelemetryStream;
-use serde_json::{Map, Value};
-use std::sync::Arc;
+use serde_json::{Map, Value, json};
+use std::{collections::BTreeMap, sync::Arc};
 
 // Raw publication rows keep the signed source as a JSON string. Decode only
 // the discriminator for discovery and return the original string for verification.
@@ -38,6 +38,16 @@ impl AdxReadStore {
 
 pub fn new(query: Arc<dyn QueryTransport>, indexes: Arc<ProjectionIndexes>) -> Result<EvidenceReader> {
     Ok(EvidenceReader::new(Arc::new(AdxReadStore::new(query)?), indexes))
+}
+
+/// Adds a parameter for the asked database and for each of its servers, and names them. Without a database there are none.
+fn databases(request: &PublishedResourceQuery, parameters: &mut BTreeMap<String, Value>) -> Vec<String> {
+    let named = request.selectors().enumerate().map(|(at, selector)| {
+        let name = if at == 0 { "pDatabase".to_owned() } else { format!("pServer{at}") };
+        parameters.insert(name.clone(), json!(selector.key()));
+        name
+    });
+    named.collect()
 }
 
 #[async_trait]

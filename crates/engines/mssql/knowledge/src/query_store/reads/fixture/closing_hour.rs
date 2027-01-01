@@ -125,7 +125,8 @@ pub(super) fn about_the_database(sql: &str, newest_plan: Option<i64>, now: DateT
         replica_row(1, 1, None)
     } else if asks("plan_id FROM sys.query_store_plan ORDER BY plan_id DESC") {
         return Some(newest_plan.map(|plan| NativeRow::of(&[("plan_id", Val::Int(plan))])).into_iter().collect());
-    } else if asks("avg_instance_cpu_percent") {
+    } else if asks("avg_instance_cpu_percent") && asks("TOP (1) ") {
+        // The check of the load asks for the newest sample alone. A read of all samples isn't about Query Store.
         replace(&pressure(), &[("sample_at", Val::Text(utc(now))), ("observed_at", Val::Text(utc(now)))])
     } else {
         return None;

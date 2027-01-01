@@ -2,7 +2,10 @@
 use super::*;
 use crate::replication::hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE;
 use crate::replication::samples::MSSQL_AZURE_REPLICA_STATE_SOURCE;
-use culprit_model::{Error, ErrorCode, ErrorDetail, SourceFailure, StateSourceCoverage, coverage::UnreadCount};
+use culprit_model::{
+    Error, ErrorCode, ErrorDetail, SourceFailure, StateSourceCoverage,
+    coverage::{HiddenRows, SourcePart, UnreadCount, WhyPartial},
+};
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -22,7 +25,9 @@ pub enum Part {
         facts: Vec<OwnedSample>,
         /// The numbers that couldn't be read. Their rows are among the facts without them.
         unread: Vec<UnreadCount>,
-        complete: bool,
+        /// Why the names of some groups or replicas are missing.
+        hidden: Option<HiddenRows>,
+        why_partial: Option<WhyPartial>,
         limited: bool,
     },
     Unavailable {
@@ -36,7 +41,21 @@ pub enum Part {
 
 impl Part {
     pub(super) fn observed(selection: Selection, facts: Vec<OwnedSample>, unread: Vec<UnreadCount>) -> Self {
-        Self::Observed { selection, complete: scope_complete(selection, &facts), facts, unread, limited: false }
+        Self::Observed {
+            selection,
+            why_partial: why_partial(selection, &facts),
+            facts,
+            unread,
+            hidden: None,
+            limited: false,
+        }
+    }
+
+    pub(super) fn without_names(mut self, names: Option<HiddenRows>) -> Self {
+        if let Self::Observed { hidden, .. } = &mut self {
+            *hidden = names;
+        }
+        self
     }
 
     /// An answer that can't be used costs only the family that gave it. Its statement has completed, so the session
@@ -115,7 +134,7 @@ impl SelectedRead {
         let mut sources = Vec::new();
         for part in self.parts {
             match part {
-                Part::Observed { selection, facts, unread, complete, limited } => {
+                Part::Observed { selection, facts, unread, hidden, why_partial, limited } => {
                     let source = selection.source();
                     let (qualified, qualification_error) = match &authority {
                         ReadAuthority::Collector => (true, None),
@@ -123,12 +142,12 @@ impl SelectedRead {
                             (*qualified, qualification_error.clone())
                         }
                     };
-                    let mut coverage =
-                        StateSourceCoverage::observed(source.into(), facts.len() as u32, complete && qualified)
-                            .with_unread_counts(unread);
-                    if limited {
-                        coverage.stopped = Some(CollectionStop::RowLimit);
-                    }
+                    let why = why_partial.or((!qualified).then_some(WhyPartial::UnknownServer));
+                    let first = limited.then_some(SourcePart::FirstRows { of: None });
+                    let mut coverage = StateSourceCoverage::collected(source.into(), facts.len() as u32)
+                        .with_part(first.or(why.map(SourcePart::Because)))
+                        .with_unread_counts(unread)
+                        .without_hidden(hidden);
                     if !qualified {
                         coverage = coverage.with_failure(qualification_error);
                     }
@@ -145,7 +164,7 @@ impl SelectedRead {
                     };
                     let source = StateSourceCoverage::unavailable(
                         selection.source().into(),
-                        SourceFailure::of(&error, crate::rights::STATE),
+                        SourceFailure::of(&error, crate::rights::STATE.named),
                         stopped,
                     );
                     sources.push(source.with_refused_answer(&error));
@@ -168,7 +187,7 @@ pub async fn read_selected<R: SqlServerSession>(reader: &mut R, edition: i64, li
         if remaining == 0 {
             return Err(CollectionStop::RowLimit.error());
         }
-        let read = read_for_scope(reader, edition, *selection, remaining, false).await;
+        let read = read_for_scope(reader, edition, *selection, remaining, None).await;
         let (part, _) = Part::of_family(*selection, read)?;
         if let Part::Observed { facts, .. } = &part {
             remaining -= facts.len();
@@ -187,26 +206,31 @@ fn selections(edition: i64) -> Result<&'static [Selection]> {
     }
 }
 
-fn scope_complete(selection: Selection, facts: &[OwnedSample]) -> bool {
-    if facts.is_empty() {
-        return !matches!(selection, Selection::Hyperscale | Selection::AzureLocalState);
-    }
+/// Why replicas or their values can be missing.
+fn why_partial(selection: Selection, facts: &[OwnedSample]) -> Option<WhyPartial> {
     match selection {
-        Selection::Hyperscale | Selection::AzureLocalState => false,
-        Selection::GeoLinks => facts.iter().all(OwnedSample::direction_observed),
+        Selection::Hyperscale | Selection::AzureLocalState => Some(WhyPartial::OneReplica),
+        Selection::GeoLinks => (!facts.iter().all(OwnedSample::direction_observed)).then_some(WhyPartial::LeftOut),
+        Selection::AvailabilityGroup if facts.is_empty() => None,
         Selection::AvailabilityGroup => {
             // Secondary-side visibility is local, not a complete partner inventory. Even a primary cannot
             // establish catalog completeness where replica names/modes or local role are unavailable.
-            facts.iter().any(|fact| {
+            let is_told_by_the_primary = facts.iter().any(|fact| {
                 matches!(fact, OwnedSample::Availability(row)
                     if row.is_local == Some(true) && row.progress.is_primary == Some(true))
-            }) && facts.iter().all(|fact| {
+            });
+            let has_every_value = facts.iter().all(|fact| {
                 matches!(fact, OwnedSample::Availability(row)
                     if row.is_local.is_some() && row.progress.is_primary.is_some()
                         && row.native_name.is_some() && row.progress.mode.is_some() && row.progress.state.is_some()
                         && row.group.as_ref().is_some_and(|context| context.catalog_observed && context.state_observed)
                         && row.replica.as_ref().is_some_and(|context| context.catalog_observed && context.state_observed))
-            })
+            });
+            if is_told_by_the_primary {
+                (!has_every_value).then_some(WhyPartial::LeftOut)
+            } else {
+                Some(WhyPartial::OneReplica)
+            }
         }
     }
 }

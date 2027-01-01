@@ -1,14 +1,14 @@
 //! SQL Server recovery rows and settled native endpoints. The host owns the original activity receipt.
 use super::samples::AvailabilityReplicaSample;
 use culprit_model::{NativeActivityIdentity, ObservationBounds, time::canonical_time};
-use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
 use culprit_protocol::secondary_recovery::{
     RecoveryEndpoint, RecoveryReaderEvidence, RecoveryReaderRole, RecoveryWindow, SecondaryRecoveryPoint,
 };
 use culprit_protocol::{
-    LocalResourceReadScope,
+    MAX_BLOCKING_PARTICIPANTS, NativeReadContext,
     activity::{ACTIVITY_SESSIONS_SOURCE, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
     request_work::NativeRequestOrigin,
+    source_read::SourceReadExecutionScope,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -36,13 +36,17 @@ pub struct MssqlRedoRequest {
     #[serde(deserialize_with = "Option::deserialize")]
     pub reader_session: Option<NativeActivityIdentity>,
 }
+/// Whether SQL Server itself runs this, to repeat on a replica what the primary has changed.
+pub fn is_redo(command: &str) -> bool {
+    matches!(command, "DB STARTUP" | "PARALLEL REDO TASK" | "PARALLEL REDO HELP TASK")
+}
 impl MssqlRedoRequest {
     fn is_valid(&self) -> bool {
         (1..=i16::MAX as u32).contains(&self.session_id)
             && self.request_id <= i32::MAX as u32
             && crate::replication::samples::local_time(&self.session_generation_without_offset)
             && self.started_without_offset.as_deref().is_none_or(crate::replication::samples::local_time)
-            && matches!(self.command.as_str(), "DB STARTUP" | "PARALLEL REDO TASK" | "PARALLEL REDO HELP TASK")
+            && is_redo(&self.command)
             && self
                 .wait_type
                 .as_deref()
@@ -103,13 +107,34 @@ impl MssqlRecoveryEndpoint {
 
 pub type RecoveryRead = SecondaryRecoveryPoint<NativeRequestOrigin, MssqlRecoveryEndpoint>;
 
-/// The answer to a question about the replay of a readable secondary, with the numbers that it lacks.
+/// What the server says about the replay in a database that takes no writes.
+pub enum RecoveryAnswer {
+    Secondary(Box<RecoveryRead>),
+    /// The database is in no availability group of this server. Somebody set it to read-only, or it's a snapshot or the standby
+    /// of a log shipping.
+    NoSecondary(Box<NativeReadContext>),
+}
+impl RecoveryAnswer {
+    pub fn context(&self) -> &NativeReadContext {
+        match self {
+            Self::Secondary(read) => &read.context,
+            Self::NoSecondary(context) => context,
+        }
+    }
+}
+
+/// The answer to a question about the replay of a readable secondary, with the numbers that it lacks and why the names of
+/// the group and the replica are missing.
 pub struct RecoveryCapture {
-    pub read: RecoveryRead,
+    pub answer: RecoveryAnswer,
     pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
+    pub hidden: Option<culprit_model::coverage::HiddenRows>,
 }
 
 impl RecoveryEndpoint for MssqlRecoveryEndpoint {
+    /// The row of the replica has the number of the database and the role.
+    const NAMES_ITS_ROLE: bool = true;
+
     fn observed_at(&self) -> &str {
         &self.observed_at
     }
@@ -169,10 +194,11 @@ impl RecoveryEndpoint for MssqlRecoveryEndpoint {
 /// recovery read on the same read-only member and process epoch.
 pub fn recovery_origin<N: RequestSession, L: ActivityLock>(
     focus: &ActivityRequestFocus<RequestPoint<N, L>>,
-    scope: &LocalResourceReadScope,
+    scope: &SourceReadExecutionScope,
 ) -> culprit_model::Result<NativeRequestOrigin> {
     let origin = focus.request_origin();
-    if scope.database_writable
+    // A whole server has no role. A database has to say that it's a copy.
+    if scope.local().is_some_and(|scope| scope.database_writable != Some(false))
         || !origin.matches_execution(scope)
         || origin.target.engine() != crate::ID
         || origin.actor.request.is_none()
@@ -189,6 +215,29 @@ pub fn recovery_origin<N: RequestSession, L: ActivityLock>(
 mod tests {
     use super::*;
     use crate::test_support::page_waits;
+    use culprit_protocol::LocalResourceReadScope;
+
+    /// Everybody whom this read shows is named as the one that repeats the changes of the primary, so it has to be true.
+    #[test]
+    fn only_sql_servers_own_redo_counts_as_redo() {
+        let mut redo = MssqlRedoRequest {
+            session_id: 31,
+            request_id: 0,
+            session_generation_without_offset: "2020-01-01T00:00:00.000".into(),
+            started_without_offset: None,
+            command: "PARALLEL REDO TASK".into(),
+            wait_type: None,
+            wait_ms: None,
+            wait_resource: None,
+            blocking_session_id: None,
+            reader_session: None,
+        };
+        assert!(redo.is_valid());
+        redo.command = "SELECT".into();
+        assert!(!redo.is_valid());
+        (redo.command, redo.session_id) = ("DB STARTUP".into(), 0);
+        assert!(!redo.is_valid(), "no session has this number");
+    }
 
     #[test]
     fn redo_is_looked_up_only_for_a_request_that_was_seen_among_the_sessions_of_a_replica() {
@@ -197,12 +246,14 @@ mod tests {
         let scope = LocalResourceReadScope {
             target: focus.target.database().unwrap().clone(),
             partition: focus.partition.clone(),
-            database_writable: false,
+            database_writable: Some(false),
+            without_start: None,
         };
+        let recovery_origin = |focus: &_, scope: &LocalResourceReadScope| recovery_origin(focus, &scope.clone().into());
         assert!(recovery_origin(&focus, &scope).is_ok());
         let elsewhere = ActivityRequestFocus { source: "another read".into(), ..focus.clone() };
         assert!(recovery_origin(&elsewhere, &scope).is_err());
-        let primary = LocalResourceReadScope { database_writable: true, ..scope };
+        let primary = LocalResourceReadScope { database_writable: Some(true), ..scope };
         assert!(recovery_origin(&ActivityRequestFocus { database_writable: Some(true), ..focus }, &primary).is_err());
     }
 }

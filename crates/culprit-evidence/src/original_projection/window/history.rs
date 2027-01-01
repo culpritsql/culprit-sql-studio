@@ -139,6 +139,7 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
             totals: None,
             workload: None,
             ranked: None,
+            without_text: None,
             query_inputs: vec![],
             partial: !capture.is_read_complete(),
             limitations: Vec::new(),
@@ -239,6 +240,7 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
             let queries: Vec<_> = recorded.queries.iter().map(|query| query.query).collect();
             if let Some(found) = rank(recorded) {
                 let ids: HashMap<_, _> = queries.into_iter().zip(found.ids).collect();
+                prepared.without_text = found.without_text;
                 match &mut prepared.workload {
                     Some(workload) => {
                         for query in &mut workload.queries {

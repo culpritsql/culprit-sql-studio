@@ -14,7 +14,7 @@
 //! | 14 with up to 3,000 rows each, 6 | 26, 59 | 0.2, 0.5 | 16, 32 |
 //! | 74, 6 | 22, 27 | 0.3, 0.6 | 44, 98 |
 //! | 74, 66 | 28, 33 | 1.4, 147 | 79, 110 |
-use crate::{activity::node_id, family::iso_micros};
+use crate::{activity::node_id, family::iso_micros, own_node::OwnNode};
 use culprit_model::{Counter, Result, time::canonical_time};
 use culprit_protocol::{
     CollectionStop,
@@ -70,6 +70,21 @@ pub(super) struct LockWaits {
     pub is_complete: bool,
     /// These hold so many locks in one tablet that the view can leave out that they wait there.
     pub too_many_locks: BTreeSet<String>,
+}
+
+impl LockWaits {
+    pub fn has_waits_for(&self, transaction: &str) -> bool {
+        self.waits.iter().any(|wait| wait.blocker == transaction)
+    }
+
+    /// Together with a view from a moment before. Each of the two can miss those that the other one has.
+    pub fn and_earlier(mut self, earlier: Self) -> Self {
+        let missing: Vec<_> = earlier.waits.into_iter().filter(|wait| !self.has_waits_for(&wait.blocker)).collect();
+        self.waits.extend(missing);
+        self.is_complete &= earlier.is_complete;
+        self.too_many_locks.extend(earlier.too_many_locks);
+        self
+    }
 }
 
 /// A session of this node that waited for a transaction when the history looked at it.
@@ -133,15 +148,16 @@ fn elapsed(since: &str) -> String {
     format!("GREATEST(floor(extract(epoch FROM seen.now-{since})*1000),0)::bigint::text")
 }
 
-pub(super) fn samples_sql() -> String {
+pub(super) fn samples_sql(node: OwnNode) -> String {
     format!(
         "SELECT DISTINCT ON (h.pid) h.pid::text AS pid,h.wait_event_aux AS tablet,{} AS sampled_at
          FROM pg_catalog.yb_active_session_history h
          WHERE h.sample_time>=pg_catalog.clock_timestamp()-interval '2 seconds'
             AND h.wait_event='ConflictResolution_WaitOnConflictingTxns'
-            AND h.top_level_node_id=pg_catalog.yb_get_local_tserver_uuid()
+            AND h.top_level_node_id={}
          ORDER BY h.pid,h.sample_time DESC LIMIT {}",
         iso_micros("h.sample_time"),
+        node.uuid(),
         MAX_SAMPLES + 1
     )
 }
@@ -160,8 +176,8 @@ pub(super) async fn read_lock_waits<R: QueryRead>(reader: &mut R, own: Vec<Strin
 }
 
 /// `None` if there were more than the read takes.
-pub(super) async fn read_samples<R: QueryRead>(reader: &mut R) -> Result<Option<Vec<Sample>>> {
-    let rows = reader.query(&samples_sql(), MAX_SAMPLES + 1).await?;
+pub(super) async fn read_samples<R: QueryRead>(reader: &mut R, node: OwnNode) -> Result<Option<Vec<Sample>>> {
+    let rows = reader.query(&samples_sql(node), MAX_SAMPLES + 1).await?;
     let samples = rows.iter().map(Sample::decode).collect::<Result<Vec<_>>>()?;
     Ok(Some(samples).filter(|samples| samples.len() <= MAX_SAMPLES))
 }

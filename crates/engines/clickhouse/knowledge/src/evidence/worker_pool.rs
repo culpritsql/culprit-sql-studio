@@ -1,5 +1,12 @@
 //! Deltas from the server's global scheduling pool, independently of any query's thread group.
-use super::*;
+use super::{pressure::SUSTAINED, *};
+use crate::who;
+use culprit_check_kit::incident_limit::Extent;
+use culprit_model::{Severity, message};
+use culprit_protocol::{
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
+    recipes::Asks,
+};
 
 pub use crate::reads::source_id::CLICKHOUSE_WORKER_POOL_WINDOW as CLICKHOUSE_WORKER_POOL_SOURCE;
 pub const CLICKHOUSE_WORKER_POOL_MINUTES: usize = 5;
@@ -23,6 +30,25 @@ pub struct ClickHouseWorkerPoolWindow {
     pub minutes: Vec<ClickHouseWorkerPoolMinute>,
 }
 
+pub const GLOBAL_WORKER_QUEUE_DELAY: ClickHouseKind = ClickHouseKind {
+    of: TroubleOf::Server,
+    opened_by: crate::questions::NODE_HEALTH,
+    asks: Asks::OwnReport,
+    limit: SUSTAINED,
+    responsible: who::BUSY_WORKERS,
+    names: &[],
+    over: IncidentRecovery::Listed(AfterRestart::Over),
+    shown_by: |row| {
+        matches!(row, ClickHouseObservation::WorkerPoolWindow(row) if row.sustained()).then(|| Extent::times(1))
+    },
+    words: InClickHouse {
+        title: || message!("provider.clickhouse.pressure.worker_queue.title"),
+        next_step: || message!("provider.clickhouse.pressure.worker_queue.followup"),
+        severity: Severity::Medium,
+        own_work: ItsOwnWork::No,
+    },
+};
+
 impl ClickHouseWorkerPoolWindow {
     pub(super) fn is_valid(&self) -> bool {
         closed_minute(self.until_minute)
@@ -39,7 +65,7 @@ impl ClickHouseWorkerPoolWindow {
     pub fn complete(&self) -> bool {
         self.is_valid() && self.minutes.len() == CLICKHOUSE_WORKER_POOL_MINUTES
     }
-    pub(super) fn sustained(&self) -> bool {
+    fn sustained(&self) -> bool {
         self.complete() && self.minutes.iter().all(|minute| minute.wait_us >= MATERIAL_WAIT_US_PER_MINUTE)
     }
     pub(crate) fn fits_capture(&self, observed_from: &str) -> bool {

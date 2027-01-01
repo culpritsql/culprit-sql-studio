@@ -158,23 +158,36 @@ pub(in crate::retained_synthesis) fn lend_prepared_original<'a>(
             lend(source, capture, rows, complete, only).map_err(broken)
         }
         Some(TelemetryStream::TuningObservations) => {
-            let rows = scratch.tuning_rows.iter().zip(&scratch.envelopes).map(|(row, (source, key))| LentRow {
-                // What such a row says is a setting of the database that was read.
-                sample: ObservedSample::plain(source, key, MeasurementScope::Database),
-                body: Some(ReadBody::Own(row.fact())),
-                receipt: None,
-            });
+            let rows = scratch.tuning_rows.iter().zip(&scratch.envelopes);
+            let rows = rows.map(|(row, (source, key))| of_a_state(row, source, key));
             lend(source, capture, rows, complete, only).map_err(broken)
         }
         Some(TelemetryStream::SettingObservations) => {
-            let rows = scratch.sources.iter().map(|(source, row)| LentRow {
-                sample: ObservedSample::plain(source, &row.name, row.scope),
-                body: Some(ReadBody::Shared(SharedBody::Setting(row))),
-                receipt: None,
-            });
+            let rows = scratch.sources.iter().map(|(source, row)| of_a_setting(row, source));
             lend(source, capture, rows, complete, only).map_err(broken)
         }
         _ => Err(DeliveryProblem::UnsupportedSchema.error()),
+    }
+}
+
+fn of_a_setting<'a>(row: &'a SettingObservation, source: &'a ObservedSourceId) -> LentRow<'a, EngineFact> {
+    LentRow {
+        sample: ObservedSample::plain(source, &row.name, row.scope),
+        body: Some(ReadBody::Shared(SharedBody::Setting(row))),
+        receipt: None,
+    }
+}
+
+/// What such a row says is a setting of the database that was read.
+fn of_a_state<'a>(
+    row: &'a telemetry::OwnStateObservation,
+    source: &'a ObservedSourceId,
+    key: &'a str,
+) -> LentRow<'a, EngineFact> {
+    LentRow {
+        sample: ObservedSample::plain(source, key, MeasurementScope::Database),
+        body: Some(ReadBody::Own(row.fact())),
+        receipt: None,
     }
 }
 
@@ -207,11 +220,7 @@ fn explain_settings(
     access: EngineAccess,
 ) -> Result<EngineReport> {
     let sources: Vec<_> = rows.iter().map(|row| ObservedSourceId::new(&row.source)).collect();
-    let rows = rows.iter().zip(&sources).map(|(row, source)| LentRow {
-        sample: ObservedSample::plain(source, &row.name, row.scope),
-        body: Some(ReadBody::Shared(SharedBody::Setting(row))),
-        receipt: None,
-    });
+    let rows = rows.iter().zip(&sources).map(|(row, source)| of_a_setting(row, source));
     explain(kind, source, access, |only| lend(source, capture, rows, complete, only))
 }
 
@@ -344,6 +353,36 @@ pub fn explain_setting_rows(
 ) -> Result<EngineReport> {
     let access = EngineAccess::admitted(crate::telemetry::fixture::fixture_engine(source.target.engine()));
     explain_settings(kind, source, &rows_of_a_test(), &rows.iter().collect::<Vec<_>>(), complete, access)
+}
+
+/// Every report that a complete capture can make, from the rows that a test holds.
+#[cfg(any(test, feature = "test-support"))]
+pub fn explain_records(
+    source: &CollectionDescription,
+    records: &[TelemetryRecord],
+) -> Vec<(EngineReportKind, Result<EngineReport>)> {
+    use culprit_evidence::original_projection::state::SnapshotRow as _;
+    let Some(header) = source.observation.snapshot() else { return Vec::new() };
+    let access = EngineAccess::admitted(crate::telemetry::fixture::fixture_engine(source.target.engine()));
+    let capture = rows_of_a_test();
+    let named = |record: &TelemetryRecord| match record {
+        TelemetryRecord::Setting(row) => (ObservedSourceId::new(&row.source), String::new()),
+        TelemetryRecord::Tuning(row) => (ObservedSourceId::new(row.source_name()), row.valid_key().unwrap_or_default()),
+        _ => (ObservedSourceId::new(&source.source), String::new()),
+    };
+    let names: Vec<_> = records.iter().map(named).collect();
+    let rows = || {
+        records.iter().zip(&names).filter_map(|(record, (source, key))| match record {
+            TelemetryRecord::Operational(row) => Some(LentRow::stored(row, row.body.engine_fact())),
+            TelemetryRecord::Setting(row) => Some(of_a_setting(row, source)),
+            TelemetryRecord::Tuning(row) => Some(of_a_state(row, source, key)),
+            _ => None,
+        })
+    };
+    EngineReportKind::of_captures()
+        .filter(|kind| kind.saved().is_some_and(|saved| saved.accepts(&source.target, header).is_ok()))
+        .map(|kind| (kind, explain(kind, source, access, |only| lend(source, &capture, rows(), true, only))))
+        .collect()
 }
 
 #[cfg(any(test, feature = "test-support"))]

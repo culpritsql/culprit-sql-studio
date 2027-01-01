@@ -1,6 +1,6 @@
 //! Source declarations shared by scan, selected reads and replay.
 use culprit_model::{Capability, Result, Source, SourceId, catalog_key};
-use culprit_protocol::{CollectionBudget, CollectionStop, EngineTypes};
+use culprit_protocol::{CollectionBudget, CollectionStop, EngineTypes, activity::MOST_SESSIONS};
 use serde::{Deserialize, de::DeserializeOwned};
 use std::future::Future;
 
@@ -9,6 +9,7 @@ mod catalog;
 mod health;
 mod identity;
 mod live;
+mod node_work;
 mod parameters;
 mod query_log;
 mod reach;
@@ -17,6 +18,7 @@ mod recorded;
 mod recorded_plans;
 mod rows;
 mod scan;
+mod sending_stops;
 pub mod shown;
 pub mod source_id;
 mod validation;
@@ -31,7 +33,7 @@ pub use parameters::{
 pub use query_log::{ComparedPeriods, FamilyPeriods, HISTORY_WORDING};
 pub use reach::{Effort, Reach};
 pub use recipes::{
-    Availability, DECLARED_READS, HISTORY_MINUTES, IDENTITY_READS, MAX_ROWS_PER_SOURCE, Recipe, RecipeKind,
+    Availability, Cost, DECLARED_READS, HISTORY_MINUTES, IDENTITY_READS, MAX_ROWS_PER_SOURCE, Recipe, RecipeKind,
     SCAN_SOURCES, recipes, scan_health_reads,
 };
 pub use recorded::{
@@ -40,8 +42,8 @@ pub use recorded::{
 };
 pub use recorded_plans::sample_examples;
 pub use rows::{
-    ColumnRow, ExampleRow, ExecutionRow, FailureRow, FamilyRow, LiveProcessRow, PlanAvailabilityRow, ProcessRow,
-    ServerVersionRow, TableRow, TerminalPlanRow, TimelineRow,
+    ColumnRow, ExampleRow, ExecutionRow, FailureRow, FamilyRow, LiveProcessRow, NodeStatementRow, PlanAvailabilityRow,
+    ProcessRow, SendingStopRow, ServerVersionRow, TableRow, TerminalPlanRow, TimelineRow,
 };
 pub use scan::acquire;
 pub use validation::{
@@ -97,7 +99,11 @@ pub enum Target {
 pub enum Use {
     Scan,
     Operational(u8),
+    /// Only while a table of the database doesn't send its rows.
+    OperationalTrouble,
     NodeHealth,
+    /// Only while the node is in a trouble that its statements can be named for.
+    NodeTrouble,
     OperationalAndNode(u8),
     QueryFamilies,
     Activity,
@@ -281,6 +287,17 @@ reads! {
     "SELECT ON system.metric_log",
     ClickHouseWorkerPoolMinute => ClickHouseWorkerPoolWindow, Node, NodeHealth, 5, Observation,
     [include_str!("sql/worker_pool_window.sql")];
+    // It goes over the log twice, and both times count. A statement has two rows there, so this is enough for 162,500
+    // statements: five minutes of a node with 540 a second, or its last minute with 2,700 a second. With more it names
+    // nobody. ClickHouse can notice that as late as in the second pass, and then a poll pays for that and the last minute.
+    NodeStatements: CLICKHOUSE_NODE_STATEMENTS, catalog_key!("provider.clickhouse.source.node_statements"), [],
+    "SELECT ON system.query_log",
+    NodeStatementRow => ClickHouseNodeStatement, Node, NodeTrouble, 8, Observation,
+    [include_str!("sql/node_statements.sql")], log(650_000);
+    RunningStatements: CLICKHOUSE_RUNNING_STATEMENTS, catalog_key!("provider.clickhouse.source.running_statements"), [],
+    "SELECT ON system.processes",
+    NodeStatementRow => ClickHouseNodeStatement, Node, NodeTrouble, 8, Observation,
+    [include_str!("sql/running_statements.sql")];
     ActivityMinutes: CLICKHOUSE_ACTIVITY_MINUTES, catalog_key!("provider.clickhouse.source.activity_minutes"), [],
     "SELECT ON system.metric_log",
     ClickHouseActivityMinute => ClickHouseActivityMinute, Database, Operational(1), 128, Observation,
@@ -295,7 +312,7 @@ reads! {
     [include_str!("sql/part_minutes.sql")];
     LiveProcesses: CLICKHOUSE_LIVE, catalog_key!("provider.clickhouse.live"), [Sessions],
     "SELECT ON system.processes",
-    LiveProcessRow => LiveProcessRow, Database, Activity, 200, Projection,
+    LiveProcessRow => LiveProcessRow, Database, Activity, MOST_SESSIONS, Projection,
     [include_str!("sql/live.sql")];
     ViewEvents: CLICKHOUSE_VIEW_EVENTS, catalog_key!("provider.clickhouse.source.view_events"), [],
     "SHOW TABLES + SELECT ON system.query_views_log",
@@ -341,13 +358,18 @@ reads! {
     "SHOW TABLES + SELECT ON system.distribution_queue",
     ClickHouseDistributedQueue => ClickHouseDistributedQueue, Database, Operational(10), 128, Observation,
     [include_str!("sql/distribution_queue.sql")];
+    SendingStops: CLICKHOUSE_SENDING_STOPS, catalog_key!("provider.clickhouse.source.sending_stops"), [],
+    "SELECT ON system.query_log",
+    SendingStopRow => ClickHouseSendingStop, Database, OperationalTrouble, 128, Observation,
+    [include_str!("sql/sending_stops.sql")], log(30_000_000);
     AsyncInserts: CLICKHOUSE_ASYNC_INSERTS, catalog_key!("provider.clickhouse.source.async_inserts"), [],
     "SELECT ON system.asynchronous_insert_log",
     ClickHouseAsyncInsert => ClickHouseAsyncInsert, Database, Operational(11), 128, Observation,
     [include_str!("sql/async_inserts.sql")], log(2_000_000);
     RecordedExecution: CLICKHOUSE_EXECUTION, catalog_key!("provider.clickhouse.source.execution"), [],
     "SELECT ON system.query_log",
-    ExecutionRow => ClickHouseExecution, RecordedRequest, Recorded, 1, Observation, [include_str!("sql/execution.sql")];
+    ExecutionRow => ClickHouseExecution, RecordedRequest, Recorded, 1, Observation,
+    [include_str!("sql/execution.sql")], log(15_000_000);
     QueryMetrics: CLICKHOUSE_QUERY_METRICS, catalog_key!("provider.clickhouse.source.query_metrics"), [],
     "SELECT ON system.query_metric_log",
     ClickHouseQuerySample => ClickHouseQuerySample, RecordedRequest, Recorded, 128, Observation,
@@ -362,7 +384,7 @@ reads! {
     PlanComparison: CLICKHOUSE_PLAN_COMPARISON, catalog_key!("provider.clickhouse.source.plan_comparison"), [],
     "SHOW DATABASES + SELECT ON system.query_log",
     TerminalPlanRow => ClickHousePlanComparison, RecordedRequest, Recorded, 1, Observation,
-    [PLAN_AVAILABILITY_SQL, include_str!("sql/recorded_plans.sql")];
+    [PLAN_AVAILABILITY_SQL, include_str!("sql/recorded_plans.sql")], log(15_000_000);
     QueryFamilies: CLICKHOUSE_QUERY_FAMILIES, catalog_key!("provider.clickhouse.scope"), [],
     "SELECT ON system.query_log",
     FamilyRow => ClickHouseQueryFamily, Database, QueryFamilies, 128, Observation, [include_str!("sql/workload.sql")], log(2_500_000);
@@ -380,7 +402,6 @@ impl DeclaredRead for Activity {
     type DriverRow = ProcessRow;
     const READ: Read = Read {
         statements: &[include_str!("sql/current_work.sql")],
-        row_limit: 128,
         target: Target::ProcessList,
         ..LiveProcesses::READ
     };

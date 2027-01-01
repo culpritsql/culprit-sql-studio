@@ -1,5 +1,10 @@
+use crate::activity::reads::{
+    held::fixture::{metadata as metadata_of_session, with_session},
+    roster::fixture::poll,
+};
 use crate::instance::fixture::{epoch, metadata};
 use crate::local_source::Context;
+use crate::reads::{Answers, CUSTOMER_VALUE};
 use crate::request_work::mssql_request_statement_identity;
 use crate::row::{NativeRow, Val, replace};
 use crate::session::scripted::{FakeRead, refused_only_this_statement};
@@ -115,6 +120,62 @@ pub fn origin_on(owner: &Context, statement: Option<&NativeIdentity>) -> NativeR
     .into_owned()
 }
 
+/// A poll that sees the request which these fixtures select.
+pub fn running(role: &str) -> Answers {
+    poll(vec![request(role)])
+}
+
+/// The same request after so long that the poll keeps the name of its plan.
+pub fn running_for_long(role: &str) -> Answers {
+    let seen = with_session(&request(role), "running");
+    poll(vec![replace(&seen, &[("request_plan_handle", Val::Text("CCDD".into()))])])
+}
+
+fn request(role: &str) -> NativeRow {
+    let request = [
+        ("session_generation", Val::Text("2020-01-01T04:00:00.0030000".into())),
+        ("request_generation", Val::Text("2020-01-01T05:59:00.0030000".into())),
+        ("sql_handle", Val::Text("AABB".into())),
+        ("wait_type", Val::Text("CXCONSUMER".into())),
+        ("blocking_session_id", Val::Int(0)),
+        ("updateability", Val::Text(role.into())),
+    ];
+    replace(&metadata_of_session(42), &request)
+}
+
+/// The same cache row with another statement and plan.
+pub fn with_texts(cache: &NativeRow, sql: &str, xml: &str) -> NativeRow {
+    let bytes = |text: &str| Val::Int((text.encode_utf16().count() * 2) as i64);
+    replace(
+        cache,
+        &[
+            ("plan_bytes", bytes(xml)),
+            ("plan", Val::Text(xml.into())),
+            ("statement_bytes", bytes(sql)),
+            ("source_text_bytes", bytes(sql)),
+            ("text_prefix", Val::Text(sql.into())),
+            ("statement", Val::Text(sql.into())),
+        ],
+    )
+}
+
+/// The first plan is still in its first run, and the second one has a finished run.
+pub fn recordings() -> Vec<Answers> {
+    let ran = |text: &str| text.replace("private-current-request-secret", CUSTOMER_VALUE);
+    let plan = with_texts(&text_of("2020-01-01T06:00:00Z"), &ran(SQL), &ran(XML));
+    [vec![], vec![finished_runs(4)]]
+        .map(|finished| {
+            let mut answers = running("READ_WRITE");
+            answers.extend([
+                (&["work_elapsed_ms"] as &[_], vec![point("2020-01-01T06:00:00Z")]),
+                (&["sys.dm_exec_text_query_plan"], vec![plan.clone()]),
+                (&["sys.dm_exec_query_stats"], finished),
+            ]);
+            answers
+        })
+        .into()
+}
+
 pub fn point(at: &str) -> NativeRow {
     NativeRow::of(&[
         ("ordinal", Val::Int(0)),
@@ -134,6 +195,8 @@ pub fn point(at: &str) -> NativeRow {
         ("checked_wait_type", Val::Null),
         ("checked_wait_resource", Val::Null),
         ("work_database_id", Val::Int(7)),
+        ("work_database_name", Val::Text("shop".into())),
+        ("work_updateability", Val::Text("READ_WRITE".into())),
         ("work_elapsed_ms", Val::Int(60000)),
         ("work_cpu_ms", Val::Int(3200)),
         ("work_reads", Val::Int(9007199254740993)),
@@ -171,18 +234,45 @@ pub fn cache(at: &str, generation: i64) -> NativeRow {
     ])
 }
 
+const OF_FINISHED_RUNS: [&str; 7] = [
+    "plan_handle",
+    "sql_handle",
+    "statement_start_offset",
+    "statement_end_offset",
+    "creation_time",
+    "plan_generation_num",
+    "query_hash",
+];
+
 /// The same plan during its first run. sys.dm_exec_query_stats gets its row only when a run has ended.
 pub fn without_finished_run(row: &NativeRow) -> NativeRow {
-    let counted = [
-        "plan_handle",
-        "sql_handle",
-        "statement_start_offset",
-        "statement_end_offset",
-        "creation_time",
-        "plan_generation_num",
-        "query_hash",
-    ];
-    replace(row, &counted.map(|column| (column, Val::Null)))
+    replace(row, &OF_FINISHED_RUNS.map(|column| (column, Val::Null)))
+}
+
+/// The text and the plan of the request, from a read that asks for the finished runs later.
+pub fn text_of(at: &str) -> NativeRow {
+    text_only(&cache(at, 4))
+}
+
+pub fn finished_runs(generation: i64) -> NativeRow {
+    runs_in(&cache("2020-01-01T06:00:00Z", generation)).pop().unwrap()
+}
+
+/// What the same row shows if only the text and the plan are asked for.
+pub fn text_only(row: &NativeRow) -> NativeRow {
+    let columns = row.columns().filter(|(name, _)| !OF_FINISHED_RUNS.contains(name));
+    NativeRow::of(&columns.map(|(name, value)| (name, value.clone())).collect::<Vec<_>>())
+}
+
+/// The finished runs in the same row. Nothing if none has finished.
+pub fn runs_in(row: &NativeRow) -> Vec<NativeRow> {
+    let columns = row.columns().filter(|(name, _)| OF_FINISHED_RUNS.contains(name));
+    let mut columns: Vec<_> = columns.map(|(name, value)| (name, value.clone())).collect();
+    if columns.iter().any(|(name, value)| *name == "plan_generation_num" && matches!(value, Val::Null)) {
+        return vec![];
+    }
+    columns.push(("compiled_later", Val::Bool(false)));
+    vec![NativeRow::of(&columns)]
 }
 
 pub fn replies() -> Vec<ReadResult<Vec<NativeRow>>> {
@@ -191,9 +281,10 @@ pub fn replies() -> Vec<ReadResult<Vec<NativeRow>>> {
         Ok(vec![epoch(100)]),
         Ok(vec![authority("2020-01-01T06:00:00Z", Some("READ_WRITE"))]),
         Ok(vec![point("2020-01-01T06:00:00.1Z")]),
-        Ok(vec![cache("2020-01-01T06:00:00.2Z", 4)]),
-        Ok(vec![cache("2020-01-01T06:00:00.3Z", 4)]),
+        Ok(vec![text_of("2020-01-01T06:00:00.2Z")]),
+        Ok(vec![text_of("2020-01-01T06:00:00.3Z")]),
         Ok(vec![point("2020-01-01T06:00:00.4Z")]),
+        Ok(vec![finished_runs(4)]),
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
         Ok(vec![authority("2020-01-01T06:00:01Z", Some("READ_WRITE"))]),

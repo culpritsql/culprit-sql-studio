@@ -15,7 +15,8 @@ use crate::{
     reads::{Flavor, session::Target},
 };
 use culprit_model::{
-    Error, ErrorCode, ObservationBounds, Result, SourceFailure, StateSourceCoverage, coverage::HiddenRows,
+    Error, ErrorCode, ObservationBounds, Result, SourceFailure, StateSourceCoverage,
+    coverage::{HiddenRows, SourcePart, WhyPartial},
     time::canonical_time,
 };
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourcePartition};
@@ -56,7 +57,7 @@ impl Context {
         }
         let grants = match before.filter(|before| before.connection.connection_id == connection.connection_id) {
             Some(before) => before.grants.clone(),
-            None => Grants::read(reader, &connection.database_name).await?,
+            None => Grants::read(reader, connection.names()).await?,
         };
         Ok(Self { connection, identity, configuration, grants, observed_at })
     }
@@ -109,6 +110,7 @@ pub async fn capture<R: QueryRead>(reader: &mut R, target: Target<'_>, budget: &
     }
     let before = Context::read(reader, target, None).await?;
     let hidden = before.hidden_events();
+    let names = before.connection.names();
     let mut metadata = MysqlEventsMetadata {
         scheduler_setting: before.configuration.scheduler,
         scheduler_observed_at: before.observed_at.clone(),
@@ -123,12 +125,13 @@ pub async fn capture<R: QueryRead>(reader: &mut R, target: Target<'_>, budget: &
         Ok(true) => match reader
             .read(
                 &jobs::events_query(before.connection.flavor),
-                vec![Value::from(before.connection.database_name.clone()), Value::from((limit + 1) as u64)],
+                vec![Value::from(names.of_programs()?), Value::from((limit + 1) as u64)],
                 limit + 1,
             )
             .await
         {
-            Ok(rows) => {
+            Ok(mut rows) => {
+                names.as_in_the_catalog(&mut rows, &["event_schema"])?;
                 if rows.is_empty() {
                     return Err(invalid());
                 }
@@ -166,17 +169,16 @@ pub async fn capture<R: QueryRead>(reader: &mut R, target: Target<'_>, budget: &
                     }
                     events.push(event);
                 }
-                let truncated = events.len() > limit;
-                let mut coverage = StateSourceCoverage::observed(
-                    MYSQL_SCHEDULED_EVENTS_SOURCE.into(),
-                    events.len().min(limit) as u32,
-                    !truncated && events.iter().all(|event| event.understood()),
-                )
-                .without_hidden(hidden);
-                if truncated {
-                    coverage.stopped = Some(CollectionStop::RowLimit)
-                }
-                coverage
+                let part = if events.len() > limit {
+                    Some(SourcePart::FirstRows { of: None })
+                } else {
+                    let understood = events.iter().all(|event| event.understood());
+                    (!understood).then_some(SourcePart::Because(WhyPartial::NotUnderstood))
+                };
+                let count = events.len().min(limit) as u32;
+                StateSourceCoverage::collected(MYSQL_SCHEDULED_EVENTS_SOURCE.into(), count)
+                    .with_part(part)
+                    .without_hidden(hidden)
             }
             Err(error) => unavailable(error)?,
         },

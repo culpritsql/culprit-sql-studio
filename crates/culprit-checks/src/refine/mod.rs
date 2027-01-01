@@ -13,6 +13,7 @@ pub mod presentation;
 pub mod queries;
 #[cfg(test)]
 pub(crate) mod test_support;
+pub(crate) mod where_to_change;
 pub mod writes;
 
 use crate::table_catalog::TableCatalogIndex;
@@ -27,13 +28,13 @@ use culprit_check_kit::maintenance::RetentionSlotProof;
 use culprit_check_kit::recorded_waits::IntervalHistoryPolicy;
 use culprit_check_kit::settings::parse_epoch_seconds;
 use culprit_check_kit::statement_handle::{Handle, first_verb, statement_handle_of, write_destination};
-use culprit_model::catalog::{ColumnInfo, IndexStat, TableStat};
+use culprit_model::catalog::{ColumnInfo, IndexStat, Setting, TableStat};
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::finding::{
     Finding, FindingCause, FindingFacts, FindingRole, FixActionKind, SubjectKind, WorkloadDependency,
 };
 use culprit_model::plan::{NativePlanFacts, PlanWire, PortablePlan};
-use culprit_model::refinement::RefinementDecision;
+use culprit_model::refinement::{RefinementDecision, WhereToChange};
 use culprit_model::resources::SizeBaseline;
 use culprit_model::waits::WaitStat;
 use culprit_model::workload::{PlanVariant, QueryCosts, QueryStat, Workload};
@@ -378,6 +379,7 @@ pub struct RefineSnapshot<
     invalid_indexes: Vec<&'a IndexStat>,
     columns: &'a [ColumnInfo],
     sizes_before: Option<&'a SizeBaseline>,
+    where_to_change: Option<WhereToChange>,
     taken_at: &'a str,
     statements: RecordedStatements<'a, P, C, V, W>,
 }
@@ -396,6 +398,7 @@ impl<'a> RefineSnapshot<'a> {
             &fields.sources,
         )
         .grown_since(fields.sizes_before.as_ref())
+        .settings(&fields.settings)
     }
 }
 
@@ -419,6 +422,7 @@ impl<'a, P: RefinePlan, C, V, W, Tb: RefineTable> RefineSnapshot<'a, P, C, V, W,
             invalid_indexes: invalid.collect(),
             columns,
             sizes_before: None,
+            where_to_change: None,
             taken_at,
             statements: RecordedStatements::new(workload, sources),
         }
@@ -427,6 +431,11 @@ impl<'a, P: RefinePlan, C, V, W, Tb: RefineTable> RefineSnapshot<'a, P, C, V, W,
     /// The sizes of an earlier read. Without one, no rule can say that a table has grown.
     pub fn grown_since(self, sizes_before: Option<&'a SizeBaseline>) -> Self {
         Self { sizes_before, ..self }
+    }
+
+    /// Without the settings, no rule can say that the scan read a replica.
+    pub fn settings(self, settings: &[Setting]) -> Self {
+        Self { where_to_change: WhereToChange::of(settings), ..self }
     }
 
     fn complete_queries(&self, finding: &impl RefinableFinding) -> LinkedQueries<'a, QueryStat<P, C, V, W>> {
@@ -563,6 +572,7 @@ pub enum RefinePolicy {
     Maintenance(maintenance::Policy),
     Lifecycle(lifecycle::Policy),
     BeforeIndexChange,
+    WhereToChange,
     Presentation(presentation::Policy),
 }
 
@@ -597,6 +607,7 @@ pub const BUILTIN_POLICIES: &[RefinePolicy] = &[
     RefinePolicy::Lifecycle(lifecycle::Policy::IndexWork),
     // After the last rule that takes a fix away.
     RefinePolicy::BeforeIndexChange,
+    RefinePolicy::WhereToChange,
     RefinePolicy::Presentation(presentation::Policy::AbsoluteCost),
     // Wording.
     RefinePolicy::Presentation(presentation::Policy::Names),
@@ -613,6 +624,7 @@ impl RefinePolicy {
             Self::Maintenance(policy) => policy.label(),
             Self::Lifecycle(policy) => policy.label(),
             Self::BeforeIndexChange => "what to end or to look at before an index changes",
+            Self::WhereToChange => "a fix that can't run where the scan was says where it can",
             Self::Presentation(policy) => policy.label(),
         }
     }
@@ -638,6 +650,7 @@ impl RefinePolicy {
             Self::Maintenance(policy) => maintenance::apply(policy, cx, findings),
             Self::Lifecycle(policy) => lifecycle::apply(policy, cx, findings),
             Self::BeforeIndexChange => before_index_change::apply(cx, findings),
+            Self::WhereToChange => where_to_change::apply(cx, findings),
             Self::Presentation(policy) => presentation::apply(policy, cx, findings),
         }
     }

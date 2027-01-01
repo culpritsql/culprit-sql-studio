@@ -1,4 +1,10 @@
-use crate::row::{NativeRow, Val};
+use crate::reads::Answers;
+use crate::row::{NativeRow, Val, replace};
+
+pub mod readable_member;
+
+/// When the recorded samples ended. The window that asks for them ends with the recording's clock.
+pub const RECORDED_AT: [&str; 2] = ["2020-01-01T05:59:15Z", "2020-01-01T05:59:30Z"];
 
 pub fn row(at: &str) -> NativeRow {
     NativeRow::of(&[
@@ -83,4 +89,21 @@ pub fn instance_pressure_row() -> NativeRow {
         ("io_waiter_unknown_durations", Val::Int(0)),
         ("longest_io_related_wait_ms", Val::Null),
     ])
+}
+
+/// What the view has at the recording's clock.
+pub fn recorded_inventory() -> NativeRow {
+    let [first, last] = RECORDED_AT;
+    let times = [("available_until", "2020-01-01T06:00:00Z"), ("selected_first", first), ("selected_last", last)];
+    replace(&inventory_row(), &times.map(|(name, at)| (name, Val::Text(at.into()))))
+}
+
+/// The two statements of a window.
+pub fn window_of(inventory: NativeRow, samples: [NativeRow; 2]) -> Answers {
+    vec![(&["AS retained_count"], vec![inventory]), (&["TOP (@P1) ", "AS sample_at"], samples.into())]
+}
+
+/// The history of a Hyperscale database that writes.
+pub fn primary() -> Answers {
+    window_of(recorded_inventory(), RECORDED_AT.map(|at| readable_member::sample(at, 0)))
 }

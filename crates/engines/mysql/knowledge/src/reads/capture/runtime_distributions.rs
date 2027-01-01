@@ -31,6 +31,7 @@ use crate::{
 use culprit_model::Result;
 use culprit_model::{
     ErrorCode, MeasurementScope, NativeIdentity, ObservationBounds, ResetMarker, SourceFailure, StateSourceCoverage,
+    coverage::{SourcePart, WhyPartial},
     workload::StatementRuntimeDistribution,
 };
 use culprit_protocol::CollectionStop;
@@ -54,7 +55,8 @@ impl DatabaseQuery for RuntimeDistributions {
             return Err(native::invalid());
         }
         let digest_limit = (budget.max_snapshot_rows as usize).div_ceil(2).min(distributions::MAX_DIGESTS);
-        let mut selected = distributions::read_summary(reader, &before.database_name, &columns, digest_limit).await?;
+        let names = before.names();
+        let mut selected = distributions::read_summary(reader, names, &columns, digest_limit).await?;
         let selected_complete = selected.len() <= digest_limit;
         selected.truncate(digest_limit);
         let mut digests = BTreeSet::new();
@@ -88,13 +90,7 @@ impl DatabaseQuery for RuntimeDistributions {
         let histogram_limited = histogram_supported && histogram_digests.len() < digests.len();
         let mut histogram_failure = None;
         if histogram_supported && !histogram_digests.is_empty() {
-            match distributions::read_histograms(
-                reader,
-                &before.database_name,
-                histogram_digests,
-                distributions::MAX_TOTAL_BINS,
-            )
-            .await
+            match distributions::read_histograms(reader, names, histogram_digests, distributions::MAX_TOTAL_BINS).await
             {
                 Ok(histograms) => {
                     for point in histograms {
@@ -114,8 +110,6 @@ impl DatabaseQuery for RuntimeDistributions {
                 Err(error) => return Err(error),
             }
         }
-        let output_truncated = points.len() > budget.max_snapshot_rows as usize;
-        points.truncate(budget.max_snapshot_rows as usize);
         let after = metadata::connection_context(reader, host.target()).await?;
         if !before.same_source(&after) {
             return Err(CollectionStop::SourceChanged.error());
@@ -136,11 +130,10 @@ impl DatabaseQuery for RuntimeDistributions {
             } else {
                 // Native containers, independent resets and monitoring-session membership are not fully qualified.
                 // A bounded successful read is retained as partial evidence, never complete workload coverage.
-                let mut coverage = StateSourceCoverage::observed(source.into(), count, false);
-                if !selected_complete || histogram_limited || output_truncated {
-                    coverage.stopped = Some(CollectionStop::RowLimit);
-                }
-                coverage
+                let is_cut = !selected_complete || histogram_limited;
+                let recorded = SourcePart::Because(WhyPartial::FilteredLog);
+                let part = if is_cut { SourcePart::FirstRows { of: None } } else { recorded };
+                StateSourceCoverage::collected(source.into(), count).with_part(Some(part))
             });
         }
         let database = before.database.clone();

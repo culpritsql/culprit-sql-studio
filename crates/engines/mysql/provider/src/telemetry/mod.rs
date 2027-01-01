@@ -5,11 +5,14 @@ mod blocking;
 pub use blocking::{RowHolder, acquire_blocking_fixture, acquire_row_lock_fixture};
 mod database;
 use culprit_mysql_knowledge::reads::capture::{
-    database::ScheduledEvents, events::DeadlockHistory, runtime_distributions::RuntimeDistributions,
+    database::ScheduledEvents, events::DeadlockHistory, replica_writers::ReplicaWritersRead,
+    runtime_distributions::RuntimeDistributions,
 };
 #[cfg(test)]
 use culprit_mysql_knowledge::reads::capture::{events, runtime_distributions};
 mod instance;
+#[cfg(test)]
+mod lower_case_names;
 #[cfg(test)]
 mod native_tests;
 use culprit_mysql_knowledge::reads::capture::activity::EarlierPolls;
@@ -79,6 +82,8 @@ pub(crate) fn open_capture(
         CaptureSelection::RuntimeDistributions => database::source(connector, RuntimeDistributions, budget),
         CaptureSelection::Jobs => database::source(connector, ScheduledEvents, budget),
         CaptureSelection::GroupMemberLog(read) => database::source(connector, *read, budget),
+        CaptureSelection::ReplicaWriters => database::source(connector, ReplicaWritersRead, budget),
+        CaptureSelection::ConflictLosers(read) => database::source(connector, *read, budget),
         CaptureSelection::Instance { identity, read } => instance::source(connector, identity, read, budget)?,
         CaptureSelection::Paged(kind) => {
             return Ok(MysqlNativeSource::Paged(paged_native_source(connector, kind, budget, remembered.digests)));

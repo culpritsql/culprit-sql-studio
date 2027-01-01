@@ -14,6 +14,7 @@ use culprit_model::Result;
 pub struct Context {
     pub instance: instance::Identity,
     pub metadata: MariadbGaleraMetadata,
+    pub node_name: Option<String>,
 }
 impl Context {
     pub fn same_source(&self, other: &Self) -> bool {
@@ -28,7 +29,8 @@ pub async fn context(reader: &mut impl QueryRead) -> Result<Context> {
     let configuration = one(reader, CONTEXT_SQL, vec![]).await?;
     let instance = platform.identify(reader, &configuration).await?;
     let metadata = decode_metadata(&configuration)?;
-    Ok(Context { instance, metadata })
+    let node_name = configuration.native_text("node_name")?;
+    Ok(Context { instance, metadata, node_name })
 }
 
 pub struct Status(DeclaredStatus);
@@ -42,8 +44,8 @@ impl Status {
         .map(Self)
     }
 
-    pub fn point(&self, from: &str, until: &str) -> Result<MariadbGaleraPoint> {
-        self.0.point(from, until)
+    pub fn point(&self, from: &str, until: &str, node_name: Option<String>) -> Result<MariadbGaleraPoint> {
+        self.0.point(from, until, node_name)
     }
 
     pub fn is_empty(&self) -> bool {

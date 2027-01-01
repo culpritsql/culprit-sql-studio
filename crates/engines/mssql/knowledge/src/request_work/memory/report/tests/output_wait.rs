@@ -1,8 +1,9 @@
 //! A grant held while the client reads the results.
 use super::explain_read;
 use crate::{
-    request_work::memory::{
-        ExecutionGrantState, NativeExecutionGrant, RequestGrantAssociation, report::RequestMemoryEvidence,
+    request_work::{
+        memory::{ExecutionGrantState, NativeExecutionGrant, RequestGrantAssociation, report::RequestMemoryEvidence},
+        participant::Place,
     },
     test_support::request_memory::{access, associated, context, coverage, observation},
 };
@@ -236,7 +237,7 @@ fn another_native_resource_cannot_become_a_waiting_peer_of_the_output_wait_holde
     let holder = output_wait_holder("holder");
     let mut waiter = bound_grant("waiter", ExecutionGrantState::Waiting);
     waiter.resource.as_mut().unwrap().qualifiers.insert("resource_semaphore_id".into(), "1".into());
-    assert!(!holder.shares_admission_resource(&waiter, "db"));
+    assert!(!holder.shares_admission_resource(&waiter, Place::Database("db")));
     let report = explain_read(&[&holder, &waiter], None).unwrap();
     assert_eq!(report.admission_resources.len(), 2);
     assert!(report.admission_resources.iter().all(|resource| resource.participants.len() == 1));

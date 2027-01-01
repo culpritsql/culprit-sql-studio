@@ -6,7 +6,7 @@ use crate::row::{NativeRow, Val, replace};
 use crate::scan::areas::settings::{collect_with, retain_properties};
 use crate::session::ReadError;
 use crate::session::scripted::FakeRead;
-use culprit_model::{Coverage, SourceState};
+use culprit_model::{Coverage, SourceState, catalog::READ_ONLY_SETTING};
 use culprit_protocol::SourceShutdown;
 
 mod probe_coverage;
@@ -34,6 +34,14 @@ async fn configured_effective_secondary_and_native_defaults_keep_their_own_meani
     let mut unknown = server;
     unknown.value_in_use = None;
     assert!(unknown.application().is_none(), "pending configuration cannot stand in for an unknown active value");
+}
+#[test]
+fn a_server_is_asked_for_every_family_and_azure_sql_database_for_none_of_a_server() {
+    let expected = Kind::ALL
+        .map(current_query)
+        .into_iter()
+        .chain([Kind::Database, Kind::Scoped, Kind::QueryStore].map(|kind| query(kind, "")));
+    assert_eq!(statements(), expected.collect::<Vec<_>>());
 }
 #[test]
 fn query_store_configuration_is_not_confused_with_changing_state_or_storage() {
@@ -114,6 +122,27 @@ async fn application_reuses_probe_options_and_reports_each_failed_source() {
         SourceState::Partial
     );
 }
+/// The primary has MAXDOP 4. A database that is only set to read-only works by it too.
+#[tokio::test]
+async fn a_readable_replica_works_by_its_own_value_of_a_scoped_setting() {
+    let own = Val::Text("1".into());
+    for (role, set_to_read_only, for_replicas, works_by) in [
+        ("READ_WRITE", 0, own.clone(), "4"),
+        ("READ_ONLY", 0, own.clone(), "1"),
+        ("READ_ONLY", 0, Val::Null, "4"),
+        ("READ_ONLY", 1, own, "4"),
+    ] {
+        let role_here = [("updateability", Val::Text(role.into())), ("is_read_only", Val::Int(set_to_read_only))];
+        let values = [("value_text", Val::Text("4".into())), ("secondary_value_text", for_replicas)];
+        let rows = [replace(&database(), &role_here), replace(&scoped(), &values)];
+        let mut reader = FakeRead::new(rows.map(|row| Ok(vec![row])).into());
+        let (probe, mut coverage) = (QueryStoreProbe::UnsupportedVersion, Coverage::default());
+        let read = collect_with(&mut reader, target(), true, &probe, &mut coverage, "test grant").await;
+        let found = read.settings.iter().find(|setting| setting.name == "MAXDOP").unwrap();
+        assert_eq!(found.value, works_by, "{role}, is_read_only {set_to_read_only}");
+    }
+}
+
 #[tokio::test]
 async fn unconfirmed_close_discards_every_provisional_native_setting_and_its_coverage() {
     let mut reader = FakeRead::new(vec![Ok(vec![database()]), Ok(vec![scoped()]), Ok(vec![server()])]);
@@ -300,4 +329,19 @@ fn scan_properties_retain_the_original_role_and_catalog_points_in_one_native_int
     assert_eq!(context.observed_until, point.observed_at);
     assert_eq!(read.observation.as_deref(), Some(&point));
     assert_eq!(read.source.records, 1);
+}
+
+/// Whoever sees that nobody can write has to see why. A copy is only read, too, but nobody set it so.
+#[tokio::test]
+async fn a_database_that_somebody_set_to_read_only_says_so_among_its_settings() {
+    for (role, set_to_read_only, says) in
+        [("READ_ONLY", 1, Some("on")), ("READ_ONLY", 0, None), ("READ_WRITE", 0, None)]
+    {
+        let here = [("updateability", Val::Text(role.into())), ("is_read_only", Val::Int(set_to_read_only))];
+        let mut reader = FakeRead::new([replace(&database(), &here), scoped()].map(|row| Ok(vec![row])).into());
+        let (probe, mut coverage) = (QueryStoreProbe::UnsupportedVersion, Coverage::default());
+        let read = collect_with(&mut reader, target(), true, &probe, &mut coverage, "test grant").await;
+        let said = read.settings.iter().find(|setting| setting.name == READ_ONLY_SETTING);
+        assert_eq!(said.map(|setting| &*setting.value), says, "{role}, is_read_only {set_to_read_only}");
+    }
 }

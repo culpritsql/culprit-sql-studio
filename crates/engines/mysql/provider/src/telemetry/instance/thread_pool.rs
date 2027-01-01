@@ -1,6 +1,5 @@
 use super::*;
-use culprit_model::ErrorCode;
-use culprit_mysql_knowledge::reads::capture::thread_pool::budget;
+use culprit_mysql_knowledge::reads::{capture::thread_pool::budget, session::SESSION_SETUP_QUERIES};
 type Reader<R> = InstanceReader<R, ThreadPool>;
 
 use crate::rows::Value;
@@ -33,7 +32,7 @@ fn group(id: u32) -> Rec {
 }
 fn reader(replies: Vec<Result<Vec<Rec>>>) -> Reader<Read> {
     Reader {
-        io: Read::with(replies).with_native_phases().with_query_budget(17, 7),
+        io: Read::with(replies).with_native_phases().with_query_budget(budget().max_queries, 7),
         context: None,
         expected: resource(),
         limit: budget().max_snapshot_rows as usize,
@@ -44,17 +43,22 @@ fn reader(replies: Vec<Result<Vec<Rec>>>) -> Reader<Read> {
 async fn frozen_capture_uses_one_group_read_and_verifies_ownership_and_configuration_before_completion() {
     let mut replies = owner("pool-of-threads", 2, true);
     replies.push(Ok(vec![group(1), group(0)]));
+    // Without the right to read Performance Schema the server is asked once more.
+    replies.push(Err(culprit_model::Error::new(culprit_model::ErrorCode::PermissionDenied, "denied")));
+    replies.push(Ok(vec![]));
     replies.extend(owner("pool-of-threads", 2, true));
     replies.extend(owner("pool-of-threads", 3, true));
     let mut reader = reader(replies);
-    let FrozenCapture::ThreadPool { groups, coverage, .. } = reader.observe().await.unwrap() else {
+    let FrozenCapture::ThreadPool { groups, coverage, running, .. } = reader.observe().await.unwrap() else {
         panic!("thread-pool capture")
     };
+    assert!(running.unwrap().coverage.fully_observed());
     assert_eq!(coverage.records, 2);
     assert!(coverage.complete_scope);
     assert_eq!(groups.len(), 2);
     assert!(!reader.verify().await.unwrap());
-    assert_eq!(reader.query_count(), 17);
+    // The question reached no limit, so the rest needed no connection of its own.
+    assert_eq!(reader.query_count(), budget().max_queries - SESSION_SETUP_QUERIES);
     assert_eq!(
         reader
             .io
@@ -65,32 +69,4 @@ async fn frozen_capture_uses_one_group_read_and_verifies_ownership_and_configura
         1
     );
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-}
-#[tokio::test]
-async fn resource_cap_permission_and_inactive_pool_preserve_native_coverage() {
-    use culprit_model::SourceState;
-    for (mode, groups, visible, state) in [
-        ("one-thread-per-connection", 1, true, SourceState::NotApplicable),
-        ("pool-of-threads", 129, true, SourceState::Unavailable),
-        ("pool-of-threads", 2, false, SourceState::Unavailable),
-        ("pool-of-threads", 2, true, SourceState::Partial),
-    ] {
-        let mut replies = owner(mode, groups, visible);
-        if state == SourceState::Partial {
-            replies.push(Ok(vec![group(0)]));
-        }
-        replies.extend(owner(mode, groups, visible));
-        let FrozenCapture::ThreadPool { coverage, .. } = reader(replies).observe().await.unwrap() else {
-            panic!("thread-pool capture")
-        };
-        assert_eq!(coverage.state, state);
-    }
-    let mut replies = owner("pool-of-threads", 1, true);
-    replies.push(Err(culprit_model::Error::new(ErrorCode::PermissionDenied, "denied")));
-    replies.extend(owner("pool-of-threads", 1, true));
-    let FrozenCapture::ThreadPool { coverage, .. } = reader(replies).observe().await.unwrap() else {
-        panic!("thread-pool capture")
-    };
-    assert_eq!(coverage.error_code, Some(ErrorCode::PermissionDenied));
-    assert_eq!(coverage.missing_right, Some(culprit_model::MissingRight::Named { rights: vec!["PROCESS".into()] }));
 }

@@ -1,6 +1,7 @@
 //! Exact checked index/partition points; NULL/zero wildcard arguments and correlated APPLY are never used.
 //! This reuses the streamed source's native projection and decoder, without visiting every database index.
 use super::{Layout, decode, layout};
+use crate::activity::reads::sql::NO_SPOOLS;
 use crate::catalog::index_operations::{MssqlIndexIdentity, MssqlIndexOperations};
 use crate::row::{NativeRow, decode_row, invalid_data, optional_counter, optional_integer, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
@@ -141,6 +142,8 @@ pub fn object_identity(
     native.is_valid().then_some(native)
 }
 
+/// The index of a page that somebody waits for, so it has to answer while nobody gets a page of tempdb. No server before 2019
+/// can name such a page.
 pub fn query(layout: &Layout, count: usize) -> String {
     let branches = (0..count)
         .map(|ordinal| {
@@ -163,7 +166,7 @@ pub fn query(layout: &Layout, count: usize) -> String {
         })
         .collect::<Vec<_>>()
         .join("\nUNION ALL\n");
-    format!("DECLARE /* culprit */ @at datetime2=SYSUTCDATETIME();\n{branches}\nOPTION(MAXDOP 1,LOOP JOIN)")
+    format!("DECLARE /* culprit */ @at datetime2=SYSUTCDATETIME();\n{branches}\n{NO_SPOOLS}")
 }
 
 #[cfg(test)]

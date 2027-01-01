@@ -2,23 +2,28 @@
 
 use crate::{
     YugabyteCheck,
+    capture_dataset::YugabyteCaptureDataset,
     evidence::{
-        YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YugabyteFact,
+        YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YSQL_ASH_SOURCE, YugabyteFact,
         rows::{OwnRow, ended_query},
         ysql_operational_node,
     },
+    long_waits::LONG_WAITS_SOURCE,
     operational::{OperationalRead, Unsampled, active_samples},
     reads::terminations,
     saved_nodes::SavedNodes,
     scan_sources::{ACTIVITY_HISTORY, TERMINATIONS},
-    storage_wait::YSQL_ASH_SOURCE,
     terminated_queries::subject_key,
 };
 use culprit_check_kit::SharedCheck;
 use culprit_model::{
     Capability, Error, ErrorCode, LocalizedText, Result, Source as DeclaredSource, SourceOutcome, SourceState,
-    StateSourceCoverage, catalog::IndexUsageScope, coverage::read_outcome, derived_diagnosis::EvidenceUse,
-    error_detail::DeliveryProblem, locate_error, message,
+    StateSourceCoverage,
+    catalog::IndexUsageScope,
+    coverage::{WhyPartial, read_outcome},
+    derived_diagnosis::EvidenceUse,
+    error_detail::DeliveryProblem,
+    locate_error, message,
 };
 use culprit_protocol::{
     DatasetFields::{self, *},
@@ -40,7 +45,7 @@ where
     type Recorded = Infallible;
     type Catalog = Self;
 
-    fn use_in_scan(source: SavedSource<Infallible>) -> ScanAnswer<Self, Source, Row> {
+    fn use_in_scan(source: SavedSource<YugabyteCaptureDataset>) -> ScanAnswer<Self, Source, Row> {
         match source {
             SavedSource::Activity => ScanUse::EvidenceOnly(EvidenceUse::Incidents),
             SavedSource::QueryHistory | SavedSource::ResourceHistory | SavedSource::DeadlockHistory => {
@@ -52,23 +57,21 @@ where
                 StatementDefinitions | RetainedPlans | Objects => ScanUse::EvidenceOnly(EvidenceUse::OtherCaptures),
                 MaintenanceProgress => ScanUse::EvidenceOnly(EvidenceUse::Report),
                 Operational => ScanUse::Read(ScanRead::Rows(operational)),
-                Sequences
-                | Cleanup
-                | Replication
-                | CurrentRequestWork
-                | ReadableSecondaryRecovery
-                | NativeFailures
-                | Jobs => ScanUse::NotCollected,
-                Native(dataset) => match dataset {},
+                Sequences | Cleanup | Replication | CurrentRequestWork | ReadableSecondaryRecovery | Jobs => {
+                    ScanUse::NotCollected
+                }
+                NativeFailures | Native(YugabyteCaptureDataset::NodeWork) => {
+                    ScanUse::EvidenceOnly(EvidenceUse::Incidents)
+                }
             },
         }
     }
 
-    fn use_for_a_server(_: SavedSource<Infallible>) -> Option<ScanAnswer<Self, Source, Row>> {
+    fn use_for_a_server(_: SavedSource<YugabyteCaptureDataset>) -> Option<ScanAnswer<Self, Source, Row>> {
         None
     }
 
-    fn supplies(source: SavedSource<Infallible>) -> &'static [DeclaredSource] {
+    fn supplies(source: SavedSource<YugabyteCaptureDataset>) -> &'static [DeclaredSource] {
         match source {
             SavedSource::Snapshot(Operational) => &[TERMINATIONS],
             _ => &[],
@@ -88,7 +91,7 @@ where
         })
     }
 
-    fn rows(source: SavedSource<Infallible>, _: CaptureSubject) -> RowsBySource {
+    fn rows(source: SavedSource<YugabyteCaptureDataset>, _: CaptureSubject) -> RowsBySource {
         match source {
             SavedSource::Snapshot(Operational) => {
                 rows_by_source(OperationalRead::ALL.iter().map(|read| read.source()), DECIDED)
@@ -99,7 +102,7 @@ where
 
     /// The CPU and the memory of the nodes, or why nobody knows them. The host sums up the other rows.
     fn shown_as_recorded(
-        dataset: DatasetFields<Infallible>,
+        dataset: DatasetFields<YugabyteCaptureDataset>,
         capture: &SavedCapture<'_, Self, Source, Row>,
     ) -> Result<Option<Vec<Self>>> {
         if !matches!(dataset, Operational) {
@@ -116,6 +119,7 @@ const DECIDED: &[(&str, RowUse)] = &[
     (YB_SERVERS_METRICS_SOURCE, RowUse::Judged(&[YugabyteCheck::TerminatedQueries.name()])),
     (YB_TERMINATED_QUERIES_SOURCE, RowUse::Judged(&[YugabyteCheck::TerminatedQueries.name()])),
     (YSQL_ASH_SOURCE, RowUse::Judged(&[SharedCheck::SampledShare.name()])),
+    (LONG_WAITS_SOURCE, RowUse::EvidenceOnly(EvidenceUse::Incidents)),
 ];
 
 /// What this node saw in the minutes before the capture.
@@ -198,7 +202,8 @@ fn sampled_sessions<Read, Source, Row: SavedRow>(
     let is_all_there = rows.len() == read.records as usize;
     // A scan reads them under another name.
     let read = StateSourceCoverage { source: ACTIVITY_HISTORY.name.into(), ..read.clone() };
-    let mut outcome = read_outcome(&read, rows.len(), capture.complete)?;
+    let rows_read = rows.len();
+    let mut outcome = read_outcome(&read, rows_read, capture.complete)?;
     let answered = !matches!(outcome.state, SourceState::Unavailable | SourceState::NotApplicable);
     // Without the right to see all sessions, a login gets its own samples only. No share can be made from those.
     if !answered || !is_all_there || read.error_code == Some(ErrorCode::PermissionDenied) {
@@ -206,7 +211,9 @@ fn sampled_sessions<Read, Source, Row: SavedRow>(
     }
     match active_samples(rows) {
         Ok(sampled) => parts.sampled = Some(sampled),
-        Err(Unsampled::Gaps) => outcome.state = SourceState::Partial,
+        Err(Unsampled::Gaps) => {
+            outcome = read_outcome(&read.partial_at_least(WhyPartial::LeftOut), rows_read, capture.complete)?;
+        }
         Err(Unsampled::Interval) => {
             outcome.state = SourceState::Partial;
             outcome.reason = Some(LocalizedText::new(message!("provider.yugabyte.coverage.sampling_interval")));

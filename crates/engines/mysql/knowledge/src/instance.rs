@@ -1,8 +1,7 @@
 //! MySQL server UUIDs and MariaDB server UIDs qualify different native instance identities.
 use crate::{
-    catalog::RESOLVE_SCHEMA,
     galera::MARIADB_SERVER_UID_NAMESPACE,
-    invalid,
+    invalid, names,
     reads::{Flavor, NativeEvidenceRow, has_mariadb_uid, row_flag, row_integer, row_text},
 };
 use culprit_model::{NativeIdentity, Result, SharedResourceIdentity, SharedResourceKind};
@@ -11,8 +10,6 @@ pub const PLATFORM_SQL: &str = "SELECT VERSION() AS version, @@performance_schem
             CONNECTION_ID() AS connection_id, CURRENT_USER() AS login,
             @@GLOBAL.server_id AS server_id, @@hostname AS server_name,
             DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at";
-
-pub const UPTIME_SHOW_SQL: &str = "SHOW GLOBAL STATUS LIKE 'Uptime'";
 
 /// The existing native identifier availability policy, shared by discovery and local ownership.
 pub fn configuration_query(flavor: Flavor, version: &str) -> Option<&'static str> {
@@ -43,26 +40,32 @@ pub const INNODB_READ_ONLY: &str = "COALESCE(NULL/*!50700 ,@@GLOBAL.innodb_read_
 
 pub fn connection_context_sql() -> String {
     format!(
-        "SELECT ({RESOLVE_SCHEMA}) AS database_name,
+        "SELECT {database},
           @@GLOBAL.server_id AS server_id, @@hostname AS server_name, CONNECTION_ID() AS connection_id,
           VERSION() AS version, CURRENT_USER() AS login, @@performance_schema AS performance_schema,
           @@GLOBAL.read_only AS read_only, {INNODB_READ_ONLY} AS innodb_read_only,
-          DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at"
+          DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at
+         FROM {}",
+        names::database(),
+        database = names::COLUMNS
     )
 }
 
 /// Whether the server takes no writes. An Aurora reader says so only in `innodb_read_only`. Where that one is unknown,
 /// `read_only` decides alone.
 pub fn reads_only(row: &impl NativeEvidenceRow, server: &str, storage: &str) -> Result<bool> {
-    let server = row_flag(row, server)?;
+    let server = refuses_writes(row, server)?;
     let storage = if row.unsigned(storage)?.is_some() { row_flag(row, storage)? } else { false };
     Ok(server || storage)
 }
 
-/// Which server the session is on, and with `include_clock` the second of this answer.
-pub fn member_sql(member_expr: &str, include_clock: bool) -> String {
-    let clock_projection = if include_clock { ", UNIX_TIMESTAMP() AS observed_second" } else { "" };
-    format!("SELECT {member_expr} AS native_member{clock_projection}")
+/// Since MariaDB 12.0 `read_only` is a word, and there are more ways to turn it on than one.
+/// https://mariadb.com/docs/server/server-management/variables-and-modes/server-system-variables#read_only
+pub(crate) fn refuses_writes(row: &impl NativeEvidenceRow, field: &str) -> Result<bool> {
+    match row.native_text(field) {
+        Ok(Some(word)) if word.starts_with(|first: char| first.is_ascii_alphabetic()) => Ok(word != "OFF"),
+        _ => row_flag(row, field),
+    }
 }
 
 /// Fixed server startup time in whole Unix seconds from a single query where both `Uptime` and `UNIX_TIMESTAMP()`
@@ -71,7 +74,7 @@ pub fn process_started_sql(flavor: Flavor) -> String {
     started_sql("", flavor)
 }
 
-/// The same with the answer to [`member_sql`].
+/// The same, and which server the session is on.
 pub fn started_member_sql(flavor: Flavor, member_expr: &str) -> String {
     started_sql(&format!("{member_expr} AS native_member, "), flavor)
 }
@@ -89,13 +92,6 @@ fn started_sql(first: &str, flavor: Flavor) -> String {
 
 pub fn decode_process_started(row: &impl NativeEvidenceRow) -> Result<u64> {
     row_integer(row, "observed_second")?.checked_sub(row_integer(row, "uptime")?).ok_or_else(invalid)
-}
-
-pub fn decode_uptime_show(row: &impl NativeEvidenceRow) -> Result<u64> {
-    if row_text(row, "variable_name")? != "Uptime" {
-        return Err(invalid());
-    }
-    row_integer(row, "value")
 }
 
 pub struct DecodedPlatform {

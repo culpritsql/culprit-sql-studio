@@ -202,6 +202,7 @@ fn payload_reason(reason: PayloadUnavailable) -> Message {
         PayloadUnavailable::BeingChanged => message!("engine.cached_plans.reason.being_changed"),
         PayloadUnavailable::SeveralStatements => message!("engine.cached_plans.reason.several_statements"),
         PayloadUnavailable::SessionMovedOn => message!("engine.cached_plans.reason.session_moved_on"),
+        PayloadUnavailable::NotUnderstood => message!("engine.cached_plans.reason.not_understood"),
     }
 }
 

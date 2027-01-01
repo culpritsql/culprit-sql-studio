@@ -35,7 +35,7 @@ mod readable_secondary_recovery;
 mod retained_failures;
 mod transaction_metadata;
 use super::*;
-use crate::checks_synthesis::case_reading::{Claimed, Ran, TakingPart, judged};
+use crate::checks_synthesis::case_reading::{Claimed, Ran, TakingPart, judged, only_the_retainer};
 use crate::collected_evidence::RetainedEvidenceFixture as Fixture;
 use culprit_core::evidence::EvidenceCapture;
 
@@ -138,7 +138,7 @@ fn blocking_answer(
 /// What the polls left after they had seen nobody wait for 16 minutes. An incident goes on until 15 of them have passed,
 /// because the next request can wait for the same in a moment. No test sits through them.
 fn after_quiet_minutes(episode: &DiagnosticEpisode) -> PollWatch {
-    let scope = &episode.latest.source_scope_id;
+    let scope = (&episode.scope.partition, episode.latest.source_scope_id.as_str());
     let mut watch = culprit_checks::blocking::watched(None, scope, &episode.last_seen_at, true);
     watch.reached.polls += 16;
     watch.reached.covered_ms = Counter::new(16 * 60 * 1_000);
@@ -165,7 +165,7 @@ fn answered_lock_wait(
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: basis.source().target.clone(),
         input: basis.original().clone(),
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![episode],
@@ -224,7 +224,7 @@ fn active_checkpoint(revisions: &[DiagnosticRevision]) -> DiagnosticCheckpointPa
         input: latest.latest.capture_ref(),
         part: 0,
         parts: 1,
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: episodes.filter(DiagnosticEpisode::retained_in_checkpoint).collect(),
@@ -235,13 +235,22 @@ fn active_checkpoint(revisions: &[DiagnosticRevision]) -> DiagnosticCheckpointPa
 }
 /// The only incident of these originals. The part that names somebody can't be used, so it blames nobody.
 #[track_caller]
+/// Without the row that opened it, nobody knows who took part.
+fn without_its_opening(captures: &[&EvidenceCapture]) {
+    let incident = without(CasePart::Opening, captures);
+    assert!(incident.case.participants.is_empty());
+    assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
+}
+/// The row that opened it still says who keeps the old rows.
+fn without_a_tempdb_answer(captures: &[&EvidenceCapture]) {
+    only_the_retainer(&without(tempdb_answer(), captures));
+}
 fn without(part: CasePart, captures: &[&EvidenceCapture]) -> DerivedIncident {
     let mut diagnosis = project(captures, vec![]).unwrap();
     diagnosis.validate().unwrap();
     let incident = diagnosis.incidents.pop().unwrap();
     assert!(diagnosis.incidents.is_empty());
     assert!(goes_without(&incident, part), "{:?}", incident.entry.reasons);
-    assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
     assert!(incident.blames_no_statement());
     incident
 }
@@ -315,7 +324,7 @@ fn task_episode(original: &NativeProjection<'_>, page: &NativeProjection<'_>) ->
             parent: Box::new(parent),
             page: Box::new(page_reference.clone()),
             task: Box::new(task.clone()),
-            database_writable: true,
+            database_writable: Some(true),
         })),
         culprit_model::UtcInstant::parse(&task.observed_at).unwrap(),
         page_reference,
@@ -339,7 +348,7 @@ async fn each_reopened_task_prerequisite_checks_the_native_role_before_a_holder_
     else {
         panic!()
     };
-    *database_writable = !*database_writable;
+    *database_writable = database_writable.map(|writable| !writable);
     let forged = DiagnosticEpisode::start(
         authentic.scope.clone(),
         substituted,
@@ -408,13 +417,13 @@ async fn task_point_incident_uses_its_authenticated_activity_parent_for_the_vict
     assert!(incident.others().is_empty());
     assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
     let wrong_revision = history(wrong_episode, 850_004).await;
-    assert!(without(CasePart::Opening, &[&wrong_revision, &activity, &pages]).case.participants.is_empty());
+    without_its_opening(&[&wrong_revision, &activity, &pages]);
     let missing = project(&[&revisions, &pages], vec![DerivedContextIssue::MissingOriginal]).unwrap();
     assert!(missing.incidents[0].case.participants.is_empty());
     let TelemetryRecord::Activity(changed) = &mut changed_records[0] else { panic!() };
     changed.key.session.generation = "a-different-native-login".into();
     let changed = retained(changed_source, changed_records, 850_001).await;
-    assert!(without(CasePart::Opening, &[&revisions, &changed, &pages]).case.participants.is_empty());
+    without_its_opening(&[&revisions, &changed, &pages]);
 }
 
 async fn temporary(
@@ -550,9 +559,9 @@ async fn completed_tempdb_answer_retains_only_its_exact_checked_native_requests_
         let revisions = history(answered(episode, answer), 860_003).await;
         let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
         let incident = &output.incidents[0];
-        let [participant] = incident.case.participants.entries.as_slice() else {
-            panic!("both tasks are of one request")
-        };
+        // Both tasks are of one request. The other participant is the session that keeps the old rows.
+        let participant = incident.only(Role::Contributor);
+        assert_eq!(incident.others().len(), 2);
         assert!(incident.with(Role::Affected).is_empty(), "an old cleanup boundary does not identify a victim query");
         assert_eq!(incident.case.status, DerivedAttributionStatus::CandidatesOnly);
         assert!(!participant.is_responsible(), "task counters never prove which statement took the pages");
@@ -563,8 +572,7 @@ async fn completed_tempdb_answer_retains_only_its_exact_checked_native_requests_
         assert!(participant.statements.iter().all(|known| known.statement().identity.is_some()));
         assert_eq!(incident.entry.analysis, DiagnosticAnalysisStatus::Recorded);
         let missing = project(&[&revisions, &basis], vec![DerivedContextIssue::MissingOriginal]).unwrap();
-        assert!(missing.incidents[0].case.participants.is_empty());
-        assert_eq!(missing.incidents[0].case.status, DerivedAttributionStatus::Unestablished);
+        only_the_retainer(&missing.incidents[0]);
         assert!(!missing.incidents[0].entry.reasons.is_empty());
     }
 }
@@ -582,7 +590,7 @@ async fn a_full_task_roster_cannot_back_an_answer_that_omits_a_checked_request_o
         assert!(forged.is_valid(), "the mismatch requires the independently reopened result");
         let revisions = history(answered(episode.clone(), forged), 860_011 + index as u64).await;
         // A self-consistent saved claim must agree with the complete original roster.
-        without(tempdb_answer(), &[&revisions, &basis, &result]);
+        without_a_tempdb_answer(&[&revisions, &basis, &result]);
     }
 }
 
@@ -649,7 +657,7 @@ async fn tempdb_answer_cannot_promote_an_unchecked_or_missing_request_by_asserti
     answer.checked_task_contexts = vec![original.reference(position).unwrap()];
     assert!(answer.is_valid(), "structural reference membership alone is not native request qualification");
     let revisions = history(answered(episode, answer), 860_004).await;
-    without(tempdb_answer(), &[&revisions, &basis, &result]);
+    without_a_tempdb_answer(&[&revisions, &basis, &result]);
 }
 
 #[tokio::test]
@@ -670,7 +678,7 @@ async fn a_missing_first_task_row_does_not_hide_an_independently_authenticated_c
     let output = project(&[&revisions, &basis, &partial], vec![]).unwrap();
     assert!(!output.description.input_read_complete);
     let incident = &output.incidents[0];
-    let [visible] = incident.case.participants.entries.as_slice() else { panic!("{:?}", incident.case.participants) };
+    let visible = incident.only(Role::Contributor);
     assert_eq!(visible.receipts().collect::<Vec<_>>(), [&checked[1]]);
     assert_native_caller(visible);
     assert!(!visible.is_responsible());
@@ -683,7 +691,7 @@ async fn a_missing_first_task_row_does_not_hide_an_independently_authenticated_c
         TemporaryResourceContribution::Unresolved { mechanism };
     assert!(hidden.is_valid());
     let forged = history(answered(episode, hidden), 860_006).await;
-    without(tempdb_answer(), &[&forged, &basis, &partial]);
+    without_a_tempdb_answer(&[&forged, &basis, &partial]);
 }
 
 #[tokio::test]
@@ -841,7 +849,11 @@ async fn current_request_work_preserves_native_coverage_limits_without_inventing
     let explanation = current_work(&original, 0, owner, &roster).unwrap();
     assert!(!report.limitations.is_empty());
     assert_eq!(explanation.limitations, report.limitations.iter().map(|text| text.message()).collect::<Vec<_>>());
-    assert!(explanation.participants.is_empty());
+    // The poll that saw the request never has its statement. The read about its work does.
+    let request = explanation.only(Role::Affected);
+    assert_eq!(request.session_id().as_deref(), Some(report.entries[0].actor.session.id.as_str()));
+    assert_eq!(request.sql(), Some(&report.entries[0].statement));
+    assert_eq!(explanation.participants.entries.len(), 1);
     assert_eq!(judged(&explanation).verdict.status, DerivedAttributionStatus::Unestablished);
 }
 
@@ -868,7 +880,7 @@ async fn archived_long_request_uses_the_timer_of_its_own_disk_temporary_stage() 
     let measured =
         t!("view.current_request_work.stage.disk_temp_timed", elapsed = culprit_model::format::duration(250.0));
     assert!(explanation.claimed().contains(&measured));
-    assert!(explanation.participants.is_empty());
+    assert!(explanation.others().is_empty(), "what a request did names nobody who made it slow");
 }
 
 mod execution_profiles;

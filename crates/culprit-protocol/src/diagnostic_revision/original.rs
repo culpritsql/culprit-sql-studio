@@ -1,6 +1,6 @@
 //! A qualified native inventory describes recovery for every episode observed by the same collection.
 //! Event and history timestamps alone never prove that a current condition cleared.
-use super::{Comparison, EpisodeHistory, ReadLacks, RecoveryBasis, RevisionSignal};
+use super::{Comparison, EpisodeHistory, MomentTime, ReadLacks, RecoveryBasis, RevisionSignal};
 use crate::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticRecoveryProof, NativeRecordIdentity,
     StateSnapshotDescription,
@@ -31,12 +31,28 @@ impl OriginalAcquisition {
         matches!(self, Self::Snapshot(inventory) if inventory.complete.contains_key(source))
     }
 
+    /// Where the server lists this row, if the read shows everything that is there. The next read can then confirm it.
+    pub(super) fn whole_source_of<'a>(&self, row: &'a NativeRecordIdentity) -> Option<&'a str> {
+        match row {
+            NativeRecordIdentity::Operational { source, .. } | NativeRecordIdentity::Replication { source, .. } => {
+                self.has_all_of(source).then_some(source)
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn observe_healthy(&mut self, reference: &DiagnosticEvidenceRef) -> Result<()> {
         let Self::Snapshot(inventory) = self else { return Err(invalid_page()) };
         if inventory.healthy.insert(reference.native_key.clone(), reference.clone()).is_some() {
             return Err(invalid_page());
         }
         Ok(())
+    }
+
+    /// The time since when the read has every entry of a log, if it left out the older ones.
+    pub(super) fn read_back_to(&self, source: &str) -> Option<&MomentTime> {
+        let Self::Snapshot(inventory) = self else { return None };
+        inventory.read_back_to.get(source)
     }
 
     /// The row shows a trouble, which can be another one than before.
@@ -62,6 +78,8 @@ pub struct RecoveryInventory {
     complete: BTreeMap<String, SourceState>,
     /// What the others lack that were read at all.
     partial: BTreeMap<String, ReadLacks>,
+    /// Since when the logs are complete that are too long for one read.
+    read_back_to: BTreeMap<String, MomentTime>,
     declared: usize,
     healthy: HashMap<NativeRecordIdentity, DiagnosticEvidenceRef>,
     troubled: HashSet<NativeRecordIdentity>,
@@ -85,11 +103,17 @@ impl RecoveryInventory {
             .collect();
         let lacks = |coverage: &StateSourceCoverage| Some((coverage.source.clone(), ReadLacks::of_source(coverage)?));
         let partial = snapshot.sources.iter().filter_map(lacks).collect();
+        let since = |coverage: &StateSourceCoverage| {
+            let since = coverage.unread_log.as_deref()?.read_back_to().transpose()?;
+            Some(since.map(|since| (coverage.source.clone(), since)))
+        };
+        let read_back_to = snapshot.sources.iter().filter_map(since).collect::<Result<_>>()?;
         Ok(Self {
             from: UtcInstant::parse(&snapshot.observed_from)?,
             until: UtcInstant::parse(&snapshot.observed_until)?,
             complete,
             partial,
+            read_back_to,
             declared: snapshot.sources.len(),
             healthy: HashMap::new(),
             troubled: HashSet::new(),
@@ -231,29 +255,33 @@ impl RecoveryInventory {
             return false;
         }
         let read_afterwards = || self.was_read_after(scope, history);
-        // The counters of one subject are exact, whatever the read had no room for.
-        if let DiagnosticRecoveryProof::ObservedHealthySubject { compared_with: Some(_), observed_at, .. } = proof {
-            return observed_at == &self.until && read_afterwards();
+        // A row is exact about its own subject, whatever the read had no room for or the login may not see beside it.
+        if let DiagnosticRecoveryProof::ObservedHealthySubject { compared_with, observed_at, .. } = proof {
+            let is_read =
+                self.complete.get(source) == Some(&SourceState::Collected) || self.partial.contains_key(source);
+            return (compared_with.is_some() || is_read) && observed_at == &self.until && read_afterwards();
         }
-        let Some(state) = self.complete.get(source) else { return false };
+        if !self.complete.contains_key(source) {
+            return false;
+        }
         match (proof, history.signal.recovery_basis()) {
             (DiagnosticRecoveryProof::CompleteScope { .. }, RecoveryBasis::Population { quiet_for, .. }) => {
                 read_afterwards() && (self.until.datetime() - last_seen).to_std().unwrap_or_default() >= quiet_for
             }
             (DiagnosticRecoveryProof::CompleteScope { .. }, RecoveryBasis::Listed(_)) => read_afterwards(),
             (DiagnosticRecoveryProof::CompleteScope { .. }, _) => false,
-            (DiagnosticRecoveryProof::ObservedHealthySubject { observed_at, .. }, _) => {
-                *state == SourceState::Collected && observed_at == &self.until && read_afterwards()
-            }
             (DiagnosticRecoveryProof::ReplicationGaugeReturned { observed_at, .. }, _) => {
                 self.complete.len() == self.declared && observed_at == &self.until && last_seen <= self.from.datetime()
             }
-            // Hours come from a history, never from what a source has now. A new process needs no inventory.
+            // The rows of a subject are decided above. Hours come from a history, never from what a source has now. A new
+            // process and the incident of another target need no inventory.
             (
-                DiagnosticRecoveryProof::QuietHours { .. }
+                DiagnosticRecoveryProof::ObservedHealthySubject { .. }
+                | DiagnosticRecoveryProof::QuietHours { .. }
                 | DiagnosticRecoveryProof::HistoryReplaced { .. }
                 | DiagnosticRecoveryProof::ServerRestarted { .. }
-                | DiagnosticRecoveryProof::AnotherCopyTookOver { .. },
+                | DiagnosticRecoveryProof::AnotherCopyTookOver { .. }
+                | DiagnosticRecoveryProof::GoesOnAtTheServer { .. },
                 _,
             ) => false,
         }

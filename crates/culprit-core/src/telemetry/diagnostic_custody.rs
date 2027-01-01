@@ -37,7 +37,8 @@ pub(crate) fn diagnostic_route<'a>(
         return Ok(database.then_some(RecordedExecution));
     }
     if source.is_poll() {
-        return Ok((database && intent.is_none()).then_some(Activity));
+        let is_whole = database || source.has_qualified_instance_activity();
+        return Ok((is_whole && intent.is_none()).then_some(Activity));
     }
     // A shared worker read is bound by the exact target, member, epoch and question above.
     if source.observation.is_source_read_result() {

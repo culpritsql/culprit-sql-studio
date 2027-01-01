@@ -83,6 +83,7 @@ async fn disabled_unknown_unsupported_and_denied_keep_original_configuration_wit
                 reader.io.replies[index] = Ok(vec![crate::rows::Rec::from_values(vec![
                     ("server_uid", Value::from(rows::UID)),
                     ("wsrep_on", if case == "disabled" { Value::from("OFF") } else { Value::Null }),
+                    ("node_name", Value::from("db-1")),
                     ("observed_at", Value::from("2026-11-13T10:00:00.123458Z")),
                 ])]);
             }
@@ -116,6 +117,7 @@ async fn final_native_socket_member_process_configuration_or_clock_change_withdr
                 final_rows[1] = Ok(vec![row(&[
                     ("server_uid", Value::from("iFL88RG7XPipmQ5HOnA9iLqJw6x=")),
                     ("wsrep_on", Value::from("ON")),
+                    ("node_name", Value::from("db-1")),
                     ("observed_at", Value::from("2026-11-13T10:00:00.123459Z")),
                 ])])
             }
@@ -130,6 +132,7 @@ async fn final_native_socket_member_process_configuration_or_clock_change_withdr
                 final_rows[1] = Ok(vec![row(&[
                     ("server_uid", Value::from(rows::UID)),
                     ("wsrep_on", Value::from("OFF")),
+                    ("node_name", Value::from("db-1")),
                     ("observed_at", Value::from("2026-11-13T10:00:00.123459Z")),
                 ])])
             }
@@ -137,6 +140,7 @@ async fn final_native_socket_member_process_configuration_or_clock_change_withdr
                 final_rows[1] = Ok(vec![row(&[
                     ("server_uid", Value::from(rows::UID)),
                     ("wsrep_on", Value::from("ON")),
+                    ("node_name", Value::from("db-1")),
                     ("observed_at", Value::from("2026-11-13T10:00:00.123457Z")),
                 ])])
             }

@@ -55,3 +55,34 @@ async fn pressure_admission_uses_native_scope_and_rejects_missing_stale_invalid_
     let mut io = FakeRead::new(vec![Err(ReadError::Stopped(CollectionStop::Cancelled))]);
     assert!(matches!(admit_resources(&mut io).await, Err(ReadError::Stopped(CollectionStop::Cancelled))));
 }
+
+/// It was put off for so long that the schedule sends it although nothing has changed.
+#[tokio::test]
+async fn a_read_that_goes_anyway_reports_what_is_too_high_and_ends_only_if_the_server_refuses_it() {
+    let busy = replace(
+        &latest_row("2020-01-01T06:01:59Z"),
+        &[
+            ("avg_cpu_percent", Val::Float(95.0)),
+            ("avg_instance_cpu_percent", Val::Float(10.0)),
+            ("max_worker_percent", Val::Float(0.0)),
+            ("avg_data_io_percent", Val::Float(0.0)),
+            ("avg_log_write_percent", Val::Float(0.0)),
+        ],
+    );
+    let mut io = FakeRead::new(vec![Ok(vec![busy])]).going_anyway();
+    assert!(admit_resources(&mut io).await.is_ok());
+    let high = io.measured_loads.high.iter().filter_map(PressureReading::load).collect::<Vec<_>>();
+    assert_eq!(high, [MeasuredLoad { scope: Database, resource: Cpu }]);
+    assert_eq!(io.measured_loads.passed, [], "nothing had room for it");
+    // Without a sample nobody knows the load. That holds the read up no longer either.
+    let mut io = FakeRead::new(vec![Ok(vec![])]).going_anyway();
+    assert!(admit_resources(&mut io).await.is_ok());
+    let mut io = FakeRead::new(vec![Ok(vec![])]).going_anyway();
+    assert!(admit_pool_resources(&mut io).await.is_ok());
+    for stopped in [CollectionStop::Pressure, CollectionStop::Cancelled] {
+        let mut io = FakeRead::new(vec![Err(ReadError::Stopped(stopped))]).going_anyway();
+        assert_eq!(admit_resources(&mut io).await.unwrap_err().stop(), Some(stopped));
+        let mut io = FakeRead::new(vec![Err(stopped.error().into())]).going_anyway();
+        assert_eq!(admit_pool_resources(&mut io).await.unwrap_err().stop(), Some(stopped));
+    }
+}

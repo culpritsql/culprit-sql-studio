@@ -1,15 +1,16 @@
 //! The original evidence and its native clock survive acquisition, journal writes and reopened revisions.
 use super::kept_answers::{self, KeptAnswer};
 use super::{
-    AfterRestart, DiagnosticRevision, EarlierIncident, FocusIntent, Miss, Moments, NotFollowed, OldMoment, Recurrence,
-    RevisionEpisode, StatementPause, Told, UnseenEnd,
+    AfterRestart, DiagnosticRevision, EarlierIncident, FocusIntent, HiddenRun, Miss, Moments, NotFollowed, OldMoment,
+    Recurrence, RevisionEpisode, StatementPause, Told, UnseenEnd,
 };
 use crate::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 use crate::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticRecoveryProof, SourcePartition,
     activity::ActivityRequestFocus,
-    blocking::{CaseLink, SeenQueue},
+    blocking::{CaseLink, KnownBy, SeenQueue},
     diagnostic_scope::DiagnosticScope,
+    own_focus::SeenByRead,
 };
 use crate::{
     NativeRecordIdentity, capture_id,
@@ -45,6 +46,8 @@ pub enum TransitionViolation {
     GoesOnIn,
     Queue,
     EarlierIncident,
+    HiddenRun,
+    RecordedRun,
     Investigation,
     Told,
 }
@@ -53,7 +56,7 @@ pub enum TransitionViolation {
 /// sees this same record, including a revision read independently from its checkpoint.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[serde(deny_unknown_fields)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, owner = Self::admission_owner)]
 pub struct EpisodeHistory<Source, Signal, Report, Stages> {
     pub id: String,
     pub scope: DiagnosticScope<Source>,
@@ -94,6 +97,10 @@ pub struct EpisodeHistory<Source, Signal, Report, Stages> {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub earlier_texts: Option<DiagnosticCaptureRef>,
+    /// The server's record of the one run that this happened to. It says who ran it, and with which text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub recorded_run: Option<DiagnosticCaptureRef>,
     /// That read was moments before, and it has the text of everybody whom a question would name. A question that would
     /// bring only the texts doesn't ask for them again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -130,6 +137,10 @@ pub struct EpisodeHistory<Source, Signal, Report, Stages> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub earlier: Option<EarlierIncident>,
+    /// Set when polls of this incident didn't say when their server was started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hidden_run: Option<Box<HiddenRun>>,
     /// The read of the query history that says most about the statements of this incident. It can come long after the
     /// incident is over.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -151,10 +162,9 @@ pub trait RevisionSignal: PartialEq + Serialize + super::DiagnosticReferences {
     type Gauge: ReplicationMeasurement;
     fn recovery_basis(&self) -> RecoveryBasis<'_, Self::Gauge>;
     fn original_identity(&self) -> Option<&NativeRecordIdentity>;
-    fn is_capture_point(&self) -> bool {
-        matches!(self.recovery_basis(), RecoveryBasis::PointOnly)
-    }
-    /// `None` unless it was a single moment and can't go on. Every moment is a capture point too.
+    /// What it is about, if no poll shows that. A poll then only says whether the request is still there.
+    fn seen_by_read(&self) -> Option<SeenByRead<'_>>;
+    /// `None` unless it was a single moment and can't go on.
     fn old_moment(&self) -> Option<OldMoment>;
     fn is_moment(&self) -> bool {
         self.old_moment().is_some()
@@ -165,12 +175,16 @@ pub trait RevisionSignal: PartialEq + Serialize + super::DiagnosticReferences {
     /// What becomes of it when its server is started again. `None` for a moment, which was over before, and for what is
     /// counted in hours: its history says whether they go on.
     fn after_restart(&self) -> Option<AfterRestart>;
+    /// Whether a later row can only show it again if one of its sessions is still there. That row can be of somebody else,
+    /// for example of the next one who waits for the same session.
+    fn follows_a_session(&self) -> bool;
     fn original_span(&self) -> Option<super::OriginalSpan<'_>>;
     fn key(&self) -> culprit_model::Result<String>;
     /// The statement whose work this is about, if the incident isn't about sessions or a resource.
     fn statement(&self) -> Option<&StatementId>;
     /// The kind of trouble, by the name of its trigger. It never says anything about the database.
     fn opened_by(&self) -> &'static str;
+    fn trouble_of(&self) -> super::TroubleOf;
     /// Whether a new incident about this is about the same trouble as one with the other signal.
     fn is_same_trouble(&self, other: &Self) -> bool;
 }
@@ -189,6 +203,7 @@ pub trait RevisionReport<Signal>: PartialEq + super::DiagnosticReferences {
 
 /// Native owners select the evidence that can settle their signal. The protocol enforces its clock and custody.
 pub enum RecoveryBasis<'a, Gauge> {
+    /// It was a single moment. Nothing goes on that could end.
     PointOnly,
     /// A complete read of its scope no longer has it, and nothing was seen of it for so long before that read.
     Population {
@@ -217,7 +232,7 @@ impl<Source: DiagnosticSource, Signal: RevisionSignal, Report, Stages: Default>
     ) -> culprit_model::Result<Self> {
         let id = episode_id(&scope, &signal, &evidence)?;
         let lifecycle = observed_lifecycle(&signal);
-        Ok(Self {
+        let mut new = Self {
             id,
             scope,
             signal,
@@ -238,6 +253,7 @@ impl<Source: DiagnosticSource, Signal: RevisionSignal, Report, Stages: Default>
             whole_hour: Vec::new(),
             answers: Vec::new(),
             earlier_texts: None,
+            recorded_run: None,
             has_every_text: false,
             can_be_named_later: false,
             goes_on_in: None,
@@ -246,16 +262,20 @@ impl<Source: DiagnosticSource, Signal: RevisionSignal, Report, Stages: Default>
             not_followed: None,
             unseen_end: None,
             earlier: None,
+            hidden_run: None,
             query_history: None,
             investigation_event: None,
-        })
+        };
+        new.hidden_run = HiddenRun::of(&new.scope);
+        Ok(new)
     }
 }
 
 pub(super) fn observed_lifecycle(signal: &impl RevisionSignal) -> DiagnosticLifecycle {
     if signal.is_moment() {
         DiagnosticLifecycle::Happened
-    } else if signal.is_capture_point() {
+    } else if signal.seen_by_read().is_some() {
+        // The next poll can't tell whether it goes on.
         DiagnosticLifecycle::Uncertain
     } else {
         DiagnosticLifecycle::Active
@@ -331,13 +351,14 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
             }
             Miss::Unseen(why) => self.unseen_end = Some(UnseenEnd::next(self.unseen_end.take(), why, at, is_long)),
             Miss::Open => (),
+            Miss::RequestGoesOn => self.unseen_end = None,
         }
         Ok(())
     }
 
     /// It isn't over yet, or a question about it still needs its answer.
     pub fn goes_on(&self, owes_question: bool) -> bool {
-        owes_question || !self.signal.is_capture_point() && !self.lifecycle.has_ended()
+        owes_question || !self.lifecycle.has_ended()
     }
 
     /// Whether nobody tries its general question again, because the server is still too busy long after the trouble.
@@ -352,7 +373,7 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
     /// One that ended with quiet hours stays for a while, because it can come back. One that nobody could follow stays
     /// too, because the next one about the same trouble names it.
     pub fn retained_in_checkpoint(&self, owes_question: bool) -> bool {
-        self.goes_on(owes_question) || !self.signal.is_capture_point() && self.ended_but_kept().is_some()
+        self.goes_on(owes_question) || self.ended_but_kept().is_some()
     }
 }
 
@@ -420,6 +441,7 @@ impl<Source: Clone, Signal: Clone, Report: Clone, Stages> EpisodeHistory<Source,
             whole_hour,
             answers,
             earlier_texts,
+            recorded_run,
             has_every_text,
             can_be_named_later,
             goes_on_in,
@@ -428,6 +450,7 @@ impl<Source: Clone, Signal: Clone, Report: Clone, Stages> EpisodeHistory<Source,
             not_followed,
             unseen_end,
             earlier,
+            hidden_run,
             query_history,
             investigation_event,
         } = self;
@@ -452,6 +475,7 @@ impl<Source: Clone, Signal: Clone, Report: Clone, Stages> EpisodeHistory<Source,
             whole_hour: whole_hour.clone(),
             answers: answers.clone(),
             earlier_texts: earlier_texts.clone(),
+            recorded_run: recorded_run.clone(),
             has_every_text: *has_every_text,
             can_be_named_later: *can_be_named_later,
             goes_on_in: goes_on_in.clone(),
@@ -460,6 +484,7 @@ impl<Source: Clone, Signal: Clone, Report: Clone, Stages> EpisodeHistory<Source,
             not_followed: not_followed.clone(),
             unseen_end: unseen_end.clone(),
             earlier: earlier.clone(),
+            hidden_run: hidden_run.clone(),
             query_history: query_history.clone(),
             investigation_event: investigation_event.clone(),
         }
@@ -467,6 +492,11 @@ impl<Source: Clone, Signal: Clone, Report: Clone, Stages> EpisodeHistory<Source,
 }
 
 impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stages> {
+    /// Its signal belongs to the server that it is about. The public copy has to say that too, or nobody can read it.
+    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
+        Some(self.scope.target.engine())
+    }
+
     /// Whether none of its parts contradicts another one. The public copy has all of these too, so it's asked the same.
     pub(super) fn holds_together(&self) -> bool {
         self.has_valid_ids()
@@ -474,6 +504,7 @@ impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stag
             && self.recurrence.as_ref().is_none_or(Recurrence::is_valid)
             && self.queue.as_ref().is_none_or(SeenQueue::is_valid)
             && self.following_is_consistent()
+            && self.hidden_run_is_consistent()
             && kept_answers::are_valid(&self.answers)
             && self.first_seen_at <= self.last_seen_at
             && (self.first != self.latest || self.first_seen_at == self.last_seen_at)
@@ -526,7 +557,7 @@ impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stag
             self.signal.after_restart() == Some(AfterRestart::GoesOn)
                 && self.scope.matches_participant_of_any_run(focus)
         };
-        (is_of_its_run || is_of_the_next_run())
+        (is_of_its_run || is_of_the_next_run() || self.is_known_in_the_run_of(focus))
             && self.matches_activity_receipt(&focus.parent, &focus.original_observed_at)
     }
 
@@ -560,13 +591,12 @@ impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stag
             && self.peak.as_ref().is_none_or(|peak| peak.capture != parent.capture || peak == parent)
     }
 
-    pub fn is_single_point(&self, evidence: &DiagnosticEvidenceRef, at: &str) -> bool {
-        &self.first == evidence
-            && &self.latest == evidence
-            && self.peak.is_none()
-            && UtcInstant::parse(at).is_ok_and(|at| self.first_seen_at == at && self.last_seen_at == at)
-            && self.lifecycle == DiagnosticLifecycle::Uncertain
-            && self.recovery.is_none()
+    /// Whether it is about what this read saw, and says no more than such a read can: that it still lasts, only a poll
+    /// could show.
+    pub fn begins_with(&self, seen: &SeenByRead<'_>) -> bool {
+        &self.first == seen.row
+            && UtcInstant::parse(seen.observed_at).is_ok_and(|at| self.first_seen_at == at)
+            && self.lifecycle != DiagnosticLifecycle::Active
     }
 }
 
@@ -580,10 +610,18 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
         }
     }
 
+    /// The row at which it begins. If no poll shows it, that is the row of a later read, and the request belongs to the poll
+    /// that this read was for.
+    pub fn opened_in(&self) -> &DiagnosticEvidenceRef {
+        self.signal.seen_by_read().map_or(&self.first, |seen| seen.request)
+    }
+
     /// Whether a capture with this scope ID can belong to the incident. As for a scope that outlives a run, only the
-    /// description of the capture proves it for a trouble that a restart doesn't end.
+    /// description of the capture proves it for a trouble that a restart doesn't end, and for a server that hides its start.
     fn spans_receipt(&self, id: &str) -> bool {
-        self.scope.spans_receipts(&self.first.source_scope_id, id)
+        // What only a later read shows can end in a poll and in a read of the same kind.
+        [&self.first, self.opened_in()].iter().any(|first| self.scope.spans_receipts(&first.source_scope_id, id))
+            || self.hidden_run.is_some()
             || self.signal.after_restart() == Some(AfterRestart::GoesOn)
     }
 
@@ -613,8 +651,10 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
 
     /// The original, most recent and peak captures are positive evidence. None can double as recovery.
     pub fn accepts_recovery(&self, proof: &DiagnosticRecoveryProof) -> bool {
-        if !self.scope.partition.is_qualified()
+        let follows_sessions = self.scope.follows_sessions() || self.hidden_run.is_some();
+        if !(self.scope.partition.is_qualified() || follows_sessions)
             || !proof.qualifies(&self.first, |id| self.spans_receipt(id))
+            || proof.capture().capture == self.opened_in().capture
             || proof.capture().capture == self.latest.capture
             || self.peak.as_ref().is_some_and(|peak| proof.capture().capture == peak.capture)
         {
@@ -627,6 +667,11 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
             // The two copies have two clocks. Which read came first, only the collector knows.
             (_, DiagnosticRecoveryProof::AnotherCopyTookOver { capture, .. }) => {
                 lived_in_process() && capture.capture.was_taken_after(&self.latest.capture)
+            }
+            (_, DiagnosticRecoveryProof::GoesOnAtTheServer { observed_at, .. }) => {
+                self.signal.trouble_of() == super::TroubleOf::Server
+                    && self.goes_on_in.as_ref().is_some_and(|other| other.known_by == KnownBy::Server)
+                    && self.last_seen_at <= *observed_at
             }
             (
                 RecoveryBasis::Subject(subject) | RecoveryBasis::Listed(subject),
@@ -644,7 +689,7 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
                 RecoveryBasis::Replication(trigger),
                 DiagnosticRecoveryProof::ReplicationGaugeReturned { point, observed_at, .. },
             ) => has_epoch && self.last_seen_at <= *observed_at && trigger.accepts_recovery(point),
-            (RecoveryBasis::Population { .. }, DiagnosticRecoveryProof::CompleteScope { .. }) => has_epoch,
+            (RecoveryBasis::Population { .. }, DiagnosticRecoveryProof::CompleteScope { .. }) => follows_sessions,
             (RecoveryBasis::QuietHours, DiagnosticRecoveryProof::QuietHours { since, .. }) => {
                 self.last_seen_at <= *since
             }
@@ -702,6 +747,10 @@ impl<Source: PartialEq, Signal: PartialEq, Report, Stages> EpisodeHistory<Source
         if self.query_history.is_some() && next.query_history.is_none() {
             return Err(TransitionViolation::QueryHistory);
         }
+        // There is one record of one run, so nothing can take its place.
+        if self.recorded_run.is_some() && self.recorded_run != next.recorded_run {
+            return Err(TransitionViolation::RecordedRun);
+        }
         if self.last_seen_at > next.last_seen_at || self.latest == next.latest && self.last_seen_at != next.last_seen_at
         {
             return Err(TransitionViolation::LastSeen);
@@ -742,6 +791,9 @@ impl<Source: PartialEq, Signal: PartialEq, Report, Stages> EpisodeHistory<Source
         }
         if self.earlier != next.earlier {
             return Err(TransitionViolation::EarlierIncident);
+        }
+        if !self.hidden_run_follows(next) {
+            return Err(TransitionViolation::HiddenRun);
         }
         // Later analysis can settle a pending question. A recurrence needs its own opening receipt, unless the quiet hours
         // were a pause.
@@ -785,6 +837,12 @@ impl<Episode: RevisionEpisode<Intent = Intent>, Intent: FocusIntent<Episode = Ep
         {
             return Err(TransitionViolation::Investigation);
         }
+        // Only the answer to the question about this run brings its record.
+        let record = self.investigation.as_ref().and_then(|event| event.outcome.captured());
+        let known = prior.and_then(|history| history.recorded_run.as_ref());
+        if current.recorded_run.as_ref().is_some_and(|new| known != Some(new) && record != Some(new)) {
+            return Err(TransitionViolation::RecordedRun);
+        }
         let told = prior.map_or_else(Told::first, |prior| prior.told_after(current, self.investigation.as_deref()));
         if current.told != told {
             return Err(TransitionViolation::Told);
@@ -802,8 +860,15 @@ mod tests {
     use crate::{
         ActivityPopulation, CollectionTarget, SourcePartition,
         diagnostic_scope::{DiagnosticPeriod, DiagnosticPopulation},
+        source_read::tests::{
+            check_next,
+            episode::{Episode, Signal, evidence},
+            incident,
+        },
     };
-    use culprit_model::{DatabaseIdentity, EngineId, identity::ConfiguredConnectionIdentity};
+    use culprit_model::{
+        ActivityKey, DatabaseIdentity, EngineId, NativeActivityIdentity, identity::ConfiguredConnectionIdentity,
+    };
 
     #[derive(Clone, Debug, PartialEq, Serialize)]
     struct Polled;
@@ -832,6 +897,7 @@ mod tests {
             measurement_scope: culprit_model::MeasurementScope::Server,
             native_epoch: None,
             only_writer: false,
+            hidden_start: None,
         };
         let seen = UtcInstant::parse("2026-10-01T10:00:00.120Z").unwrap();
         EpisodeHistory {
@@ -855,6 +921,7 @@ mod tests {
             whole_hour: Vec::new(),
             answers: Vec::new(),
             earlier_texts: None,
+            recorded_run: None,
             can_be_named_later: false,
             has_every_text: false,
             goes_on_in: None,
@@ -863,17 +930,34 @@ mod tests {
             not_followed: None,
             unseen_end: None,
             earlier: None,
+            hidden_run: None,
             query_history: None,
             investigation_event: None,
         }
     }
 
     #[test]
-    fn one_observation_is_a_single_point_however_its_clock_is_spelled() {
+    fn an_incident_begins_with_what_a_read_saw_however_its_clock_is_spelled() {
         let history = point();
-        let evidence = history.first.clone();
-        assert!(history.is_single_point(&evidence, "2026-10-01T10:00:00.120000000Z"));
-        assert!(!history.is_single_point(&evidence, "2026-10-01T10:00:00.121Z"));
+        let key = ActivityKey {
+            session: NativeActivityIdentity { id: "42".into(), generation: "login".into() },
+            request: None,
+            transaction: None,
+        };
+        let request = DiagnosticEvidenceRef { row_ordinal: 1, ..history.first.clone() };
+        let begins_with =
+            |history: &EpisodeHistory<Polled, (), (), ()>, row: &DiagnosticEvidenceRef, observed_at: &str| {
+                history.begins_with(&SeenByRead { request: &request, row, key: &key, waited: None, observed_at })
+            };
+        let at = "2026-10-01T10:00:00.120000000Z";
+        assert!(begins_with(&history, &history.first, at));
+        assert!(!begins_with(&history, &history.first, "2026-10-01T10:00:00.121Z"));
+        assert!(!begins_with(&history, &request, at));
+        let mut seen_again = history.clone();
+        seen_again.latest = request.clone();
+        assert!(begins_with(&seen_again, &history.first, at));
+        let lasts = EpisodeHistory { lifecycle: DiagnosticLifecycle::Active, ..history.clone() };
+        assert!(!begins_with(&lasts, &history.first, at), "no poll shows that it still lasts");
     }
 
     #[test]
@@ -930,5 +1014,32 @@ mod tests {
 
         assert_eq!(before.check_successor(&named), Ok(()));
         assert_eq!(named.check_successor(&next(None)), Err(TransitionViolation::QueryHistory));
+    }
+
+    #[test]
+    fn the_record_of_a_run_stays_what_it_was() {
+        let mut before = point();
+        let record = before.first.capture_ref();
+        let next = |before: &EpisodeHistory<Polled, (), (), ()>, recorded_run| EpisodeHistory {
+            revision: before.revision.checked_next().unwrap(),
+            recorded_run,
+            ..before.clone()
+        };
+        assert_eq!(before.check_successor(&next(&before, Some(record.clone()))), Ok(()));
+        before.recorded_run = Some(record.clone());
+        assert_eq!(before.check_successor(&next(&before, Some(record.clone()))), Ok(()));
+        let mut other = record;
+        other.capture.observation_id = "another read".into();
+        for changed in [None, Some(other)] {
+            assert_eq!(before.check_successor(&next(&before, changed)), Err(TransitionViolation::RecordedRun));
+        }
+    }
+
+    #[test]
+    fn only_an_answer_brings_the_record_of_a_run_and_later_revisions_keep_it() {
+        let recorded = |recorded_run| HistoryOf::<Episode> { recorded_run, ..incident(Signal::Waits) };
+        let record = || recorded(Some(evidence("record").capture_ref()));
+        assert_eq!(check_next(&recorded(None), record()), Err(TransitionViolation::RecordedRun), "nobody asked");
+        assert_eq!(check_next(&record(), record()), Ok(()));
     }
 }

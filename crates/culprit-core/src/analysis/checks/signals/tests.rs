@@ -1868,6 +1868,45 @@ fn sequence_capacity_flags_32bit_int_primary_keys_on_hundred_million_row_tables(
     assert!(f.title.contains("32-bit integer primary key"), "{}", f.title);
 }
 
+/// With many sequences only the ones closest to their end are read. A fast one among the others can run out as well, so a
+/// list that was cut may not say that nothing runs out.
+#[test]
+fn a_cut_list_of_sequences_never_says_that_none_runs_out() {
+    use culprit_model::SourceId;
+    use culprit_model::coverage::{SourceOutcome, SourceState, sources};
+    use culprit_model::resources::SequenceCapacity;
+
+    let engine = culprit_portable_roster::engine_ids::MSSQL;
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
+    let owner = roster.require(&engine).unwrap();
+    let shows_absence = |state| {
+        let mut snapshot = snapshot_with(engine.clone());
+        snapshot.set_sequences(vec![SequenceCapacity {
+            name: "app.numbers".into(),
+            table: None,
+            current: "1000".into(),
+            increment: "1".into(),
+            minimum: "1".into(),
+            maximum: "1000000".into(),
+            cycles: false,
+            allocated: true,
+        }]);
+        let catalog = [sources::TABLES, sources::INDEXES, sources::FOREIGN_KEYS, sources::COLUMNS, sources::CATALOG];
+        let whole = catalog.into_iter().chain([sources::PARTITIONS]).map(|source| (source, SourceState::Collected));
+        let read = whole.chain([(sources::SEQUENCE_CAPACITY, state)]);
+        snapshot.sources = read
+            .map(|(source, state)| SourceOutcome { source: SourceId::parse(source).unwrap(), state, reason: None })
+            .collect();
+        let pipeline = crate::analysis::Pipeline::builtin();
+        let report = pipeline.run_with_contributions(snapshot, &roster, owner, &Contributions::default()).unwrap();
+        assert!(!report.findings.iter().any(|finding| finding.check == "sequence-capacity"));
+        let said = report.assessments.iter().find(|one| one.check == "sequence-capacity").unwrap();
+        said.status.shows_absence(said.reason.is_some())
+    };
+    assert!(shows_absence(SourceState::Collected));
+    assert!(!shows_absence(SourceState::Partial));
+}
+
 #[test]
 fn postgres_non_hot_updates_on_referenced_parent_escalate_fk_lock_contention() {
     let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);

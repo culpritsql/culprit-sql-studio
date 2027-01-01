@@ -3,7 +3,7 @@ use super::*;
 use crate::activity::reads::held::blocking;
 use crate::activity::reads::held::fixture::awaiting_command;
 use crate::activity::reads::held::page_targets::fixture::{
-    context, header, healthy_resources, one_look, page_wait, reader, successful_replies,
+    context, header, healthy_resources, one_look, page_wait, reader, successful_replies, without_object,
 };
 use crate::row::{NativeRow, Val, replace};
 use crate::session::{ReadError, scripted::refusal};
@@ -36,8 +36,8 @@ async fn focus_uses_only_the_original_native_request_and_retains_baseline_contex
     let query = &native.session().calls[1];
     assert!(query.sql.contains("r.session_id=@P2 AND r.request_id=@P3"));
     assert!(!query.sql.contains("LIKE 'PAGELATCH"));
-    assert_eq!(query.parameters.len(), 3);
-    for (parameter, expected) in query.parameters.iter().zip([1, 42, 0]) {
+    assert_eq!(query.parameters.len(), 4);
+    for (parameter, expected) in query.parameters.iter().zip([1, 42, 0, 1]) {
         assert!(matches!(parameter, SqlParameter::Integer(value) if *value == expected));
     }
     assert_eq!(native.query_count(), 10, "same bounded deep phases, without a broad population read");
@@ -119,7 +119,7 @@ async fn boxed_baseline_native_recovery_epoch_is_accepted_by_the_same_focused_re
         capture.snapshot.observations[0].target.as_ref().unwrap().database.qualifiers["database_guid"],
         "native-database-guid"
     );
-    assert_eq!(native.query_count(), 12);
+    assert_eq!(native.query_count(), 10);
     assert!(native.session().calls.iter().all(|call| !call.sql.contains("sys.dm_user_db_resource_governance")));
     assert_eq!(native.close().await, SourceShutdown::Quiescent);
 }
@@ -225,7 +225,8 @@ async fn what_the_waiters_ran_is_the_last_question_whether_the_wait_goes_on_or_n
         let (capture, check) = native.read_page_wait_focus(&lookup, None).await.unwrap();
         assert_eq!(capture.snapshot.observations.len(), found, "{what}");
         assert_eq!(native.query_count(), queries, "{what}: one query more, whatever the number of waiters");
-        assert_eq!(native.session().calls.last().unwrap().sql, crate::statement_texts::query(), "{what}");
+        let texts = crate::statement_texts::query_by_handle();
+        assert_eq!(native.session().calls.last().unwrap().sql, texts, "{what}");
         let texts = check.texts.unwrap();
         assert!(texts.missing.is_empty(), "{what}");
         let sessions: Vec<_> = texts.answers.iter().map(|answer| answer.key.session.id.as_str()).collect();
@@ -278,6 +279,12 @@ async fn a_page_is_read_once_after_its_wait_and_says_whom_it_belongs_to() {
     assert_eq!((page.checked_at, &read.observed_at), (read.observed_at.clone(), &read.observed_at));
     let owner = read.owner().unwrap();
     assert_eq!((owner.name.as_str(), owner.index_name.as_deref()), ("orders", Some("PK_orders")));
+    assert_eq!(read.lookup(), None);
+
+    let (hidden, _) = alone("7:1:4144", after_the_wait(without_object(&header(0, 4144)))).await;
+    let read = hidden.read.unwrap();
+    assert!(read.owner().is_none());
+    assert_eq!(read.lookup().unwrap().permission, "VIEW DEFINITION");
 }
 
 #[tokio::test]
@@ -306,7 +313,8 @@ async fn a_page_that_nobody_can_read_says_why() {
     let gone = replace(&header(0, 4144), &gone.map(|field| (field, Val::Null)));
     let (gone, _) = alone("7:1:4144", after_the_wait(gone)).await;
     assert_eq!(gone.resolution, PageWaitResolution::ReadOnce);
-    assert!(gone.read.unwrap().owner().is_none(), "the file no longer has this page");
+    let gone = gone.read.unwrap();
+    assert!(gone.owner().is_none() && gone.lookup().is_none(), "the file no longer has this page");
 }
 
 /// Tempdb belongs to everybody, so a request of any other database waits for its pages.
@@ -497,4 +505,17 @@ async fn a_request_between_commands_is_never_looked_up_on_another_replica_or_aft
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged, "{what} between the reads");
         assert_eq!(between.close().await, SourceShutdown::Quiescent);
     }
+}
+
+/// Its place names the run of the server that it was seen in, and so does the request. If they name two, nobody knows which
+/// one it was.
+#[tokio::test]
+async fn a_request_that_names_two_runs_of_its_server_gets_no_page() {
+    let base = lookup(&page_wait(42, "PAGELATCH_EX", "7:1:4144"));
+    let of_two_runs = lookup_with(&base, None, None, None, None, Some("another-run".into()));
+    let mut owner = reader(vec![Ok(vec![context()])]);
+    let error = owner.read_page_wait_focus(&of_two_runs, None).await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+    assert_eq!(owner.query_count(), 1);
+    assert_eq!(owner.close().await, SourceShutdown::Quiescent);
 }

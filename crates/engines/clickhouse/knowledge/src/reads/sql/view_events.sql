@@ -1,7 +1,9 @@
 /* culprit */
 SELECT hostName() AS node, currentDatabase() AS database, view_name, view_target, initial_query_id,
     toUnixTimestamp64Micro(event_time_microseconds) AS ended_us, view_duration_ms,
-    toString(status) AS outcome, exception_code, read_rows, written_rows
+    toString(status) AS outcome, exception_code, read_rows, written_rows,
+    if(mapContains(ProfileEvents, 'UserTimeMicroseconds') OR mapContains(ProfileEvents, 'SystemTimeMicroseconds'),
+       ProfileEvents['UserTimeMicroseconds'] + ProfileEvents['SystemTimeMicroseconds'], NULL) AS cpu_us
 FROM system.query_views_log
 PREWHERE event_date BETWEEN toDate({since:DateTime64(6, 'UTC')}, timezone()) AND toDate({until:DateTime64(6, 'UTC')}, timezone())
     AND event_time >= toDateTime({since:DateTime64(6, 'UTC')}) AND event_time <= toDateTime({until:DateTime64(6, 'UTC')})

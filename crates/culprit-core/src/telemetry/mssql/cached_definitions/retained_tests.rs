@@ -1,7 +1,7 @@
 use crate::telemetry::{ObjectDefinitionFact, ObjectDefinitionRecord, TelemetryRecord};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION};
 use culprit_mssql::plan_cache::definitions::MssqlRetainedPlanDefinition;
-use culprit_mssql::test_support::type_schema::retained;
+use culprit_mssql::test_support::type_schema::{masked, retained};
 
 #[test]
 fn retained_module_metadata_must_match_its_own_original_database_and_sql_handle() {
@@ -35,9 +35,8 @@ fn retained_module_metadata_must_match_its_own_original_database_and_sql_handle(
 
 #[test]
 fn retained_statement_and_plan_redact_together_and_have_two_exact_payload_references() {
-    let mut value = retained();
-    let fingerprints = (value.statement.native_sha256.clone(), value.batch_plan.native_sha256.clone());
-    value.redact();
+    let (original, value) = (retained(), masked());
+    let fingerprints = (original.statement.native_sha256, original.batch_plan.native_sha256);
     assert!(value.is_valid());
     assert_eq!((value.statement.native_sha256.clone(), value.batch_plan.native_sha256.clone()), fingerprints);
     let original = serde_json::to_value(&value).unwrap();

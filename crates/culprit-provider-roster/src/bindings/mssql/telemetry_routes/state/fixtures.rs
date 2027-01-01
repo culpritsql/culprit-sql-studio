@@ -4,6 +4,7 @@ use culprit_mssql::resources::numa_nodes::NumaNodeRead;
 
 use super::super::*;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+pub(super) use culprit_mssql::operations::reads::fixture::{file_row, files, sequence_row, space_row};
 use culprit_mssql::{
     operations::reads::suspect_pages,
     resources::{
@@ -286,50 +287,6 @@ pub(super) fn pool_current_member(at: &str) -> NativeRow {
     )
 }
 
-pub(super) fn space_row() -> NativeRow {
-    NativeRow::of(&[
-        ("row_kind", Val::Int(0)),
-        ("observed_at", Val::Text("2020-01-01T06:02:00.5Z".into())),
-        ("database_name", Val::Text("sample".into())),
-        ("native_id", Val::Int(1)),
-        ("name", Val::Text("PRIMARY".into())),
-        ("total", Val::Int(1000)),
-        ("used", Val::Int(100)),
-        ("max_bytes", Val::Null),
-        ("can_grow", Val::Int(1)),
-        ("reuse_wait", Val::Text("NOTHING".into())),
-        ("users", Val::Int(50)),
-        ("internals", Val::Null),
-        ("versions", Val::Int(50)),
-    ])
-}
-
-pub(super) fn file_row() -> NativeRow {
-    NativeRow::of(&[
-        ("row_kind", Val::Int(1)),
-        ("observed_at", Val::Text("2020-01-01T06:02:00.5Z".into())),
-        ("database_name", Val::Text("sample".into())),
-        ("database_id", Val::Int(5)),
-        ("native_id", Val::Int(1)),
-        ("file_guid", Val::Null),
-        ("file_type", Val::Int(0)),
-        ("file_type_desc", Val::Text("ROWS".into())),
-        ("file_state", Val::Int(0)),
-        ("file_state_desc", Val::Text("ONLINE".into())),
-        ("data_space_id", Val::Int(1)),
-        ("name", Val::Text("sample-data".into())),
-        ("size_pages", Val::Int(128)),
-        ("max_size_pages", Val::Int(-1)),
-        ("growth", Val::Int(64)),
-        ("is_percent_growth", Val::Bool(false)),
-        ("is_read_only", Val::Bool(false)),
-        ("filegroup_read_only", Val::Bool(false)),
-        ("is_sparse", Val::Bool(false)),
-        ("database_is_snapshot", Val::Bool(false)),
-        ("used_pages", Val::Int(64)),
-    ])
-}
-
 pub(super) fn storage_io_row() -> NativeRow {
     NativeRow::of(&[
         ("database_id", Val::Int(2)),
@@ -445,6 +402,7 @@ pub(super) fn query_store_options_row() -> NativeRow {
         ("tempdb", Val::Int(1)),
         ("log_bytes", Val::Int(1)),
         ("replicas", Val::Int(0)),
+        ("no_secondary", Val::Int(0)),
         ("waits", Val::Int(1)),
         ("metadata_visibility", Val::Int(1)),
         ("variants", Val::Int(1)),
@@ -509,6 +467,7 @@ pub(super) fn memory_clerks_row() -> NativeRow {
         ("shared_memory_committed_kb", Val::Text("0".into())),
         ("minimum_page_size_in_bytes", Val::Text("8192".into())),
         ("maximum_page_size_in_bytes", Val::Text("65536".into())),
+        ("all_groups", Val::Int(1)),
     ])
 }
 
@@ -565,6 +524,7 @@ pub(super) fn instance_performance_row(at: &str) -> NativeRow {
     for column in ["rg_group_id", "rg_pool_id", "rg_name", "rg_statistics_started_without_offset"] {
         values.insert(column.into(), Val::Null);
     }
+    values.insert("rg_left_out".into(), Val::Int(0));
     NativeRow::of(&values.iter().map(|(key, value)| (key.as_str(), value.clone())).collect::<Vec<_>>())
 }
 
@@ -672,7 +632,6 @@ pub(super) fn cache_summary_row() -> NativeRow {
 
 pub(super) fn tuning_layout_row() -> NativeRow {
     NativeRow::of(&[
-        ("metadata_visibility", Val::Bool(true)),
         ("automatic_tuning", Val::Int(1)),
         ("recommendations", Val::Int(1)),
         ("query_store", Val::Int(1)),
@@ -681,6 +640,7 @@ pub(super) fn tuning_layout_row() -> NativeRow {
         ("hints", Val::Int(1)),
         ("hint_replica", Val::Int(1)),
         ("hint_source", Val::Int(1)),
+        ("no_secondary", Val::Int(0)),
     ])
 }
 
@@ -715,17 +675,4 @@ pub(super) fn queue_row() -> NativeRow {
 
 pub(super) fn version_store_row() -> NativeRow {
     NativeRow::of(&[("native_rows", Val::Int(1)), ("known_rows", Val::Int(1)), ("reserved_space_kb", Val::Int(0))])
-}
-
-pub(super) fn sequence_row() -> NativeRow {
-    NativeRow::of(&[
-        ("native_id", Val::Text("identity:123:1".into())),
-        ("name", Val::Text("dbo.items.id".into())),
-        ("table_name", Val::Text("dbo.items".into())),
-        ("current_value", Val::Text("9007199254740993".into())),
-        ("step", Val::Text("1".into())),
-        ("min_value", Val::Text("1".into())),
-        ("max_value", Val::Text("9223372036854775807".into())),
-        ("cycles", Val::Int(0)),
-    ])
 }

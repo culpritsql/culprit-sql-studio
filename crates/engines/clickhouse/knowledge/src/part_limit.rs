@@ -60,18 +60,6 @@ pub struct LoggedStatement<'a> {
     pub resources: &'a ClickHouseQueryResources,
 }
 
-impl LoggedStatement<'_> {
-    /// The log lists the tables that a statement read beside the one it wrote to, so one table leaves no doubt.
-    fn writes_to(&self, table: &str) -> bool {
-        self.resources.examples.iter().any(|run| {
-            let mut tables = run.tables.iter().filter(|table| !table.starts_with("_table_function."));
-            // An unusual name is quoted there, and nowhere else.
-            let is_this_one = tables.next().is_some_and(|only| only.replace('`', "") == table);
-            run.written_rows > 0 && is_this_one && tables.next().is_none()
-        })
-    }
-}
-
 pub fn bind<'a>(
     origin: SectionProvenance,
     points: impl Iterator<Item = &'a ClickHouseObservation>,
@@ -216,7 +204,8 @@ fn insert_into(partition: &ClickHousePartLimit) -> Insert {
 /// Each run writes at least one part, so the ones that ran most often come first.
 fn writers_of(partition: &ClickHousePartLimit, statements: &[LoggedStatement<'_>]) -> Vec<QueryRef> {
     let table = format!("{}.{}", partition.database, partition.table);
-    let mut writers: Vec<_> = statements.iter().filter(|statement| statement.writes_to(&table)).collect();
+    let mut writers: Vec<_> =
+        statements.iter().filter(|statement| statement.resources.run_that_wrote_to(&table).is_some()).collect();
     writers.sort_by(|one, other| other.executions.total_cmp(&one.executions).then_with(|| one.id.cmp(other.id)));
     let named = writers.into_iter().map(|statement| QueryRef { id: statement.id.into(), plan_node: None, note: None });
     first_few(MOST_WRITERS, named)

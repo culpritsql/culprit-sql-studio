@@ -4,7 +4,7 @@ use crate::blocking::{
     watched,
 };
 use culprit_model::UtcInstant;
-use culprit_protocol::activity::ActivityWaitClass;
+use culprit_protocol::{SourcePartition, activity::ActivityWaitClass};
 
 const DAY_MS: u64 = 86_400_000;
 const LIMIT_MS: u32 = 60_000;
@@ -32,7 +32,7 @@ impl Polls {
     /// Which of these requests have been at work for longer than the limit.
     fn take(&mut self, minute: u32, complete: bool, rows: &[Point]) -> Vec<bool> {
         let at = UtcInstant::parse(&format!("2026-11-13T{:02}:{:02}:00Z", 8 + minute / 60, minute % 60)).unwrap();
-        let mut watch = watched(self.last.as_ref(), &"a".repeat(64), &at, complete);
+        let mut watch = watched(self.last.as_ref(), (&SourcePartition::Target, &"a".repeat(64)), &at, complete);
         watch_pauses(rows, complete, self.last.as_ref(), &mut watch);
         assert!(watch.is_valid());
         let found = rows.iter().map(|row| is_long_at_work(row, self.last.as_ref(), &watch, LIMIT_MS)).collect();

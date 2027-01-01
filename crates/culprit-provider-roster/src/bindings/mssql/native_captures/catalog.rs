@@ -1,7 +1,7 @@
 //! Read every installed catalog dataset and reopen its sealed original under the same owner.
 
 use culprit_core::telemetry::NativeDataset;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use super::OwnedCaptures;
 use crate::mssql::telemetry::*;
@@ -18,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 const CASE_TIMEOUT: Duration = Duration::from_secs(45);
 
 #[tokio::test]
-#[ignore = "requires the nonce-owned loopback SQL16 supervisor and private receipt directory; correctness only, no production cost or automatic admission"]
+#[ignore = "requires the nonce-owned loopback SQL Server 2017+ of the supervisor and private receipt directory; correctness only, no production cost or automatic admission"]
 async fn every_native_catalog_reopens_the_completed_original_with_the_same_local_owner_and_caller_budget() {
     let cancellation = CancellationToken::new();
     let deadline = tokio::time::Instant::now() + CASE_TIMEOUT;
@@ -71,9 +71,7 @@ async fn prove(cancellation: &CancellationToken) -> Result<()> {
         assert!(!metrics.has_unconfirmed_work(), "{dataset:?}");
         assert_eq!(metrics.active_tasks, 0);
         assert_eq!(metrics.untracked_tasks, 0);
-        if dataset != SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::MissingIndexes)) {
-            assert!(!captured.records.is_empty(), "seeded native {dataset:?} was unexpectedly empty");
-        }
+        assert!(!captured.records.is_empty(), "seeded native {dataset:?} was unexpectedly empty");
         captures.verify_retained(&captured).await?;
         observations.push(serde_json::json!({
             "dataset": dataset,
@@ -92,7 +90,7 @@ async fn prove(cancellation: &CancellationToken) -> Result<()> {
             "qualification": "unqualified",
             "native_cost_qualified": false,
             "automatic_admission": false,
-            "limitations": "SQL16 edition3 writable fixture only; not MI/Azure/readable/cardinality/load/cancellation cost qualification",
+            "limitations": "edition 3 writable fixture only; not MI/Azure/readable/cardinality/load/cancellation cost qualification",
         }),
     )
 }

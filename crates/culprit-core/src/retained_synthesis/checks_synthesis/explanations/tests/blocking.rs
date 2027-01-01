@@ -45,8 +45,19 @@ pub(super) async fn poll_at(
     between: bool,
     change: impl Fn(&mut ActivityObservation),
 ) -> EvidenceCapture {
+    let takes_writes = captures::activity().0.observation.activity().unwrap().database_writable;
+    poll_of(takes_writes, later, between, change).await
+}
+
+async fn poll_of(
+    takes_writes: Option<bool>,
+    later: Option<(u64, &str)>,
+    between: bool,
+    change: impl Fn(&mut ActivityObservation),
+) -> EvidenceCapture {
     let (mut source, mut rows) = captures::activity();
     let mut snapshot = source.observation.activity().unwrap().clone();
+    snapshot.database_writable = takes_writes;
     if let Some((_, later)) = later {
         (snapshot.at, snapshot.observed_until) = (later.into(), later.into());
     }
@@ -142,6 +153,18 @@ pub(super) fn opened(
     let opened = UtcInstant::parse(&poll.source().observation.activity().unwrap().at).unwrap();
     let scope = poll.source().diagnostic_scope().unwrap();
     DiagnosticEpisode::start(scope, signal, opened, poll.reference(position).unwrap()).unwrap()
+}
+
+/// The sessions of the primary aren't in this incident. Somebody who isn't told so looks for them here. A server that didn't
+/// say whether its database takes writes can be the primary itself.
+#[tokio::test]
+async fn only_an_incident_of_a_database_that_is_only_read_points_to_the_primary() {
+    for (takes_writes, points_to_it) in [(Some(false), true), (Some(true), false), (None, false)] {
+        let said = incident(&poll_of(takes_writes, None, false, |_| ()).await, 2, ActivityCondition::IdleBlocker);
+        let limits: Vec<_> = said.limitations.iter().map(|limit| limit.render()).collect();
+        let says_so = limits.iter().any(|limit| limit.starts_with("This server only reads the database."));
+        assert_eq!(says_so, points_to_it, "{takes_writes:?}: {limits:?}");
+    }
 }
 
 #[tokio::test]
@@ -263,6 +286,24 @@ async fn an_incident_without_the_texts_keeps_its_chain_and_says_what_is_missing(
     // Session 63 has no text in this poll either, so it stays out of this chain.
     let said = explained(&poll(false, true).await, 0, lock_wait, Some(DiagnosticAnalysisIssue::Queued));
     assert!(!said.limitations.iter().any(|limit| limit.render().contains("SQL of these")), "nothing is missing");
+}
+
+/// The session went on to something else before its own statement could be read. Somebody who waits for a lock was asked
+/// about those in front, so a question that came too late says nothing about the waiting session's own statement.
+#[tokio::test]
+async fn only_a_request_that_was_asked_for_its_own_statement_had_moved_on() {
+    let named = poll(false, false).await;
+    let long_running = |key| activity(ActivityCondition::LongRunning)(key);
+    let lock_wait = |key| DiagnosticSignal::LockWait { key, head: None };
+    let reason = |said: Explanation| match &said.participants.get("61").unwrap().statements[0].statement().sql {
+        DefinitionPayload::Unavailable { reason } => *reason,
+        shown => panic!("{shown:?}"),
+    };
+    let (too_late, queued) = (Some(DiagnosticAnalysisIssue::NativeContextGone), Some(DiagnosticAnalysisIssue::Queued));
+    let moved_on = PayloadUnavailable::SessionMovedOn;
+    assert_eq!(reason(explained(&named, 0, long_running, too_late.clone())), moved_on);
+    assert_ne!(reason(explained(&named, 0, long_running, queued)), moved_on);
+    assert_ne!(reason(explained(&named, 0, lock_wait, too_late)), moved_on);
 }
 
 /// A read of the texts with one answer about the request that it was asked for.

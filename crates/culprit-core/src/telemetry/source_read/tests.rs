@@ -16,17 +16,19 @@ use crate::telemetry::{
     RecipeSelector, SnapshotCaptureHeader, SnapshotDataset, SourceCompletion, SourceObservation,
     StateSnapshotDescription, TelemetryCollection,
 };
-use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal};
+use crate::telemetry::{EngineSignal, MssqlDiagnosticSignal, WaitingRequest};
 use culprit_model::plan::digest;
-use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, NativeIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
+};
 use culprit_model::{MeasurementScope, identity::DatabaseIdentity};
 use culprit_model::{
     identity::SessionLifecycle,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 use culprit_postgres_portable::capture::PostgresQuestion;
@@ -34,16 +36,19 @@ use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::LocalResourceReadScope;
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::SourcePartition;
-use culprit_protocol::recipes::RecipeSubject;
+use culprit_protocol::recipes::{RecipeSubject, SharedTrigger};
 use culprit_protocol::source_read::{ReadAuthority, ReadQuestion};
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, DiagnosticAnalysisStatus, DiagnosticLifecycle, ReadQueryMetrics,
     SourceReadHeader, collector_fleet::DiagnosticAnalysisIssue, own_followups::FollowupCause,
 };
 use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticCaptureRef};
+mod declared_reads;
 mod log_rates;
 mod query_compilation;
 mod relational_input;
+mod secondary_on_a_server;
+mod shared_answers;
 mod single_source;
 mod starts;
 mod tempdb_statements;
@@ -122,17 +127,16 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
     )
     .unwrap();
     let basis = DiagnosticEvidenceRef::from_export(&source, &digest(b"original-sealed-manifest"), &row, 0).unwrap();
-    let mut episode = DiagnosticEpisode::start(
-        source.diagnostic_scope().unwrap(),
-        DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission {
-            key: actor.key,
-            statement_identity: actor.statement_identity,
-            code: None,
-        })),
-        culprit_model::UtcInstant::parse(&context.observed_until).unwrap(),
-        basis.clone(),
-    )
-    .unwrap();
+    let mut episode =
+        DiagnosticEpisode::start(
+            source.diagnostic_scope().unwrap(),
+            DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission(
+                WaitingRequest { key: actor.key, statement_identity: actor.statement_identity, code: None },
+            ))),
+            culprit_model::UtcInstant::parse(&context.observed_until).unwrap(),
+            basis.clone(),
+        )
+        .unwrap();
     // Independently retain the genuine focused waiter and native gateway answer. Neither becomes the
     // query-global history body or substitutes for the original Activity receipt.
     let TelemetryRecord::Activity(original_actor) = &row.record else { panic!() };
@@ -165,7 +169,7 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
                         partition: source.partition.clone(),
                         database_writable: context.database_writable,
                         source: source.source.clone(),
-                        epoch: context.partition.native_epoch().unwrap().into(),
+                        epoch: Some(context.partition.native_epoch().unwrap().into()),
                         original_observed_at: context.observed_until.clone(),
                         original: original_actor.as_ref().clone(),
                         statement_identity: original_actor.statement_identity.clone(),
@@ -247,7 +251,7 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
 fn original_native_owner_requires_real_database_incarnation_member_process_and_updateability() {
     let original = original();
     let context = original.source.activity_read_context().unwrap();
-    assert!(original.execution.matches_context(&context));
+    assert!(original.execution.is_place_of(&context));
     for missing in ["database-incarnation", "member", "epoch", "updateability", "target"] {
         let mut changed = context.clone();
         match missing {
@@ -273,13 +277,13 @@ fn scope_matches_native_database_aliases_without_borrowing_new_member_epoch_or_u
     let CollectionTarget::Database(database) = &mut context.target else { panic!() };
     let culprit_model::identity::DatabaseLocation::Server { host, .. } = &mut database.location else { panic!() };
     *host = "another-owned-route.invalid".into();
-    assert!(original.execution.matches_context(&context));
+    assert!(original.execution.is_place_of(&context));
     context.database_writable = Some(false);
-    assert!(!original.execution.matches_context(&context));
+    assert!(!original.execution.is_place_of(&context));
     context.database_writable = Some(true);
     let SourcePartition::InstanceLocal { epoch, .. } = &mut context.partition else { panic!() };
     *epoch = Some("replacement-process".into());
-    assert!(!original.execution.matches_context(&context));
+    assert!(!original.execution.is_place_of(&context));
 }
 
 #[test]
@@ -461,7 +465,7 @@ fn typed_result_keeps_logical_counter_scope_separate_from_qualified_execution_up
     assert_eq!(dataset_context.partition, SourcePartition::Target);
     assert_eq!(dataset_context.database_writable, None);
     assert!(!dataset_context.has_qualified_local_owner());
-    assert!(original.execution.matches_context(source.observation.execution_context().unwrap()));
+    assert!(original.execution.is_place_of(source.observation.execution_context().unwrap()));
     let mut wrong_partition = source.clone();
     wrong_partition.partition = original.execution.partition.clone();
     let mut wrong_context = source.clone();
@@ -690,7 +694,7 @@ fn finite_source_admission_is_question_specific_and_requires_exact_native_cost_s
     let changed = &mut owner.intent;
     let receipt = changed.qualification.measured_mut().unwrap();
     let RecipeCostScope::NativeRead(SourceReadExecutionScope::Local(execution)) = &mut receipt.scope else { panic!() };
-    execution.database_writable = false;
+    execution.database_writable = Some(false);
     assert!(!changed.matches_admission(&enrolled, &recipe, &component, &CollectionBudget::default()));
     assert!(!changed.matches_parent_record(&original.source, &original.row));
     assert!(!changed.matches_result_source(&description(&original, "2020-01-01T12:00:03Z")));
@@ -806,6 +810,55 @@ fn a_fresh_activity_route_can_prove_the_same_execution_owner_but_not_a_logical_s
     assert!(!logical.matches_recipe_scope(&expected));
 }
 
+/// The answer has to come from the database, the run of the server and the role that the question was admitted for.
+#[test]
+fn a_source_question_takes_no_answer_from_another_owner() {
+    let (original, _, intent) = enrolled_collection();
+    let answer = completed(&original);
+    assert!(intent.matches_result_source(&answer));
+    for changed in ["database", "partition", "run", "role"] {
+        let mut other = answer.clone();
+        let SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(header)), .. } =
+            &mut other.observation
+        else {
+            panic!("a completed read")
+        };
+        match changed {
+            "database" => {
+                let CollectionTarget::Database(database) = &mut other.target else { panic!("a database") };
+                database.incarnation = Some("another".into());
+            }
+            "partition" => other.partition = original.execution.partition.clone(),
+            "run" => {
+                let SourcePartition::InstanceLocal { epoch, .. } = &mut header.execution.partition else { panic!() };
+                *epoch = Some("another".into());
+            }
+            _ => header.execution.database_writable = Some(false),
+        }
+        assert!(!intent.matches_result_source(&other), "{changed}");
+    }
+}
+
+/// Whoever reads the published copy learns that there is a reason, and that it was left out. A question that is asked again
+/// still has the reason of its last try.
+#[test]
+fn a_published_question_says_that_its_reason_was_left_out_only_if_it_has_one() {
+    let original = original();
+    let next = |episode: &DiagnosticEpisode, state| episode.transition_source_read(&original.focus, state).unwrap();
+    let new = original.episode.enroll_source_read(original.focus.clone()).unwrap();
+    let put_off = next(&new, SourceReadStageState::Deferred { issue: DiagnosticAnalysisIssue::BudgetExhausted });
+    let asked_again = next(&put_off, SourceReadStageState::Collecting);
+    let inputs: Vec<_> = original.focus.references().cloned().collect();
+    let says = |episode: &DiagnosticEpisode| {
+        let stage = episode.source_reads.get(original.focus.question).unwrap();
+        let copy = crate::telemetry::publication::question(episode, stage, &inputs).unwrap();
+        let left_out = copy.withheld.contains(&culprit_protocol::diagnostic_revision::WithheldPart::Reason);
+        (stage.state.issue().is_some(), stage.last_try.is_some(), left_out)
+    };
+    let said = [&new, &put_off, &asked_again].map(says);
+    assert_eq!(said, [(false, false, false), (true, false, true), (false, true, true)]);
+}
+
 #[test]
 fn enrolling_separate_source_debt_cannot_reopen_an_analyzed_gateway_question() {
     let mut original = original();
@@ -823,7 +876,7 @@ fn enrolling_separate_source_debt_cannot_reopen_an_analyzed_gateway_question() {
             partition: original.source.partition.clone(),
             database_writable: frame.database_writable,
             source: original.source.source.clone(),
-            epoch: frame.epoch.clone().unwrap(),
+            epoch: frame.epoch.clone(),
             original_observed_at: frame.at.clone(),
             original: actor.as_ref().clone(),
             statement_identity: actor.statement_identity.clone(),
@@ -995,13 +1048,18 @@ fn no_question_is_answered_by_a_database_that_has_changed_its_role() {
         let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut original.partition else { panic!() };
         database.engine = question.admission_owner().unwrap_or(culprit_portable_roster::engine_ids::MSSQL);
         member.engine = database.engine.clone();
-        let writable = question.policy().authority != ReadAuthority::ReadableSecondary;
+        let authority = question.policy().authority;
+        let writable = authority != ReadAuthority::ReadableSecondary;
         original.database_writable = Some(writable);
+        if authority == ReadAuthority::Node {
+            member.kind = SharedResourceKind::Node;
+            original.database_writable = None;
+        }
         let execution = SourceReadExecutionScope::from_context(question, &original).unwrap();
         assert!(execution.matches_original_context(&original), "{question:?}");
         original.database_writable = Some(!writable);
         assert!(!execution.matches_original_context(&original), "{question:?}");
-        assert!(!execution.matches_context(&original), "{question:?}");
+        assert!(!execution.is_place_of(&original), "{question:?}");
     }
 }
 
@@ -1045,13 +1103,11 @@ fn native_question_scope_decodes_only_for_the_original_question_owner() {
     assert!(recovery.snapshot_scope(culprit_portable_roster::engine_ids::YUGABYTE).is_none());
 }
 
-/// An engine that has no question about a trouble says so. Nobody asks it then, and where only a question could explain the
-/// trouble, the incident says that this engine has no answer.
+/// An engine that has no question about a trouble says so, and nobody asks it then.
 #[test]
 fn every_engine_decides_what_it_asks_about_a_trouble_that_all_of_them_can_have() {
     use SourceReadQuestion::{Mssql, Mysql, ReadableSecondaryRecovery};
     use culprit_mysql_knowledge::source_question::MysqlQuestion::MetadataLockContext;
-    use culprit_portable_roster::engine_ids;
     let waiting = original();
     let TelemetryRecord::Activity(request) = &waiting.row.record else { panic!("a poll saw the request") };
     let (key, query) =
@@ -1060,7 +1116,7 @@ fn every_engine_decides_what_it_asks_about_a_trouble_that_all_of_them_can_have()
     let client = FollowupCause::ClientOutput { key, statement: None };
     for (cause, asked) in [
         (FollowupCause::LockWait(key), vec![Mysql(MetadataLockContext)]),
-        (client.clone(), vec![Mssql(MssqlQuestion::OutputGrantRetention)]),
+        (client, vec![Mssql(MssqlQuestion::OutputGrantRetention)]),
         (
             FollowupCause::CurrentWork(&waiting.focus.basis),
             vec![
@@ -1070,13 +1126,18 @@ fn every_engine_decides_what_it_asks_about_a_trouble_that_all_of_them_can_have()
             ],
         ),
         (FollowupCause::UnseenWork(key), vec![ReadableSecondaryRecovery, Mssql(MssqlQuestion::StatementDefinitions)]),
-        (FollowupCause::FailedRuns { query: &query, query_ids }, vec![Mssql(MssqlQuestion::CompilationHistory)]),
+        (
+            FollowupCause::StatementHour {
+                trigger: SharedTrigger::FailingStatement,
+                query: &query,
+                query_ids: query_ids.clone(),
+            },
+            vec![Mssql(MssqlQuestion::CompilationHistory)],
+        ),
+        (FollowupCause::StatementHour { trigger: SharedTrigger::HeavyStatement, query: &query, query_ids }, vec![]),
     ] {
         for question in SourceReadQuestion::all() {
             assert_eq!(question.is_asked_about(&cause), asked.contains(&question), "{question:?} about {cause:?}");
         }
     }
-    let explaining = |engine| SourceReadQuestion::explaining(&client, &engine);
-    assert_eq!(explaining(engine_ids::MSSQL), Some(Mssql(MssqlQuestion::OutputGrantRetention)));
-    assert_eq!(explaining(engine_ids::POSTGRES), None);
 }

@@ -4,7 +4,7 @@ use crate::{
     store::{DeduplicationState, IncidentIdentity, valid_history_key},
 };
 use chrono::{DateTime, Duration, Utc};
-use culprit_model::{EngineId, Result, Roster, t};
+use culprit_model::{EngineId, Result, Roster, moment::Happened, t};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeSet, btree_map::Entry},
@@ -14,6 +14,9 @@ use std::{
 mod availability;
 mod findings;
 mod incidents;
+mod moments;
+#[cfg(test)]
+pub(crate) use moments::QUIET_HOURS;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -91,6 +94,15 @@ pub struct IncidentAlertInput {
     pub statement: Option<CaseStatement>,
     pub developer_action: String,
     pub verification: String,
+    /// The columns `GoesOnIn` and `GoesOnAt` of the recorded incidents: the incident in which this one goes on, and its
+    /// connection if it has arrived too.
+    #[serde(default)]
+    pub goes_on_in: Option<String>,
+    #[serde(default)]
+    pub goes_on_at: Option<String>,
+    /// The column `Happened` of an incident that was over at once.
+    #[serde(default)]
+    pub happened: Option<Happened>,
 }
 
 impl IncidentAlertInput {
@@ -307,6 +319,7 @@ impl AlertEvaluator {
         let mut emitted = Vec::new();
 
         self.evaluate_incidents(&batch.incidents, horizon_cutoff, state, &mut emitted)?;
+        self.evaluate_moments(&batch.incidents, now, state, &mut emitted)?;
         self.evaluate_findings(batch, now, horizon_cutoff, state, &mut emitted)?;
         self.evaluate_regressions(&batch.regressions, horizon_cutoff, state, &mut emitted)?;
         self.evaluate_availability(&batch.availability, state, &mut emitted)?;
@@ -357,6 +370,7 @@ impl AlertEvaluator {
                 environment: regression.environment.as_deref(),
                 statement: regression.query_sql.clone().map(|sql| AlertedStatement::Comparison { sql }),
                 observed_at,
+                course: None,
                 availability: None,
             }));
         }
@@ -400,6 +414,7 @@ fn availability_event(
         statement: None,
         observed_at,
         // Evidence that is current but has a gap is what the status query calls partial.
+        course: None,
         availability: degraded.then_some(if item.state == "observed" { "partial" } else { item.state.as_str() }),
     })
 }
@@ -409,6 +424,6 @@ pub(crate) fn parse_utc(value: &str) -> Result<DateTime<Utc>> {
         .map_err(|_| culprit_model::Error::invalid(t!("notify.config.invalid_timestamp")))
 }
 
-fn timestamp(instant: DateTime<Utc>) -> String {
+pub(crate) fn timestamp(instant: DateTime<Utc>) -> String {
     instant.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
 }

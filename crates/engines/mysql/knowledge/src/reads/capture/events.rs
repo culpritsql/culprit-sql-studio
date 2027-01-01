@@ -1,6 +1,6 @@
 use super::{
     database::DatabaseQuery,
-    profile::{CaptureHost, Releases},
+    profile::{Approved, CaptureHost},
 };
 use crate::{
     frozen_capture::FrozenCapture,
@@ -22,7 +22,7 @@ const MAX_DEADLOCK_QUERIES: u32 =
 const MAX_PAGE_BYTES: u32 = 512 * 1024;
 const MAX_TOTAL_BYTES: u32 = 4 * 1024 * 1024;
 
-fn approved() -> Releases {
+fn approved() -> Approved {
     ReadKind::DeadlockHistory.declared().approved
 }
 
@@ -48,6 +48,15 @@ pub struct DeadlockHistory {
 }
 
 impl DeadlockHistory {
+    /// The window that somebody asked for, on the clock of a server where it is `now`.
+    fn on_the_servers_clock(&self, now: &str) -> Result<Self> {
+        let now = parse_utc_instant(now).map_err(|_| native::invalid())?;
+        let asked = history_bounds(&self.from, &self.until)?;
+        let (from, until) =
+            EventHistoryDescription::window_on_the_servers_clock(asked, false, now).ok_or_else(native::invalid)?;
+        Ok(Self { from: from.to_rfc3339(), until: until.to_rfc3339() })
+    }
+
     fn retained_events(
         &self,
         status: &str,
@@ -107,6 +116,7 @@ impl DatabaseQuery for DeadlockHistory {
         if host.profile().is_some() {
             super::settings_profile::verify_metadata(&meta, approved(), host.profile())?;
         }
+        let window = self.on_the_servers_clock(&meta.connection.at)?;
         let rows = reader.read(deadlocks::LATEST_SQL, vec![], 2).await?;
         if rows.len() != 1 {
             return Err(native::invalid());
@@ -116,7 +126,7 @@ impl DatabaseQuery for DeadlockHistory {
             let at = deadlocks::printed_at(reader, buffer).await?;
             // A deadlock without a certain time can't be put into the window, or be left out of it.
             let at = at.ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
-            self.retained_events(&status, buffer, &at, &meta.connection.database_name, host.owner().spec())?
+            window.retained_events(&status, buffer, &at, &meta.connection.database_name, host.owner().spec())?
         } else {
             vec![]
         };
@@ -126,8 +136,8 @@ impl DatabaseQuery for DeadlockHistory {
         }
         let database = meta.connection.database.clone();
         let history = EventHistoryDescription {
-            from: self.from.clone(),
-            until: self.until.clone(),
+            from: window.from,
+            until: window.until,
             observed_at: after.connection.at,
             retained_from: None,
             history_complete: false,
@@ -201,6 +211,29 @@ TRANSACTIONS
             events(at, "2026-03-04T11:59:00Z", "2026-03-04T12:01:00Z").unwrap().is_empty(),
             "printed, not converted"
         );
+    }
+
+    /// Whoever asks can have a clock that is hours ahead of the server's.
+    #[test]
+    fn a_server_that_is_behind_gives_its_deadlock_for_a_window_that_it_doesnt_have_yet() {
+        let at = "2026-03-04T10:00:00Z";
+        let asked = |now| {
+            let asked = DeadlockHistory { from: "2026-03-04T11:50:00Z".into(), until: "2026-03-04T12:00:00Z".into() };
+            asked.on_the_servers_clock(now)
+        };
+        let DeadlockHistory { from, until } = asked("2026-03-04T10:01:00Z").unwrap();
+        assert_eq!(events(at, &from, &until).unwrap().len(), 1);
+        let DeadlockHistory { from, until } = asked("2026-03-04T12:00:30Z").unwrap();
+        assert!(events(at, &from, &until).unwrap().is_empty(), "it was two hours ago there, too");
+        assert!(asked("no time").is_err());
+    }
+
+    #[test]
+    fn whoever_asks_up_to_the_present_gets_the_deadlock_of_a_moment_ago() {
+        let (at, now) = ("2026-03-04T10:00:00Z", "2026-03-04T10:00:00.250000Z");
+        let asked = DeadlockHistory { from: "2026-03-04T09:00:00Z".into(), until: now.into() };
+        let DeadlockHistory { from, until } = asked.on_the_servers_clock(now).unwrap();
+        assert_eq!(events(at, &from, &until).unwrap().len(), 1);
     }
 
     #[test]

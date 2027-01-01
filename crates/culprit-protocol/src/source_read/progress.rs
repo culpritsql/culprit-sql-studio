@@ -8,11 +8,9 @@ use crate::{
 
 /// Work justified by the signal before a source stage is enrolled.
 #[derive(Clone, Copy)]
-pub enum EpisodeQuestion<Question> {
+pub enum EpisodeQuestion {
     Primary,
-    Followup(Question),
     Observation,
-    Unsupported,
 }
 
 /// Which already-observed row may justify a subsequent read. The native trigger
@@ -25,7 +23,7 @@ pub enum FollowupOrigin<'a> {
 }
 
 pub struct ReadProgress<'a, Focus: ReadFocus<Answer>, Answer> {
-    pub question: EpisodeQuestion<Focus::Question>,
+    pub question: EpisodeQuestion,
     pub episode: &'a Focus::Episode,
 }
 
@@ -71,6 +69,15 @@ impl<'a, Focus: ReadFocus<Answer>, Answer> ReadProgress<'a, Focus, Answer> {
         self.episode.read_stages().needs_admission(focus, self.lifecycle())
             && self.episode.read_stages().qualifies_for_enrollment(focus, self.episode)
             && !self.episode.has_reusable_context(focus)
+            && !self.waits_for_another_look(focus)
+    }
+
+    /// Nobody could tell whether its last answer is from the run in which the trouble was seen. Another answer before the
+    /// next look at the trouble would say no more.
+    fn waits_for_another_look(&self, focus: &Focus) -> bool {
+        let stage = self.episode.read_stages().get_focus(focus);
+        let seen_at = stage.and_then(|stage| stage.unproven_try()?.waits_for_a_look_after());
+        seen_at.is_some_and(|seen_at| self.episode.history().last_seen_at.datetime() <= seen_at.datetime())
     }
 
     fn owes_stage(&self, stage: &SourceReadStage<Focus, Answer>) -> bool {
@@ -104,11 +111,8 @@ impl<'a, Focus: ReadFocus<Answer>, Answer> ReadProgress<'a, Focus, Answer> {
         }
         if self.episode.read_stages().is_empty() {
             return self.episode.history().analysis.needs_work()
-                && match self.question {
-                    EpisodeQuestion::Followup(question) => question.can_start_during(self.lifecycle()),
-                    EpisodeQuestion::Observation => !self.ended_with_a_part(),
-                    EpisodeQuestion::Primary | EpisodeQuestion::Unsupported => false,
-                };
+                && matches!(self.question, EpisodeQuestion::Observation)
+                && !self.ended_with_a_part();
         }
         self.episode.read_stages().iter().any(|stage| self.owes_stage(stage))
     }

@@ -1,12 +1,15 @@
 //! A continuation may supply shared counters. Only the original point can identify
 //! transaction candidates, and neither a cache overflow nor xmin proves a causal statement.
 use super::{
-    PostgresAnswer, PostgresSlruChange, PostgresTransactionMetadata, SlruEndpoint, TransactionActor,
-    TransactionMetadataAnswer, invalid, prerequisite::PostgresPrerequisite, report,
+    PostgresSlruChange, PostgresTransactionMetadata, SlruEndpoint, TransactionActor, TransactionMetadataAnswer,
+    invalid, report,
 };
 use crate::{
-    diagnostic_signal::PostgresDiagnosticSignal, facts::PostgresFact, family::activity_point::BackendSample,
-    source_question::PostgresQuestion,
+    diagnostic_incident::PostgresDiagnosticIncident,
+    diagnostic_signal::PostgresDiagnosticSignal,
+    facts::PostgresFact,
+    family::activity_point::BackendSample,
+    source_question::{PostgresAnswer, PostgresPrerequisite, PostgresQuestion},
 };
 use culprit_model::{
     ActivityKey, Result, SourceState,
@@ -22,9 +25,10 @@ use culprit_protocol::{
         explanation::IncidentExplanation,
         participants::{DerivedActor, DerivedParticipant, DerivedWhen},
     },
+    own_cached_statements::StatementRow,
     own_explanations::{AskedQuestion, ExplainsAnswers, Reopened, ReopenedCapture, ReportHost},
-    own_followups::{AnswersQuestion, FollowupHost, FollowupRecord, ShowsSignal, StartsFrom},
-    own_rows::Lends,
+    own_followups::{AnswersQuestion, FollowupHost, FollowupRecord, ShowsIncident, ShowsSignal, StartsFrom},
+    own_rows::{Lends, StoredRow},
     reports::incident_history_report::IncidentHistoryEvidence,
 };
 
@@ -79,7 +83,8 @@ where
             Activity = RequestPoint<N, L>,
             Fact: Lends<Self>,
             Capture: AnswersQuestion<PostgresQuestion>,
-            Incident: ShowsSignal<PostgresDiagnosticSignal>,
+            Record: StatementRow<Row: StoredRow>,
+            Incident: ShowsSignal<PostgresDiagnosticSignal> + ShowsIncident<PostgresDiagnosticIncident>,
         >,
     N: RequestSession + Lends<BackendSample> + Clone,
     L: ActivityLock,
@@ -87,9 +92,13 @@ where
     Self: 'static,
 {
     fn explain(
-        PostgresAnswer::TransactionMetadata(answer): &PostgresAnswer,
+        answer: &PostgresAnswer,
         reopened: &Reopened<'_, Host, Self::Proof, PostgresAnswer>,
     ) -> Result<IncidentExplanation> {
+        let answer = match answer {
+            PostgresAnswer::TransactionMetadata(answer) => answer,
+            PostgresAnswer::SubscriptionWriters(answer) => return answer.retained_explanation(),
+        };
         let read = reopened.read;
         let selected = answer.observation.as_ref().map(|reference| read.record(reference)).transpose()?.flatten();
         let point = selected.map(|record| Self::point_in::<Host>(read.source(), record)).transpose()?;
@@ -116,7 +125,7 @@ impl<'a> CounterFollowup<'a> {
         match questions.last() {
             Some((proof, later)) if proof.starting_point() == StartsFrom::Continuation => match later {
                 Some(PostgresAnswer::TransactionMetadata(later)) => Self::Recorded(later),
-                None => Self::Pending,
+                _ => Self::Pending,
             },
             _ => Self::Unplanned,
         }

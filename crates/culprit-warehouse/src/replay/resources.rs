@@ -24,6 +24,7 @@ use culprit_model::{ErrorDetail, ObservationBounds, Result, UtcInstant, error_de
 use culprit_protocol::{
     IncidentDatabaseSelector, PublishedDatabaseResource, PublishedResourceGap, PublishedResourceRequest,
     PublishedResourceSelector, PublishedResourceTime, PublishedResources, TelemetryRange, WarehouseWindowQuery,
+    WarehouseWindowView,
 };
 use std::future::Future;
 use tokio_util::sync::CancellationToken;
@@ -57,17 +58,18 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
     /// Pagination can share this same cumulative action with incident or selected-capture reads.
     pub async fn resources(&mut self, request: &PublishedResourceRequest) -> Result<PublishedResources<D::Collection>> {
         Ok(self
-            .selected_resources(request, None, PublishedResourceClock::Acquisition, PublishedResourceContent::All)
+            .selected_resources(request, vec![], PublishedResourceClock::Acquisition, PublishedResourceContent::All)
             .await?
             .report)
     }
 
     /// Window selection uses the same publication proof and metadata accounting as ordinary resource discovery.
     /// The caller can retain these exact headers for subsequent body/ancestry selection in this same session.
+    /// `databases` are the one that is asked for and its servers. Without any, all databases are listed.
     pub(super) async fn selected_resources(
         &mut self,
         request: &PublishedResourceRequest,
-        database: Option<IncidentDatabaseSelector>,
+        databases: Vec<IncidentDatabaseSelector>,
         clock: PublishedResourceClock,
         content: PublishedResourceContent,
     ) -> Result<SelectedPublications<D>> {
@@ -78,7 +80,7 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
                 budget.validate()
             },
             |_, budget, fence| async move {
-                discover(&archive, request, database, clock, content, budget, fence).await
+                discover(&archive, request, databases, clock, content, budget, fence).await
             },
         )
         .await
@@ -87,7 +89,7 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
     /// How much of the window has arrived. One warehouse query, whatever the size of the archive.
     pub(super) async fn window_arrival(&mut self, request: &WarehouseWindowQuery) -> Result<WindowArrival> {
         let selection = PublishedResourceRequest { page_rows: 1, after: None, ..selection_of(request) };
-        self.ask(request, selection, PublishedResourceContent::QueryHistory, |service, query, budget| async move {
+        self.ask(request, &[], selection, PublishedResourceContent::QueryHistory, |service, query, budget| async move {
             let (arrival, metrics) = service.reader.window_arrival(&service.contract, &query, budget).await?;
             Ok((arrival, SessionUsage { metrics, candidate_rows: 0 }))
         })
@@ -101,7 +103,7 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
         catalogs_as_of: Vec<UtcInstant>,
     ) -> Result<WindowParts> {
         let selection = PublishedResourceRequest { page_rows: 1, after: None, ..selection_of(request) };
-        self.ask(request, selection, PublishedResourceContent::All, |service, window, budget| async move {
+        self.ask(request, &[], selection, PublishedResourceContent::All, |service, window, budget| async move {
             let query = WindowPartsQuery { window, catalogs_as_of };
             let parts = service.reader.window_parts(&service.contract, &query, budget).await?;
             let usage = SessionUsage { metrics: parts.metrics.clone(), candidate_rows: parts.charged_candidate_rows };
@@ -110,13 +112,40 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
         .await
     }
 
-    /// Which analyses answer this window, the worst case first, and the key of a cursor into their list.
-    pub(super) async fn window_analyses(&mut self, request: &WarehouseWindowQuery) -> Result<(WindowAnalyses, String)> {
+    /// Which analyses of the database and of its servers answer this window, the worst case first, and the key of a cursor
+    /// into their list.
+    pub(super) async fn window_analyses(
+        &mut self,
+        request: &WarehouseWindowQuery,
+        servers: &[IncidentDatabaseSelector],
+    ) -> Result<(WindowAnalyses, String)> {
         let selection = selection_of(request);
-        self.ask(request, selection, PublishedResourceContent::DerivedDiagnosis, |service, query, budget| async move {
-            let page = service.reader.window_analyses(&service.contract, &query, budget).await?;
-            let usage = SessionUsage { metrics: page.metrics.clone(), candidate_rows: page.charged_candidate_rows };
-            Ok(((page, query.key(&service.contract)?), usage))
+        self.ask(
+            request,
+            servers,
+            selection,
+            PublishedResourceContent::DerivedDiagnosis,
+            |service, query, budget| async move {
+                let page = service.reader.window_analyses(&service.contract, &query, budget).await?;
+                let usage = SessionUsage { metrics: page.metrics.clone(), candidate_rows: page.charged_candidate_rows };
+                Ok(((page, query.key(&service.contract)?), usage))
+            },
+        )
+        .await
+    }
+
+    /// Refuses the next page of another list before anything is looked up for it.
+    pub(super) async fn admit_cursor(&mut self, request: &WarehouseWindowQuery) -> Result<()> {
+        if request.after.is_none() {
+            return Ok(());
+        }
+        let content = match request.view {
+            WarehouseWindowView::EarlyWarnings => PublishedResourceContent::EarlyWarnings,
+            _ => PublishedResourceContent::DerivedDiagnosis,
+        };
+        self.ask(request, &[], selection_of(request), content, |service, query, _| async move {
+            query.validate(&service.contract)?;
+            Ok(((), SessionUsage { metrics: CollectedEvidenceMetrics::default(), candidate_rows: 0 }))
         })
         .await
     }
@@ -125,6 +154,7 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
     async fn ask<T, Asking>(
         &mut self,
         request: &WarehouseWindowQuery,
+        servers: &[IncidentDatabaseSelector],
         selection: PublishedResourceRequest,
         content: PublishedResourceContent,
         ask: impl FnOnce(&'a EvidenceService<D>, PublishedResourceQuery, EvidenceReadBudget) -> Asking,
@@ -141,6 +171,7 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
                     selection,
                     recovery_store_id: recovery.id().into(),
                     database: Some(request.resource.database.clone()),
+                    servers: servers.to_vec(),
                     clock: PublishedResourceClock::NativeWindowCandidates,
                     content,
                     rules: D::current_rules(),
@@ -175,7 +206,7 @@ pub(super) struct SelectedPublications<D: ArchiveDomain> {
 async fn discover<D: ArchiveDomain>(
     archive: &KnownArchive<'_, D>,
     selection: &PublishedResourceRequest,
-    database: Option<IncidentDatabaseSelector>,
+    databases: Vec<IncidentDatabaseSelector>,
     clock: PublishedResourceClock,
     content: PublishedResourceContent,
     budget: EvidenceReadBudget,
@@ -184,10 +215,12 @@ async fn discover<D: ArchiveDomain>(
     let service = archive.service;
     // The actual namespace is learned from its bounded authoritative root, never a config label or candidate row.
     let (recovery, accounting) = archive.open(budget, &fence).await?;
+    let mut databases = databases.into_iter();
     let request = PublishedResourceQuery {
         selection: selection.clone(),
         recovery_store_id: recovery.id().into(),
-        database,
+        database: databases.next(),
+        servers: databases.collect(),
         clock,
         content,
         rules: D::current_rules(),

@@ -78,7 +78,7 @@ impl RefusedRight {
     pub(super) fn of(needs: &'static [DeclaredRight], error: &Error) -> Option<Self> {
         let refusal = error.diagnostic().and_then(|diagnostic| diagnostic.refusal.as_ref());
         error.is_about_a_right().then(|| match refusal {
-            Some(SourceRefusal::MissingRight { rights }) => Self::Said(rights.clone()),
+            Some(SourceRefusal::MissingRight { rights, .. }) => Self::Said(rights.clone()),
             _ => Self::Declared(needs),
         })
     }

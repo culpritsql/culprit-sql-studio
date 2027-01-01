@@ -3,7 +3,7 @@
 use crate::mssql::telemetry::{EngineFocus, MssqlDiagnosticFocus};
 use culprit_mssql::request_work::page_waits::{PageWaitResolution, capture::PagePopulation};
 
-use super::{Captured, OwnedCaptures, require_readable_capture};
+use super::{Captured, OwnedCaptures, require_readable_capture, smaller_login::SmallerLogin};
 use crate::mssql::assertions::page_holder::{NativeHolderEvidence, identity_receipt, validate_actual_points};
 use crate::mssql::captures::CaptureBinding;
 use crate::mssql::telemetry::*;
@@ -57,6 +57,7 @@ async fn owned_native_page_tasks_preserve_original_receipts_and_truthful_holder_
 
 async fn observe_owned_holder(fixture: &mut PageFixture<'_>) -> Result<NativeHolderEvidence> {
     let mut captures = OwnedCaptures::new(fixture.provider()?)?;
+    let login = SmallerLogin::in_its_database(fixture).await?;
     fixture.start_holder_gate().await?;
     let work = fixture.start_holder_workload().await?;
     // The source is drained and closed while these exact INSERTs remain blocked on the owned seed table.
@@ -113,7 +114,7 @@ async fn observe_owned_holder(fixture: &mut PageFixture<'_>) -> Result<NativeHol
             }
         }
         let Some(focus) = selected else { continue };
-        let (points, queries) = inspect_holder(&mut captures, &focus, attempt, &mut outcomes).await?;
+        let (points, queries) = inspect_holder(&mut captures, &login, &focus, attempt, &mut outcomes).await?;
         captures.verify_retained(&original).await?;
         captures.verify_retained(&pages).await?;
         query_count += queries;
@@ -257,6 +258,7 @@ fn contains_all_gated_inserts(original: &Captured) -> Result<bool> {
 
 async fn inspect_holder(
     captures: &mut OwnedCaptures,
+    login: &SmallerLogin,
     focus: &PageTaskHolderFocus,
     attempt: usize,
     outcomes: &mut BTreeMap<String, u32>,
@@ -289,6 +291,9 @@ async fn inspect_holder(
         *outcomes.entry(format!("{:?}", point.holder.relation)).or_insert(0) += 1;
     }
     let qualified = validate_actual_points(current, &context)?;
+    if qualified > 0 {
+        login.is_told("mssql.focused-page-task-holders", captures, &captured).await?;
+    }
     eprintln!(
         "{}",
         serde_json::json!({

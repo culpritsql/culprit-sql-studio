@@ -3,7 +3,9 @@
 //! A session runs its next statement while somebody looks at it. The handle still stands for the one that the poll saw.
 use super::super::{ActivityFrame, ActivityReader, ActivityRecord, RequestLocator, RowTexts, SqlServerSession};
 use crate::request_work::{asked_texts::AskedTexts, mssql_module, mssql_request_code};
-use crate::statement_texts::{StatementText, StatementTexts, WantedText, participant_texts, statement_texts};
+use crate::statement_texts::{
+    StatementText, StatementTexts, WantedText, participant_texts, statement_texts, texts_by_handle,
+};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{ActivityKey, ErrorCode, NativeIdentity, Result};
 use culprit_protocol::CollectionStop;
@@ -247,7 +249,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
     ) -> Result<(Vec<ChainAnswer>, Option<MissingReason>)> {
         let mut wanted = Vec::new();
         let asked = ask_for(recorded, &mut wanted, &conflicting_versions(recorded, &[]));
-        let read = statement_texts(&mut self.io, &wanted).await?;
+        let read = texts_by_handle(&mut self.io, &wanted).await?;
         Ok(answers_for(asked, read))
     }
 }

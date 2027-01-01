@@ -14,6 +14,8 @@ mod archive_outage;
 mod collection;
 mod due_polls;
 mod every_analysis;
+#[cfg(all(feature = "mssql-native-tests", debug_assertions))]
+mod every_release;
 #[cfg(all(feature = "mssql", debug_assertions))]
 mod first_compile;
 #[cfg(all(feature = "mssql", debug_assertions))]
@@ -22,21 +24,35 @@ mod first_hour;
 mod first_minutes;
 mod full_queue;
 #[cfg(all(feature = "mssql", debug_assertions))]
+mod hidden_start;
+#[cfg(all(feature = "mssql", debug_assertions))]
 mod investigation_case;
 mod late_rows;
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod listed;
 #[cfg(all(feature = "mssql", debug_assertions))]
 mod live_plan;
 #[cfg(all(feature = "mssql", debug_assertions))]
 mod long_chain;
 mod lost_history;
 #[cfg(all(feature = "mssql", debug_assertions))]
+mod not_offered;
+#[cfg(all(feature = "mssql", feature = "notify", debug_assertions))]
+mod notified;
+#[cfg(all(feature = "mssql", debug_assertions))]
 mod one_shortage;
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod one_target;
 #[cfg(all(feature = "mssql", debug_assertions))]
 mod own_server_hours;
 #[cfg(all(feature = "mssql", debug_assertions))]
 mod parallel_tasks;
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod readable_copy;
 #[cfg(all(feature = "mssql-native-tests", debug_assertions))]
 mod real_trouble;
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod recorded_reads;
 mod returning_history;
 #[cfg(all(feature = "mssql", debug_assertions))]
 mod scripted_chain;
@@ -52,6 +68,8 @@ mod short_waits;
 mod slow_history;
 #[cfg(all(feature = "mssql", debug_assertions))]
 mod slow_preparation;
+#[cfg(all(feature = "mssql", debug_assertions))]
+mod source_away;
 mod stopped_catalogs;
 mod troubled_pool;
 mod unfinished_restore;

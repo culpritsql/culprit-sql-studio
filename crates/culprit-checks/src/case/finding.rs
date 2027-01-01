@@ -6,20 +6,26 @@ use super::{
     held_up::{HeldUp, waited_for_locks},
     verdict,
 };
-use crate::work_share::room::shorten_until;
-use culprit_check_kit::statement_work::{is_own_work, mostly_waited};
+use crate::work_share::{
+    incident::{HourIncident, ShownBy},
+    room::shorten_until,
+};
+use culprit_check_kit::{
+    own_conditions::MeantStatement,
+    statement_work::{is_own_work, mostly_waited},
+};
 use culprit_model::{
     NativeQueryIdentity, Result,
     derived_diagnosis::{DerivedClaimKind, DerivedPartKind},
     finding::{Confidence, Finding, FindingFacts, FindingStatement, QueryPart, SubjectKind},
     i18n::MessageValue,
     message,
-    plan::{DefinitionPayload, PayloadUnavailable},
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
     serialization::json_size,
     workload::{
         family::{FamilyBasis, StatementFamily},
         heavy::HeavyStatement,
-        share::{CallPattern, WorkMeasure},
+        share::{CallPattern, StorageUse, WorkMeasure},
     },
 };
 use culprit_protocol::{
@@ -45,18 +51,44 @@ pub fn has_room_for(recorded: &FindingStatement) -> bool {
     json_size(&recorded.statement, MAX_STATEMENT_BYTES).is_ok()
 }
 
-/// `text` is the statement's own, and `measured` is the row that says most about it. `looked_at` is the time from
-/// which the check had its evidence, and `rule` is what the check declared. `seen` has the waits that polls saw in the time
-/// of the finding, each with the recorded query that every participant was running.
+/// The rows that show what a finding says.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RowsOfFinding {
+    /// The text of the statement that it's about.
+    pub text: Option<DefinedQuery>,
+    /// The row that says most about that statement, or about the setting that the finding is about.
+    pub measured: Option<DiagnosticEvidenceRef>,
+    /// The statements that needed the most of the storage, if it's about that.
+    pub used_storage: Vec<StorageUser>,
+}
+
+impl RowsOfFinding {
+    pub fn of_one(text: Option<DefinedQuery>, measured: Option<DiagnosticEvidenceRef>) -> Self {
+        Self { text, measured, used_storage: Vec::new() }
+    }
+}
+
+/// A statement with the row that says how much of the storage it needed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StorageUser {
+    pub text: DefinedQuery,
+    pub measured: DiagnosticEvidenceRef,
+    pub used: StorageUse,
+    /// The time in which it used so much.
+    pub when: DerivedWhen,
+}
+
+/// `looked_at` is the time from which the check had its evidence, and `rule` is what the check declared. `seen` has the
+/// waits that polls saw in the time of the finding, each with the recorded query that every participant was running.
 pub fn of_finding<Facts>(
     finding: &Finding<Facts>,
     facts: &FindingFacts,
-    text: Option<DefinedQuery>,
-    measured: Option<DiagnosticEvidenceRef>,
+    rows: RowsOfFinding,
     looked_at: &DerivedWhen,
     rule: Responsibility,
     seen: &[SeenWait],
 ) -> Result<DerivedCase> {
+    let RowsOfFinding { text, measured, used_storage } = rows;
     let mut case = Case::default();
     let mut claims = Vec::new();
     let (mut shares, mut over_day) = (Vec::new(), Vec::new());
@@ -86,6 +118,9 @@ pub fn of_finding<Facts>(
             case.add(found_query(text, None, Some(QueryPart::HadTheTrouble), looked_at)?)?;
         }
         (None, None) => {}
+    }
+    for user in used_storage {
+        case.add(storage_user(user)?)?;
     }
     // Only the row of the setting itself shows its value.
     let value = measured.filter(|row| matches!(row.native_key, NativeRecordIdentity::Setting { .. }));
@@ -127,7 +162,8 @@ pub fn of_recorded_work(
     let held_up = who_held_up(Some(&recorded), waited_for_locks(&recorded), text.as_ref(), seen);
     let mut case = Case::default();
     case.merge(std::mem::take(&mut said.participants))?;
-    let had_the_trouble = opened.is_about_failures() || !did_the_work(&recorded);
+    let failed = HourIncident::of(opened).shown_by == ShownBy::FailedRuns;
+    let had_the_trouble = failed || !did_the_work(&recorded);
     let looked_at = DerivedWhen::look(opened.hour.canonical());
     case.add(measured_statement(&recorded, had_the_trouble, text, measured, &looked_at)?)?;
     let (case, who_held_it_up) = held_up.add_to(case, rule)?;
@@ -174,9 +210,11 @@ fn measured_statement(
 ) -> Result<DerivedParticipant> {
     let family = &recorded.statement;
     let when = recorded_time(family).unwrap_or_else(|| looked_at.clone());
+    let has_its_text = text.as_ref().is_some_and(|text| text.reference == measured);
     let mut evidence = vec![measured];
     let sql = add_definition(text, &mut evidence);
-    let history = DerivedHistoryMatch::Recorded { family: Box::new(family.clone()), evidence: evidence.clone() };
+    let recorded = Box::new(family.clone());
+    let history = DerivedHistoryMatch::Recorded { family: recorded, evidence: evidence.clone(), has_its_text };
     let statement = DerivedStatement { history: Some(history), ..DerivedStatement::new(sql) };
     let part = if had_the_trouble { QueryPart::HadTheTrouble } else { QueryPart::DidTheWork { basis: family.basis } };
     taking_part(DerivedStatementIdentity::Recorded(family.id.clone()), statement, Some(part), when, evidence)
@@ -191,18 +229,18 @@ fn taking_part(
     evidence: Vec<DiagnosticEvidenceRef>,
 ) -> Result<DerivedParticipant> {
     let statement = DerivedStatement { identity: Some(identity.clone()), ..statement };
-    let supported = |statement, why| Statement::Supported {
-        statement,
-        support: vec![DerivedReason { why, relations: vec![DerivedRelation::at(when.clone())] }],
+    let supported = |statement, why| supported_at(&when, statement, why);
+    let proven = |statement, proof| -> Result<_> {
+        let relations = vec![DerivedRelation::at(when.clone())];
+        let statement = ResponsibleStatement::new(identity, statement, relations, proof, evidence.clone())?;
+        Ok((Role::Contributor, Statement::Responsible { statement }))
     };
     let (role, known) = match part {
         Some(QueryPart::HadTheTrouble) => (Role::Affected, Statement::Suffered { statement }),
         Some(QueryPart::DidTheWork { basis: FamilyBasis::VerifiedDefinition }) => {
-            let relations = vec![DerivedRelation::at(when.clone())];
-            let proof = DerivedStatementProof::MeasuredWork;
-            let statement = ResponsibleStatement::new(identity, statement, relations, proof, evidence.clone())?;
-            (Role::Contributor, Statement::Responsible { statement })
+            proven(statement, DerivedStatementProof::MeasuredWork)?
         }
+        Some(QueryPart::AskedForIt) => proven(statement, DerivedStatementProof::AskedForIt)?,
         Some(QueryPart::DidTheWork { basis: FamilyBasis::QueryHashOnly }) => {
             (Role::Contributor, supported(statement, DerivedStatementSupport::MeasuredWork))
         }
@@ -214,6 +252,25 @@ fn taking_part(
     Ok(participant)
 }
 
+fn supported_at(when: &DerivedWhen, statement: DerivedStatement, why: DerivedStatementSupport) -> Statement {
+    let relations = vec![DerivedRelation::at(when.clone())];
+    Statement::Supported { statement, support: vec![DerivedReason { why, relations }] }
+}
+
+/// It needed much of the storage. Nothing shows that it's the reason why the storage was slow.
+fn storage_user(user: StorageUser) -> Result<DerivedParticipant> {
+    let StorageUser { text, measured, used, when } = user;
+    let mut evidence = vec![measured];
+    let identity = known_as(&text);
+    let sql = add_definition(Some(text), &mut evidence);
+    let statement = DerivedStatement { identity: Some(identity), ..DerivedStatement::new(sql) };
+    let supported = supported_at(&when, statement, DerivedStatementSupport::UsedStorage { used });
+    let mut participant = DerivedParticipant::new(None, when, [Role::Contributor]);
+    participant.statements.push(supported);
+    participant.evidence = evidence;
+    Ok(participant)
+}
+
 /// From the first interval that its source recorded to the last one.
 fn recorded_time(family: &StatementFamily) -> Option<DerivedWhen> {
     let intervals = || family.members.iter().flat_map(|member| &member.periods).map(|period| &period.interval);
@@ -221,6 +278,8 @@ fn recorded_time(family: &StatementFamily) -> Option<DerivedWhen> {
     let until = intervals().map(|interval| &interval.until).max()?;
     DerivedWhen::measured(from, until)
 }
+
+const NOT_COLLECTED: DefinitionPayload = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
 
 /// The one query that a check names. Without the row that measured it, nothing proves its part.
 fn found_query(
@@ -236,6 +295,24 @@ fn found_query(
     taking_part(identity, DerivedStatement::new(sql), part, looked_at.clone(), evidence)
 }
 
+/// The statement that a server's own record names. `measured` is the row of that record, and `defined` the one with the
+/// text. The engine says which part the statement had.
+pub fn of_a_record(
+    named: MeantStatement,
+    measured: DiagnosticEvidenceRef,
+    defined: Option<DiagnosticEvidenceRef>,
+    client: Option<ActivityClient>,
+    when: DerivedWhen,
+) -> Result<DerivedParticipant> {
+    let MeantStatement { identity, part, text } = named;
+    let sql = text.map_or(NOT_COLLECTED, |(_, sql)| sql);
+    let evidence = std::iter::once(measured.clone()).chain(defined.filter(|row| *row != measured)).collect();
+    let known_as = DerivedStatementIdentity::StatementCounters(identity);
+    let mut participant = taking_part(known_as, DerivedStatement::new(sql), Some(part), when, evidence)?;
+    participant.client = client.map(|client| client.shown());
+    Ok(participant)
+}
+
 fn known_as(text: &DefinedQuery) -> DerivedStatementIdentity {
     let identity: NativeQueryIdentity = text.identity.clone();
     match text.reference.native_key {
@@ -247,7 +324,7 @@ fn known_as(text: &DefinedQuery) -> DerivedStatementIdentity {
 /// The text goes with the row that defines it.
 fn add_definition(text: Option<DefinedQuery>, evidence: &mut Vec<DiagnosticEvidenceRef>) -> DefinitionPayload {
     let Some(DefinedQuery { reference, sql, .. }) = text else {
-        return DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+        return NOT_COLLECTED;
     };
     if !evidence.contains(&reference) {
         evidence.push(reference);

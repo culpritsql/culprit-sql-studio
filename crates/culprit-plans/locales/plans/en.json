@@ -39,6 +39,7 @@
   "core.deadlock.explanation.opposite_order": "Each transaction locked one thing and then wanted what the other had already locked. With the same order in both, the second would simply wait instead of deadlocking.",
   "core.deadlock.explanation.opposite_order_story": "{story}. With the same order in both, the second would simply wait instead of deadlocking.",
   "core.deadlock.explanation.parallelism": "Threads of the same parallel plan exchange rows and waited on each other. These are usually a symptom of a plan that goes parallel when it shouldn't (a scan that an index would avoid).",
+  "core.deadlock.explanation.unplaced": "{explanation} At least one session in this report holds none of these locks and waits for none of them. It may belong to another deadlock of the same moment.",
   "core.deadlock.fix.fewer_rows.detail": "Modify in batches (for example 2,000 rows at a time) and index the WHERE columns, so the server keeps row locks instead of locking the whole table.",
   "core.deadlock.fix.fewer_rows.title": "Change fewer rows per statement",
   "core.deadlock.fix.parallel_plan.detail": "Find the query in Queries: usually a scan an index would avoid. As a stopgap, OPTION (MAXDOP 1) on that query, or raise cost threshold for parallelism if it is still 5.",

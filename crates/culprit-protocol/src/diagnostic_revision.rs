@@ -23,22 +23,27 @@ pub use investigations::{
     primary_investigation_progress, question_stage_key, record_investigation_attempt,
 };
 mod incident;
-pub use incident::{AfterRestart, IncidentRecovery, NativeIncident, OldMoment};
+pub use incident::{AfterRestart, IncidentRecovery, NativeIncident, OldMoment, TroubleOf};
 mod original;
 pub use original::{OriginalAcquisition, RecoveryInventory};
 mod report;
 pub use report::{DiagnosticReport, NativeAnswer};
 mod groups;
 pub use groups::{Comparison, GroupExtent, GroupReport, OriginalGroups, OriginalSpan, OriginalState};
+mod hidden_run;
+pub use hidden_run::{HiddenRun, RunGap};
 mod history;
 pub use history::{
     EpisodeHistory, HistoryOf, RecoveryBasis, ReportOrigin, RevisionReport, RevisionSignal, TransitionViolation,
     episode_id,
 };
 mod moments;
-pub use moments::{EarlierMoments, Moment, MomentTime, Moments};
+pub use culprit_model::moment::MomentTime;
+pub use moments::{EarlierMoments, Moment, Moments};
 mod not_followed;
 pub use not_followed::{EarlierIncident, HOURS_TO_NAME_THE_EARLIER, NotFollowed};
+mod often;
+pub use often::{Often, Seldom};
 mod published;
 pub use published::{
     InputPositions, PublishedAdmission, PublishedEpisode, PublishedExecution, PublishedInvestigation, PublishedLineage,
@@ -93,7 +98,7 @@ impl<Episode: crate::CheckpointEpisode, Intent> DiagnosticCommit<Episode, Intent
     pub fn publish(
         target: &crate::CollectionTarget,
         input: &crate::DiagnosticCaptureRef,
-        watch: Option<crate::blocking::PollWatch>,
+        watches: crate::blocking::PollWatches,
         ended: Vec<EndedStatement>,
         recorded: Vec<Recorded>,
         mut episodes: Vec<Episode>,
@@ -111,7 +116,7 @@ impl<Episode: crate::CheckpointEpisode, Intent> DiagnosticCommit<Episode, Intent
             controller_version: Episode::CONTROLLER_VERSION,
             target: target.clone(),
             input: input.clone(),
-            watch,
+            watches,
             ended,
             recorded,
             episodes,

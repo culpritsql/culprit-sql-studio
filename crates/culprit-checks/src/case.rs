@@ -55,8 +55,8 @@ mod verdict;
 pub mod words;
 pub use culprit_check_kit::who;
 pub use explanation::{CaseExplanation, JudgedExplanation};
-pub use finding::{has_room_for, of_finding, of_recorded_work};
-pub use held_up::of_failed_runs;
+pub use finding::{RowsOfFinding, StorageUser, has_room_for, of_a_record, of_finding, of_recorded_work};
+pub use held_up::{of_failed_runs, of_waiting_statement};
 pub use history::{FoundStatement, find_in_history, with_later_history};
 pub use hour::{is_news, waits_of_its_hour};
 pub(crate) use limits::shorten_texts;
@@ -267,9 +267,11 @@ fn holds(role: Role) -> bool {
 /// Work is no proof of a lock, and a lock is none of work.
 fn proves(proof: &DerivedStatementProof, role: Role) -> bool {
     match proof {
-        DerivedStatementProof::MeasuredWork => role == Role::Contributor,
+        DerivedStatementProof::MeasuredWork | DerivedStatementProof::AskedForIt => role == Role::Contributor,
         DerivedStatementProof::StatementReservation => matches!(role, Role::Contributor | Role::Holder),
-        DerivedStatementProof::RunningTask | DerivedStatementProof::StatementTransaction { .. } => holds(role),
+        DerivedStatementProof::RunningTask => holds(role),
+        DerivedStatementProof::StatementTransaction { .. } => holds(role),
+        DerivedStatementProof::WholeTransaction => role == Role::Retainer,
     }
 }
 

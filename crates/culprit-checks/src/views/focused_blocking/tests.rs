@@ -22,6 +22,7 @@ pub(super) struct Look {
     membership: FocusedRequestMembership,
     request_end: BlockingRequestState,
     closure: BlockingClosureStatus,
+    missing: Option<u32>,
     edges: Vec<BlockingObservation>,
     complete: bool,
     denied: bool,
@@ -35,6 +36,7 @@ impl Default for Look {
             membership: FocusedRequestMembership::Observed,
             request_end: BlockingRequestState::SameStatement,
             closure: BlockingClosureStatus::Observed,
+            missing: None,
             edges: vec![edge(owner("8"), true)],
             complete: true,
             denied: false,
@@ -96,6 +98,7 @@ impl Look {
                 max_lookups: 4,
                 max_depth: 3,
                 max_participants: 2,
+                missing: self.missing,
             },
         }
     }
@@ -142,13 +145,15 @@ fn each_gap_is_admitted_only_where_it_is() {
         depth = MessageValue::Digits("3".into()),
         participants = MessageValue::Digits("2".into())
     );
-    let limits: [(culprit_model::i18n::Message, Change); 9] = [
+    let missing = message!("view.blocking.limit.missing", count = MessageValue::Count(1_191.0));
+    let limits: [(culprit_model::i18n::Message, Change); 10] = [
         (message!("view.blocking.limit.original_scope"), |look| {
             look.binding = FocusedRequestBinding::UnverifiedOriginalScope;
         }),
         (message!("view.blocking.limit.read"), |look| look.complete = false),
         (message!("view.blocking.limit.visibility"), |look| look.denied = true),
         (bounds, |look| look.closure = BlockingClosureStatus::DepthLimit),
+        (missing, |look| look.missing = Some(1_191)),
         (message!("view.blocking.limit.owner_context"), |look| look.edges = vec![edge(owner("8"), false)]),
         (message!("view.blocking.limit.self_session"), |look| look.edges = vec![edge(owner("7"), true)]),
         (message!("view.blocking.limit.prepared"), |look| look.edges.push(prepared("0"))),

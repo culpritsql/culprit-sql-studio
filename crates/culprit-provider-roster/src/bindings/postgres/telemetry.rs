@@ -20,6 +20,7 @@ pub(super) mod activity;
 pub(super) mod blocking;
 pub(super) mod progress;
 pub(super) mod readable_secondary_recovery;
+pub(super) mod subscription_writers;
 pub(super) mod transaction_metadata;
 pub(super) fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
@@ -69,6 +70,11 @@ pub(crate) fn safety_source(
         {
             transaction_metadata::profile_source(driver, request, profile)
         }
+        CollectionSelection::SourceRead { focus, .. }
+            if focus.question == SourceReadQuestion::Postgres(PostgresQuestion::SubscriptionWriters) =>
+        {
+            subscription_writers::profile_source(driver, request, profile)
+        }
         CollectionSelection::Snapshot {
             dataset: SnapshotDataset::MaintenanceProgress | SnapshotDataset::CurrentRequestWork,
             input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(_), partition: None }),
@@ -97,7 +103,11 @@ impl ReadProfile {
     }
 }
 
-pub(super) fn job_source(driver: &PostgresProvider, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
+pub(super) fn job_source(
+    driver: &PostgresProvider,
+    request: &CollectionRequest,
+    profile: Option<ReadProfile>,
+) -> Result<Box<TelemetrySource>> {
     use crate::postgres::captures::bind_postgres_jobs;
     use culprit_read::FrozenSource;
     request.validate()?;
@@ -107,7 +117,8 @@ pub(super) fn job_source(driver: &PostgresProvider, request: &CollectionRequest)
     }
     let mut request = request.clone();
     request.budget = Route::Jobs.bounded(&request.budget);
-    let reader = driver.read_jobs(request.budget.clone());
+    let (guard, approved) = ReadProfile::into_reader(profile);
+    let reader = driver.read_jobs(request.budget.clone(), guard, approved?);
     Ok(Box::new(FrozenSource::bind(Box::new(reader), bind_postgres_jobs, &request)?))
 }
 

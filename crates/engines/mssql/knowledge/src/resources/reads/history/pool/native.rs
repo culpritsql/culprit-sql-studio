@@ -98,16 +98,14 @@ impl Context {
         Ok(Self { current, scope, process })
     }
     pub async fn recheck(&self, reader: &mut impl SqlServerSession) -> Result<Self> {
-        let current = self.current.recheck_native(reader).await?;
+        let current = self.current.recheck(reader).await?;
         Self::with_current(reader, current).await
     }
     pub fn partition(&self) -> SourcePartition {
         partition_of(&self.current.point.pool, self.scope.start())
     }
     pub fn confirms(&self, after: &Self, last_at: &str) -> bool {
-        self.current.confirms_native(&after.current, last_at)
-            && self.scope == after.scope
-            && self.process == after.process
+        self.current.confirms(&after.current, last_at) && self.scope == after.scope && self.process == after.process
     }
     pub fn authority(&self, after: &Self) -> Result<MssqlPoolCurrentAuthority> {
         if !self.confirms(after, &self.current.point.observed_at) {
@@ -117,6 +115,7 @@ impl Context {
             before: self.current.point.clone(),
             after: after.current.point.clone(),
             native: Some(Box::new(MssqlPoolNativeAuthority { before: self.scope.clone(), after: after.scope.key()? })),
+            process: None,
         };
         if !authority.is_valid() {
             return Err(invalid_data());
@@ -163,8 +162,28 @@ fn member(row: &crate::row::NativeRow) -> Result<MssqlPoolNativeMember> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::fixture::{current_member, members as only_member, process_start};
     use super::*;
     use crate::row::{NativeRow, Val, replace};
+    use crate::session::scripted::FakeRead;
+
+    /// Another server of the pool counts for itself. Its numbers would look like a jump of the first one's.
+    #[tokio::test]
+    async fn two_readings_are_of_one_pool_only_on_one_connection_with_the_same_members_and_in_this_order() {
+        let answered = async |at: &str, connection: u64, members: Vec<NativeRow>| {
+            let rows = [vec![current_member(at)], vec![process_start(true)], members];
+            let mut reader = FakeRead::new(rows.map(Ok).into()).with_generation(connection);
+            Context::read(&mut reader).await.unwrap()
+        };
+        let (at, later) = ("2020-01-01T06:00:00Z", "2020-01-01T06:00:05Z");
+        let before = answered(at, 1, only_member()).await;
+        assert!(matches!(before.scope, MssqlPoolNativeScope::Observed { .. }));
+        assert!(before.confirms(&answered(later, 1, only_member()).await, at));
+        assert!(!before.confirms(&answered(later, 2, only_member()).await, at), "another server can have answered");
+        assert!(!before.confirms(&before, later), "a reading from before the last one");
+        let moved = vec![replace(&only_member()[0], &[("primary_group_id", Val::Int(4))])];
+        assert!(!before.confirms(&answered(later, 1, moved).await, at), "its database moved to other resources");
+    }
 
     #[test]
     fn the_same_members_are_equal_in_whatever_order_the_server_sends_them() {

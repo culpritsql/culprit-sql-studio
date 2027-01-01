@@ -26,9 +26,9 @@ use culprit_model::{
     plan::{DefinitionPayload, digest},
     time::SourceContinuity,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::query_store::failure::from_runtime;
 use culprit_mssql::source_read::query_compilation::{QueryCompilationGap, QueryCompilationSelection};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, SourcePartition, SourceWorkState,
@@ -280,7 +280,7 @@ pub fn query_compilation_followup_evidence(
         input: parent.clone(),
         part: 0,
         parts: 1,
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: if revision.episode.retained_in_checkpoint() { vec![revision.episode.clone()] } else { vec![] },

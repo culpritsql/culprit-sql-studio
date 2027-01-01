@@ -16,6 +16,11 @@ sys.modules[SPEC.name] = roster
 SPEC.loader.exec_module(roster)
 
 
+def asks(owner):
+    """An engine without incidents of its own can have datasets, and no question about an open case."""
+    return owner.knowledge.datasets is not None and owner.knowledge.datasets.question is not None
+
+
 class EngineRosterTests(unittest.TestCase):
     def setUp(self):
         self.source = roster.ROOT / roster.MANIFEST
@@ -273,7 +278,9 @@ class EngineRosterTests(unittest.TestCase):
         for owner in self.manifest.owners:
             place = captures.split(f"($crate::{owner.tag}::ID, ")[1].split("})),")[0]
             self.assertEqual(f"$datasets::{owner.variant}(own)" in place, owner.knowledge.datasets is not None, owner.tag)
-            self.assertEqual("None::<::std::convert::Infallible>" in place, owner.knowledge.datasets is None, owner.tag)
+            self.assertEqual(f"$questions::{owner.variant}(own)" in place, asks(owner), owner.tag)
+            nothing = (owner.knowledge.datasets is None) + (not asks(owner))
+            self.assertEqual(place.count("None::<::std::convert::Infallible>"), nothing, owner.tag)
 
     def test_only_an_engine_with_a_signal_of_its_own_has_a_place_among_them(self):
         signals = roster.render_knowledge_union(self.manifest).split("macro_rules! engine_signals")[1].split("macro_rules!")[0]
@@ -292,8 +299,8 @@ class EngineRosterTests(unittest.TestCase):
         datasets = text.split("macro_rules! engine_datasets")[1].split("macro_rules!")[0]
         questions = text.split("macro_rules! engine_questions")[1].split("macro_rules!")[0]
         for owner in self.manifest.owners:
-            for union in (datasets, questions):
-                self.assertEqual(f"Self::{owner.variant}(" in union, owner.knowledge.datasets is not None, owner.tag)
+            self.assertEqual(f"Self::{owner.variant}(" in datasets, owner.knowledge.datasets is not None, owner.tag)
+            self.assertEqual(f"Self::{owner.variant}(" in questions, asks(owner), owner.tag)
         nobody = deepcopy(self.data)
         for row in nobody["engines"]:
             row["knowledge"].pop("datasets", None)
@@ -303,7 +310,7 @@ class EngineRosterTests(unittest.TestCase):
         text = roster.render_knowledge_union(self.manifest)
         followups = text.split("macro_rules! engine_followups")[1].split("macro_rules!")[0]
         # From the question to the comparison of a saved answer, and that nothing but its own proof belongs to its answer.
-        steps = ("::questions_about(cause).first()", "::questions_about(cause).includes(own)", "::nominate(own, incident)", "::origin(own, incident)",
+        steps = ("::questions_about(cause).includes(own)", "::nominate(own, incident)", "::origin(own, incident)",
                  "::from_input(own, origin, incident, source, row)", "::from_asked(own, incident, asked)", "::asked(own)",
                  "::matches_original(own, original, source, record)", "::matches_input(own, original, source, rows)",
                  "::nominated_by(own, source, row)",
@@ -311,18 +318,18 @@ class EngineRosterTests(unittest.TestCase):
                  "::answer(own, proof, read)", "::answered(own)", "::matches_participant(own, proof)",
                  "::verify_reopened(own, proof, read, complete)")
         for owner in self.manifest.owners:
-            asks = owner.knowledge.datasets is not None
+            has_questions = asks(owner)
             fact = f"$crate::{owner.tag.replace('-', '_')}::{owner.knowledge.fact}"
             of_owner = followups.split(fact)
             for step in steps:
-                self.assertEqual(any(step in part.split("$crate::")[0] for part in of_owner[1:]), asks,
+                self.assertEqual(any(step in part.split("$crate::")[0] for part in of_owner[1:]), has_questions,
                                  (owner.tag, step))
             # What an earlier answer spares goes through the host's rule about the same original and the same server.
             spares = f"(Self::{owner.variant}(own), $proofs::{owner.variant}(proof)) => ::culprit_protocol::own_followups::earlier_input::<$host, "
-            self.assertEqual(followups.count(spares), 1 if asks else 0, owner.tag)
+            self.assertEqual(followups.count(spares), 1 if has_questions else 0, owner.tag)
             # The answers of another engine never reach it.
             earlier = f"($proofs::{owner.variant}(proof), $answers::{owner.variant}(answer)) => Some((proof, answer)), _ => None"
-            self.assertEqual(followups.count(earlier), 3 if asks else 0, owner.tag)
+            self.assertEqual(followups.count(earlier), 3 if has_questions else 0, owner.tag)
         nobody = deepcopy(self.data)
         for row in nobody["engines"]:
             row["knowledge"].pop("datasets", None)
@@ -403,6 +410,13 @@ class EngineRosterTests(unittest.TestCase):
                     knowledge["answers"].append("session_work")
             with self.assertRaisesRegex(ValueError, "session work of one engine|without a declaration or an engine"):
                 roster.parse_manifest(changed)
+
+    def test_an_engine_whose_rows_open_incidents_says_how_far_a_trouble_goes(self):
+        for row in [row for row in self.data["engines"] if "conditions" in row["knowledge"]]:
+            row["knowledge"]["answers"].remove("extents")
+            with self.assertRaisesRegex(ValueError, f"{row['tag']}: its rows open incidents"):
+                roster.parse_manifest(self.data)
+            row["knowledge"]["answers"].append("extents")
 
     def test_every_engine_with_a_gauge_answers_for_it(self):
         text = roster.render_knowledge_union(self.manifest)
@@ -683,8 +697,8 @@ class EngineRosterTests(unittest.TestCase):
             ({"answers": ["samples", "samples"]}, "duplicate mssql answers"),
             ({"answers": ["every"]}, "answer groups without a declaration or an engine"),
             ({"reports": "own_reports::reports()"}, "must be the path of a Rust type"),
-            ({"datasets": True}, "datasets must be the paths of two Rust types"),
-            ({"datasets": {"dataset": "dataset::MssqlDataset"}}, "datasets must be the paths of two Rust types"),
+            ({"datasets": True}, "datasets must be the path of a Rust type, dataset, and may have a question"),
+            ({"datasets": {"question": "dataset::MssqlQuestion"}}, "datasets must be the path of a Rust type, dataset"),
             ({"histories": 2}, "histories must say whether"),
             ({"signal": "signal()"}, "must be the path of a Rust type"),
             ({"gauge": "gauge<Row>"}, "must be the path of a Rust type"),

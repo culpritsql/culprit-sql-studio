@@ -57,6 +57,7 @@ impl MessageSlot {
                     | "core.deadlock.explanation.lock_escalation"
                     | "core.deadlock.explanation.parallelism"
                     | "core.deadlock.explanation.cycle"
+                    | "core.deadlock.explanation.unplaced"
             ),
             Self::FixTitle => matches!(
                 key,
@@ -123,6 +124,9 @@ fn permits_child(parent: &str, argument: &str, child: &str) -> bool {
         (_, "victim") | ("core.deadlock.story.ran", "first" | "second") => {
             matches!(child, "core.deadlock.participant.session" | "core.deadlock.participant.process")
         }
+        ("core.deadlock.explanation.unplaced", "explanation") => {
+            child != parent && MessageSlot::Explanation.permits_root(child)
+        }
         ("core.deadlock.explanation.opposite_order_story", "story") => {
             matches!(child, "core.deadlock.story.ran" | "core.deadlock.story.held" | "core.deadlock.story.then")
         }
@@ -139,5 +143,18 @@ fn permits_child(parent: &str, argument: &str, child: &str) -> bool {
         ),
         ("core.deadlock.story.held", "held" | "wanted") => child == "core.deadlock.story.row_of",
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::permits_child;
+
+    #[test]
+    fn a_sentence_about_processes_without_a_lock_follows_one_other_explanation() {
+        let follows = |child| permits_child("core.deadlock.explanation.unplaced", "explanation", child);
+        assert!(follows("core.deadlock.explanation.cycle"));
+        assert!(!follows("core.deadlock.explanation.unplaced"), "it would say it twice");
+        assert!(!follows("core.deadlock.headline.cycle"), "this is no explanation");
     }
 }

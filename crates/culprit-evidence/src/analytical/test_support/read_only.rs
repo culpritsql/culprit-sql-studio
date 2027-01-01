@@ -29,7 +29,7 @@ use async_trait::async_trait;
 use culprit_model::Result;
 use culprit_protocol::{ExportedRecord, TelemetryStream};
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -45,8 +45,12 @@ pub struct ReadOnlyStore {
     catalog: Arc<PhysicalCatalog<JsonProjection>>,
     rows: BTreeMap<String, Vec<Vec<Value>>>,
     publications: BTreeMap<String, Vec<Value>>,
+    incident_batches: BTreeSet<String>,
+    /// Known to the archive only. No capture stands behind them.
+    more_incidents: Vec<Vec<Value>>,
     fleet_lookahead: Option<Vec<Value>>,
     fleet_queries: AtomicUsize,
+    incident_queries: AtomicUsize,
     row_queries: AtomicUsize,
 }
 /// The warehouse consumes logical NDJSON. The object reader expects a plan index and its pages.
@@ -254,6 +258,7 @@ impl<F: FixtureBinding> ReadOnlyFixture<F> {
         let range = reopen(&recovery, &manifest.range_id).await.unwrap();
         let indexes = ProjectionIndexWriter::new(objects.clone());
         let mut rows = previous.map(|previous| previous.store.rows.clone()).unwrap_or_default();
+        let mut incident_batches = previous.map(|previous| previous.store.incident_batches.clone()).unwrap_or_default();
         for batch in &range.manifest().batches {
             if !batch.delivery_required {
                 continue;
@@ -283,6 +288,9 @@ impl<F: FixtureBinding> ReadOnlyFixture<F> {
                 .unwrap();
             let returned = projected.iter().map(|row| physical_values(schema, row)).collect();
             rows.insert(batch.batch_id.clone(), returned);
+            if batch.stream == TelemetryStream::DerivedIncidents {
+                incident_batches.insert(batch.batch_id.clone());
+            }
         }
         let mut payloads = native.objects;
         for batch in manifest.batches.iter().filter(|batch| batch.bytes != 0) {
@@ -302,8 +310,11 @@ impl<F: FixtureBinding> ReadOnlyFixture<F> {
                 catalog,
                 rows,
                 publications,
+                incident_batches,
+                more_incidents: vec![],
                 fleet_lookahead: None,
                 fleet_queries: AtomicUsize::new(0),
+                incident_queries: AtomicUsize::new(0),
                 row_queries: AtomicUsize::new(0),
             }),
         }
@@ -316,6 +327,24 @@ impl<F: FixtureBinding> ReadOnlyFixture<F> {
             store.catalog.publication().columns().iter().position(|column| column.name == "ResourceId").unwrap();
         hint[resource] = Value::String("f".repeat(64));
         store.fleet_lookahead = Some(hint);
+        self
+    }
+
+    /// So many more open incidents, of this kind of resource with this key. The archive returns them before all others.
+    pub fn with_more_open_incidents(mut self, resource_kind: &str, key: &str, count: usize) -> Self {
+        let store = Arc::get_mut(&mut self.store).unwrap();
+        let columns = store.catalog.get(TelemetryStream::DerivedIncidents).unwrap().columns();
+        let place = |name: &str| columns.iter().position(|column| column.name == name).unwrap();
+        let [episode, kind, selector] = ["EpisodeId", "ResourceKind", "DatabaseSelector"].map(place);
+        let known = store.incident_batches.iter().flat_map(|batch| &store.rows[batch]).next().unwrap();
+        let more = (0..count).map(|number| {
+            let mut row = known.clone();
+            row[episode] = format!("{number:064x}").into();
+            row[kind] = resource_kind.into();
+            row[selector] = key.into();
+            row
+        });
+        store.more_incidents = more.collect();
         self
     }
 
@@ -336,6 +365,9 @@ impl ReadOnlyStore {
     }
     pub fn fleet_queries(&self) -> usize {
         self.fleet_queries.load(Ordering::SeqCst)
+    }
+    pub fn incident_queries(&self) -> usize {
+        self.incident_queries.load(Ordering::SeqCst)
     }
     pub fn row_queries(&self) -> usize {
         self.row_queries.load(Ordering::SeqCst)
@@ -410,6 +442,19 @@ impl AnalyticalReadStore for ReadOnlyStore {
     ) -> Result<AnalyticalReadPage> {
         request.validate(contract)?;
         Ok(super::window_parts(&self.published(&request.window), request))
+    }
+    async fn incident_candidates(
+        &self,
+        contract: &Contract,
+        request: &crate::analytical::evidence::IncidentDiscoveryRequest,
+        _: usize,
+    ) -> Result<AnalyticalReadPage> {
+        self.incident_queries.fetch_add(1, Ordering::SeqCst);
+        request.validate()?;
+        let schema = self.catalog.get(TelemetryStream::DerivedIncidents)?;
+        let known = self.incident_batches.iter().flat_map(|batch| &self.rows[batch]).chain(&self.more_incidents);
+        let known = known.map(|row| (row, schema.logical_values(row).unwrap()));
+        Ok(super::incident_candidates(known, &contract.id()?, request))
     }
     async fn fleet_candidates(
         &self,

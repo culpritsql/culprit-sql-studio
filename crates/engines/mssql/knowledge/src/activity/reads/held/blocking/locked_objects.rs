@@ -4,7 +4,7 @@
 //! reads. The numbers of another database need a function that waits while somebody changes the object.
 use super::super::{ActivityReader, SqlServerSession};
 use crate::changing_modules::{alone, name_in_this_database};
-use crate::request_work::name_lookup;
+use crate::request_work::{name_lookup, object_lookup};
 use crate::row::{NativeRow, integer, invalid_data, optional_text, text};
 use crate::session::{ReadError, missing_reason};
 use crate::sql_parameter::SqlParameter;
@@ -55,19 +55,28 @@ impl Numbers {
 
     fn lookup(self) -> NameLookup {
         let Self { database, entity } = self;
-        name_lookup(match entity {
-            Entity::Object(id) => format!("SELECT OBJECT_NAME({id}, {database})"),
+        match entity {
+            Entity::Object(id) => object_lookup(id, database),
             // The number of these rows means something in their own database only.
-            Entity::Rows(id) => {
-                format!("SELECT OBJECT_NAME(object_id) FROM sys.partitions WHERE hobt_id={id} AND DB_ID()={database}")
-            }
-        })
+            Entity::Rows(id) => name_lookup(format!(
+                "SELECT OBJECT_NAME(object_id) FROM sys.partitions WHERE hobt_id={id} AND DB_ID()={database}"
+            )),
+        }
     }
 }
 
 /// The database of what a lock is on.
 pub(super) fn locked_database(resource: &str) -> Option<i32> {
     Numbers::of(resource).map(|numbers| numbers.database)
+}
+
+/// The database and the object of a lock on a whole object.
+pub(super) fn locked_object(resource: &str) -> Option<(i32, i32)> {
+    let Numbers { database, entity } = Numbers::of(resource)?;
+    match entity {
+        Entity::Object(id) => Some((database, id)),
+        Entity::Rows(_) => None,
+    }
 }
 
 /// A lock that a session of the chain waited for when the poll saw it.
@@ -89,7 +98,7 @@ impl WantedName {
 
 // The names are of the moment when this runs. Nothing here waits for a lock: a session that changes the table can have
 // one on the rows of the catalog, and then the names stay unknown.
-fn query() -> String {
+pub(crate) fn query() -> String {
     let names = alone(
         concat!(
             "INSERT @name SELECT l.ordinal,",

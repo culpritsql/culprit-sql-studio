@@ -4,6 +4,7 @@ use std::time::SystemTime;
 
 use culprit_model::{
     EngineId, Error, ErrorCode, MeasurementScope, Result, ServerInfo,
+    coverage::HiddenStart,
     identity::{ConfiguredConnectionIdentity, DatabaseIdentity, SharedResourceIdentity, SharedResourceKind},
     parse_utc_instant, t,
     time::{Comparison, ComparisonReason},
@@ -11,7 +12,7 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{collector_fleet::MissingIdentity, invalid_page, valid_key};
+use crate::{TelemetryStream, collector_fleet::MissingIdentity, invalid_page, valid_key};
 
 /// Stable namespace for a retained source, shared by exported captures and replay.
 pub const CAPTURE_SCOPE_DOMAIN: &str = "outbox-source-v1";
@@ -33,6 +34,15 @@ pub enum CollectionSubject {
 }
 
 impl CollectionSubject {
+    /// Whether a read of this subject looks where a poll of this target did: in the same database, or on the same server.
+    pub fn is_where(&self, polled: &CollectionTarget) -> bool {
+        match (polled, self) {
+            (CollectionTarget::Database(_), Self::Database) => true,
+            (CollectionTarget::Shared(server), Self::Shared { resource }) => server == resource,
+            _ => false,
+        }
+    }
+
     pub fn validate(&self) -> Result<()> {
         if let Self::Shared { resource } = self
             && !resource.is_valid()
@@ -267,6 +277,15 @@ impl SourcePartition {
         }
     }
 
+    /// Whether this names one run of something that `database` shares with others.
+    pub fn is_a_process_of(&self, database: &CollectionTarget) -> bool {
+        let Self::InstanceLocal { member: Some(member), epoch: Some(_) } = self else { return false };
+        member.engine == database.engine()
+            && member.kind != SharedResourceKind::Node
+            && database.database().is_some()
+            && self.is_valid_for(&CollectionTarget::Shared(member.clone()))
+    }
+
     pub fn qualifies_database(&self, database: &DatabaseIdentity) -> bool {
         self.is_qualified_for(&CollectionTarget::Database(database.clone()))
     }
@@ -339,6 +358,45 @@ impl SourcePartition {
         }
     }
 
+    /// The one part that the server didn't say about itself. `None` if it said both, or if it said neither: then nothing
+    /// is left that could prove who answered.
+    pub fn hidden_part(&self) -> Option<MissingIdentity> {
+        match self {
+            Self::InstanceLocal { member: Some(_), epoch: None }
+            | Self::InstanceLocal { member: None, epoch: Some(_) } => self.missing_part(),
+            Self::Target | Self::InstanceLocal { .. } => None,
+        }
+    }
+
+    /// Whether an event with its own time is known by this. It needs the member that had it, and not the run of its server.
+    pub fn places_events(&self) -> bool {
+        self.is_qualified() || self.hidden_part() == Some(MissingIdentity::Epoch)
+    }
+
+    /// Whether it's known whose tables and settings this is about. A database with an incarnation keeps them when its server
+    /// starts again. So a copy that names itself doesn't have to say since when it runs. An engine only gives an incarnation
+    /// that stays for the whole life of the database, and the target also has the address. So a restored database on another
+    /// server is another target, even if it got the same one.
+    pub fn places_database(&self, target: &CollectionTarget) -> bool {
+        let has_its_own_id = || target.database().is_some_and(|database| database.incarnation.is_some());
+        self.is_qualified() || self.hidden_part() == Some(MissingIdentity::Epoch) && has_its_own_id()
+    }
+
+    /// Whether somebody can find a row of this stream again. Those of a history are known by the server that they are from.
+    /// The others belong to their capture.
+    pub fn identifies_rows_of(&self, target: &CollectionTarget, stream: TelemetryStream) -> bool {
+        let is_known = match stream {
+            TelemetryStream::DeadlockEvents => self.places_events(),
+            TelemetryStream::QueryDefinitions
+            | TelemetryStream::PlanDefinitions
+            | TelemetryStream::QueryRuntime
+            | TelemetryStream::QueryWaits
+            | TelemetryStream::ResourceSamples => self.is_qualified(),
+            _ => return true,
+        };
+        is_known && !matches!(target, CollectionTarget::ConfiguredConnection(_))
+    }
+
     /// What a question about one native process lacks here. A target namespace never names a process.
     pub fn missing_part(&self) -> Option<MissingIdentity> {
         match self {
@@ -359,6 +417,22 @@ impl SourcePartition {
             Self::Target => true,
             Self::InstanceLocal { member, epoch } => member.is_some() && epoch.is_some(),
         }
+    }
+
+    /// Whether somebody can tell that the next read of this source sees the same sessions. Either the source says who it is
+    /// and since when it runs. Or it hides that time, and its engine says that a session is known without it.
+    pub fn can_be_followed(&self, hidden_start: Option<&HiddenStart>) -> bool {
+        self.is_qualified() || self.is_known_without_its_start(hidden_start)
+    }
+
+    /// The same for a read of the running server. A database says who it is without saying which run of a server has it, so
+    /// the read has to name that run itself.
+    pub fn names_a_run(&self, epoch: Option<&str>, hidden_start: Option<&HiddenStart>) -> bool {
+        self.is_qualified() && epoch.is_some() || self.is_known_without_its_start(hidden_start)
+    }
+
+    fn is_known_without_its_start(&self, hidden_start: Option<&HiddenStart>) -> bool {
+        self.member().is_some() && hidden_start.is_some()
     }
 
     /// A native restart remains the same member; two unidentified members never establish equality.
@@ -424,11 +498,11 @@ impl NativeReadContext {
     /// Exact known owner/updateability and ordered native observation bounds. Matching endpoints do not prove that the
     /// process, role or participant remained continuously unchanged between those observations.
     pub fn matches_earlier_scope(&self, original: &Self) -> bool {
-        original.database_writable.is_some() && self.follows(original)
+        original.missing_part().is_none() && self.follows(original)
     }
 
-    /// Like [`Self::matches_earlier_scope`], but two reads that both don't know the role match too. The caller knows
-    /// whether its servers have one.
+    /// Like [`Self::matches_earlier_scope`], but two reads of a database that both don't know the role match too. The
+    /// caller knows whether its servers have one.
     pub fn follows(&self, original: &Self) -> bool {
         self.same_owner_and_role(original) && ordered_bounds(&original.observed_until, &self.observed_from)
     }
@@ -451,6 +525,26 @@ impl NativeReadContext {
             && ordered_bounds(&original.observed_until, &self.observed_until)
     }
 
+    /// Like [`Self::matches_earlier_scope`], for rows that the database itself keeps, such as the history of its queries.
+    /// Counters start again with their server, so they need the other one.
+    pub fn follows_database_read(&self, original: &Self) -> bool {
+        self.same_database_and_role(original) && ordered_bounds(&original.observed_until, &self.observed_from)
+    }
+
+    /// Like [`Self::completes_read`], for rows that the database itself keeps.
+    pub fn completes_database_read(&self, original: &Self) -> bool {
+        self.same_database_and_role(original) && self.preserves_read_window(original)
+    }
+
+    fn same_database_and_role(&self, original: &Self) -> bool {
+        self.names_its_database()
+            && original.names_its_database()
+            && self.target == original.target
+            && self.partition == original.partition
+            && self.database_writable.is_some()
+            && self.database_writable == original.database_writable
+    }
+
     fn same_owner_and_role(&self, original: &Self) -> bool {
         self.has_qualified_local_owner()
             && original.has_qualified_local_owner()
@@ -468,14 +562,35 @@ impl NativeReadContext {
 
     /// A shared resource has no role of its own.
     pub fn missing_part(&self) -> Option<MissingIdentity> {
-        let role_unknown = self.database_writable.is_none() && self.target.database().is_some();
-        self.partition.missing_part().or(role_unknown.then_some(MissingIdentity::Role))
+        self.partition.missing_part().or_else(|| self.missing_role())
+    }
+
+    pub(crate) fn missing_role(&self) -> Option<MissingIdentity> {
+        (self.database_writable.is_none() && self.target.database().is_some()).then_some(MissingIdentity::Role)
     }
 
     pub fn has_qualified_local_owner(&self) -> bool {
         self.is_valid()
             && matches!(self.partition, SourcePartition::InstanceLocal { .. })
             && self.partition.is_qualified()
+    }
+
+    /// Whether a question can go to the server of this read: it says which one it is, in which role, and when it was started
+    /// or that it hides that. What an answer has to show then depends on the question. The servers of an engine in which
+    /// every node writes have no role, and only the engine itself knows whether its own `have_role`.
+    pub fn can_be_asked(&self, have_role: bool, hidden_start: Option<&HiddenStart>) -> bool {
+        self.is_valid()
+            && (!have_role || self.missing_role().is_none())
+            && matches!(self.partition, SourcePartition::InstanceLocal { .. })
+            && self.partition.can_be_followed(hidden_start)
+    }
+
+    /// The read says which server it came from. Maybe it hides since when that runs. The answer to a question has already
+    /// shown then that it can do without that.
+    pub fn has_local_owner(&self) -> bool {
+        self.is_valid()
+            && matches!(self.partition, SourcePartition::InstanceLocal { .. })
+            && self.partition.places_events()
     }
 
     /// The read came from an instance that is known, not only from a member of some shared resource.
@@ -500,6 +615,15 @@ impl NativeReadContext {
         self.is_valid()
             && self.partition == SourcePartition::Target
             && self.target.database().is_some_and(|database| database.incarnation.is_some())
+    }
+
+    /// Enough for rows that the database itself keeps: the server that has it names itself, or the database is known by its
+    /// own incarnation. Then a copy has to say which one it is, but not since when it runs.
+    pub fn names_its_database(&self) -> bool {
+        self.target.database().is_some()
+            && (self.partition != SourcePartition::Target || self.names_only_its_database())
+            && self.is_valid()
+            && self.partition.places_database(&self.target)
     }
 
     /// Exact source-owned local database/member/generation, without requiring a globally portable namespace.

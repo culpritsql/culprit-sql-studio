@@ -94,10 +94,12 @@ impl CaptureBinding for HolderRequest {
     const ENVELOPE_BYTES: Option<usize> = None;
 
     fn admit(request: &CollectionRequest) -> Result<Self> {
-        request.subject.require_database()?;
         let Some(PageSelection::Holders(focus)) = selected_page(request) else {
             return Err(CollectionStop::InvalidPage.error());
         };
+        if !focus.participant.was_seen_in(&request.subject) {
+            return Err(CollectionStop::InvalidPage.error());
+        }
         Ok(Self { lookup: focus.lookup()?, wire_size: holder_wire_size })
     }
 

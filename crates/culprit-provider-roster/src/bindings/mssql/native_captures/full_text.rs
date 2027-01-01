@@ -1,9 +1,11 @@
 //! The existing empty OFF/NO POPULATION fixture proves native grammar/empty original capture, not a failed crawl.
 
-use super::{Captured, OwnedCaptures};
+use super::{Captured, OwnedCaptures, smaller_login::tells_a_smaller_login};
 use crate::mssql::telemetry::*;
 use culprit_model::error::Result;
-use culprit_mssql::{operations::full_text_populations, row::invalid_data};
+use culprit_mssql::{
+    catalog::reads::full_text_populations::FullTextPopulations, operations::full_text_populations, row::invalid_data,
+};
 use culprit_mssql_provider::native_test_support::{FullTextFixture as Fixture, run_full_text_catalog};
 use culprit_protocol::CollectionStatus;
 use futures_util::FutureExt;
@@ -26,7 +28,8 @@ mod runtime;
 
 pub(super) fn verify<'a>(fixture: &'a mut Fixture<'_>) -> futures_util::future::LocalBoxFuture<'a, Result<()>> {
     async move {
-        let (_captures, original) = *capture(fixture).await?;
+        let (mut captures, original) = *capture(fixture).await?;
+        tells_a_smaller_login("mssql.full-text-populations", &mut captures, &original).boxed_local().await?;
         let SourceObservation::Snapshot {
             snapshot,
             header: None,
@@ -99,10 +102,7 @@ async fn capture(fixture: &mut Fixture<'_>) -> Result<Box<(OwnedCaptures, Captur
     let mut captures = OwnedCaptures::new(fixture.population_provider())?;
     fixture.begin_population_capture();
     let original = captures
-        .capture(
-            crate::mssql::selections::full_text_populations_selection(Box::new(target.clone())),
-            &CancellationToken::new(),
-        )
+        .capture(crate::mssql::selections::about::<FullTextPopulations>(target.clone()), &CancellationToken::new())
         .boxed_local()
         .await?;
     fixture.population_capture_settled();

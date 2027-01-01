@@ -51,7 +51,7 @@ impl DiagnosticInvestigationIntent {
         valid_digest(&self.episode_id)
             && self.focus.is_valid()
             && self.qualification.is_valid()
-            && self.qualification.purpose() == RecipePurpose::Investigation
+            && self.qualification.purpose().serves(RecipePurpose::Investigation)
             && self.focus.selector() == self.qualification.selector()
             && self.matches_qualified_focus()
     }
@@ -98,6 +98,19 @@ impl DiagnosticInvestigationIntent {
             &self.qualification.scope().target(),
         )
     }
+
+    /// The lookups that go beside this main question of the incident, each with its stage.
+    pub fn lookups(&self, episode: &DiagnosticEpisode) -> Result<Vec<(RecipeSelector, String)>> {
+        let (own, target) = (self.focus.selector(), self.qualification.scope().target());
+        let questions = episode.primary_questions();
+        if own.is_preliminary() || !questions.contains(&own) {
+            return Ok(Vec::new());
+        }
+        let lookups = questions.into_iter().filter(RecipeSelector::is_preliminary);
+        let stage =
+            |lookup: &RecipeSelector| question_stage_key(&episode.id, QuestionStage::Native(lookup.clone()), &target);
+        lookups.map(|lookup| stage(&lookup).map(|stage| (lookup, stage))).collect()
+    }
 }
 
 pub(super) type QuestionStage =
@@ -117,7 +130,7 @@ impl RecipeSelector {
         }
     }
 
-    /// A preliminary lookup gets one attempt to save volatile evidence for the main question.
+    /// Such a lookup gets one attempt beside the main question, and leaves that one's state alone.
     pub fn is_preliminary(&self) -> bool {
         matches!(self, Self::Focused(kind) if kind.rules().role == culprit_protocol::own_recipes::QuestionRole::Preliminary)
     }

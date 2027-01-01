@@ -90,7 +90,7 @@ pub type CachedRuntimeRead =
     culprit_mssql::plan_cache::runtime::read::CachedRuntimeRead<super::CollectionDescription, crate::Observation>;
 pub type MssqlWorkerStarvationPoint =
     culprit_mssql::request_work::workers::MssqlWorkerStarvationPoint<super::ActivityObservation>;
-pub use culprit_mssql::diagnostic_signal::MssqlDiagnosticSignal;
+pub use culprit_mssql::diagnostic_signal::{MssqlDiagnosticSignal, WaitingRequest};
 pub use culprit_mssql::resources::space::read::StorageRead;
 pub type TaskSpaceObservation =
     culprit_mssql::request_work::task_space::TaskSpaceObservation<super::ActivityObservation>;

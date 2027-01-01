@@ -78,6 +78,7 @@ fn state(index: u32) -> culprit_core::Observation {
         job_id: (1000 + index).to_string(),
         procedure: TimescaleJobProcedure { schema: "public".into(), name: "private-job-procedure".into() },
         owner: "private-job-owner".into(),
+        runs_shown: true,
         scheduled: true,
         schedule_interval: "1 mon".into(),
         max_runtime: "01:00:00".into(),
@@ -96,6 +97,7 @@ fn state(index: u32) -> culprit_core::Observation {
             last_run_status: None,
             last_run_started_at: None,
             last_successful_finish: None,
+            last_run_finished_at: None,
             last_run_duration: None,
             next_start: None,
             total_runs: Some("9007199254740993".into()),
@@ -151,7 +153,7 @@ fn report() -> Box<Report> {
     let native = TimescaleJobsSnapshot {
         context: NativeReadContext {
             target: database.into(),
-            partition: SourcePartition::Target,
+            partition: SourcePartition::InstanceLocal { member: None, epoch: Some("run-of-the-server".into()) },
             observed_from: FROM.into(),
             observed_until: UNTIL.into(),
             database_writable: Some(true),
@@ -394,6 +396,7 @@ fn agent_projection_identifies_original_jobs_and_steps_without_borrowing_current
         observed_at: culprit_model::UtcInstant::parse(UNTIL).unwrap(),
         job_id: job.job_id.clone(),
         instance_id: "2147483647".into(),
+        record_before: None,
         step_id: "1".into(),
         stored_step_name: Some("original failed import".into()),
         run_status: 0,

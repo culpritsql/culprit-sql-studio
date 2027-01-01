@@ -165,9 +165,10 @@ fn work_that_may_not_be_the_applications_is_kept_apart_and_other_work_is_left_ou
     let hour = Hour::new(definitions, runs.map(|(id, runs)| ran(Some(id), None, runs, 1.0)).into());
     let recorded = hour.recorded().unwrap();
     assert!(recorded.queries.is_empty());
-    let mut runs: Vec<_> = recorded.undescribed.iter().map(|work| work.calls).collect();
-    runs.sort_by(f64::total_cmp);
-    assert_eq!(runs, [1.0, 16.0]);
+    let id = |query: &NativeQueryIdentity| query.query_id.clone();
+    let mut runs: Vec<_> = recorded.undescribed.iter().map(|one| (one.query.map(id), one.work.calls)).collect();
+    runs.sort_by(|(_, one), (_, other)| one.total_cmp(other));
+    assert_eq!(runs, [(Some("native u".to_owned()), 1.0), (None, 16.0)]);
 }
 
 #[test]

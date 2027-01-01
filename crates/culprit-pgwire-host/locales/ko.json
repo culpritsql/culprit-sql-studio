@@ -7,6 +7,8 @@
       "provider.pgwire.connect.tls_failed": "0d1b5d4754f1c837770776cf8f15aae9776b8a3a14efc403cba5f60d307dcd54",
       "provider.pgwire.connect.tls_setup_failed": "cedd23cb32b8595ddd161ed16bc1c57a8d44eaf98c33af08a34f195023bbab5c",
       "provider.pgwire.connect.unreadable_root_cert": "df1ec5401191e05576512dd65d3e659107fdb24d00cc67944dba0ccc9e398305",
+      "provider.pgwire.error.at_its_limit_hint": "04f0c045454cd1c99f650f061bb668b8b00ed4b02b29cf5fe1d23fd2ddf75846",
+      "provider.pgwire.error.cancelled_hint": "53cb1d6cb835fb2ac9e3f68770d5547baefbbfc13047cab5a5cf6d202ad8b05c",
       "provider.pgwire.error.lock_timeout_hint": "c66746d0d58936af41c5027ac017ed63894728104db7c61d3f1dba263a028525",
       "provider.pgwire.error.timeout_hint": "d024c6e6e9fd8db4138f6e3914b6f55658c52da44db9b617b7502b84b04859c6"
     }
@@ -17,6 +19,8 @@
   "provider.pgwire.connect.tls_failed": "TLS 협상에 실패했습니다",
   "provider.pgwire.connect.tls_setup_failed": "TLS 설정에 실패했습니다",
   "provider.pgwire.connect.unreadable_root_cert": "sslrootcert `{path}`를 읽을 수 없습니다",
+  "provider.pgwire.error.at_its_limit_hint": "구문이 제한 시간에 도달하여 서버가 중지했습니다.",
+  "provider.pgwire.error.cancelled_hint": "제한 시간에 도달하기 전에 누군가 서버에 구문 중지를 요청했습니다.",
   "provider.pgwire.error.lock_timeout_hint": "구문이 잠금을 획득하지 못했습니다. 충돌하는 트랜잭션이 있거나 잠금 대기 시간이 초과되었는지 확인하세요.",
   "provider.pgwire.error.timeout_hint": "서버가 구문을 취소했습니다. 구문이 수동으로 취소되었는지 또는 구문의 제한 시간을 초과했는지 확인하세요."
 }

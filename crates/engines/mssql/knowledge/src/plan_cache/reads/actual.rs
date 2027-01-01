@@ -15,8 +15,7 @@ use crate::plan_capture as mssql;
 pub use crate::plan_capture::layout::{Availability, Layout};
 use crate::probe::permission_hint;
 use crate::session::SqlServerSession;
-pub const SETTING_SQL: &str =
-    "SELECT CAST(value AS int) AS value FROM sys.database_scoped_configurations WHERE name = 'LAST_QUERY_PLAN_STATS'";
+pub const SETTING_SQL: &str = "SELECT CAST(value AS int) AS value FROM sys.database_scoped_configurations WHERE name = 'LAST_QUERY_PLAN_STATS' OPTION(MAXDOP 1)";
 
 pub const TURN_ON: &str = "ALTER DATABASE SCOPED CONFIGURATION SET LAST_QUERY_PLAN_STATS = ON;";
 

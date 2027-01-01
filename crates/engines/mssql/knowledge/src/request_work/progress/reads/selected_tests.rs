@@ -1,6 +1,7 @@
 use super::*;
 use crate::instance::fixture::{epoch, metadata};
 use crate::local_source::Context;
+use crate::request_work::execution_profile::MAX_EXECUTION_PROFILE_ROWS;
 use crate::request_work::progress::reads::selected::{SelectedProfiles, decode, read};
 use crate::request_work::progress::reads::sql;
 use crate::row::{Val, replace};
@@ -13,7 +14,7 @@ fn both_projection_modes_share_native_request_ownership_while_thread_mode_retain
     for predicate in [
         "r.session_id=@P1",
         "r.request_id=@P2",
-        "r.database_id=DB_ID() AND r.database_id=@P9",
+        "r.request_id=@P2 AND r.database_id=@P9",
         "CAST(s.login_time AS datetime2(7))=CONVERT(datetime2(7),@P3,126)",
         "CAST(r.start_time AS datetime2(7))=CONVERT(datetime2(7),@P4,126)",
         "r.sql_handle=CONVERT(varbinary(64),@P5,2)",
@@ -31,11 +32,8 @@ fn both_projection_modes_share_native_request_ownership_while_thread_mode_retain
             && threads.contains("p.task_address")
             && threads.contains("p.actual_read_row_count")
     );
-    assert!(threads.contains("ar.database_id=DB_ID() AND ar.request_id=@P2"));
-    assert!(
-        nodes.contains("ar.database_id=DB_ID()) AS request_count"),
-        "ordinary one-session MARS refusal stays strict"
-    );
+    assert!(threads.contains("ar.database_id=@P9 AND ar.request_id=@P2"));
+    assert!(nodes.contains("ar.database_id=@P9) AS request_count"), "ordinary one-session MARS refusal stays strict");
 }
 #[tokio::test]
 async fn held_profile_read_uses_original_nine_bound_parameters_and_final_guard_even_when_empty() {
@@ -53,7 +51,13 @@ async fn held_profile_read_uses_original_nine_bound_parameters_and_final_guard_e
         Check::decode(&crate::activity::reads::held::current_request_work_fixture::point("2020-01-01T06:00:00.1Z"))
             .unwrap();
     let (_, plan) = original.identities(&original).unwrap();
-    let observed = read(&mut io, &owner, &original, &plan.unwrap(), 16).await.unwrap();
+    let plan = plan.unwrap();
+    // More rows than the answer has room for would be cut without a word, and none would look like a plan without work.
+    for limit in [0, MAX_EXECUTION_PROFILE_ROWS + 1] {
+        assert!(read(&mut io, &owner, &original, &plan, limit).await.is_err(), "{limit}");
+    }
+    assert_eq!(io.inner.calls.len(), 3);
+    let observed = read(&mut io, &owner, &original, &plan, 16).await.unwrap();
     let SelectedProfiles::Observed(observed) = observed else { panic!() };
     assert!(observed.rows.is_empty());
     assert_eq!(io.inner.calls[3].parameters.len(), 9);

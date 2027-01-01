@@ -1,28 +1,30 @@
 //! What a catalog read says about itself when a page or the whole capture runs out of time.
 use super::*;
-use crate::telemetry::streamed::catalog_script::{catalog_layout, row};
+use crate::telemetry::streamed::catalog_script::Catalog;
 use culprit_model::{
     error::{ReadStep, StoppedRead, TimeLimit},
     plan::digest,
 };
 use culprit_mssql_knowledge::{
-    catalog::{capture::CatalogRead, reads::capture::fixture::known_objects},
+    catalog::reads::capture::fixture::known_objects,
+    reads::{DeclaredRead, Paged, PagedRead, PointRead, ReadVisitor, SelectedRead},
     session::SqlServerSession,
 };
 use culprit_protocol::CollectionSubject;
+use futures_util::future::LocalBoxFuture;
 use std::{collections::VecDeque, sync::Mutex, time::Duration};
 
-const ALL: [CatalogRead; 10] = [
-    CatalogRead::Tables,
-    CatalogRead::Indexes,
-    CatalogRead::IndexOperations,
-    CatalogRead::Statistics,
-    CatalogRead::Columns,
-    CatalogRead::CheckConstraints,
-    CatalogRead::ForeignKeys,
-    CatalogRead::Objects,
-    CatalogRead::Triggers,
-    CatalogRead::Partitions,
+const ALL: [DeclaredRead; 10] = [
+    DeclaredRead::IndexOperations,
+    DeclaredRead::Tables,
+    DeclaredRead::Indexes,
+    DeclaredRead::Statistics,
+    DeclaredRead::Columns,
+    DeclaredRead::CheckConstraints,
+    DeclaredRead::ForeignKeys,
+    DeclaredRead::Objects,
+    DeclaredRead::Triggers,
+    DeclaredRead::Partitions,
 ];
 const FAST: Duration = Duration::from_millis(100);
 const NEVER: Duration = Duration::from_secs(60);
@@ -70,17 +72,50 @@ impl NativeStreamRead for SlowServer {
 }
 
 /// Which objects there are: more than the first part has.
-fn many_objects(read: CatalogRead) -> Vec<Rec> {
-    let one = known_objects(read, [&row(read)]).unwrap();
+fn many_objects(read: DeclaredRead) -> Vec<Rec> {
+    let one = known_objects([&read.row()]);
     (1..=51).map(|id| replace(&one[0], &[("object_id", Val::Int(id))])).collect()
 }
 
 /// Reads until the first error, closes, and returns the account and the statements that asked for a page.
 async fn stopped(
-    read: CatalogRead,
+    catalog: DeclaredRead,
     statement: Duration,
     pages: Vec<(Duration, Vec<Rec>)>,
     change: impl Fn(&mut CollectionBudget),
+) -> (StoppedRead, Vec<String>) {
+    let mut budget = crate::capture_budgets::bounded(catalog.recipe().id, &CollectionBudget::default());
+    change(&mut budget);
+    catalog.visit(Stopped { catalog, statement, pages, budget }).await
+}
+
+struct Stopped {
+    catalog: DeclaredRead,
+    statement: Duration,
+    pages: Vec<(Duration, Vec<Rec>)>,
+    budget: CollectionBudget,
+}
+
+impl ReadVisitor for Stopped {
+    type Output = LocalBoxFuture<'static, (StoppedRead, Vec<String>)>;
+    fn point<R: PointRead>(self) -> Self::Output {
+        unreachable!("the catalog comes in pages")
+    }
+    fn paged<R: PagedRead>(self) -> Self::Output {
+        let Self { catalog, statement, pages, budget } = self;
+        Box::pin(stopped_as(Paged::<R>::default(), catalog, statement, pages, budget))
+    }
+    fn selected<R: SelectedRead>(self) -> Self::Output {
+        unreachable!("the catalog comes in pages")
+    }
+}
+
+async fn stopped_as<D: StreamRequest<Header: 'static, Row: 'static>>(
+    request: D,
+    catalog: DeclaredRead,
+    statement: Duration,
+    pages: Vec<(Duration, Vec<Rec>)>,
+    budget: CollectionBudget,
 ) -> (StoppedRead, Vec<String>) {
     let mut replies = vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
@@ -88,7 +123,7 @@ async fn stopped(
         Ok(vec![clock("2020-01-01T06:02:00Z")]),
         Ok(vec![pressure()]),
     ];
-    replies.extend(catalog_layout(read).map(Ok));
+    replies.extend(catalog.layout().map(Ok));
     replies.extend(pages.iter().map(|_| Ok(vec![pressure()])));
     let (delays, rows): (VecDeque<_>, Vec<_>) = pages.into_iter().unzip();
     let page_sql = Arc::new(Mutex::new(Vec::new()));
@@ -104,17 +139,16 @@ async fn stopped(
         page_sql: page_sql.clone(),
     };
     let provider = crate::read::scripted::with_stream_reader("fixture.invalid", 1433, server).unwrap();
-    let mut budget = crate::capture_budgets::catalog(read, &CollectionBudget::default());
-    change(&mut budget);
     let opening = Opening {
         subject: CollectionSubject::Database,
         budget: budget.clone(),
         host: "fixture.invalid".into(),
         port: 1433,
         approval: None,
+        kept_failures: Default::default(),
     };
     let session = ReadSession::new(provider.pool.clone(), budget);
-    let mut reader = read.declare(opening, OnSession(session));
+    let mut reader = request.declare(opening, OnSession(session));
     let error = async {
         reader.describe().await?;
         reader.begin().await?;
@@ -124,7 +158,7 @@ async fn stopped(
     .await
     .map(|_| ())
     .unwrap_err();
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut, "{read:?}: {error:?}");
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut, "{catalog:?}: {error:?}");
     let _ = reader.close().await;
     let sent = page_sql.lock().unwrap().clone();
     (reader.stopped_read().unwrap(), sent)
@@ -144,7 +178,7 @@ async fn every_catalog_names_the_page_that_ran_out_of_time() {
         assert_eq!(statement.template_id, digest(sent.last().unwrap().as_bytes()), "{read:?}");
         assert_eq!(statement.first_row_ms, None, "the server hadn't begun to answer");
         // One statement chooses the columns or tests access to the usage counters.
-        let described = if catalog_layout(read).is_some() { 500 } else { 400 };
+        let described = if read.layout().is_some() { 500 } else { 400 };
         assert_eq!(times(&account)[0], (ReadStep::Describe, described), "{read:?}");
         // The look at the load, the statement's second and the grace that a stop gets.
         let (step, took) = times(&account)[1];
@@ -154,7 +188,7 @@ async fn every_catalog_names_the_page_that_ran_out_of_time() {
 
 #[tokio::test(start_paused = true)]
 async fn a_later_page_is_counted_and_its_limit_told_apart() {
-    for read in [CatalogRead::Tables, CatalogRead::Indexes] {
+    for read in [DeclaredRead::Tables, DeclaredRead::Indexes] {
         let pages = || vec![(FAST, many_objects(read)), (FAST, vec![]), (NEVER, vec![])];
         let (account, sent) = stopped(read, FAST, pages(), |_| {}).await;
         assert_eq!((account.page, account.limit), (Some(3), Some(TimeLimit::Statement)), "{read:?}");
@@ -171,7 +205,7 @@ async fn a_later_page_is_counted_and_its_limit_told_apart() {
 #[tokio::test(start_paused = true)]
 async fn a_capture_without_time_for_another_statement_names_none() {
     let (account, sent) =
-        stopped(CatalogRead::Tables, FAST, vec![(FAST, vec![])], |budget| budget.total_timeout_ms = 400).await;
+        stopped(DeclaredRead::Tables, FAST, vec![(FAST, vec![])], |budget| budget.total_timeout_ms = 400).await;
     assert_eq!((account.step, account.limit), (Some(ReadStep::Page), Some(TimeLimit::Capture)));
     assert_eq!((account.statement, sent.len()), (None, 0));
 }

@@ -1,7 +1,7 @@
 //! Process startup is an opaque local source epoch. It is neither a UTC timestamp nor a stable compute ID.
 use crate::rights::database_right;
 use crate::row::{NativeRow, boolean, invalid_data, optional_counter, optional_text};
-use culprit_model::{Result, UtcInstant, plan::digest};
+use culprit_model::{Result, UnplacedAnswer, UtcInstant, error::SourceRefusal, plan::digest};
 use serde::Serialize;
 
 #[derive(Clone, Serialize)]
@@ -148,6 +148,20 @@ pub(crate) fn start_query() -> String {
 }
 pub(crate) async fn read_start(reader: &mut impl crate::session::SqlServerSession) -> Result<Option<ProcessEpoch>> {
     ProcessEpoch::decode(&crate::session::one(reader, &start_query()).await?)
+}
+
+/// What the process of an elastic pool keeps from a login without the role.
+pub(crate) fn hidden_in_a_pool() -> UnplacedAnswer {
+    UnplacedAnswer::new("sqlserver_start_time", None).needs("##MS_ServerStateReader##")
+}
+
+/// The start of the process behind a readable copy. A copy has sessions, waits and memory of its own, and without its start
+/// nobody could tell them from those of the primary.
+pub(crate) async fn start_of_copy(reader: &mut impl crate::session::SqlServerSession) -> Result<String> {
+    match read_start(reader).await? {
+        Some(process) => process.key(),
+        None => Err(SourceRefusal::hidden_server(&hidden_in_a_pool()).into_error()),
+    }
 }
 
 /// The pool checks its effective native permission and reuses the same startup body/decoder. No username grants scope.

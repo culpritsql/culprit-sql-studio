@@ -18,4 +18,9 @@ output_coverage: DerivedOutputCoverageSet | null,
 /**
  * Omitted output is independent of whether the analysis ran and its inputs were complete.
  */
-left_out?: DerivedLeftOut, limitations: Array<string>, telemetry?: WarehouseFleetRowTelemetry, };
+left_out?: DerivedLeftOut, limitations: Array<string>, 
+/**
+ * The open incidents of the server on which the database runs, in one sentence. The database itself has none about
+ * them, so the counts above don't include them.
+ */
+at_the_server?: string, telemetry?: WarehouseFleetRowTelemetry, };

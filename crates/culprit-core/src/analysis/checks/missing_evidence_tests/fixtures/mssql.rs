@@ -11,6 +11,7 @@ use culprit_model::{
     waits::{WaitClass, WaitStat},
     workload::{PlanVariant, QueryFamily, RecordedTotals, RecordedWaits, StatementOrigin, family::RecordedWork},
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::{
     plan_cache::{
         PlanCacheUse,
@@ -21,6 +22,7 @@ use culprit_mssql::{
         },
     },
     plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
+    read_sources::query_store::PLAN_CACHE,
     snapshot_facts::MssqlSnapshotFacts,
     suspect_pages::{
         PageDamage, READ as SUSPECT_PAGES_READ, SuspectPage, SuspectPageRow, SuspectPagesRead, SuspectPagesScope,
@@ -28,7 +30,6 @@ use culprit_mssql::{
     },
     workload_advice::{TuningAdvice, TuningRecommendation, tuning},
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CapturedReadFields, CollectionDescriptionFields, ObservationFrame, SourcePartition};
 use serde_json::json;
 
@@ -49,6 +50,10 @@ fn suspect_pages_read_of(identity: DatabaseIdentity, active: &str, total: &str) 
             database_writable: Some(true),
             active_rows: Counter::parse(active).unwrap(),
             retained_rows: Counter::parse(total).unwrap(),
+            table_is_full: false,
+            page_verify: None,
+            last_good_checkdb_without_offset: None,
+            before_database: None,
             last_reported_time_without_offset: None,
             pages: Vec::new(),
         },
@@ -112,7 +117,7 @@ fn spills_runtime_read(identity: DatabaseIdentity, pages: u64) -> CachedRuntimeR
         reset: culprit_model::time::ResetMarker::Unknown,
     };
     let row = crate::Observation::sample(
-        "native-cache",
+        PLAN_CACHE.id,
         point.context.identity.row_name().unwrap().into_text(),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedRuntime(
             Box::new(point),
@@ -142,7 +147,7 @@ fn spills_runtime_read(identity: DatabaseIdentity, pages: u64) -> CachedRuntimeR
                 observed_from: "2020-01-01T12:00:00Z".into(),
                 observed_until: "2020-01-01T12:00:01Z".into(),
                 records: 1,
-                sources: vec![StateSourceCoverage::collected("native-cache".into(), 1)],
+                sources: vec![StateSourceCoverage::collected(PLAN_CACHE.id.into(), 1)],
             }),
         },
         observations: vec![row],
@@ -195,6 +200,7 @@ pub(super) fn unattended() -> SnapshotDraft {
         page_id: 4_711,
         damage: PageDamage::BadChecksum,
         last_reported_time_without_offset: "2019-12-30T15:00:00.123".into(),
+        minutes_ago: Some(2_340),
     });
     scan.native = Some(MssqlSnapshotFacts { suspect_pages: Some(damaged), ..Default::default() }.into());
     scan

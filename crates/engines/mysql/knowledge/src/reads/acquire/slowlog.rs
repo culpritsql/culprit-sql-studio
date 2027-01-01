@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use crate::names::Names;
 use crate::reads::session::Value;
 use culprit_model::format::iso_from_epoch as iso;
 use culprit_model::period::{Period, PeriodData, PeriodStats, QueryPeriods, epoch, sql_timestamp};
@@ -49,7 +50,7 @@ pub async fn period_stats(
     if probe.performance_schema || !probe.slow_log_table() {
         return Ok(None);
     }
-    let runs = read(conn, &probe.database, &baseline.start, Some(&recent.end)).await?;
+    let runs = read(conn, probe.names(), &baseline.start, Some(&recent.end)).await?;
     let logged_since = runs.iter().map(|r| r.at).reduce(f64::min);
     Ok(Some(periods(&runs, baseline, recent, logged_since, host.owner().grammar())))
 }
@@ -58,30 +59,35 @@ pub async fn period_stats(
 /// server answers with.
 pub async fn read(
     conn: &mut impl crate::reads::session::QueryRead,
-    database: &str,
+    names: Names<'_>,
     since: &str,
     until: Option<&str>,
 ) -> Result<Vec<Run>> {
-    Ok(read_runs(conn, database, since, until).await?.0)
+    Ok(read_runs(conn, names, since, until).await?.0)
 }
 
 /// [`read`], and whether the read stopped at [`MAX_ROWS`] before reaching `since`.
 pub async fn read_runs(
     conn: &mut impl crate::reads::session::QueryRead,
-    database: &str,
+    names: Names<'_>,
     since: &str,
     until: Option<&str>,
 ) -> Result<(Vec<Run>, bool)> {
-    let sql = crate::workload::slow_log_query(until.is_some(), MAX_ROWS as u32);
+    let sql = crate::workload::slow_log_query(names.flavor, until.is_some(), MAX_ROWS as u32);
     let clock = |at: &str| sql_timestamp(at).map(Value::from).ok_or_else(crate::reads::native::invalid);
-    let mut params = vec![Value::from(database), clock(since)?];
+    let mut params = vec![Value::from(names.listed()?), clock(since)?];
     if let Some(until) = until {
         params.push(clock(until)?);
     }
     let rows = query_with(conn, &sql, params).await?;
     let truncated = rows.len() >= MAX_ROWS;
-    let runs =
-        rows.iter().map(|row| decode_run(row, database)).collect::<Result<Vec<_>>>()?.into_iter().flatten().collect();
+    let runs = rows
+        .iter()
+        .map(|row| decode_run(row, names.database))
+        .collect::<Result<Vec<_>>>()?
+        .into_iter()
+        .flatten()
+        .collect();
     Ok((runs, truncated))
 }
 
@@ -609,6 +615,7 @@ mod tests {
             row_limit: usize,
         ) -> Result<Vec<crate::reads::session::Rec>> {
             assert!(sql.ends_with(&format!("LIMIT {row_limit}")), "the SQL limit must fit its owned reader budget");
+            assert_eq!(sql.matches('?').count(), parameters.len(), "a server refuses more or fewer values than places");
             self.sql = sql.into();
             self.parameters = parameters;
             Ok(std::mem::take(&mut self.rows))
@@ -628,10 +635,14 @@ mod tests {
     fn logged_runs_bind_the_database_and_both_requested_native_bounds() {
         crate::reads::testing::complete(async {
             let mut reader = LoggedRead { rows: vec![native_run(Value::Null)], parameters: vec![], sql: String::new() };
-            let (runs, truncated) =
-                read_runs(&mut reader, "shop", "2026-11-13T07:00:00Z", Some("2026-11-13T10:00:00+01:00"))
-                    .await
-                    .unwrap();
+            let (runs, truncated) = read_runs(
+                &mut reader,
+                crate::names::stored(crate::reads::Flavor::Mysql, "shop"),
+                "2026-11-13T07:00:00Z",
+                Some("2026-11-13T10:00:00+01:00"),
+            )
+            .await
+            .unwrap();
             assert_eq!(
                 reader.parameters,
                 [Value::from("shop"), Value::from("2026-11-13 07:00:00"), Value::from("2026-11-13 09:00:00")]
@@ -640,6 +651,10 @@ mod tests {
             assert_eq!(runs[0].ms, 12.345);
             assert_eq!(runs[0].lock_ms, None);
             assert!(!truncated);
+
+            let shop = crate::names::stored(crate::reads::Flavor::Mysql, "shop");
+            assert!(read(&mut reader, shop, "2026-11-13T07:00:00Z", None).await.unwrap().is_empty());
+            assert_eq!(reader.parameters, [Value::from("shop"), Value::from("2026-11-13 07:00:00")], "until now");
         });
     }
 
@@ -651,10 +666,14 @@ mod tests {
                 parameters: vec![],
                 sql: String::new(),
             };
-            let (runs, truncated) =
-                read_runs(&mut reader, "shop", "2026-11-13T07:00:00Z", Some("2026-11-13T10:00:00+01:00"))
-                    .await
-                    .unwrap();
+            let (runs, truncated) = read_runs(
+                &mut reader,
+                crate::names::stored(crate::reads::Flavor::Mysql, "shop"),
+                "2026-11-13T07:00:00Z",
+                Some("2026-11-13T10:00:00+01:00"),
+            )
+            .await
+            .unwrap();
             assert_eq!(runs.len(), culprit_model::limits::MAX_RESULT_ROWS);
             assert!(truncated, "reaching the native LIMIT cannot prove the entire requested range was read");
         });

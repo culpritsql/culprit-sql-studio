@@ -56,6 +56,8 @@ pub enum ReadableSecondaryCase {
     MssqlEnded,
     MssqlLimited,
     MssqlNoRedo,
+    /// Somebody set the database to read-only.
+    MssqlNoSecondary,
     Unavailable,
 }
 impl ReadableSecondaryCase {
@@ -78,6 +80,7 @@ impl ReadableSecondaryCase {
         Self::MssqlEnded,
         Self::MssqlLimited,
         Self::MssqlNoRedo,
+        Self::MssqlNoSecondary,
         Self::Unavailable,
     ];
     pub fn engine(self) -> EngineId {
@@ -89,6 +92,7 @@ impl ReadableSecondaryCase {
                 | Self::MssqlEnded
                 | Self::MssqlLimited
                 | Self::MssqlNoRedo
+                | Self::MssqlNoSecondary
         ) {
             culprit_portable_roster::engine_ids::MSSQL
         } else {
@@ -124,7 +128,7 @@ pub fn readable_secondary_original(engine: EngineId) -> ReadableSecondaryOrigina
             source: focus.source.clone(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
-                epoch: Some(focus.epoch),
+                epoch: focus.epoch,
                 database_writable: Some(false),
                 observed_from: "2020-01-01T12:00:00Z".into(),
                 observed_until: "2020-01-01T12:00:00Z".into(),
@@ -360,6 +364,9 @@ pub fn readable_secondary_result(
         observed_from: "2020-01-01T12:00:02Z".into(),
         observed_until: "2020-01-01T12:00:06Z".into(),
     };
+    if case == ReadableSecondaryCase::MssqlNoSecondary {
+        return (culprit_core::telemetry::no_recovery_to_read(context, focus).unwrap(), vec![]);
+    }
     let request_end = if matches!(case, ReadableSecondaryCase::PostgresEnded | ReadableSecondaryCase::MssqlEnded) {
         BlockingRequestState::Missing
     } else {
@@ -381,24 +388,27 @@ pub fn readable_secondary_result(
                 },
             )),
             focus,
-            Vec::new(),
+            |coverage| coverage,
         )
         .unwrap()
     } else {
         recovery_source_read(
-            super::MssqlFact::ReadableSecondaryRecovery(Box::new(MssqlReadableSecondaryRecoveryPoint {
-                context,
-                focus: Box::new(original.clone()),
-                observed_at: "2020-01-01T12:00:02.5Z".into(),
-                checked_until: "2020-01-01T12:00:05Z".into(),
-                binding: FocusedRequestBinding::Matched,
-                membership: FocusedRequestMembership::Observed,
-                request_end,
-                before: Some(Box::new(mssql_endpoint(original, false, case))),
-                after: Some(Box::new(mssql_endpoint(original, true, case))),
-            })),
+            super::MssqlFact::ReadableSecondaryRecovery(Box::new(
+                MssqlReadableSecondaryRecoveryPoint {
+                    context,
+                    focus: Box::new(original.clone()),
+                    observed_at: "2020-01-01T12:00:02.5Z".into(),
+                    checked_until: "2020-01-01T12:00:05Z".into(),
+                    binding: FocusedRequestBinding::Matched,
+                    membership: FocusedRequestMembership::Observed,
+                    request_end,
+                    before: Some(Box::new(mssql_endpoint(original, false, case))),
+                    after: Some(Box::new(mssql_endpoint(original, true, case))),
+                }
+                .into(),
+            )),
             focus,
-            Vec::new(),
+            |coverage| coverage,
         )
         .unwrap()
     };

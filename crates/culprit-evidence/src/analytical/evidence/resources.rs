@@ -5,7 +5,7 @@ use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::plan::digest;
 use culprit_model::{Result, valid_digest};
-use culprit_protocol::IncidentDatabaseSelector;
+use culprit_protocol::{IncidentDatabaseSelector, source_observation::PublishedLogRead};
 use culprit_protocol::{PublishedResourceCursor, PublishedResourcePosition, PublishedResourceRequest};
 use serde_json::{Map, Value};
 
@@ -40,6 +40,14 @@ pub enum PublishedResourceContent {
     /// The analyses with the newest finding of each early warning that still stands at the end of the window.
     EarlyWarnings,
     QueryHistory,
+    /// The polls of what runs. Each says on which server the database ran.
+    Activity,
+    /// The reads of the files of a server's log.
+    LoggedFailures,
+    /// Those of them that found a failure.
+    FoundFailures,
+    /// Those of them that found entries that they couldn't use.
+    UnusableEntries,
 }
 impl PublishedResourceContent {
     pub fn observation_kind(self) -> Option<&'static str> {
@@ -47,41 +55,74 @@ impl PublishedResourceContent {
             Self::All => None,
             Self::DerivedDiagnosis | Self::EarlyWarnings => Some("derived-diagnosis"),
             Self::QueryHistory => Some("query-history"),
+            Self::Activity => Some("activity"),
+            Self::LoggedFailures | Self::FoundFailures | Self::UnusableEntries => Some("file-feed"),
         }
     }
     /// A filter on the publication is only a hint. Enforce it again against the
     /// committed, typed source before admitting any evidence from the candidate.
     pub fn accepts_source(self, source: &impl crate::analytical::publication::PublishedSource) -> bool {
-        use culprit_protocol::source_observation::SourceObservationEnvelope;
+        use culprit_protocol::{DatasetFields, source_observation::SourceObservationEnvelope};
 
         match self {
             Self::All => true,
             Self::DerivedDiagnosis | Self::EarlyWarnings => source.observation_envelope().diagnosis().is_some(),
             Self::QueryHistory => matches!(source.observation_envelope(), SourceObservationEnvelope::QueryHistory(_)),
+            Self::Activity => matches!(source.observation_envelope(), SourceObservationEnvelope::Activity(_)),
+            Self::LoggedFailures | Self::FoundFailures | Self::UnusableEntries => {
+                matches!(source.observation_envelope(), SourceObservationEnvelope::StateSnapshot(read)
+                if matches!(read.dataset, DatasetFields::NativeFailures)
+                    && self.accepts_log(Some(PublishedLogRead::of_sources(read.records, &read.sources))))
+            }
         }
     }
     pub fn accepts_publication(self, values: &Map<String, Value>) -> bool {
-        self.observation_kind().is_none_or(|kind| {
-            values
-                .get("SourceDescription")
-                .and_then(|source| source.pointer("/observation/kind"))
-                .and_then(Value::as_str)
-                == Some(kind)
-        })
+        let Some(kind) = self.observation_kind() else { return true };
+        let source = values.get("SourceDescription");
+        source.and_then(|source| source.pointer("/observation/kind")).and_then(Value::as_str) == Some(kind)
+            && self.accepts_log(source.and_then(PublishedLogRead::of_publication))
     }
+    fn accepts_log(self, read: Option<PublishedLogRead>) -> bool {
+        match self {
+            Self::FoundFailures => read.is_some_and(|read| read.failures > 0),
+            Self::UnusableEntries => read.is_some_and(|read| read.unusable.is_some()),
+            Self::All
+            | Self::DerivedDiagnosis
+            | Self::EarlyWarnings
+            | Self::QueryHistory
+            | Self::Activity
+            | Self::LoggedFailures => true,
+        }
+    }
+}
+
+/// A database seldom runs on more servers than this in the time that somebody asks about.
+pub const MAX_SERVERS_OF_A_DATABASE: usize = 8;
+
+/// Which kinds of targets a search may find.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Targets {
+    /// A list for people has the databases.
+    Databases,
+    /// Who knows a selector or a name already may mean a whole server, pool, cluster or node.
+    Any,
 }
 
 #[derive(Clone, Debug)]
 pub struct PublishedResourceQuery {
     pub selection: PublishedResourceRequest,
     pub recovery_store_id: String,
+    /// Without it only databases are found.
     pub database: Option<IncidentDatabaseSelector>,
+    /// Servers of this database, whose captures are wanted too.
+    pub servers: Vec<IncidentDatabaseSelector>,
     pub clock: PublishedResourceClock,
     pub content: PublishedResourceContent,
     /// Those of the reader. Of several analyses of one read, theirs count first.
     pub rules: AnalysisRules,
 }
 impl PublishedResourceQuery {
+    /// What was asked for. The servers aren't part of it, because they follow from the database and the window.
     pub fn key(&self, contract: &Contract) -> Result<String> {
         Ok(digest(
             &serde_json::to_vec(&(
@@ -104,6 +145,8 @@ impl PublishedResourceQuery {
         let needs_a_window = self.clock == PublishedResourceClock::NativeWindowCandidates
             || self.content == PublishedResourceContent::EarlyWarnings;
         if needs_a_window && (self.database.is_none() || self.selection.window.is_none())
+            || self.database.is_none() && !self.servers.is_empty()
+            || self.servers.len() > MAX_SERVERS_OF_A_DATABASE
             || !valid_digest(&self.recovery_store_id)
             || self
                 .selection
@@ -114,6 +157,13 @@ impl PublishedResourceQuery {
             return Err(locate_error!(invalid()));
         }
         Ok(())
+    }
+    /// The database, and then its servers. Without any, every database is meant.
+    pub fn selectors(&self) -> impl Iterator<Item = &IncidentDatabaseSelector> {
+        self.database.iter().chain(&self.servers)
+    }
+    pub(super) fn targets(&self) -> Targets {
+        if self.database.is_some() { Targets::Any } else { Targets::Databases }
     }
     pub fn accepts(&self, hint: &PublishedResourceHint) -> bool {
         let mut cutoff = self.selection.clone();
@@ -154,11 +204,14 @@ pub struct PublishedResourceHint {
     pub manifest_sha256: String,
     pub collected_from: String,
     pub collected_until: String,
+    /// Only of a read of a server's log.
+    pub log: Option<PublishedLogRead>,
 }
 impl PublishedResourceHint {
     pub(super) fn from_values(
         contract: &Contract,
         request: &PublishedResourceQuery,
+        targets: Targets,
         values: &Map<String, Value>,
     ) -> Result<Self> {
         let interval = match (nullable_text(values, "IntervalFrom")?, nullable_text(values, "IntervalUntil")?) {
@@ -180,18 +233,20 @@ impl PublishedResourceHint {
             manifest_sha256: text(values, "ManifestSha256")?.into(),
             collected_from: text(values, "CollectedFrom")?.into(),
             collected_until: text(values, "CollectedUntil")?.into(),
+            log: values.get("SourceDescription").and_then(PublishedLogRead::of_publication),
         };
         if text(values, "ContractId")? != contract.id()?
             || text(values, "SchemaDigest")? != contract.schema_digest()
             || text(values, "RecoveryStoreId")? != request.recovery_store_id
-            || text(values, "ResourceKind")? != "database"
+            || hint.database.is_none()
+            || targets == Targets::Databases && text(values, "ResourceKind")? != "database"
             || !hint.position.is_valid()
             || !valid_digest(&hint.logical_source_id)
             || !valid_digest(&hint.manifest_sha256)
             || hint.interval.as_ref().is_some_and(|interval| !interval.is_valid())
             || !request.accepts(&hint)
             || !request.content.accepts_publication(values)
-            || request.database.as_ref().is_some_and(|database| hint.database.as_ref() != Some(database))
+            || request.database.is_some() && !request.selectors().any(|own| hint.database.as_ref() == Some(own))
         {
             return Err(locate_error!(invalid()));
         }

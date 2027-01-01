@@ -24,15 +24,18 @@ mod change_feed;
 mod cleanup;
 mod compilation_cost;
 mod current_work;
+mod every_read;
 mod full_text;
 mod history;
 mod holders;
 mod investigation_cost;
 mod jobs;
 mod mars_census;
+mod monitoring_login;
 mod native_failures;
 mod page_wait;
 mod pool_operational;
+pub(crate) mod questions;
 mod readable_member;
 mod replica_workload;
 mod replication;
@@ -41,23 +44,26 @@ mod rowgroups;
 mod scalar;
 mod schema_queue;
 mod shared_deadlocks;
+mod shortages;
+mod smaller_login;
 mod source_diagnostics;
 mod state;
 mod table_memory;
 mod task_space;
 mod topology;
+mod without_tempdb;
 mod writers;
 use native_capture::Captured;
 
 const SAVED_ID: &str = "owned-native-capture-route";
 
-struct OwnedCaptures {
+pub(crate) struct OwnedCaptures {
     retained: native_capture::OwnedCaptures,
     provider: MssqlBinding,
 }
 
 impl OwnedCaptures {
-    fn new(provider: MssqlProvider) -> Result<Self> {
+    pub(crate) fn new(provider: MssqlProvider) -> Result<Self> {
         Ok(Self { retained: native_capture::OwnedCaptures::new()?, provider: MssqlBinding::bind(provider) })
     }
 

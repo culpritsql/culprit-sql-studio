@@ -1,5 +1,5 @@
 use culprit_model::{DatabaseIdentity, EngineId, SourceContinuity};
-use culprit_protocol::{CollectionDescriptionFields, CollectionTarget};
+use culprit_protocol::{CollectionDescriptionFields, CollectionTarget, TelemetryStream};
 
 use super::*;
 use crate::authority::fixture::{BOXED_2022, local, point};
@@ -27,6 +27,10 @@ fn read() -> CapturedRead<SuspectPages> {
                     database_writable: None,
                     active_rows: Counter::new(0),
                     retained_rows: Counter::new(8),
+                    table_is_full: false,
+                    page_verify: None,
+                    last_good_checkdb_without_offset: None,
+                    before_database: None,
                     last_reported_time_without_offset: None,
                     pages: Vec::new(),
                 },
@@ -39,11 +43,15 @@ fn read() -> CapturedRead<SuspectPages> {
 }
 
 #[test]
-fn version_admission_suspect_pages_scans_require_an_instance_and_selection_remains_narrower() {
+fn a_scan_and_a_schedule_read_every_release_of_a_server_of_ones_own() {
     for (edition, major, scan, selected) in [
         (1, 16, false, false),
-        (2, 15, true, false),
+        (2, 10, false, false),
+        (2, 14, true, true),
+        (2, 15, true, true),
         (2, 16, true, true),
+        (2, 17, true, true),
+        (2, 99, true, true),
         (3, 16, true, true),
         (4, 16, true, true),
         (5, 12, false, false),
@@ -63,25 +71,29 @@ fn version_admission_suspect_pages_scans_require_an_instance_and_selection_remai
 fn routes_use_the_original_scan_and_selected_availability() {
     let azure = SqlServerVersion::from_native(5, 16).unwrap();
     let mi = SqlServerVersion::from_native(8, 16).unwrap();
-    let old = SqlServerVersion::from_native(3, 15).unwrap();
+    let old = SqlServerVersion::from_native(3, 14).unwrap();
     assert!(READ.available_on(BOXED_2022, ReadRoute::Scan));
     assert!(READ.available_on(mi, ReadRoute::Scan));
     assert!(READ.available_on(old, ReadRoute::Scan));
     assert!(READ.available_on(BOXED_2022, ReadRoute::Selected));
     assert!(!READ.available_on(mi, ReadRoute::Selected));
-    assert!(!READ.available_on(old, ReadRoute::Selected));
+    assert!(READ.available_on(old, ReadRoute::Selected));
     assert!(!READ.available_on(azure, ReadRoute::Scan));
     assert!(!READ.available_on(azure, ReadRoute::Selected));
-    assert_eq!(READ.recipe.budget.max_snapshot_rows, 1);
-    assert_eq!(READ.recipe.budget.max_queries, 12);
-    assert!(READ.recipe.budget.validate().is_ok());
-    assert!(matches!(READ.recipe.selection(), culprit_protocol::SelectionFields::Snapshot { target: None, .. }));
+    assert_eq!(BUDGET.max_snapshot_rows, 1);
+    assert_eq!(BUDGET.max_queries, 12);
+    assert!(BUDGET.validate().is_ok());
+    let selects = <SuspectPages as crate::reads::OwnRead>::SELECTS;
+    assert!(
+        matches!(selects, Selects::Dataset(DatasetFields::Native(MssqlDataset::SuspectPages))),
+        "it takes no target"
+    );
     let query = READ.query;
     let aggregate = query.find("COUNT_BIG(CASE WHEN event_type IN(1,2,3) THEN 1 END)").unwrap();
     let retained = query.find("COUNT_BIG(*) AS retained_rows").unwrap();
     let native_clock = query.find("MAX(CASE WHEN event_type IN(1,2,3) THEN last_update_date END)").unwrap();
     assert!(aggregate < retained && retained < native_clock);
-    assert_eq!(query.matches("FROM msdb.dbo.suspect_pages").count(), 2);
+    assert_eq!(query.matches("FROM msdb.dbo.suspect_pages").count(), 3);
 }
 
 #[test]
@@ -177,13 +189,34 @@ fn duplicate_rows_foreign_owners_and_out_of_bound_clocks_are_refused() {
     assert_eq!(SuspectPageRow::from_batch(229, None).unwrap_err().code, ErrorCode::PermissionDenied);
 }
 
+/// The report says how many of the damaged pages were written down before the database had its date, and that date. More
+/// pages than there are, or a date that nobody can read, can only be a fault of the read.
+#[test]
+fn pages_from_before_the_database_are_a_part_of_the_damaged_ones_and_have_a_date() {
+    let row = |pages, since: &str| SuspectPageRow {
+        active_rows: Counter::new(3),
+        last_reported_time_without_offset: Some("2026-10-05T08:00:00.120".into()),
+        before_database: Some(PagesBeforeDatabase {
+            pages: Counter::new(pages),
+            database_since_without_offset: since.into(),
+        }),
+        ..read().rows.remove(0).row
+    };
+    let date = "2026-10-05T09:00:00.120";
+    for (pages, since, is_valid) in
+        [(1, date, true), (3, date, true), (0, date, false), (4, date, false), (3, "yesterday", false)]
+    {
+        assert_eq!(row(pages, since).is_valid(), is_valid, "{pages} since {since}");
+    }
+}
+
 #[test]
 fn the_selected_capture_is_reserved_by_owner_source_recipe_and_stream() {
     let mut key = culprit_protocol::MeaningKey {
         owner: ID,
         source: culprit_model::SourceId::parse(CAPTURE_SOURCE).unwrap(),
-        stream: READ.recipe.stream,
-        dataset: READ.recipe.id.into(),
+        stream: SuspectPages::CAPTURES.streams[0],
+        dataset: SuspectPages::RECIPE.id.name().into(),
     };
     assert!(READ.owns_retained_read(&key).unwrap());
     key.owner = EngineId::from_static("other-owner");
@@ -191,12 +224,12 @@ fn the_selected_capture_is_reserved_by_owner_source_recipe_and_stream() {
     key.owner = ID;
     key.stream = TelemetryStream::ResourceSamples;
     assert!(READ.owns_retained_read(&key).is_err());
-    key.stream = READ.recipe.stream;
+    key.stream = SuspectPages::CAPTURES.streams[0];
     key.dataset = "another-read".into();
     assert!(READ.owns_retained_read(&key).is_err());
     key.source = culprit_model::SourceId::parse("another-source").unwrap();
     assert!(!READ.owns_retained_read(&key).unwrap());
-    key.dataset = READ.recipe.id.into();
+    key.dataset = SuspectPages::RECIPE.id.name().into();
     assert!(READ.owns_retained_read(&key).is_err());
 }
 
@@ -237,8 +270,8 @@ fn the_capture_of_the_selected_read_becomes_that_read_again() {
 
 #[test]
 fn the_reserved_capture_name_requires_both_the_dataset_and_its_original_database() {
+    use crate::dataset::MssqlDataset;
     use crate::test_support::saved::{Fact, Row, Source};
-    use culprit_mssql_portable::capture::MssqlDataset;
     use culprit_protocol::own_rows::OwnRows;
 
     let reserved = <Fact as OwnRows<Source, Row>>::reserves;
@@ -265,8 +298,8 @@ fn the_reserved_capture_name_requires_both_the_dataset_and_its_original_database
 
 #[test]
 fn a_suspect_page_snapshot_can_only_publish_its_own_writable_database_and_source() {
+    use crate::dataset::MssqlDataset;
     use crate::test_support::saved::{Fact, Source};
-    use culprit_mssql_portable::capture::MssqlDataset;
     let (context, authority) = local();
     let mut header = Source::new(context, MssqlDataset::SuspectPages, SOURCE, 1).snapshot;
     let scope = |native_database, database_writable| Fact::SuspectPagesScope {
@@ -279,4 +312,29 @@ fn a_suspect_page_snapshot_can_only_publish_its_own_writable_database_and_source
     assert!(scope(culprit_model::NativeIdentity::new("7"), true).published_snapshot(&header).is_err());
     header.sources[0].source = "different-source".into();
     assert!(selected.published_snapshot(&header).is_err());
+}
+
+/// One row too many is refused before anybody looks at the first.
+#[test]
+fn a_read_keeps_as_many_rows_as_it_declares() {
+    let stopped = |rows: u32| {
+        let samples = (0..rows).map(|_| Err(CollectionStop::TimedOut.error()));
+        CollectionStop::from_error(&READ.retain(read().description, samples, true).err().unwrap())
+    };
+    assert_eq!(stopped(READ.max_rows), CollectionStop::TimedOut);
+    assert_eq!(stopped(READ.max_rows + 1), CollectionStop::InvalidPage);
+}
+
+/// The table has room for 1,000 pages of all databases. Whoever doesn't hear that it's full takes silence for health.
+#[test]
+fn a_full_table_says_that_the_server_records_no_new_page() {
+    let mut read = read();
+    read.rows[0].row.table_is_full = true;
+    let part = read.rows[0].row.part();
+    let ObservationFrame::Snapshot { sources, .. } = &mut read.description.observation else { unreachable!() };
+    *sources = vec![StateSourceCoverage::collected(SOURCE.into(), 1).with_part(part)];
+    let section = (READ.meaning)(Some(&read), &Coverage::default()).unwrap().unwrap();
+    assert_eq!(section.source_state, SourceState::Partial);
+    let last = section.limitations.last().unwrap().text().to_owned();
+    assert_eq!(last, "suspect_pages has only older entries. The server records no new ones now.");
 }

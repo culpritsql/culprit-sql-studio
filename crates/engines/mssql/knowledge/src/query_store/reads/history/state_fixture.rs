@@ -1,3 +1,4 @@
+use crate::database_identity::azure::AzureDatabase;
 use crate::resources::reads::history::fixture::latest_row;
 use crate::row::{NativeRow, Val, replace};
 use crate::subject;
@@ -7,7 +8,7 @@ use culprit_protocol::CollectionBudget;
 pub fn database_context() -> subject::Identity {
     let mut database = DatabaseIdentity::server(crate::ID, "sample", "fixture.invalid", 1433, None);
     database.incarnation = Some("logical-guid".into());
-    subject::Identity::Database { database, physical: "physical-guid".into() }
+    subject::Identity::Database(AzureDatabase::Primary { database, physical: "physical-guid".into() })
 }
 
 pub fn pressure(high: bool) -> NativeRow {

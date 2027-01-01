@@ -121,7 +121,8 @@ fn about_left_out(count: u32) -> Option<Message> {
     (count > 0).then(|| message!("view.blocking.texts.left_out", count = count))
 }
 
-fn about_missing_part(MissingPart { part, reason }: &MissingPart) -> Message {
+/// What didn't come, and why.
+pub fn about_missing_part(MissingPart { part, reason }: &MissingPart) -> Message {
     let part = MessageValue::keyword(match part {
         AnswerPart::Locks => "locks",
         AnswerPart::Statements => "statements",

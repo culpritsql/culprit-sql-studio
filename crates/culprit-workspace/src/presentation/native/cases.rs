@@ -63,8 +63,9 @@ pub(super) fn append_participant(output: &mut String, engine: &EngineId, partici
     let who = [words::who(participant)];
     let part = words::part_in_case(participant);
     append(output, t!("incident.cli.participant", who = sentences(&who), part = sentences(&part)));
-    // What only the query history knows ran in many sessions, so there is no single client to name.
-    if participant.actor.is_some() {
+    // What only the query history knows ran in many sessions, so there is no single client to name. The log of a server can
+    // have the one run that this happened to, and then it says who asked for it.
+    if participant.actor.is_some() || participant.client.is_some() {
         append_client(output, engine, participant);
     }
     for seen in &participant.sightings {
@@ -95,6 +96,10 @@ fn append_client(output: &mut String, engine: &EngineId, participant: &DerivedPa
     let step = |client| culprit_core::own_policies(engine).jobs.and_then(|jobs| (jobs.reported_client_step)?(client));
     if let Some((job_id, step_id)) = participant.client.as_ref().and_then(step) {
         append_detail(output, t!("incident.cli.caller_agent_step", job = preview(&job_id), step = preview(&step_id)));
+    }
+    // Only a session can say these two.
+    if participant.actor.is_none() {
+        return;
     }
     append_detail(
         output,

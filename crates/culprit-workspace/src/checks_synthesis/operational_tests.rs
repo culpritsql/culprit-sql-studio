@@ -39,8 +39,8 @@ use culprit_model::{
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, CollectionTarget, DeadlockEvent,
-    DiagnosticCaptureRef, DiagnosticEvidenceRef, EventHistoryDescription, ReferenceCoverage, SourcePartition,
-    TelemetryStream, derived_diagnosis::DerivedFindingScope, wait_semantics::WaitCounterObservation,
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, EventHistoryDescription, IncidentDatabaseSelector, ReferenceCoverage,
+    SourcePartition, TelemetryStream, derived_diagnosis::DerivedFindingScope, wait_semantics::WaitCounterObservation,
 };
 
 use crate::capture_fixtures::ReadOnlyFixture;
@@ -52,7 +52,7 @@ use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::EvidenceReader;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use culprit_evidence::delivery::recovery::reopen;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(super) const RECORDED_AT: &str = "2020-01-01T12:02:00Z";
@@ -867,7 +867,7 @@ pub(super) fn diagnosed(original: &NativeProjection<'_>) -> RetainedCaptureBuffe
         input: original.original().clone(),
         part: 0,
         parts: 1,
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![],
@@ -982,6 +982,7 @@ fn a_deadlock_that_a_server_recorded_names_its_table_and_concerns_no_other_datab
         native: NativeIdentity::new("db-host-1"),
     };
     let RetainedCaptureBuffer { mut source, exported, .. } = complete_deadlock_history("2020-01-01T11:56:00Z");
+    let of_the_server = IncidentDatabaseSelector::of_shared(&server).unwrap();
     source.target = CollectionTarget::Shared(server.clone());
     source.partition = SourcePartition::InstanceLocal { member: Some(server), epoch: Some("fixture-start".into()) };
     let recorded = exported.into_iter().map(|row| row.record).collect();
@@ -990,7 +991,7 @@ fn a_deadlock_that_a_server_recorded_names_its_table_and_concerns_no_other_datab
     output.validate().unwrap();
     let [row] = output.findings.as_slice() else { panic!("{}", output.findings.len()) };
     assert_eq!(row.finding.check, "deadlocks");
-    assert_eq!(row.database, None);
+    assert_eq!(row.database, Some(of_the_server));
     assert_eq!(row.finding.subject.name, "dbo.Orders");
     assert!(!row.finding.summary.contains("every database"), "{}", row.finding.summary);
 }
@@ -1013,7 +1014,7 @@ fn retained_deadlocks_refuse_repeated_graphs_and_events_outside_the_qualified_wi
     other.graph_ordinal += 1;
     assert!(replay.report([Ok((0, &event)), Ok((0, &other))].into_iter(), true, &mut measured).is_err());
     event.at.clone_from(&history.until);
-    assert!(replay.graph(&event).is_err());
+    assert!(replay.deadlocks(&event).is_err());
 }
 
 #[test]
@@ -1292,36 +1293,7 @@ fn azure_backup_input(records: u32) -> (DatabaseIdentity, CollectionDescription,
                 observed_from: "2026-03-25T12:00:00Z".into(),
                 observed_until: "2026-03-25T12:00:01Z".into(),
                 records,
-                sources: vec![StateSourceCoverage {
-                    source: MSSQL_BACKUP_HISTORY_SOURCE.into(),
-                    state: SourceState::Partial,
-                    records,
-                    complete_scope: false,
-                    error_code: None,
-                    missing_right: None,
-                    stopped: None,
-                    unread_counts: Vec::new(),
-                    costliest: None,
-                    failure_kinds: None,
-                    calls_without_entry: None,
-                    refused: None,
-                    unread_log: None,
-                    unread_lock_waits: None,
-                    unplaced: None,
-                    unread_blockers: Vec::new(),
-                    unread_transactions: None,
-                    query_memory: None,
-                    unread_texts: None,
-                    unread_use: None,
-                    other_members: None,
-                    unproven_right: None,
-                    unknown_rest: false,
-                    server_started_at: None,
-                    all_rows: None,
-                    tables: None,
-                    time_limit_ms: None,
-                    only_writer: false,
-                }],
+                sources: vec![StateSourceCoverage::observed(MSSQL_BACKUP_HISTORY_SOURCE.into(), records, false)],
             },
             header: None,
             scope: Some(culprit_core::facts::EngineFact::Mssql(
@@ -1565,36 +1537,11 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
                 observed_from: "2026-03-25T12:00:00Z".into(),
                 observed_until: "2026-03-25T12:00:01Z".into(),
                 records: 0,
-                sources: vec![StateSourceCoverage {
-                    source: MSSQL_BACKUP_HISTORY_SOURCE.into(),
-                    state: SourceState::Unavailable,
-                    records: 0,
-                    complete_scope: false,
-                    error_code: Some(ErrorCode::Unsupported),
-                    missing_right: None,
-                    stopped: None,
-                    unread_counts: Vec::new(),
-                    costliest: None,
-                    failure_kinds: None,
-                    calls_without_entry: None,
-                    refused: None,
-                    unread_log: None,
-                    unread_lock_waits: None,
-                    unplaced: None,
-                    unread_blockers: Vec::new(),
-                    unread_transactions: None,
-                    query_memory: None,
-                    unread_texts: None,
-                    unread_use: None,
-                    other_members: None,
-                    unproven_right: None,
-                    unknown_rest: false,
-                    server_started_at: None,
-                    all_rows: None,
-                    tables: None,
-                    time_limit_ms: None,
-                    only_writer: false,
-                }],
+                sources: vec![StateSourceCoverage::unavailable(
+                    MSSQL_BACKUP_HISTORY_SOURCE.into(),
+                    ErrorCode::Unsupported,
+                    None,
+                )],
             },
             header: None,
             scope: Some(culprit_core::facts::EngineFact::Mssql(

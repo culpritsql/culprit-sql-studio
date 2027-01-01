@@ -18,12 +18,12 @@ use culprit_model::{
     plan::digest,
     wait_resources::{ObservedWaitResource, WaitResourceKind},
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::request_work::page_waits::capture::{ActivityRequestSelector, AskedRequests};
 use culprit_mssql::request_work::page_waits::{
     MssqlPageTaskWait, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
 };
 use culprit_mssql::request_work::participant::MssqlRequestFocus;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::collector_fleet::MissingIdentity;
@@ -77,7 +77,7 @@ fn focus() -> ActivityWaitFocus {
             )
             .into(),
             source: "native-activity".into(),
-            epoch: "native-epoch".into(),
+            epoch: Some("native-epoch".into()),
             original_observed_at: "2020-01-01T00:00:00Z".into(),
             original,
             statement_identity: Some(statement_identity),
@@ -122,7 +122,7 @@ fn original_request_and_wait_require_the_same_snapshot_clock_role_and_scope_rece
     let receipt = references(&original, std::slice::from_ref(&row)).remove(0);
     wait.participant.parent = receipt.clone();
     wait.participant.source = original.source.clone();
-    wait.participant.epoch = snapshot.epoch.clone().unwrap();
+    wait.participant.epoch = snapshot.epoch.clone();
     wait.participant.database_writable = snapshot.database_writable;
     wait.participant.original_observed_at = snapshot.at.clone();
     assert!(wait.participant.matches_parent(&original, &row, &receipt));
@@ -165,7 +165,7 @@ fn original_request_and_wait_require_the_same_snapshot_clock_role_and_scope_rece
             }
             "clock" => changed.participant.original_observed_at = snapshot.observed_from.clone(),
             "role" => changed.participant.database_writable = None,
-            "epoch" => changed.participant.epoch = "different-epoch".into(),
+            "epoch" => changed.participant.epoch = Some("different-epoch".into()),
             _ => {
                 reference.source_scope_id = digest(b"different scope");
                 changed.participant.parent = reference.clone();
@@ -388,7 +388,7 @@ fn source_declared_session_database_context_does_not_authorize_request_database_
             namespace: NativeIdentity::new("native-machine"),
             native: NativeIdentity::new("native-member"),
         }),
-        epoch: Some(original.epoch.clone()),
+        epoch: original.epoch.clone(),
     };
     original.original.wait.as_mut().unwrap().class = Some(ActivityWaitClass::ExecutionGrant);
     assert!(original.is_valid());
@@ -417,7 +417,7 @@ fn qualify_page_request(original: &mut ActivityRequestFocus) {
             namespace: NativeIdentity::new("native-machine"),
             native: NativeIdentity::new("native-member"),
         }),
-        epoch: Some(original.epoch.clone()),
+        epoch: original.epoch.clone(),
     };
 }
 
@@ -602,7 +602,7 @@ fn compiler_capture_namespaces_bind_the_exact_original_question_and_ignore_follo
             namespace: NativeIdentity::new("native-machine"),
             native: NativeIdentity::new("native-member"),
         }),
-        epoch: Some(original.epoch.clone()),
+        epoch: original.epoch.clone(),
     };
     original.original.wait.as_mut().unwrap().class = Some(ActivityWaitClass::CompilationAdmission);
     let mut source = CollectionDescription {
@@ -678,10 +678,8 @@ fn a_shared_followup_keeps_the_database_parent_and_verifies_a_distinct_native_re
         native: NativeIdentity::new("native-member"),
     };
     let mut original = focus();
-    original.participant.partition = SourcePartition::InstanceLocal {
-        member: Some(resource.clone()),
-        epoch: Some(original.participant.epoch.clone()),
-    };
+    original.participant.partition =
+        SourcePartition::InstanceLocal { member: Some(resource.clone()), epoch: original.participant.epoch.clone() };
     let request = CollectionRequest {
         subject: CollectionSubject::Shared { resource: resource.clone() },
         selection: CollectionSelection::shared_wait_snapshot(
@@ -751,7 +749,7 @@ fn focus_identity_binds_original_receipt_and_client_without_a_warehouse_range_re
             "ordinal" => changed.participant.parent.row_ordinal += 1,
             "manifest" => changed.participant.parent.manifest_sha256 = digest(b"another manifest").into(),
             "source" => changed.participant.source = "another native source".into(),
-            "epoch" => changed.participant.epoch = "another source incarnation".into(),
+            "epoch" => changed.participant.epoch = Some("another source incarnation".into()),
             "clock" => changed.participant.original_observed_at = "2020-01-01T00:00:01Z".into(),
             _ => {
                 changed.participant.original.statement = culprit_model::plan::DefinitionPayload::sql_with_grammar(

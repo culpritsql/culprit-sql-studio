@@ -10,11 +10,11 @@ use culprit_core::telemetry::EngineDiagnosis;
 use culprit_core::telemetry::NativeDataset;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_model::{CaptureIdentity, plan::digest};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::request_work::page_waits::{
     PageWaitRelation, PageWaitRequestState, writers::MssqlPageWritePlanProof,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle,
@@ -336,9 +336,9 @@ fn reservation_authenticates_the_original_page_and_entire_native_roster_before_a
             }
             "scope" => {
                 let original = &mut focus.waiter.participant;
-                original.epoch = "another-native-process".into();
+                original.epoch = Some("another-native-process".into());
                 let SourcePartition::InstanceLocal { epoch, .. } = &mut original.partition else { unreachable!() };
-                *epoch = Some(original.epoch.clone());
+                *epoch = original.epoch.clone();
             }
             "role" => focus.waiter.participant.database_writable = Some(false),
             _ => unreachable!(),

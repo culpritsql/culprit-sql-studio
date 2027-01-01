@@ -4,6 +4,7 @@ use culprit_model::{
     ledger::{Covered, LedgerMeasure, OlderHours},
     workload::{
         family::WorkExtent,
+        heavy::HeavyMeasure,
         share::{HourCompared, WorkMeasure},
     },
 };
@@ -61,6 +62,34 @@ fn the_hours_before_say_whether_a_large_part_is_normal() {
     assert_eq!(verdict(&compared(6.0, &three[..2]), WAIT), Some((HourCompared::TooFewHours, 2, false)));
     assert_eq!(verdict(&compared(6.0, &[]), WAIT), Some((HourCompared::TooFewHours, 0, false)));
     assert_eq!(compared(6.0, &three).share(&waited(6.0).statements[0], WAIT).unwrap().earlier.unwrap().highest, MINUTE);
+}
+
+/// Without a text, nobody knows whether a statement is the application's, unless the report lists it.
+#[test]
+fn the_one_that_waited_longest_has_a_name_if_it_has_a_text_or_is_listed() {
+    let hour_of = |id: &StatementId, minutes| {
+        let mut ranked = waited(minutes);
+        let statement = &mut ranked.statements[0];
+        if has_text(id) {
+            assert_eq!(prove(statement), *id)
+        } else {
+            statement.id = id.clone()
+        }
+        ranked
+    };
+    let longest = |waited_before: &StatementId, listed: &StatementId| {
+        let page = page(&hour_of(waited_before, 2.0)).unwrap();
+        let saved = [HourPage { hour: page.hour.earlier(1), ..page }];
+        let (_, ranked, _) = compared_part(hour_of(listed, 1.0), &saved);
+        let day = ranked.contended.unwrap();
+        assert_eq!((day.read, day.waits[0].waited_ms), (2, 3.0 * MINUTE));
+        day.waits[0].longest.clone().map(|one| one.statement)
+    };
+    let with_text = prove(&mut waited(1.0).statements[0]);
+    let [one, other] = ["0B", "0C"].map(|hash| StatementId::HashOnly { hash: hash.into(), schema: None });
+    assert_eq!(longest(&with_text, &one), Some(with_text));
+    assert_eq!(longest(&one, &one), Some(one.clone()));
+    assert_eq!(longest(&one, &other), None);
 }
 
 #[test]

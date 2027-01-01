@@ -12,6 +12,8 @@ pub mod read;
 pub mod results;
 pub mod rows;
 pub mod safety;
+#[cfg(feature = "native-test-support")]
+pub mod scripted_rows;
 pub mod trust;
 
 pub use connect::{COLLECTOR, Connector, EXECUTION, INTERACTIVE, SessionLimits, map_error, sql_state};
@@ -46,7 +48,8 @@ impl QueryRead for BorrowedRead<'_> {
         values: ArrayParameter,
         limit: usize,
     ) -> culprit_model::Result<Vec<Row>> {
-        let rows = self.0.client().query_array(sql, read::array_value(&values)).await.map_err(connect::map_error)?;
+        let rows =
+            self.0.client().query_array(sql, read::array_value(&values)).await.map_err(connect::map_read_error)?;
         read::response::text_projection(rows, limit).await
     }
 }

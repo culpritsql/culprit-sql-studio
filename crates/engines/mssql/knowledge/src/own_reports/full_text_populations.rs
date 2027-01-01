@@ -1,6 +1,7 @@
 //! How full-text indexes are being filled: from a scan that keeps whole captures, from one saved capture, and as text and
 //! JSON. A later scan doesn't say that an earlier filling has ended.
 use super::{MssqlReport, count, names, replayed};
+use crate::dataset::MssqlDataset;
 use crate::{
     facts::{
         scan::{OwnScan, SavedOriginals},
@@ -19,7 +20,6 @@ use culprit_check_kit::{
     },
 };
 use culprit_model::{Metric, Result, disclosure::SqlDisclosure, format, key, message, t};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
     DatasetFields,
     own_rows::HostRow,

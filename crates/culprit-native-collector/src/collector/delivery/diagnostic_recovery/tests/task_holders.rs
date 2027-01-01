@@ -11,7 +11,7 @@ use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
 use crate::capture_fixtures::page_task_holders::page_task_holder_fixture;
 use culprit_core::evidence::RangeManifest;
 use culprit_model::plan::digest;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_protocol::{
     ActivityCondition, CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, collector_fleet::ActivityPolicy,
 };
@@ -206,7 +206,7 @@ async fn explicit_manual_unpaired_focus_authenticates_after_cold_reopen_but_cann
             parent: Box::new(fixture.focus.participant.parent.clone()),
             page: Box::new(fixture.focus.page.clone()),
             task: Box::new(fixture.focus.task.clone()),
-            database_writable: true,
+            database_writable: Some(true),
         })),
         culprit_model::UtcInstant::parse(&fixture.focus.task.observed_at).unwrap(),
         fixture.focus.page.clone(),

@@ -38,6 +38,11 @@ pub struct BlockingClosureDescription {
     pub max_lookups: u32,
     pub max_depth: u32,
     pub max_participants: u32,
+    /// At least so many more sessions belong to the chain. The answer stopped at a limit and has no row for them, but the
+    /// server had named them by then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub missing: Option<u32>,
 }
 
 impl BlockingClosureDescription {
@@ -45,6 +50,7 @@ impl BlockingClosureDescription {
         (1..=MAX_BLOCKING_LOOKUPS).contains(&self.max_lookups)
             && (1..=MAX_BLOCKING_DEPTH).contains(&self.max_depth)
             && (1..=MAX_BLOCKING_PARTICIPANTS).contains(&self.max_participants)
+            && self.missing.is_none_or(|missing| missing > 0 && self.is_limited())
     }
 
     pub fn is_limited(&self) -> bool {
@@ -120,6 +126,7 @@ fn bounded<Row: ActivityFrameEntry>(
             max_lookups: MAX_BLOCKING_LOOKUPS,
             max_depth: MAX_BLOCKING_DEPTH,
             max_participants,
+            missing: None,
         },
     }
 }
@@ -166,4 +173,49 @@ fn select<Row: ActivityFrameEntry>(
         }
     }
     (selected, status)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use BlockingClosureStatus::{DepthLimit, Observed, ParticipantLimit};
+
+    fn closure(status: BlockingClosureStatus, missing: Option<u32>) -> BlockingClosureDescription {
+        BlockingClosureDescription {
+            status,
+            max_lookups: MAX_BLOCKING_LOOKUPS,
+            max_depth: MAX_BLOCKING_DEPTH,
+            max_participants: MAX_BLOCKING_PARTICIPANTS,
+            missing,
+        }
+    }
+
+    #[test]
+    fn only_a_chain_that_was_cut_off_can_miss_sessions_and_then_it_misses_at_least_one() {
+        for (status, missing, is_valid) in [
+            (Observed, None, true),
+            (DepthLimit, None, true),
+            (DepthLimit, Some(1), true),
+            (ParticipantLimit, Some(900), true),
+            (DepthLimit, Some(0), false),
+            (Observed, Some(1), false),
+            (Observed, Some(0), false),
+        ] {
+            assert_eq!(closure(status, missing).is_valid(), is_valid, "{status:?} {missing:?}");
+        }
+    }
+
+    #[test]
+    fn a_count_of_missing_sessions_excuses_no_wrong_limit() {
+        for missing in [None, Some(1)] {
+            let right = closure(DepthLimit, missing);
+            for wrong in [
+                BlockingClosureDescription { max_lookups: 0, ..right.clone() },
+                BlockingClosureDescription { max_depth: MAX_BLOCKING_DEPTH + 1, ..right.clone() },
+                BlockingClosureDescription { max_participants: 0, ..right.clone() },
+            ] {
+                assert!(!wrong.is_valid(), "{wrong:?}");
+            }
+        }
+    }
 }

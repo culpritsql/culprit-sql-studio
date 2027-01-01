@@ -251,6 +251,18 @@ pub enum CurrentRecoveryTarget {
 pub enum RecipePurpose {
     Baseline,
     Investigation,
+    /// The schedule reads it, and a question may ask for it too.
+    Both,
+}
+
+impl RecipePurpose {
+    /// Whether a read that was declared for this may be used for `asked`.
+    pub const fn serves(self, asked: Self) -> bool {
+        match (self, asked) {
+            (Self::Both, _) | (Self::Baseline, Self::Baseline) | (Self::Investigation, Self::Investigation) => true,
+            (Self::Baseline | Self::Investigation, _) => false,
+        }
+    }
 }
 
 /// An observed gap in the evidence required to qualify a source recipe.

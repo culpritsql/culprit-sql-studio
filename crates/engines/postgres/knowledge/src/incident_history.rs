@@ -1,14 +1,12 @@
 //! Capture authority and presentation for retained PostgreSQL incidents.
-use culprit_model::{
-    i18n::{Message, MessageValue},
-    message,
-};
+use culprit_model::{i18n::Message, message};
 
 use crate::paged_capture::PageRead;
 use culprit_model::{MeasurementScope, SharedResourceKind};
 use culprit_protocol::{CollectionTarget, SourcePartition, own_incidents::IncidentFamily};
 
 pub mod counter_events;
+pub mod last_numbers;
 
 #[derive(
     serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners,
@@ -81,10 +79,11 @@ pub fn timescale_measurement(
     partition: &SourcePartition,
     source: &str,
 ) -> Option<MeasurementScope> {
-    (source == crate::timescale::jobs::evidence::TIMESCALE_JOBS_SOURCE
+    use crate::timescale::jobs::evidence::{TIMESCALE_JOBS_SOURCE, names_its_server};
+    (source == TIMESCALE_JOBS_SOURCE
         && target.database().is_some_and(|db| db.engine == crate::ID)
-        && *partition == SourcePartition::Target)
-        .then_some(MeasurementScope::Database)
+        && names_its_server(partition))
+    .then_some(MeasurementScope::Database)
 }
 
 pub fn transaction_metadata_prerequisite() -> [Message; 2] {
@@ -94,23 +93,15 @@ pub fn transaction_metadata_prerequisite() -> [Message; 2] {
     ]
 }
 
+pub fn transaction_metadata_of_the_next() -> Message {
+    message!("view.transaction_metadata.of_the_next")
+}
+
 pub fn transaction_metadata(overflowed: Option<u32>) -> Vec<Message> {
     let Some(count) = overflowed else {
         return vec![message!("view.transaction_metadata.limit.unavailable")];
     };
     vec![message!("view.transaction_metadata.answer", count = count), message!("view.transaction_metadata.limit.cause")]
-}
-
-pub fn sequence_capacity_title(name: &str, remaining_steps: Option<std::num::NonZeroU16>) -> Message {
-    match remaining_steps {
-        None => message!("incident.native.sequence.boundary", name = name),
-        Some(steps) => message!(
-            "incident.native.sequence.near_boundary",
-            name = name,
-            n = steps.get(),
-            count = MessageValue::Digits(steps.to_string())
-        ),
-    }
 }
 
 #[cfg(test)]
@@ -143,5 +134,38 @@ mod tests {
             current.incident_measurement(&database, &SourcePartition::Target, current.name()),
             Some(MeasurementScope::Database)
         );
+    }
+
+    /// The jobs run in one server process. A copy of the same database has the same list with other runs.
+    #[test]
+    fn jobs_of_timescale_belong_to_one_run_of_the_server_that_has_the_database() {
+        use crate::timescale::jobs::evidence::{TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE};
+        let member = SharedResourceIdentity {
+            engine: crate::ID,
+            kind: SharedResourceKind::Instance,
+            namespace: NativeIdentity::new("deployment"),
+            native: NativeIdentity::new("member"),
+        };
+        let of = |engine| DatabaseIdentity::server(engine, "shop", "example.invalid", 5432, None).into();
+        let shared = CollectionTarget::Shared(member.clone());
+        let local = |epoch: Option<&str>| SourcePartition::InstanceLocal {
+            member: Some(member.clone()),
+            epoch: epoch.map(Into::into),
+        };
+        let started = local(Some("start"));
+        for (target, partition, source, expected) in [
+            (of(crate::ID), &started, TIMESCALE_JOBS_SOURCE, Some(MeasurementScope::Database)),
+            (of(crate::ID), &started, TIMESCALE_JOB_RUNS_SOURCE, None),
+            (of(crate::ID), &local(None), TIMESCALE_JOBS_SOURCE, None),
+            (of(crate::ID), &SourcePartition::Target, TIMESCALE_JOBS_SOURCE, None),
+            (of(culprit_model::EngineId::from_static("other")), &started, TIMESCALE_JOBS_SOURCE, None),
+            (shared, &started, TIMESCALE_JOBS_SOURCE, None),
+        ] {
+            assert_eq!(
+                timescale_measurement(&target, partition, source),
+                expected,
+                "{target:?} {partition:?} {source}"
+            );
+        }
     }
 }

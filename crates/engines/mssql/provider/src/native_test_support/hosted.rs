@@ -2,6 +2,11 @@
 //! The existing page fixture retains the database, gate, worker handles and all failure cleanup.
 pub use crate::activity::mars_census_fixture::{CensusArchive, MarsActorChild, run_mars_case};
 pub use crate::activity::tempdb::{TaskSpaceReceipts, run_task_space_cost_matrix, with_task_space_fixture};
+use crate::{
+    conn::{SessionKind, map_error, query_one},
+    test_support::{OwnedSourceFixture, batch, connect},
+};
+use culprit_mssql_knowledge::{row::NativeRow, sql_parameter::SqlParameter};
 
 /// One statement through the collector's own reader, which writes its session down first.
 pub async fn read(provider: &crate::MssqlProvider, sql: &str) -> culprit_model::Result<()> {
@@ -11,9 +16,108 @@ pub async fn read(provider: &crate::MssqlProvider, sql: &str) -> culprit_model::
     culprit_protocol::confirm_shutdown(reader.close().await, result)
 }
 
+/// One statement of a read, sent as that read sends it. The answer has the rows of each result.
+pub async fn ask(
+    provider: &crate::MssqlProvider,
+    sent: &scripted::recorded::Sent,
+) -> culprit_model::Result<Vec<Vec<NativeRow>>> {
+    let mut reader = patient_reader(provider);
+    let parameters = sent.parameters.clone();
+    let result = match sent.row_limits.as_slice() {
+        [rows] => reader.query(&sent.sql, parameters, *rows).await.map(|rows| vec![rows]),
+        results => reader.query_results(&sent.sql, parameters, results).await,
+    };
+    culprit_protocol::confirm_shutdown(reader.close().await, result.map_err(crate::read::ReadError::into_error))
+}
+
+/// What the server has against the text of a statement, without running it. It names only the first fault.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refused {
+    pub number: i64,
+    pub message: String,
+}
+
+/// The types that the parameters of a statement have on their way to the server, as a list of declarations.
+pub fn declared_types(parameters: &[SqlParameter]) -> String {
+    let types = parameters.iter().map(|parameter| match parameter {
+        SqlParameter::Integer(_) | SqlParameter::NullInteger => "bigint",
+        SqlParameter::Text(_) | SqlParameter::NullText => "nvarchar(4000)",
+        SqlParameter::Binary8(_) => "varbinary(8000)",
+    });
+    types.zip(1..).map(|(kind, number)| format!("@P{number} {kind}")).collect::<Vec<_>>().join(",")
+}
+
+/// Whether the server can read this text with parameters of these types.
+pub async fn refused_text(
+    provider: &crate::MssqlProvider,
+    sql: &str,
+    types: &str,
+) -> culprit_model::Result<Option<Refused>> {
+    const SQL: &str = "SELECT TOP (1) /* culprit */ CONVERT(bigint,error_number) AS number,error_message AS message \
+                       FROM sys.dm_exec_describe_first_result_set(@P1,@P2,0) WHERE error_number IS NOT NULL";
+    let mut reader = patient_reader(provider);
+    let parameters = [sql, types].map(|text| SqlParameter::Text(text.to_owned()));
+    let result = reader.query(SQL, parameters.into(), 1).await.map_err(crate::read::ReadError::into_error);
+    let rows = culprit_protocol::confirm_shutdown(reader.close().await, result)?;
+    let refused = |row: &NativeRow| {
+        Ok(Refused { number: crate::read::integer(row, "number")?, message: crate::read::text(row, "message")? })
+    };
+    rows.first().map(refused).transpose()
+}
+
+/// The release of a server, such as 16 for SQL Server 2022, and the number of the database that the provider signs in to.
+pub async fn release_and_database(provider: &crate::MssqlProvider) -> culprit_model::Result<[i64; 2]> {
+    const SQL: &str = "SELECT /* culprit */ CAST(PARSENAME(CONVERT(varchar(128),SERVERPROPERTY('ProductVersion')),4) AS int) AS major,\
+                       CONVERT(int,DB_ID()) AS own_database";
+    let mut reader = patient_reader(provider);
+    let result = reader.query(SQL, vec![], 1).await.map_err(crate::read::ReadError::into_error);
+    let row = culprit_protocol::confirm_shutdown(reader.close().await, result)?;
+    let number = |name| crate::read::integer(&row[0], name);
+    Ok([number("major")?, number("own_database")?])
+}
+
+/// The number of a table that the fixture's database really has. Its only index has the number 1. The server ends a question
+/// about the counters of a table that it doesn't know.
+pub async fn a_table(fixture: &OwnedSourceFixture) -> culprit_model::Result<i64> {
+    const CREATE: &str = "DROP TABLE IF EXISTS dbo.culprit_a_table; \
+                          CREATE TABLE dbo.culprit_a_table(id int NOT NULL PRIMARY KEY CLUSTERED)";
+    const ITS_NUMBER: &str = "SELECT /* culprit fixture */ OBJECT_ID(N'dbo.culprit_a_table') AS number";
+    let login = fixture.connection_config(fixture.database(), "culprit-a-table");
+    let mut client = connect(&login, SessionKind::User).await?;
+    batch(&mut client, CREATE).await;
+    let row = query_one(&mut client, ITS_NUMBER).await.map_err(map_error)?;
+    client.close().await.map_err(map_error)?;
+    crate::read::integer(&row, "number")
+}
+
+/// Whether a statement can be answered at all is another question than how long it takes on a busy machine, or how much of
+/// the answer fits into one page.
+fn patient_reader(provider: &crate::MssqlProvider) -> crate::read::ReadSession {
+    let ordinary = culprit_protocol::CollectionBudget::ordinary_read();
+    let budget = culprit_protocol::CollectionBudget {
+        statement_timeout_ms: 30_000,
+        total_timeout_ms: 60_000,
+        page_bytes: ordinary.total_bytes,
+        ..ordinary
+    };
+    crate::read::ReadSession::new(provider.pool.clone(), budget)
+}
+
+mod busy_compilers;
+mod busy_memory;
+mod busy_tempdb;
+mod handles;
+mod held_row;
 mod held_statement;
+mod kept_rows;
 pub mod replica_script;
+pub use busy_compilers::{BusyCompilers, CompileLook, SeenRequest};
+pub use busy_memory::BusyMemory;
+pub use busy_tempdb::{FullTempdb, HotPage};
+pub use handles::Handles;
+pub use held_row::{HeldRow, leave_a_failure};
 pub use held_statement::HeldStatement;
+pub use kept_rows::{KeptRows, kept_rows};
 
 /// Script rows at the native reader boundary of an isolated installed provider.
 pub mod scripted {
@@ -21,10 +125,10 @@ pub mod scripted {
     #[cfg(debug_assertions)]
     pub use crate::activity::page_targets::script_support as page_targets;
     pub use crate::telemetry::compilation_script as compilation;
-    pub use crate::telemetry::{StreamReply, StreamScript, cache_script as cache, catalog_script as catalog};
+    pub use crate::telemetry::{StreamReply, StreamScript, cache_script as cache, catalog_script as catalog, recorded};
+    pub use culprit_mssql_knowledge::catalog::reads::columnstore_rowgroups::fixture as columnstore;
     pub use culprit_mssql_knowledge::catalog::reads::full_text_populations::fixture as full_text;
     pub use culprit_mssql_knowledge::catalog::reads::table_memory::fixture as table_memory;
-    pub use culprit_mssql_knowledge::columnstore_rowgroups::fixture as columnstore;
     pub use culprit_mssql_knowledge::query_store::reads::fixture::{
         closing_hour::ClosingHour,
         history as query_history,
@@ -69,7 +173,7 @@ pub mod scripted {
         culprit_mssql_knowledge::operations::reads::fixture::space_row()
     }
     pub fn temp_space_row() -> NativeRow {
-        crate::operations::native::test_support::temp_space_row()
+        culprit_mssql_knowledge::operations::reads::fixture::temp_space_row()
     }
     pub fn file_row() -> NativeRow {
         culprit_mssql_knowledge::operations::reads::fixture::file_row()
@@ -110,7 +214,8 @@ pub mod scripted {
     }
 
     pub use crate::read::scripted::{
-        BatchHandler, ScanHandler, batch_provider, provider, provider_in_environment, scan_provider,
+        BatchHandler, ConnectionHandler, ScanHandler, batch_provider, connected_provider, provider,
+        provider_in_environment, scan_provider,
     };
     pub use culprit_mssql_knowledge::session::scripted::{Call, traced::ReadTrace};
     pub use culprit_mssql_knowledge::session::{ReadError as ScriptError, scripted::refusal};
@@ -171,10 +276,11 @@ pub use crate::telemetry::{
 pub use crate::test_support::AgentJob;
 
 pub use crate::test_support::owned_case::{finish_case, require_active, unexpected, until_cancelled};
-pub use crate::test_support::query_store_probes::seed_closed_interval;
+pub use crate::test_support::query_store_probes::{RECORDED_PROCEDURE, seed_closed_interval};
 #[cfg(debug_assertions)]
 pub use crate::test_support::suspect_pages_scan;
 pub use crate::test_support::{FileOracle, ReplicaWorkload, TableMemoryControl, with_replica_workload};
+pub use crate::test_support::{HeldRights, LimitedLogin, LoginChange, ON_ITS_DATABASE};
 pub use crate::test_support::{SUSPECT_HISTORY_CONTROL_QUERIES, SuspectHistoryControl, SuspectHistorySettlement};
 pub use crate::test_support::{receipt_directory, save_cost_receipt, shutdown_state};
 
@@ -199,20 +305,13 @@ pub async fn refused_loopback_reader(
     Ok((provider, owned.admission_elapsed_ms))
 }
 
-/// Run the actual statement adapter against a fake TDS peer on loopback in a debug/test build.
-pub fn loopback_statement_provider(port: u16) -> crate::MssqlProvider {
-    let host = std::net::Ipv4Addr::LOCALHOST.to_string();
-    let mut config = tiberius::Config::new();
-    config.host(&host);
-    config.port(port);
-    config.encryption(tiberius::EncryptionLevel::NotSupported);
-    config.authentication(tiberius::AuthMethod::sql_server("fixture", "fixture"));
-    crate::MssqlProvider {
-        endpoint_host: host,
-        endpoint_port: port,
-        environment: culprit_model::Environment::Development,
-        pool: std::sync::Arc::new(crate::Pool::new(config, None)),
-    }
+/// The provider that the product builds for this connection, for a fake TDS peer on loopback. It has no certificate.
+pub fn unencrypted_provider(
+    spec: &culprit_protocol::connection::ConnectionSpec,
+) -> culprit_model::Result<crate::MssqlProvider> {
+    let mut provider = crate::MssqlProvider::new(spec)?;
+    std::sync::Arc::get_mut(&mut provider.pool).expect("nobody else has the new pool").turn_off_encryption();
+    Ok(provider)
 }
 
 pub use crate::relational_inputs::native_tests::{

@@ -85,12 +85,14 @@ async fn bounded_manifest_reads_share_one_budget_and_release_every_slot_on_cance
         assert_eq!(report.rows.len(), DATABASES);
         assert!(report.discovery_complete);
         let work = report.archive_work;
-        for limited in [
-            EvidenceReadBudget { max_proof_bytes: work.proof_bytes - 1, ..budget },
-            EvidenceReadBudget { max_queries: work.queries - 1, ..budget },
-        ] {
-            let error = reader.fleet(&request, limited, &cancellation).await.unwrap_err();
-            assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
-        }
+        let limited = EvidenceReadBudget { max_proof_bytes: work.proof_bytes - 1, ..budget };
+        let error = reader.fleet(&request, limited, &cancellation).await.unwrap_err();
+        assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
+        // The last question is for the open incidents. The rows are read by then, so they stay.
+        let limited = EvidenceReadBudget { max_queries: work.queries - 1, ..budget };
+        let without_incidents = reader.fleet(&request, limited, &cancellation).await.unwrap();
+        assert_eq!(without_incidents.rows.len(), DATABASES);
+        assert!(without_incidents.gaps.contains(&WarehouseFleetGap::OpenIncidentsNotRead));
+        assert!(!report.gaps.contains(&WarehouseFleetGap::OpenIncidentsNotRead));
     }
 }

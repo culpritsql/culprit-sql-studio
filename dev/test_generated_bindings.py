@@ -101,6 +101,18 @@ class BindingFixture(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "core: conflicting binding: Finding.ts"):
             self.assemble()
 
+    def test_a_type_that_another_names_has_to_be_on_a_list(self):
+        self.emit("core", "Report.ts", b'import type { Finding } from "./Finding";\nimport type { Sample } from "./protocol/Sample";\n\n'
+                                       b"export type Report = { findings: Finding[], sample: Sample };\n")
+        self.emit("protocol", "protocol/Sample.ts", b'import type { Finding } from "../Finding";\n\n'
+                                                    b"export type Sample = { finding: Finding };\n")
+        self.assemble()
+        self.emit("core", "Report.ts", b'import type { Period } from "./Period";\n\nexport type Report = { period: Period };\n')
+        self.emit("protocol", "protocol/Sample.ts", b'import type { Period } from "../Period";\n\n'
+                                                    b"export type Sample = { period: Period };\n")
+        with self.assertRaisesRegex(ValueError, r"\nPeriod\.ts, named by Report\.ts \(core\), protocol/Sample\.ts \(protocol\)$"):
+            self.assemble()
+
     def test_exact_writer_rejects_foreign_copies_and_duplicate_ownership(self):
         self.emit("workspace", "Engine.ts", b'export type Engine = "sample";\n')
         with self.assertRaisesRegex(ValueError, "workspace: unexpected binding: Engine.ts"):
@@ -117,6 +129,20 @@ class BindingFixture(unittest.TestCase):
         self.emit("yugabyte", "MssqlPlanFacts.ts", facts)
         with self.assertRaisesRegex(ValueError, "yugabyte: unexpected binding: MssqlPlanFacts.ts"):
             self.assemble()
+
+    def test_an_engine_owns_the_rows_that_its_table_of_reads_exported(self):
+        self.emit("yugabyte", "YugabyteRow.ts", b"export type YugabyteRow = { reads: number };\n")
+        with self.assertRaisesRegex(ValueError, "yugabyte: unexpected binding: YugabyteRow.ts"):
+            bindings.staged_bindings(self.stages, self.owners)
+        self.emit("yugabyte", bindings.ROWS_OF_READS, b'["YugabyteRow.ts"]')
+        owners = bindings.take_rows_of_reads(self.stages, self.owners)
+        self.assertIn("YugabyteRow.ts", bindings.staged_bindings(self.stages, owners))
+        (self.stages["yugabyte"] / "YugabyteRow.ts").unlink()
+        with self.assertRaisesRegex(ValueError, "missing owned bindings: YugabyteRow.ts"):
+            bindings.staged_bindings(self.stages, owners)
+        self.emit("yugabyte", bindings.ROWS_OF_READS, b'["YugabyteRow.ts"]')
+        with self.assertRaisesRegex(ValueError, "yugabyte: the table of reads exports these, .*: YugabyteRow.ts"):
+            bindings.take_rows_of_reads(self.stages, owners)
 
     def test_a_merged_export_cannot_publish_two_declarations(self):
         self.emit("model", "Finding.ts", b"export type Finding = string;\nexport type Shadow = number;\n")

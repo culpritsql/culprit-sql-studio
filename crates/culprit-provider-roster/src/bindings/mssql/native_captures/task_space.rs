@@ -1,7 +1,7 @@
 //! Compare the raw nonce-owned allocation with the same live task read through the installed registry.
 
 use culprit_core::telemetry::NativeDataset;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use super::*;
 use culprit_model::{identity::SharedResourceKind, plan::DefinitionPayload};
@@ -24,7 +24,8 @@ async fn native_task_allocations_keep_checked_current_context_without_allocator_
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace))),
         budget: recipe.budget.intersection(&CollectionBudget::default()),
     };
-    assert_eq!(request.budget.max_queries, native_queries + 1);
+    // One is spare. The other one is for a list that is cut, and this one isn't.
+    assert_eq!(request.budget.max_queries, native_queries + 2);
     let mut source = provider.telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
     let created_queries = source.query_count();
     let captured = async {
@@ -84,7 +85,7 @@ async fn native_task_allocations_keep_checked_current_context_without_allocator_
     assert!(
         matches!(&observed.request.as_ref().unwrap().statement, DefinitionPayload::Available { text, .. } if text.contains("WAITFOR") && !text.contains("INSERT"))
     );
-    assert_eq!(recipe.version, 7);
+    assert_eq!(recipe.version, 9);
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
     }).await;
 }

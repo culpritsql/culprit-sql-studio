@@ -1,9 +1,10 @@
 use super::*;
+use culprit_check_kit::statement_work::{is_own_work, mostly_waited};
 use culprit_model::{
     NativeQueryIdentity, ResetMarker, UtcInstant,
     plan::PayloadUnavailable,
     runtime_measurement::{MeasurementValue, RuntimeMetricUnit},
-    workload::StatementOrigin,
+    workload::{StatementOrigin, share::WorkMeasure},
 };
 use std::collections::BTreeMap;
 
@@ -59,6 +60,18 @@ fn a_digest_says_how_long_it_waited_for_locks_and_how_many_rows_it_read_and_chan
     assert!(CountedDigests::wait(&no_wait).is_none(), "a report lists no wait of zero");
     assert_eq!(CountedDigests::recorded_waits(&no_wait).unwrap().known_ms, [(WaitClass::Lock, 0.0)].into());
     assert!(CountedDigests::recorded_waits(&[]).is_none() && CountedDigests::rows_examined(&[]).is_none());
+}
+
+/// It can need more time than all others, and still somebody else had the lock for most of it.
+#[test]
+fn a_statement_that_mostly_waited_for_locks_had_the_trouble_and_didnt_make_it() {
+    let did_the_work = |waited_ms: u64| {
+        let counted = [native_counter(LOCK_TIME_METRIC, RuntimeMetricUnit::Picoseconds, waited_ms * 1_000_000_000)];
+        let waits = CountedDigests::recorded_waits(&counted).unwrap();
+        is_own_work(WorkMeasure::Elapsed, mostly_waited(60_000.0, waits.known_ms))
+    };
+    assert!(did_the_work(30_000));
+    assert!(!did_the_work(30_001));
 }
 
 #[test]

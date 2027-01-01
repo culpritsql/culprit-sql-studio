@@ -28,16 +28,15 @@ pub(super) async fn read(
     byte_limit: usize,
 ) -> Result<AnalyticalReadPage> {
     request.validate(contract)?;
-    let (Some(database), Some(window)) = (&request.database, &request.selection.window) else {
+    let (Some(_), Some(window)) = (&request.database, &request.selection.window) else {
         return Err(DeliveryProblem::InvalidContract.error());
     };
     let kind = |content: PublishedResourceContent| content.observation_kind().unwrap_or_default().to_owned();
     let after = request.selection.after.as_ref().map(|cursor| cursor.position.range_id.clone());
-    let parameters = BTreeMap::from([
+    let mut parameters = BTreeMap::from([
         ("contract".into(), contract.id()?),
         ("schema".into(), contract.schema_digest().into()),
         ("recovery".into(), request.recovery_store_id.clone()),
-        ("database".into(), database.key().into()),
         ("as_of".into(), nanos(&request.selection.as_of)?),
         ("from".into(), nanos(&window.from)?),
         ("until".into(), nanos(&window.until)?),
@@ -45,8 +44,9 @@ pub(super) async fn read(
         ("analysis".into(), kind(PublishedResourceContent::DerivedDiagnosis)),
         ("after_range".into(), after.unwrap_or_default()),
     ]);
+    let databases = super::databases(request, &mut parameters);
     let published = format!(
-        "{} WHERE ContractId={{contract:String}} AND SchemaDigest={{schema:String}} AND RecoveryStoreId={{recovery:String}} AND ResourceKind='database' AND DatabaseSelector={{database:String}} AND CollectedUntil>={FROM}-INTERVAL {OPEN_WITHOUT_NEWS_DAYS} DAY AND CollectedUntil<={AS_OF}",
+        "{} WHERE ContractId={{contract:String}} AND SchemaDigest={{schema:String}} AND RecoveryStoreId={{recovery:String}} AND DatabaseSelector IN ({databases}) AND CollectedUntil>={FROM}-INTERVAL {OPEN_WITHOUT_NEWS_DAYS} DAY AND CollectedUntil<={AS_OF}",
         quote(store.catalog.publication().table())
     );
     let analyses = Analyses {
@@ -70,7 +70,7 @@ pub(super) async fn read(
             (
                 "$STORED",
                 format!(
-                    "ContractId={{contract:String}} AND DatabaseSelector={{database:String}} AND CollectedUntil>={FROM} AND CollectedUntil<={AS_OF}"
+                    "ContractId={{contract:String}} AND DatabaseSelector IN ({databases}) AND CollectedUntil>={FROM} AND CollectedUntil<={AS_OF}"
                 ),
             ),
             ("$PAGE", row_limit.to_string()),
@@ -80,6 +80,7 @@ pub(super) async fn read(
         ("RangeId", "String"),
         ("Cases", "UInt64"),
         ("Analyses", "UInt64"),
+        ("Own", "UInt64"),
         ("Unread", "UInt64"),
         ("CasesUntil", "UInt64"),
         ("CasesHere", "String"),

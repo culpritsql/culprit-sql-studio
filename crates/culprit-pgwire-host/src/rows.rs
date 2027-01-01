@@ -37,11 +37,10 @@ async fn bounded_rows(
 }
 
 async fn retain(
-    stream: tokio_postgres::SimpleQueryStream,
+    mut stream: culprit_pgwire::rows::Messages,
     limit: usize,
 ) -> NativeResult<(Vec<Row>, Option<CollectionStop>)> {
     use futures_util::TryStreamExt;
-    tokio::pin!(stream);
     let mut budget = culprit_protocol::ReadBudget::new(limit.min(MAX_RESULT_ROWS), MAX_RESULT_BYTES);
     let mut rows = Vec::new();
     let mut stopped = None;

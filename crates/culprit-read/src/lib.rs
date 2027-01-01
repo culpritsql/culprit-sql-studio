@@ -31,9 +31,13 @@ mod read_time;
 pub use read_time::ReadTime;
 #[cfg(any(test, feature = "test-support"))]
 pub use read_time::slow_record;
+#[cfg(any(test, feature = "test-support"))]
+pub mod scripted_trouble;
 #[cfg(test)]
 mod session;
 mod settle;
+#[cfg(any(test, feature = "test-support"))]
+pub mod stopped_client;
 pub use settle::{DRAIN_GRACE, Ended, STREAMING_DRAIN_GRACE, until_ended};
 mod stop;
 pub use stop::{Unanswered, stoppable, until_settled};

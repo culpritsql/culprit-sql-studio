@@ -1,43 +1,58 @@
-//! Catalog-specific native rows and the same catalog reader factory used by the provider.
+//! Catalog-specific native rows, and what a catalog asks besides them.
 use super::{
     OnSession, StreamedCapture,
     fixture_stream::{self, script::StreamScript},
 };
-use culprit_mssql_knowledge::session::scripted::traced::ReadTrace;
-use culprit_mssql_knowledge::session::{Opening, StreamRequest};
 use culprit_mssql_knowledge::{
-    catalog::{capture::CatalogRead, reads::capture::fixture::known_objects},
+    catalog::{
+        self,
+        reads::{self, capture::fixture::known_objects},
+    },
+    reads::DeclaredRead,
     row::NativeRow,
+    session::{Opening, StreamRequest, scripted::traced::ReadTrace},
 };
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 use culprit_read::ReadBatch;
 use std::sync::Arc;
-pub fn row(read: CatalogRead) -> NativeRow {
-    match read {
-        CatalogRead::Tables => culprit_mssql_knowledge::catalog::reads::tables::fixture::row(),
-        CatalogRead::Indexes => culprit_mssql_knowledge::catalog::reads::indexes::fixture::row(),
-        CatalogRead::IndexOperations => culprit_mssql_knowledge::catalog::reads::index_operations::fixture::row(),
-        CatalogRead::Partitions => culprit_mssql_knowledge::catalog::reads::partitions::fixture::row(),
-        CatalogRead::Columns => culprit_mssql_knowledge::catalog::reads::columns::fixture::row(),
-        CatalogRead::Statistics => culprit_mssql_knowledge::catalog::reads::statistics::fixture::row(),
-        CatalogRead::ForeignKeys => culprit_mssql_knowledge::catalog::reads::foreign_keys::fixture::row(),
-        CatalogRead::CheckConstraints => culprit_mssql_knowledge::catalog::check_constraints::fixture::row(),
-        CatalogRead::Objects => culprit_mssql_knowledge::catalog::objects::fixture::row(),
-        CatalogRead::Triggers => culprit_mssql_knowledge::catalog::reads::triggers::fixture::row(),
+/// What a script needs to know about a read of the catalog.
+pub trait Catalog {
+    fn row(self) -> NativeRow;
+    /// The one extra statement before reading an index list or its operational counters.
+    fn layout(self) -> Option<Vec<NativeRow>>;
+    /// How many data queries it takes if it has a few objects.
+    fn statements(self) -> u32;
+}
+impl Catalog for DeclaredRead {
+    fn row(self) -> NativeRow {
+        match self {
+            Self::Tables => reads::tables::fixture::row(),
+            Self::Indexes => reads::indexes::fixture::row(),
+            Self::IndexOperations => reads::index_operations::fixture::row(),
+            Self::Partitions => reads::partitions::fixture::row(),
+            Self::Columns => reads::columns::fixture::row(),
+            Self::Statistics => reads::statistics::fixture::row(),
+            Self::ForeignKeys => reads::foreign_keys::fixture::row(),
+            Self::CheckConstraints => catalog::check_constraints::fixture::row(),
+            Self::Objects => catalog::objects::fixture::row(),
+            Self::Triggers => reads::triggers::fixture::row(),
+            other => panic!("{other:?} doesn't read the catalog"),
+        }
+    }
+    fn layout(self) -> Option<Vec<NativeRow>> {
+        match self {
+            Self::Indexes => Some(Vec::new()),
+            Self::IndexOperations => Some(vec![reads::index_operations::fixture::layout_row(true, &[])]),
+            _ => None,
+        }
+    }
+    fn statements(self) -> u32 {
+        // The others first ask which objects there are.
+        if self == Self::IndexOperations { 1 } else { 2 }
     }
 }
 pub fn without_full_text(availability: i64) -> NativeRow {
-    culprit_mssql_knowledge::catalog::reads::tables::fixture::without_full_text(availability)
-}
-/// The one extra statement before reading an index list or its operational counters.
-pub fn catalog_layout(read: CatalogRead) -> Option<Vec<NativeRow>> {
-    match read {
-        CatalogRead::Indexes => Some(Vec::new()),
-        CatalogRead::IndexOperations => {
-            Some(vec![culprit_mssql_knowledge::catalog::reads::index_operations::fixture::layout_row(true, &[])])
-        }
-        _ => None,
-    }
+    reads::tables::fixture::without_full_text(availability)
 }
 pub fn clock(at: &str) -> NativeRow {
     fixture_stream::clock(at)
@@ -45,26 +60,26 @@ pub fn clock(at: &str) -> NativeRow {
 pub fn pressure() -> NativeRow {
     fixture_stream::pressure()
 }
-/// How many data queries a catalog with a few objects takes. A list first asks which objects there are.
-pub fn statements(read: CatalogRead) -> u32 {
-    1 + u32::from(known_objects(read, []).is_some())
-}
 impl StreamScript {
     /// The script has the rows. Their list first asks which objects they belong to.
-    pub fn with_known_objects(mut self, read: CatalogRead) -> Self {
-        let rows = self.batches.iter().flatten().flat_map(|batch| &batch.rows);
-        if let Some(rows) = known_objects(read, rows) {
+    pub fn with_known_objects(mut self, read: DeclaredRead) -> Self {
+        if read.statements() > 1 {
+            let rows = known_objects(self.batches.iter().flatten().flat_map(|batch| &batch.rows));
             self.batches.insert(0, Ok(ReadBatch { rows, complete: true }));
         }
         self
     }
 
-    pub fn catalog(
+    /// The capture of a catalog alone, without the session of a provider around it.
+    pub fn catalog<D: StreamRequest>(
         self,
-        read: CatalogRead,
-        budget: &CollectionBudget,
-    ) -> culprit_model::Result<(StreamedCapture<CatalogRead>, Arc<ReadTrace>)> {
-        let budget = crate::capture_budgets::catalog(read, budget);
+        catalog: D,
+        budget: CollectionBudget,
+    ) -> culprit_model::Result<(StreamedCapture<D>, Arc<ReadTrace>)>
+    where
+        D::Header: 'static,
+        D::Row: 'static,
+    {
         let (io, trace) = self.reader(&budget)?;
         let opening = Opening {
             subject: CollectionSubject::Database,
@@ -72,7 +87,8 @@ impl StreamScript {
             host: "fixture.invalid".into(),
             port: 1433,
             approval: None,
+            kept_failures: Default::default(),
         };
-        Ok((read.declare(opening, OnSession(io)), trace))
+        Ok((catalog.declare(opening, OnSession(io)), trace))
     }
 }

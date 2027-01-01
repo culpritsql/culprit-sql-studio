@@ -7,7 +7,7 @@ use culprit_mssql::{
     resources::session_read::NativeReadSettlement,
 };
 
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use super::{Captured, OwnedCaptures};
 use crate::mssql::telemetry::*;

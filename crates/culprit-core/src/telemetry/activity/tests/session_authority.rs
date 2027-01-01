@@ -517,6 +517,7 @@ fn invalid_activity_key_refuses_session_generation_authority_even_with_native_co
             last_statement_ms: None,
             unseen_owners: Default::default(),
             unnamed_waiters: None,
+            waiters: None,
         }))),
     }));
 

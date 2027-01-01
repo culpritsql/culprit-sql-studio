@@ -130,6 +130,25 @@ fn an_answer_about_transaction_metadata_comes_from_the_asked_server_and_says_how
 }
 
 #[test]
+fn an_answer_about_a_subscription_comes_from_the_asked_database_while_it_was_read() {
+    use crate::{subscription_writers::tests::read_with, transaction_metadata::test_support::context};
+    let mut read = read_of(DatasetFields::Native(PostgresDataset::SubscriptionWriters));
+    let now = context(crate::fixtures::scripted::AT);
+    read.target = now.target.clone();
+    let writers = Fact::SubscriptionWriters(Box::new(read_with(&[]).0));
+    let fits = |execution: &NativeReadContext, single: Option<SourceState>| {
+        let answer = Answered { execution, single };
+        holds(&read, RowsOf::Question(PostgresQuestion::SubscriptionWriters, answer), &writers)
+    };
+    let one = Some(SourceState::Collected);
+    assert_eq!(fits(&now, one), RowFits::Yes);
+    assert_eq!(fits(&now, None), RowFits::No, "the read declared more than one row");
+    let elsewhere = NativeReadContext { target: shop("standby.example.test"), ..now };
+    assert_eq!(fits(&elsewhere, one), RowFits::No);
+    assert_eq!(fits(&context("2026-11-15T10:00:01Z"), one), RowFits::No, "a read at another time");
+}
+
+#[test]
 fn only_the_read_about_cleanup_says_who_holds_it_up() {
     let holds = |dataset, fact: &Fact| holds(&read_of(dataset), RowsOf::Dataset(dataset), fact);
     let seen = Fact::RetentionCoverage(coverage());

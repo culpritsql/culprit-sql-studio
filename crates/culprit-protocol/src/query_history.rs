@@ -62,11 +62,10 @@ impl QueryHistoryDescription {
     pub fn is_valid(&self) -> bool {
         valid_key(&self.interval.native_id)
             && self.query_ids.is_valid()
-            && self.acquisition_owner.as_ref().is_none_or(|owner| {
-                owner.has_qualified_local_owner()
-                    && owner.target.database().is_some()
-                    && owner.database_writable.is_some()
-            })
+            && self
+                .acquisition_owner
+                .as_ref()
+                .is_none_or(|owner| owner.names_its_database() && owner.database_writable.is_some())
             && self.population_binding.is_valid(self.population_catalog.as_ref(), &self.dimensions)
             && self.population_catalog.as_ref().is_none_or(|catalog| {
                 catalog.membership.matches_window(Some(&self.interval.from), Some(&self.interval.until))

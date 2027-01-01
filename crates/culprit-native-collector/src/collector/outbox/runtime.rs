@@ -249,10 +249,14 @@ impl Outbox {
     ) {
         self.refused_sample(connection, target, [refusal]);
     }
-    pub(crate) fn tell(&self, lost: super::LostDiagnoses) {
-        for (connection, target, refusal) in lost {
+    pub(crate) async fn tell(&self, lost: Vec<super::LostDiagnosis>) -> Result<()> {
+        for super::LostDiagnosis { connection, target, refusal, is_poll } in lost {
+            if is_poll {
+                self.records.poll_done(&connection, Some(&refusal)).await?;
+            }
             self.refused_diagnosis(&connection, &target, refusal);
         }
+        Ok(())
     }
     pub(crate) async fn is_quarantined(&self, observation_id: &str) -> Result<bool> {
         let id = observation_id.to_owned();

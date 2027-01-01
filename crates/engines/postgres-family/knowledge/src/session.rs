@@ -4,8 +4,9 @@ pub use crate::read_sql::{GenericExplain, NativeRow};
 use culprit_model::{Error, Result};
 use culprit_protocol::{
     CollectionStop,
-    text_query::{ArrayParameter, QueryRead, Row},
+    text_query::{ArrayParameter, QueryRead, Row, TimedQuery},
 };
+use std::time::Duration;
 
 pub mod actions;
 pub mod parts;
@@ -16,6 +17,19 @@ pub async fn elevated(reader: &mut dyn QueryRead) -> Result<bool> {
     let sql = format!("SELECT {} AS elevated", crate::elevated_sql());
     let rows = reader.query(&sql, 2).await?;
     Ok(!matches!(rows.as_slice(), [row] if row.value("elevated") == Some(Some("f"))))
+}
+
+/// Gives the server a shorter limit for the later statements of this session.
+pub fn statement_limit_sql(most: Duration) -> String {
+    format!("SELECT pg_catalog.set_config('statement_timeout', '{}ms', false) AS statement_timeout", most.as_millis())
+}
+
+/// For a read whose first statement may take longer than the others. From now on the server itself ends one that takes too
+/// long, and the session goes on after it.
+pub async fn limit_statements(reader: &mut impl TimedQuery, most: Duration) -> Result<()> {
+    reader.query(&statement_limit_sql(most), 1).await?;
+    reader.server_stops_after(most);
+    Ok(())
 }
 
 /// Superusers and the current login are trusted. A malformed owner cannot establish an empty set.
@@ -67,8 +81,8 @@ pub fn not_its_own() -> culprit_model::Error {
 }
 
 /// These errors end their session, or say that there was none. The classes 08 and 28 (connection and login) do too.
-/// A canceled statement (57014) counts as well: the driver gives its session up, because the cancel request can arrive late
-/// and would hit the next statement.
+/// A canceled statement (57014) isn't refused either: it ran out of time, or somebody stopped it. The session goes on only if
+/// the server ended the statement at its own limit, and only the driver knows that.
 /// <https://www.postgresql.org/docs/18/errcodes-appendix.html>
 const ENDS_THE_SESSION: [&str; 9] = ["25P03", "25P04", "53300", "57014", "57P01", "57P02", "57P03", "57P04", "57P05"];
 

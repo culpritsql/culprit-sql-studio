@@ -35,7 +35,7 @@ fn metadata(version: u32, extension_info: bool) -> Metadata {
 
 #[test]
 fn native_version_and_ownership_select_one_disjoint_source_set() {
-    for version in [100_000, 130_000, 140_000, 150_000, 160_000, 170_000, 180_000] {
+    for version in [100_000, 130_000, 140_000, 150_000, 160_000, 170_000, 180_000, 190_000] {
         let meta = metadata(version, true);
         let database = selected_sources(&meta, Selection::Database);
         let instance = selected_sources(&meta, Selection::Instance);
@@ -186,6 +186,33 @@ fn native_subscription_oids_keep_distinct_counter_owners_and_refuse_missing_or_c
     let mut missing = values(serde_json::json!("73"));
     missing.as_object_mut().unwrap().remove("subid");
     assert!(decode(&row("pg_stat_subscription_stats", missing), &meta, Selection::Database).is_err());
+}
+
+/// Release 19 has two numbers in place of the one that an incident and a report count with.
+#[test]
+fn the_failed_first_copies_are_one_number_on_every_release() {
+    let sql = |version| {
+        let (access, owner) = (super::super::memory::Access::Restricted, crate::reads::fixture_owner());
+        selected_query(&metadata(version, false), 32, Selection::Database, access, owner.spec()).unwrap()
+    };
+    let sum = "pg_catalog.to_jsonb(s) || \
+        pg_catalog.jsonb_build_object('sync_error_count',(s.sync_table_error_count+s.sync_seq_error_count)) || ";
+    for (version, counts_apart) in [(150_000, false), (189_999, false), (190_000, true)] {
+        assert_eq!(sql(version).contains(sum), counts_apart, "{version}");
+        let of_a_scan = crate::scan_counters::subscription_query(version).unwrap();
+        let expected = if counts_apart {
+            "(st.sync_table_error_count+st.sync_seq_error_count)::float8 AS sync_errors"
+        } else {
+            "st.sync_error_count::float8 AS sync_errors"
+        };
+        assert!(of_a_scan.contains(expected), "{version}: {of_a_scan}");
+    }
+    let values = serde_json::json!({"subid":"73","subname":"orders","apply_error_count":0,"sync_error_count":3,
+        "sync_table_error_count":2,"sync_seq_error_count":1,"stats_reset":"2026-01-01T00:00:00Z"});
+    let (_, set) =
+        decode(&row("pg_stat_subscription_stats", values), &metadata(190_000, false), Selection::Database).unwrap();
+    let kept: Vec<_> = set.counters.iter().map(|counter| (counter.key.as_str(), counter.value.integer())).collect();
+    assert_eq!(kept, [("apply_error_count", Some(0)), ("sync_error_count", Some(3))]);
 }
 
 #[test]

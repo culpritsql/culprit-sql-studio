@@ -1,5 +1,5 @@
 use crate::resources::managed_instance::layout;
-use crate::row::{NativeRow, Val};
+use crate::row::{NativeRow, Val, replace};
 
 pub fn layout_rows() -> Vec<NativeRow> {
     layout::Field::ALL
@@ -28,4 +28,34 @@ pub fn layout_rows() -> Vec<NativeRow> {
             ])
         })
         .collect()
+}
+
+/// The managed instance that answers, at this time.
+pub fn metadata(at: &str) -> NativeRow {
+    let instance = crate::instance::fixture::metadata();
+    replace(&instance, &[("edition", Val::Int(8)), ("observed_at", Val::Text(at.into()))])
+}
+
+/// One interval, in a row that says again who answered.
+pub fn frame(start: &str, end: &str) -> NativeRow {
+    let interval = [
+        ("started_at_ticks", Val::Int(100)),
+        ("ms_ticks", Val::Int(600)),
+        ("present", Val::Int(1)),
+        ("start_time", Val::Text(start.into())),
+        ("end_time", Val::Text(end.into())),
+        ("avg_cpu_percent", Val::Text("12.34".into())),
+        ("virtual_core_count", Val::Text("8".into())),
+        ("reserved_storage_mb", Val::Text("1048576".into())),
+        ("storage_space_used_mb", Val::Text("9007199254740992.25".into())),
+        ("io_request", Val::Text("9007199254740993".into())),
+        ("io_bytes_read", Val::Text("9223372036854775807".into())),
+        ("io_bytes_written", Val::Text("0".into())),
+        ("resource_type", Val::Text("managed_instance".into())),
+        ("resource_name", Val::Text("native-private-name".into())),
+        ("sku", Val::Text("General Purpose".into())),
+        ("hardware_generation", Val::Null),
+    ];
+    let instance = metadata("2020-01-01T06:10:00Z");
+    NativeRow::new(instance.columns().map(|(name, value)| (name, value.clone())).chain(interval))
 }

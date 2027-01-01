@@ -263,10 +263,27 @@ fn of_an_hour_that_lost_a_part_only_far_more_than_before_is_certain() {
     assert_eq!(says(7.0, |page| page.covered = part(0, 1800)), None);
 }
 
+/// The incident that so much of this opened. When it did and with how much makes no difference to its end.
+fn incident(statement: StatementId, measures: &[HeavyMeasure]) -> HeavyStatement {
+    let (extent, hour) = (WorkExtent::Exact, UtcHour(0).start().unwrap());
+    let of = |&measure: &HeavyMeasure| HeavyWork {
+        measure,
+        own: 1,
+        whole: 2,
+        extent,
+        highest_before: 0,
+        hours_read: 24,
+        last: None,
+        is_unusual: true,
+    };
+    let work = measures.iter().map(of).collect();
+    HeavyStatement { statement, text_rules: TEXT_RULES, hour, so_far: None, queries: vec![], work }
+}
+
 fn over(pages: Vec<HourPage>, hours: std::ops::RangeInclusive<i64>) -> Option<UtcHour> {
     let window = HoursBefore { before: UtcHour(hours.end() + 1), hours: (hours.end() - hours.start() + 1) as u16 };
     let counted = UtcHour(*hours.start())..window.before;
-    quiet_after(&open(pages, window), &id(), std::iter::once(WAIT), counted).map(|quiet| quiet.start)
+    quiet_after(&open(pages, window), &incident(id(), &[WAIT]), counted).map(|quiet| quiet.start)
 }
 
 #[test]
@@ -281,7 +298,7 @@ fn three_quiet_hours_end_it() {
     // Only the given hours count, whatever else the ledger has.
     let window = HoursBefore { before: UtcHour(106), hours: 6 };
     let ledger = open([interrupted, vec![quiet(105)]].concat(), window);
-    let over = |hours| quiet_after(&ledger, &id(), std::iter::once(WAIT), hours);
+    let over = |hours| quiet_after(&ledger, &incident(id(), &[WAIT]), hours);
     assert_eq!(over(UtcHour(104)..UtcHour(106)), None);
 }
 
@@ -402,7 +419,7 @@ fn an_incident_with_two_kinds_of_work_ends_when_both_are_quiet() {
     let ended = |elapsed: [f64; 3]| {
         let pages: Vec<_> = (100..).zip(elapsed).map(|(hour, elapsed)| both(hour, 1.0, elapsed)).collect();
         let window = HoursBefore { before: UtcHour(103), hours: 3 };
-        quiet_after(&open(pages, window), &id(), [WAIT, HeavyMeasure::Elapsed].into_iter(), UtcHour(100)..UtcHour(103))
+        quiet_after(&open(pages, window), &incident(id(), &[WAIT, HeavyMeasure::Elapsed]), UtcHour(100)..UtcHour(103))
     };
     assert_eq!(ended([1.0, 1.0, 1.0]), Some(UtcHour(100)..UtcHour(103)));
     assert_eq!(ended([1.0, 30.0, 1.0]), None);
@@ -417,10 +434,10 @@ fn the_largest_part_of_the_hour_comes_first() {
         last.entries.insert(key, sum(minutes * MINUTE));
     }
     let ledger = open(vec![work(98, 1.0, 60.0), last], HeavyHour::LIMIT.window(UtcHour(99)));
-    let heavy = heavy_work(&ledger, &id());
+    let heavy = heavy_work(&ledger, &id(), HourIncident::that_looks_at(WAIT));
     let measures: Vec<_> = heavy.iter().map(|work| (work.measure, work.own, work.is_unusual)).collect();
     assert_eq!(measures, [(HeavyMeasure::Elapsed, 3_000, false), (WAIT, 1_200, false)]);
-    assert!(heavy_work(&ledger, &with_text("SELECT 2")).is_empty());
+    assert!(heavy_work(&ledger, &with_text("SELECT 2"), HourIncident::that_looks_at(WAIT)).is_empty());
 }
 
 #[test]
@@ -477,4 +494,31 @@ fn only_what_is_unusual_needs_an_earlier_time() {
     assert_eq!(judged(vec![work(now, 40.0, 60.0)]), (HourCompared::TooFewHours, None));
     let high = (now - 24..=now).map(|hour| work(hour, 40.0, 60.0)).collect();
     assert_eq!(judged(high), (HourCompared::Usual, None));
+}
+
+/// Two weeks of hours with a hundredth of a limit, and then so much of a whole. A new kind is tested by being in the list.
+#[test]
+fn each_kind_opens_from_its_limits_on_and_not_below_them() {
+    for kind in HourIncident::all() {
+        let HeavyHour { share, least, .. } = kind.limit;
+        for &measure in kind.looks_at {
+            let hour = |hour, own: f64, whole: f64| {
+                let (own_key, whole_key) = (own_key(&id(), measure), whole_key(&id(), measure));
+                let measured = [own_key.measure, whole_key.measure].into();
+                let entries = [(own_key, sum(own)), (whole_key, sum(whole))];
+                HourPage { measured, ..at(hour, page(1, Covered::whole(), &entries)) }
+            };
+            let opens = |own, whole| {
+                let last = 24 * 14;
+                let before = (0..last).map(|at| hour(at, least / 100.0, whole));
+                let ledger = open(before.chain([hour(last, own, whole)]).collect(), kind.limit.window(UtcHour(last)));
+                kind.limit.judge(&ledger, &id(), measure).is_incident()
+            };
+            let whole = 10.0 * least / share;
+            let what = (kind.trigger, measure);
+            assert!(opens(whole * share, whole) && opens(least, least), "{what:?} at its limits");
+            assert!(!opens(whole * share * 0.99, whole), "{what:?} with a smaller part");
+            assert!(!opens(least * 0.99, least), "{what:?} with too little");
+        }
+    }
 }

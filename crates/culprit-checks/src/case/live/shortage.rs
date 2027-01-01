@@ -98,7 +98,7 @@ impl<N: NativeSessionDetails + Clone, L: ActivityLock + Clone, Own: OwnSignal> W
         let (request, signal) = &self.longest;
         let mut case = Case::default();
         case.merge(taking_part(seen, &request.key, Some(&Contended::Shortage(self.class)), classifier)?)?;
-        let JudgedCase { participants, verdict, limitations, .. } = case.judge(signal.responsible());
+        let JudgedCase { participants, verdict, limitations, .. } = case.judge(signal.declared().responsible);
         let mut notes = about_poll(&participants, coverage);
         notes.extend(about_query_memory(seen, &request.key));
         notes.extend(limitations);
@@ -155,7 +155,7 @@ fn advice<N: NativeSessionDetails, L: ActivityLock>(signal: &impl OwnSignal) -> 
 
 /// The first of the reads that an incident about this wait asks for.
 fn asked_by_a_collector(signal: &impl OwnSignal) -> Option<Message> {
-    let Trigger::Own((_, Asks::Reads([read, ..]))) = signal.trigger() else { return None };
+    let Trigger::Own((_, Asks::Reads([read, ..]))) = signal.declared().trigger else { return None };
     Some(message!("view.case.live.answered_by", read = MessageValue::name(read)))
 }
 

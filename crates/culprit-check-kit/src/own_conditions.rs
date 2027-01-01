@@ -4,51 +4,79 @@
 //! engine says which of its captures can hold such a trouble, and which one a row shows.
 
 use crate::{
-    incident_limit::{LoggedFailure, RecordedTrouble},
+    incident_limit::{DeclaredTrouble, LoggedFailure},
     own_incidents::IncidentRead,
 };
 use culprit_model::{
-    MeasurementScope, Result,
+    MeasurementScope, NativeQueryIdentity, Result,
+    finding::QueryPart,
     i18n::{Message, ReportText},
+    plan::{ActivityClient, DefinitionPayload},
 };
 use culprit_protocol::{
     CollectionTarget, DiagnosticInputIneligibility, SourcePartition,
-    diagnostic_revision::{IncidentRecovery, Moment},
+    derived_diagnosis::responsibility::Named,
+    diagnostic_revision::Moment,
     own_rows::{OwnRows, RowView},
 };
 use std::{collections::BTreeSet, convert::Infallible};
 
-/// What a case about a condition is called.
-pub enum ConditionTitle {
-    Own(Message),
-    /// The words that every engine shares for a failure in a server's log.
-    Failure,
-    /// The words that every engine shares for anything else.
-    Other,
-}
-
 /// What an engine says about a trouble in one of its rows, for the history of a case.
 pub struct RecordedMeaning {
     pub title: Message,
-    pub mechanism: Message,
+    /// What the row says besides its title. `None` if the title says it all.
+    pub mechanism: Option<Message>,
     pub action: Message,
     pub verify: Message,
     /// Other rows of the same capture that belong to it, by their places, and what each one adds.
     pub beside: Vec<(usize, ReportText)>,
+    /// The statement that it happened to, if the row names one.
+    pub statement: Option<MeantStatement>,
+    /// The statements that other rows of the capture show at work on what the trouble is about.
+    pub at_work: Vec<RecordedRun>,
+    /// What the capture couldn't read about whoever is responsible, and why.
+    pub limitations: Vec<Message>,
+}
+
+/// A statement that a server's own record names, and what the capture of that record knows about it.
+pub struct MeantStatement {
+    pub identity: NativeQueryIdentity,
+    /// Whether it did itself what the record shows, or only had the trouble.
+    pub part: QueryPart,
+    /// Its text and the place of the row that has it. `None` if no row of this capture has it.
+    pub text: Option<(usize, DefinitionPayload)>,
+}
+
+/// What a report counted of one statement.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoggedStatement {
+    pub identity: NativeQueryIdentity,
+    pub elapsed_ms: f64,
+}
+
+/// A run, or all runs of a statement in some minutes, as the server's record says.
+pub struct RecordedRun {
+    /// The place of the record in its capture.
+    pub place: usize,
+    pub statement: MeantStatement,
+    pub client: Option<ActivityClient>,
+    pub started_at: String,
+    pub ended_at: String,
+    /// How much of the work it did, if the server measured that.
+    pub measured: Option<Message>,
 }
 
 /// A trouble that a server recorded, with everything that only its engine knows about it.
 pub trait KnownCondition {
     fn is_valid(&self) -> bool;
-    fn declared(&self) -> RecordedTrouble;
-    fn title(&self) -> ConditionTitle;
+    fn declared(&self) -> DeclaredTrouble;
+    /// What a case about it is called. It says what went wrong.
+    fn title(&self) -> Message;
     /// The rows of one read that show the same trouble together. `None` if each row is a trouble of its own.
     fn group_namespace(&self) -> Option<&'static str>;
     /// To what it happens, so that the next read of it shows the same trouble, whatever else has changed in it. `None` if
     /// nothing of it can change.
     fn happens_to(&self) -> Option<Vec<&str>>;
-    /// Whether it was a single moment, or how a later read shows that it's over and what a restart of the server does to it.
-    fn recovery_policy(&self) -> IncidentRecovery;
     /// Whether a capture that measures this can show it.
     fn fits_measurement(&self, measured: MeasurementScope) -> bool;
     /// Whether it happened to one execution that the server keeps a record of. The host then asks for that record.
@@ -145,6 +173,9 @@ pub trait OwnConditions<Source, Row>: OwnRows<Source, Row> {
     /// When the row says that it happened. `None` for everything that lasts.
     fn moment(condition: &Self::Condition, row: &RowView<'_, Self, Row>) -> Option<Moment>;
 
+    /// Whom and what the row names as responsible for this condition.
+    fn names(condition: &Self::Condition, row: &RowView<'_, Self, Row>) -> Vec<Named>;
+
     /// When the server wrote this entry of its log. `None` for every other row.
     fn logged_at(row: &RowView<'_, Self, Row>) -> Option<Moment>;
 
@@ -158,4 +189,20 @@ pub trait OwnConditions<Source, Row>: OwnRows<Source, Row> {
 
     /// Whether this is such a selection, for an execution in this database.
     fn selects_execution(&self, target: &CollectionTarget) -> bool;
+
+    /// The statement whose runs this row counts. `None` for every other row, and from an engine whose statements are
+    /// counted in a capture of their own.
+    fn logged_statement(_: &RowView<'_, Self, Row>) -> Option<LoggedStatement> {
+        None
+    }
+
+    /// The record that such a selection has read. `None` if the capture has none, as always from an engine that keeps no
+    /// such records.
+    fn recorded_run(
+        _: &Self::Condition,
+        _: &IncidentRead<'_, Self, Source>,
+        _: &[Option<RowView<'_, Self, Row>>],
+    ) -> Option<RecordedRun> {
+        None
+    }
 }

@@ -5,7 +5,9 @@ use std::{
 
 use culprit_model::{
     EngineId, EngineOwners, Error, ErrorCode, OwnerVisitor, OwnerWalkError, OwnerWalkResult, UtcInstant,
-    coverage::StateSourceCoverage, identity::DatabaseIdentity, time::SourceContinuity,
+    coverage::{StateSourceCoverage, UnreadFiles, UnreadLog},
+    identity::{DatabaseIdentity, SharedResourceIdentity},
+    time::SourceContinuity,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -438,6 +440,7 @@ fn export_protocol_declarations() {
     activity::RequestResourceCounters::export(&config).unwrap();
     activity::SessionProgressContext::export(&config).unwrap();
     LocalResourceReadScope::export(&config).unwrap();
+    crate::source_read::WithoutStart::export(&config).unwrap();
     SharedResourceReadScope::export(&config).unwrap();
     activity::BlockingClosureDescription::export(&config).unwrap();
     activity::BlockingClosureStatus::export(&config).unwrap();
@@ -502,7 +505,7 @@ fn export_protocol_declarations() {
     diagnostic_revision::StatementRecurrence::export(&config).unwrap();
     diagnostic_revision::StatementPause::export(&config).unwrap();
     diagnostic_revision::Moment::export(&config).unwrap();
-    diagnostic_revision::MomentTime::export(&config).unwrap();
+    diagnostic_revision::TroubleOf::export(&config).unwrap();
     diagnostic_revision::Moments::export(&config).unwrap();
     diagnostic_revision::EarlierMoments::export(&config).unwrap();
     diagnostic_revision::NotFollowed::export(&config).unwrap();
@@ -512,12 +515,15 @@ fn export_protocol_declarations() {
     crate::archive_metrics::ArchiveRootRead::export(&config).unwrap();
     crate::archive_metrics::DamagedRows::export(&config).unwrap();
     diagnostic_revision::EarlierIncident::export(&config).unwrap();
+    diagnostic_revision::HiddenRun::export(&config).unwrap();
+    diagnostic_revision::RunGap::export(&config).unwrap();
     diagnostic_revision::AnsweredPart::export(&config).unwrap();
     diagnostic_revision::AnsweredSession::export(&config).unwrap();
     diagnostic_revision::KeptAnswer::export(&config).unwrap();
     diagnostic_revision::EndedStatement::export(&config).unwrap();
     diagnostic_revision::Recorded::export(&config).unwrap();
     diagnostic_revision::FailedWork::export(&config).unwrap();
+    diagnostic_revision::Seldom::export(&config).unwrap();
     collector_fleet::DiagnosticAttemptReceipt::export(&config).unwrap();
     collector_fleet::DiagnosticAnalysisIssue::export(&config).unwrap();
     collector_fleet::MissingIdentity::export(&config).unwrap();
@@ -645,6 +651,7 @@ fn export_protocol_declarations() {
     WarehouseWindowComparison::export(&config).unwrap();
     WarehouseWindowComparisonQuery::export(&config).unwrap();
     WarehouseWindowGap::export(&config).unwrap();
+    LeftOutEntries::export(&config).unwrap();
     UnreadCase::export(&config).unwrap();
     UnreadReason::export(&config).unwrap();
     WarehouseWindowQuery::export(&config).unwrap();
@@ -858,10 +865,14 @@ fn export_protocol_declarations() {
     derived_diagnosis::participants::ResponsibleStatement::export(&config).unwrap();
     derived_diagnosis::participants::ResponsiblePart::export(&config).unwrap();
     derived_diagnosis::participants::DerivedPartProof::export(&config).unwrap();
+    derived_diagnosis::responsibility::SeenSession::export(&config).unwrap();
+    derived_diagnosis::responsibility::SeenStatement::export(&config).unwrap();
+    derived_diagnosis::responsibility::WhenItRan::export(&config).unwrap();
     derived_diagnosis::messages::DerivedIncidentMessages::export(&config).unwrap();
     derived_diagnosis::messages::IncidentEvidenceMessages::export(&config).unwrap();
     blocking::HeadKind::export(&config).unwrap();
     blocking::CaseLink::export(&config).unwrap();
+    blocking::KnownBy::export(&config).unwrap();
     blocking::ClientWait::export(&config).unwrap();
     blocking::EarlierTexts::export(&config).unwrap();
     blocking::Contended::export(&config).unwrap();
@@ -872,11 +883,13 @@ fn export_protocol_declarations() {
     blocking::LongRuns::export(&config).unwrap();
     blocking::PausingRequest::export(&config).unwrap();
     blocking::PollWatch::export(&config).unwrap();
+    blocking::PollWatches::export(&config).unwrap();
     blocking::RecordedCrowd::export(&config).unwrap();
     blocking::ShortWaits::export(&config).unwrap();
     blocking::SpokenFor::export(&config).unwrap();
     blocking::StillRequest::export(&config).unwrap();
     blocking::UnmeasuredWait::export(&config).unwrap();
+    blocking::SameWait::export(&config).unwrap();
     blocking::UsualRun::export(&config).unwrap();
     blocking::UsualRunOf::export(&config).unwrap();
     blocking::WaitCrowd::export(&config).unwrap();
@@ -1036,4 +1049,55 @@ fn a_recovery_label_shows_names_and_hides_only_what_can_hold_a_password() {
         assert!(!shown(hidden), "{hidden}");
     }
     assert_eq!(RecoveryLabel::from_configured(""), None);
+}
+
+fn unused_entries(earlier_run: u64, without_zone: u64, unreadable: u64) -> UnreadFiles {
+    UnreadFiles { earlier_run, without_zone, unreadable, ..UnreadFiles::default() }
+}
+
+/// The reader of an archive learns it without opening the read.
+#[test]
+fn a_publication_tells_how_many_failures_a_log_had_and_which_entries_were_of_no_use() {
+    use crate::source_observation::PublishedLogRead;
+    let publication = |kind: &str, left_out: Option<UnreadFiles>| {
+        let source = StateSourceCoverage::collected("native-failures".into(), 2);
+        let sources = [source.with_unread_log(left_out.map(UnreadLog::Files))];
+        json!({"observation": {"kind": kind, "data": {"snapshot": {"records": 2, "sources": sources}}}})
+    };
+    for (left_out, unusable) in [
+        (None, None),
+        (Some(unused_entries(3, 0, 0)), None),
+        (Some(unused_entries(3, 4, 5)), Some(unused_entries(0, 4, 5))),
+    ] {
+        let told = PublishedLogRead::of_publication(&publication("file-feed", left_out));
+        assert_eq!(told, Some(PublishedLogRead { failures: 2, unusable }));
+        assert_eq!(PublishedLogRead::of_publication(&publication("snapshot", left_out)), None);
+    }
+}
+
+#[test]
+fn a_window_says_what_it_lacks_of_a_log_and_whether_there_is_more() {
+    let server = SharedResourceIdentity {
+        engine: FIRST,
+        kind: culprit_model::SharedResourceKind::Instance,
+        namespace: culprit_model::NativeIdentity::new("fixture"),
+        native: culprit_model::NativeIdentity::new("orders-primary"),
+    };
+    let only_there = || culprit_model::LocalizedText::engine("Only the log has it.");
+    let unread = |left_out| {
+        WarehouseWindowGap::LogNotRead { server: server.clone(), only_there: only_there(), left_out }.explanation()
+    };
+    let entries = |has_more| LeftOutEntries { files: unused_entries(0, 1, 0), has_more };
+    let why = "The time of 1 entry in the server's log doesn't say how it relates to UTC, so the entry was left out. \
+               Culprit can read them if the server writes the times of its log in UTC.";
+    let more = "There are more such entries in this window.";
+    let nothing = "Culprit didn't read the log of orders-primary in this window.";
+    assert_eq!(unread(None), format!("{nothing} Only the log has it."));
+    assert_eq!(unread(Some(entries(false))), format!("{nothing} {why} Only the log has it."));
+    assert_eq!(unread(Some(entries(true))), format!("{nothing} {why} {more} Only the log has it."));
+    let a_part = WarehouseWindowGap::LogEntriesMissing { server: server.clone(), left_out: entries(false) };
+    assert_eq!(
+        a_part.explanation(),
+        format!("Culprit read the log of orders-primary in this window, but couldn't use all of it. {why}")
+    );
 }

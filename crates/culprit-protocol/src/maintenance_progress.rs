@@ -122,7 +122,7 @@ impl<Request, Row> MaintenanceProgressSnapshot<crate::request_work::FocusedReque
         if let Some(focus) = &mut self.result.focus {
             redact_target(&mut focus.target);
             redact_partition(&mut focus.partition);
-            hide_secrets([&mut focus.epoch]);
+            hide_secrets(focus.epoch.as_mut());
             if let Some(statement) = &mut focus.statement_identity {
                 redact_native_identity(statement);
             }

@@ -3,12 +3,12 @@ use crate::mssql::{EngineFact, MssqlFact, MssqlObservationBodyExt as _};
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::SnapshotInput;
 use culprit_model::{coverage::SourceState, error_detail::CollectionStop, plan::digest};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::request_work::page_waits::{
     PageIndexOperationRelation, PageIndexOperations, PageWaitRequestState, PageWaitResolution,
     busy_page::PageContent,
     capture::{ActivityRequestSelector, AskedRequests},
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, NativeReadContext, SourceShutdown, TelemetryRange, TelemetryStream,
 };

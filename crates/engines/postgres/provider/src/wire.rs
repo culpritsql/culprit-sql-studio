@@ -107,6 +107,9 @@ pub(crate) static POLICY: WirePolicy = WirePolicy {
     owner: ID,
     statement_suffix: None,
     own_setting: None,
+    before_each_read: None,
+    once_more_after: &[],
+    rolled_back_if_cancelled: culprit_postgres_knowledge::interactive::is_rolled_back_if_cancelled,
     entra_host_refusal,
     database_access: culprit_postgres_knowledge::family::rights::DATABASE_ACCESS,
     plan: PlanPolicy {
@@ -126,7 +129,7 @@ pub(crate) static POLICY: WirePolicy = WirePolicy {
         withheld: crate::trust::withheld,
     },
     lost_read: LostReadPolicy {
-        identify: || [lost_read::identify(Some(probe::SAME_SERVER)), lost_read::identify(None)],
+        identify: |_| [lost_read::identify(Some(probe::SAME_SERVER)), lost_read::identify(None)],
         session: lost_read::session,
         ask: |reader, sessions| Box::pin(lost_read::ask(reader, sessions, probe::SAME_SERVER)),
     },
@@ -193,7 +196,7 @@ async fn wire_applies_owner_decoration_once_to_setup_reads_preparation_and_clean
         (Send::Prepare, "SELECT $1::integer"),
         (Send::Batch, "ROLLBACK"),
     ] {
-        let captured = capture_sql(POLICY.statement_suffix, operation, sql).await;
+        let captured = capture_sql(None, POLICY.statement_suffix, operation, sql).await;
         if matches!(operation, Send::Monitoring) {
             let digest = culprit_model::plan::digest(sql.as_bytes());
             assert!(captured.contains(&format!("/* culprit:monitor */ /* culprit:template:{digest} */")));

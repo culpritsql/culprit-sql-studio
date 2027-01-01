@@ -3,6 +3,7 @@ use crate::{
     captured::Captured,
     engine_policy::{AnalysisPolicies, EngineAnalysisPolicy, PlanAnalysisPolicy},
     outlook::{EarlierLevels, SoonFull},
+    statements_beside::StatementsBeside,
 };
 use culprit_model::finding::DashboardSignalSlot;
 use culprit_model::i18n::CatalogKey;
@@ -70,6 +71,8 @@ pub struct Contributions {
     pub sampled_hours: Option<Vec<SampledHour>>,
     /// `None` for a scan, whose own window is long enough, and where nobody keeps the hours.
     pub plans_of_day: Option<PlansOfDay>,
+    /// `None` for a scan that has a workload, and where no check asked for one.
+    pub statements_beside: Option<StatementsBeside>,
 }
 
 impl Contributions {
@@ -166,6 +169,16 @@ impl<'s> Scan<'s> {
     /// The statements that were active for much longer than before, as far as samples say.
     pub fn sampled_hours(&self) -> &'s [SampledHour] {
         self.contributions.sampled_hours.as_deref().unwrap_or_default()
+    }
+
+    /// What another read of this database recorded about its statements, if the scan has none and a check needs them.
+    pub fn statements_beside(&self) -> Option<&'s StatementsBeside> {
+        self.contributions.statements_beside.as_ref()
+    }
+
+    /// Whether this is what one saved capture brought. Whatever other captures are for is missing in it by design.
+    pub fn is_of_a_saved_capture(&self) -> bool {
+        self.contributions.captured.is_some()
     }
 
     pub fn is_of_a_saved_hour(&self) -> bool {
@@ -361,8 +374,8 @@ mod tests {
         assert_eq!(observed(&waits.scan()), [false, false, true, false]);
         assert_eq!(observed(&samples.scan()), [false, false, false, true]);
         assert_eq!(observed(&history.scan()), [true, true, false, false]);
-        assert!(!live.scan().is_of_a_saved_hour());
-        let saved = live.with_plans_of_day("q", vec![]);
-        assert!(saved.scan().is_of_a_saved_hour());
+        assert!(!live.scan().is_of_a_saved_hour() && !live.scan().is_of_a_saved_capture());
+        let saved = live.with_plans_of_day("q", vec![]).saved_from(culprit_model::coverage::sources::FILE_LATENCY);
+        assert!(saved.scan().is_of_a_saved_hour() && saved.scan().is_of_a_saved_capture());
     }
 }

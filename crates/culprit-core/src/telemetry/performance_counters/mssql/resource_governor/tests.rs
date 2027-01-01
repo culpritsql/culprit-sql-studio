@@ -10,11 +10,11 @@ use culprit_model::{
     plan::digest,
     runtime_measurement::MeasurementValue,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::resources::performance::{
     MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND, MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE, MssqlResourceGovernorCounterSet,
     PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 fn original() -> (CollectionDescription, NativeCounterSet) {

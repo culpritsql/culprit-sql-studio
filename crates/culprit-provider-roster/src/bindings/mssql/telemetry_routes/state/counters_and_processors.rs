@@ -6,8 +6,8 @@ use culprit_model::{
     MeasurementScope, coverage::SourceState, error::ErrorCode, error_detail::CollectionStop,
     identity::SharedResourceKind, time::ResetMarker,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::resources::{numa_nodes::MssqlNumaNodeKind, pool, processor_capture::ProcessorRead};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, CollectionTarget, SourceShutdown, TelemetrySemantics, TelemetryStream,
 };
@@ -22,20 +22,6 @@ pub(in super::super) fn pool_memory_failure_replies(after: NativeRow) -> Replies
         Ok(vec![oom_row(), oom_row()]),
         Ok(vec![clock(false, "2020-01-01T06:02:01Z")]),
         Ok(vec![after]),
-    ]
-}
-
-pub(in super::super) fn instance_memory_failure_replies() -> Replies {
-    let managed = |at: &str| replace(&scripted::metadata_of(8), &[("observed_at", Val::Text(at.into()))]);
-    vec![
-        Ok(vec![managed("2020-01-01T06:02:00Z")]),
-        Ok(vec![instance_epoch(100)]),
-        Ok(vec![clock(false, "2020-01-01T06:02:00Z")]),
-        Ok(vec![edition(8)]),
-        Ok(vec![oom_row()]),
-        Ok(vec![clock(false, "2020-01-01T06:02:01Z")]),
-        Ok(vec![managed("2020-01-01T06:02:02Z")]),
-        Ok(vec![instance_epoch(100)]),
     ]
 }
 

@@ -148,9 +148,10 @@ impl<'a> Read<'a> {
             || source.error_code.is_some()
             || source.stopped.is_some()
             || self.rows.len() != source.records as usize
-            || self.context.native().is_some_and(|context| {
-                context.partition != SourcePartition::Target && !context.has_qualified_local_owner()
-            })
+            || self
+                .context
+                .native()
+                .is_some_and(|context| context.partition != SourcePartition::Target && !context.names_its_database())
         {
             return None;
         }

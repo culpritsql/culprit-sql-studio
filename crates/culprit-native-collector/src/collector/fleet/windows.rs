@@ -9,13 +9,13 @@ use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::locate_error;
-use culprit_protocol::{CollectionSubject, TelemetryRange, collector_fleet::MAX_HISTORY_LOOKBACK_SECONDS};
+use culprit_protocol::{
+    CollectionSubject, EVENTS_ARRIVE_WITHIN, TelemetryRange, collector_fleet::MAX_HISTORY_LOOKBACK_SECONDS,
+};
 
 // Resource DMVs publish completed samples asynchronously. A new request should end behind
 // the live edge. Native availability and the saved request still decide completeness and retries.
 const RESOURCE_PUBLICATION_MARGIN: TimeDelta = TimeDelta::seconds(60);
-// Wait for buffered events to reach the reader before advancing the cursor.
-const EVENT_PUBLICATION_MARGIN: TimeDelta = TimeDelta::seconds(10);
 
 pub(super) fn request(
     schedule: &FleetSchedule,
@@ -46,7 +46,7 @@ pub(super) fn request(
             let mut oldest = now - TimeDelta::seconds(i64::from(MAX_HISTORY_LOOKBACK_SECONDS));
             let end = match schedule.collection {
                 ScheduledCollection::ResourceHistory { .. } => now - RESOURCE_PUBLICATION_MARGIN,
-                ScheduledCollection::DeadlockHistory { .. } => now - EVENT_PUBLICATION_MARGIN,
+                ScheduledCollection::DeadlockHistory { .. } => now - EVENTS_ARRIVE_WITHIN,
                 _ => now,
             };
             if let Some(retained) = &checkpoint.retained

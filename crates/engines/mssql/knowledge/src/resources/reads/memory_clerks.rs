@@ -29,6 +29,7 @@ const TYPE_COLUMN: &str = "type";
 const NAME_COLUMN: &str = "name";
 const NODE_COLUMN: &str = "memory_node_id";
 const PAGE_SIZE_COLUMN: &str = "page_size_in_bytes";
+const ALL_COLUMN: &str = "all_groups";
 
 enum Aggregation {
     Sum,
@@ -87,10 +88,14 @@ pub const FIELDS: &[Field] = &[
     },
 ];
 
-/// The clerks go into a small table with the key of their groups. So the server reads them in that order, and neither sorts
-/// nor hashes: both would take query memory, for which this read would have to wait while memory is short.
+/// The clerks go into a small table with the key of their groups, and the groups into another one with the largest first. So
+/// the server reads both in the order that it needs, and neither sorts nor hashes: that would take query memory, for which
+/// this read would have to wait while memory is short.
 pub fn query() -> String {
     let fields = FIELDS.iter().map(Field::projection).collect::<Vec<_>>().join(",");
+    let values = FIELDS.iter().map(Field::key).collect::<Vec<_>>();
+    let texts = values.iter().map(|value| format!("{value} varchar(40) NULL")).collect::<Vec<_>>().join(",");
+    let values = values.join(",");
     let columns: BTreeSet<_> = FIELDS.iter().filter(|field| !field.counts_rows()).map(Field::column).collect();
     let declared = columns.iter().map(|column| format!("{column} bigint NULL")).collect::<Vec<_>>().join(",");
     let columns = columns.into_iter().collect::<Vec<_>>().join(",");
@@ -102,30 +107,41 @@ DECLARE @clerks TABLE(type_key varbinary(120) NOT NULL,name_key varbinary(512) N
 INSERT @clerks(type_key,name_key,{NODE_COLUMN},{columns})
 SELECT TOP (@every) CONVERT(varbinary(120),{TYPE_COLUMN}),CONVERT(varbinary(512),{NAME_COLUMN}),{NODE_COLUMN},{columns}
 FROM {NATIVE_OBJECT} OPTION(MAXDOP 1,OPTIMIZE FOR(@every=1));
+DECLARE @groups TABLE(pages bigint NOT NULL,place int IDENTITY,type_key varbinary(120) NOT NULL,
+ name_key varbinary(512) NOT NULL,{NODE_COLUMN} smallint NOT NULL,{texts},PRIMARY KEY(pages DESC,place));
+INSERT @groups(pages,type_key,name_key,{NODE_COLUMN},{values})
+SELECT TOP (@every) ISNULL(SUM(pages_kb),0),type_key,name_key,{NODE_COLUMN},{fields}
+FROM @clerks GROUP BY type_key,name_key,{NODE_COLUMN} OPTION(ORDER GROUP,MAXDOP 1,OPTIMIZE FOR(@every=1));
+DECLARE @all bigint=(SELECT COUNT_BIG(*) FROM @groups);
 SELECT TOP (@P1) CONVERT(nvarchar(60),type_key) AS {TYPE_COLUMN},CONVERT(nvarchar(256),name_key) AS {NAME_COLUMN},
- {NODE_COLUMN},{fields} FROM @clerks GROUP BY type_key,name_key,{NODE_COLUMN}
-ORDER BY type_key,name_key,{NODE_COLUMN} OPTION(MAXDOP 1)"
+ {NODE_COLUMN},{values},@all AS {ALL_COLUMN} FROM @groups ORDER BY pages DESC,place OPTION(MAXDOP 1)"
     )
 }
 
+/// The groups with the most memory, and how many there are.
+#[derive(Debug)]
+pub struct Clerks {
+    pub largest: Vec<NativeCounterSet>,
+    pub all: u64,
+}
+
 /// The caller owns the borrowed reader through confirmed completion/cancellation; this function never retries.
-pub async fn read<R: SqlServerSession>(reader: &mut R, limit: usize) -> Result<Vec<NativeCounterSet>> {
+pub async fn read<R: SqlServerSession>(reader: &mut R, limit: usize) -> Result<Clerks> {
     let limit = limit.min(MAX_CLERK_GROUPS);
     if limit == 0 {
         return Err(CollectionStop::RowLimit.error());
     }
     let rows = reader
-        .query(&query(), vec![SqlParameter::Integer((limit + 1) as i64)], limit + 1)
+        .query(&query(), vec![SqlParameter::Integer(limit as i64)], limit)
         .await
         .map_err(ReadError::into_error)?;
-    if rows.len() > limit {
-        return Err(CollectionStop::RowLimit.error());
-    }
-    if rows.is_empty() {
+    let Some(first) = rows.first() else {
         return Err(CollectionStop::SourceUnavailable.error());
-    }
+    };
+    let all = crate::row::code(first, ALL_COLUMN)?;
     let mut seen = BTreeSet::new();
-    rows.iter()
+    let largest = rows
+        .iter()
         .map(|row| {
             let sample = decode(row)?;
             if !seen.insert(sample.identity.clone()) {
@@ -133,7 +149,12 @@ pub async fn read<R: SqlServerSession>(reader: &mut R, limit: usize) -> Result<V
             }
             Ok(sample)
         })
-        .collect()
+        .collect::<Result<Vec<_>>>()?;
+    // A server that counts fewer than it shows has no list that anybody can trust.
+    if all < largest.len() as u64 {
+        return Err(invalid_data());
+    }
+    Ok(Clerks { largest, all })
 }
 
 pub fn decode(row: &NativeRow) -> Result<NativeCounterSet> {

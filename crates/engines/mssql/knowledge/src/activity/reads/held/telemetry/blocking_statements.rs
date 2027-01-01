@@ -2,6 +2,7 @@
 use super::super::{
     RequestLocator,
     blocking::{BlockingScope, LARGEST_TEXT},
+    census_scope::CensusScope,
     database_context,
 };
 use super::{ActivityReader, HeldRequest, SqlServerSession};
@@ -47,16 +48,19 @@ impl HeldRequest for StatementRequest {
         reader.observed = true;
         let (before, _) = database_context::read_initial(reader, Detail::Authority).await?;
         BlockingScope::resolve(&before, lookup)?;
-        if !RequestLocator::belongs_to(lookup.origin.as_origin().work(), before.database_id)
-            || !lookup.recorded.iter().all(|work| work.belongs_to(before.database_id))
-        {
+        let (origin, recorded) = (lookup.origin.as_origin(), &lookup.recorded);
+        let scope = CensusScope::of_request(&origin)?;
+        if scope.only_database(before.database_id).is_some_and(|database| {
+            !RequestLocator::belongs_to(origin.work(), database)
+                || !recorded.iter().all(|work| work.belongs_to(database))
+        }) {
             return Err(CollectionStop::SourceChanged.error());
         }
         reader.admit_investigation(&before).await?;
         let texts = reader.read_client_texts(&lookup.recorded).await?;
         let after = database_context::final_proof(reader, &before, Detail::Authority).await?;
         BlockingScope::resolve(&after, lookup)?;
-        let context = before.completed(&after)?;
+        let context = scope.native_context(&before, &after)?;
         Ok((StatementRead { context, texts }, ()))
     }
 }

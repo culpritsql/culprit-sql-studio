@@ -1,5 +1,8 @@
 use super::*;
-use crate::yugabyte::focus_fixture::{foreign_dataset, original_focus};
+use crate::yugabyte::{
+    focus_fixture::{foreign_dataset, original_focus},
+    node_work_tests::node_work_question,
+};
 use culprit_model::{
     error::ErrorCode,
     error_detail::CollectionStop,
@@ -20,6 +23,9 @@ fn driver() -> YugabyteProvider {
     .unwrap()
 }
 fn request(registration: &Registration, budget: CollectionBudget) -> CollectionRequest {
+    if matches!(registration.route, Route::NodeWork) {
+        return CollectionRequest { budget, ..node_work_question() };
+    }
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: match registration.route {
@@ -35,6 +41,18 @@ fn request(registration: &Registration, budget: CollectionBudget) -> CollectionR
         },
         budget,
     }
+}
+
+/// Core decides in which answers it looks for incidents, and no test here plays an answer of these two. The tests of the
+/// running collector cause what they show, or `WITHOUT_A_PROOF` there names it.
+const PLAYED_ONLY_IN_THE_COLLECTOR: [&str; 2] = ["yugabyte.operational", "yugabyte.statement-counters"];
+
+#[test]
+fn a_new_read_that_shows_incidents_first_is_played_here_or_listed() {
+    let mut opening = culprit_yugabyte_host::native::recipes::DECLARED_READS.questions.opening_reads();
+    assert!(opening.remove("yugabyte.activity").is_some(), "one test asks for the polls of all engines");
+    let unplayed: Vec<_> = opening.into_keys().collect();
+    assert_eq!(unplayed, PLAYED_ONLY_IN_THE_COLLECTOR, "ask `is_searched_for_incidents` about its played answer");
 }
 
 #[test]
@@ -92,7 +110,10 @@ fn unsupported_sources_and_shared_subjects_do_not_inherit_postgresql_routes() {
         let mut request = request(registration, CollectionBudget::default());
         request.subject = shared.clone();
         assert!(!accepts(registration, &request));
-        assert_eq!(open(&driver, &request).err().unwrap().code, ErrorCode::Unsupported);
+        // A question names its database, so nobody can ask it about a server.
+        let is_question = matches!(registration.route, Route::NodeWork);
+        let refused = if is_question { ErrorCode::QueryFailed } else { ErrorCode::Unsupported };
+        assert_eq!(open(&driver, &request).err().unwrap().code, refused, "{}", registration.id);
     }
     assert!(
         declarations()
@@ -110,8 +131,8 @@ fn activity_uses_its_existing_native_profile_while_generic_recipes_keep_larger_v
         let bounded = bounded_request(registration, &request);
         bounded.validate().unwrap();
         if matches!(registration.route, Route::Activity) {
-            assert_eq!(bounded.budget.max_queries, 6);
-            assert_eq!(bounded.budget.max_snapshot_rows, 500);
+            assert_eq!(bounded.budget.max_queries, 7, "one of them asks the lock view once more");
+            assert_eq!(bounded.budget.max_snapshot_rows, culprit_protocol::activity::MOST_SESSIONS);
             assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
             assert_eq!(bounded.budget.total_timeout_ms, 5_000);
         } else if matches!(registration.route, Route::MaintenanceProgress) {
@@ -120,8 +141,14 @@ fn activity_uses_its_existing_native_profile_while_generic_recipes_keep_larger_v
             assert_eq!(bounded.budget.page_rows, 1);
             assert_eq!(bounded.budget.statement_timeout_ms, 1_000);
             assert_eq!(bounded.budget.total_timeout_ms, 5_000);
+        } else if matches!(registration.route, Route::NodeWork) {
+            assert_eq!(bounded.budget.max_queries, 8);
+            assert_eq!(bounded.budget.max_snapshot_rows, 1, "one answer for the whole node");
+            assert_eq!(bounded.budget.statement_timeout_ms, 1_500);
+            assert_eq!(bounded.budget.total_timeout_ms, 10_000);
         } else {
-            let own = if registration.is_guarded() { &registration.limit } else { &maximum };
+            let has_its_own = registration.is_guarded() || matches!(registration.route, Route::Operational);
+            let own = if has_its_own { &registration.limit } else { &maximum };
             assert_eq!(&bounded.budget, own, "{}", registration.id);
             assert!(bounded.budget.max_snapshot_rows > CollectionBudget::default().max_snapshot_rows);
         }

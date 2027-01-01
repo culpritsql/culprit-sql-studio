@@ -46,7 +46,7 @@ fn the_grant_of_the_asked_request_is_the_subject_and_the_others_are_peers() {
         partition: context().partition,
         database_writable: Some(true),
         source: culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE.into(),
-        epoch: "synthetic-native-epoch".into(),
+        epoch: Some("synthetic-native-epoch".into()),
         original_observed_at: ASKED_AT.into(),
         statement_identity: original.statement_identity.clone(),
         original,

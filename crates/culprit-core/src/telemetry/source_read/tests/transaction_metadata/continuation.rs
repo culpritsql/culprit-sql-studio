@@ -4,7 +4,7 @@ use super::{
     fixture::{continuation, fresh, trial},
 };
 use culprit_model::SourceState;
-use culprit_postgres_knowledge::transaction_metadata::{PostgresAnswer, prerequisite::PostgresPrerequisite};
+use culprit_postgres_knowledge::source_question::{PostgresAnswer, PostgresPrerequisite};
 use culprit_protocol::{CollectionStop, DiagnosticLifecycle};
 
 #[test]

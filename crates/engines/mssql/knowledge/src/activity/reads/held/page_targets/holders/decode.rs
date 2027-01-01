@@ -9,6 +9,8 @@ use crate::row::{boolean, decode_row, optional_counter, optional_text};
 
 pub struct HolderRead {
     pub frame: ActivityFrame,
+    /// Whether the database takes writes. `None` for a whole server.
+    role: Option<bool>,
     pub task: Option<MssqlPageTaskWait>,
     /// Whether the login has the right that SQL Server documents for tasks. It may show some without it.
     pub documented: bool,
@@ -29,6 +31,7 @@ impl HolderRead {
         port: u16,
         identity: crate::activity::reads::held::IdentityDetail,
         engine: culprit_model::Engine,
+        asked: &CensusScope,
     ) -> Result<Self> {
         if rows.is_empty() || rows.len() >= HOLDER_POINT_ROWS {
             return Err(invalid_data());
@@ -52,7 +55,7 @@ impl HolderRead {
             let ordinal = crate::row::integer(row, "ordinal")?;
             match ordinal {
                 0 => {
-                    let checked = CheckedParticipant::decode(row, true)?;
+                    let checked = CheckedParticipant::with_its_task(row)?;
                     let read = rows::request_with(row, engine, |row| task_waits::decode(row, &context.at))?;
                     let (record, task) = match read {
                         Some((record, task)) => (Some(record), task),
@@ -89,8 +92,8 @@ impl HolderRead {
                     };
                     if owner_rows == 1 {
                         owner = record.filter(|record| {
+                            // Whether it works where the question looks, `foreign_database` says.
                             user_process
-                                && record.facts.scope == ActivityScopeBasis::RequestDatabase
                                 && task.matches_activity_key(&record.facts.key)
                                 && check.selector().is_some_and(|(key, statement)| {
                                     key == record.facts.key
@@ -117,6 +120,7 @@ impl HolderRead {
             return Err(invalid_data());
         }
         Ok(Self {
+            role: context.writable.filter(|_| asked.is_database()),
             frame: ActivityFrame { context, records: record.into_iter().collect() },
             task,
             documented,
@@ -186,7 +190,7 @@ impl HolderRead {
         let retain_owner = relation == PageTaskHolderRelation::QualifiedRequest;
         let point = MssqlPageTaskHolderPoint {
             observed_at: self.frame.context.at.clone(),
-            database_writable: self.frame.context.writable,
+            database_writable: self.role,
             request: checked.request,
             wait: checked.wait,
             holder: MssqlPageTaskHolder {

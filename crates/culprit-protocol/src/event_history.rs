@@ -1,5 +1,6 @@
 //! A retained event and its separately qualified history window.
 
+use chrono::{DateTime, TimeDelta, Utc};
 use culprit_model::{
     Digest, Engine, ErrorCode, MeasurementScope, Profile, Result, parse_utc_instant,
     plan::deadlock::{Deadlock, DeadlockPattern, DeadlockProcess, DeadlockResource, redact_processes_and_resources_in},
@@ -8,6 +9,12 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, time::Duration};
 use ts_rs::TS;
+
+/// An event can need so long until a reader sees it. So a window that goes on with the next read ends this long ago.
+pub const EVENTS_ARRIVE_WITHIN: TimeDelta = TimeDelta::seconds(10);
+
+/// From when until when a read looks for events.
+pub type EventWindow = (DateTime<Utc>, DateTime<Utc>);
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
@@ -34,6 +41,22 @@ pub struct EventHistoryDescription {
     pub unavailable_error: Option<ErrorCode>,
 }
 impl EventHistoryDescription {
+    /// The window of a read on a server where it is `now`. Whoever asked has another clock, and the times of the events are
+    /// the server's. A window that is over there stays as it is, also if it was over only now: whoever asks right after a
+    /// deadlock gets it. If its end is still to come, it ends ten seconds ago, because the next read begins there and some
+    /// sources read nothing twice. If all of it is still to come, it is as long as asked for. A read that goes on from a place
+    /// takes whatever is new, also on a server that is ahead. `None` if the server's time can't be true.
+    pub fn window_on_the_servers_clock(
+        (from, until): EventWindow,
+        goes_on: bool,
+        now: DateTime<Utc>,
+    ) -> Option<EventWindow> {
+        let is_over = !goes_on && until <= now;
+        let end = if is_over { until } else { now.checked_sub_signed(EVENTS_ARRIVE_WITHIN)? };
+        let begin = if from < end { from } else { end.checked_sub_signed(until - from)? };
+        Some((begin, end))
+    }
+
     pub fn is_valid(&self) -> bool {
         self.duration().is_some()
     }
@@ -73,7 +96,7 @@ pub(crate) fn valid_position(position: &str) -> bool {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub struct DeadlockEvent {
-    /// The deadlock's ID, the same as in the app and in a file.
+    /// The ID of the report, the same as in the app and in a file. With a single deadlock in it, that one has it, too.
     pub position: String,
     pub file_id: String,
     pub file_offset: String,
@@ -95,6 +118,13 @@ impl DeadlockEvent {
         }
     }
 
+    /// The deadlocks of this report. A server can write one report for all that it finds at once.
+    pub fn deadlocks(&self, source: &str, scope: MeasurementScope, owner: Engine) -> Result<Vec<Deadlock>> {
+        let explain = |deadlock: &mut Deadlock| Self::explain(deadlock, scope, owner);
+        Ok(self.graph(source, scope, owner)?.separate(explain))
+    }
+
+    /// The whole report as one graph.
     pub fn graph(&self, source: &str, scope: MeasurementScope, owner: Engine) -> Result<Deadlock> {
         if !self.is_valid() {
             return Err(culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source")));
@@ -102,9 +132,13 @@ impl DeadlockEvent {
         let id = Digest::parse(&self.position)?;
         let mut graph =
             Deadlock::with_id(id, source, Some(self.at.clone()), self.processes.clone(), self.resources.clone());
-        culprit_model::deadlock::classify_retained_in(owner.spec(), &mut graph, scope);
-        culprit_model::deadlock::redact_in(&mut graph, owner.spec());
+        Self::explain(&mut graph, scope, owner);
         Ok(graph)
+    }
+
+    fn explain(deadlock: &mut Deadlock, scope: MeasurementScope, owner: Engine) {
+        culprit_model::deadlock::classify_retained_in(owner.spec(), deadlock, scope);
+        culprit_model::deadlock::redact_in(deadlock, owner.spec());
     }
 
     pub fn redact_in(&mut self, profile: &Profile) {
@@ -190,6 +224,32 @@ mod tests {
         history.history_complete = false;
         history.retained_from = None;
         assert!(history.is_valid());
+    }
+
+    #[test]
+    fn a_window_is_on_the_servers_clock_and_only_goes_past_its_end_from_a_place_on() {
+        let at = |time: &str| parse_utc_instant(&format!("2026-03-04T{time}Z")).unwrap();
+        let asked = (at("11:51:50"), at("11:59:50"));
+        for (now, goes_on, from, until) in [
+            ("12:00:07", false, "11:51:50", "11:59:50"),
+            ("12:00:07", true, "11:51:50", "11:59:57"),
+            ("11:59:52", false, "11:51:50", "11:59:50"),
+            ("11:59:50", false, "11:51:50", "11:59:50"),
+            ("11:59:50", true, "11:51:50", "11:59:40"),
+            ("11:59:49.999", false, "11:51:50", "11:59:39.999"),
+            ("11:59:30", false, "11:51:50", "11:59:20"),
+            ("11:59:30", true, "11:51:50", "11:59:20"),
+            ("11:00:00", false, "10:51:50", "10:59:50"),
+            ("11:00:00", true, "10:51:50", "10:59:50"),
+            ("13:00:00", false, "11:51:50", "11:59:50"),
+            ("13:00:00", true, "11:51:50", "12:59:50"),
+        ] {
+            let window = EventHistoryDescription::window_on_the_servers_clock(asked, goes_on, at(now));
+            assert_eq!(window, Some((at(from), at(until))), "it is {now} there and 12:00 here, {goes_on}");
+        }
+        for now in [DateTime::<Utc>::MIN_UTC, DateTime::<Utc>::MIN_UTC + EVENTS_ARRIVE_WITHIN] {
+            assert_eq!(EventHistoryDescription::window_on_the_servers_clock(asked, false, now), None);
+        }
     }
 
     #[test]

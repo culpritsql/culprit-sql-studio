@@ -39,6 +39,10 @@ pub struct MssqlCurrentTypeSchema {
     /// Native UTC point at which this current catalog context was read, not the plan's compilation time.
     pub observed_at: String,
     pub status: MssqlCurrentTypeSchemaStatus,
+    /// The right that shows the table types, if the server said that the login doesn't have it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub missing_right: Option<String>,
     pub module: Option<MssqlCurrentTypeModule>,
     #[serde(deserialize_with = "bounded::<_, _, MAX_MSSQL_CURRENT_TYPE_PARAMETERS>")]
     pub parameters: Vec<MssqlCurrentTypeParameter>,
@@ -127,7 +131,12 @@ pub struct MssqlCurrentTypeIndex {
 
 impl MssqlCurrentTypeSchema {
     pub fn unavailable(observed_at: String, status: MssqlCurrentTypeSchemaStatus) -> Self {
-        Self { observed_at, status, module: None, parameters: Vec::new(), types: Vec::new() }
+        Self { observed_at, status, missing_right: None, module: None, parameters: Vec::new(), types: Vec::new() }
+    }
+
+    pub fn restricted(observed_at: String, missing_right: &str) -> Self {
+        let missing_right = Some(missing_right.to_owned());
+        Self { missing_right, ..Self::unavailable(observed_at, MssqlCurrentTypeSchemaStatus::Restricted) }
     }
 
     /// These names arrive already split by catalog column. Parameters are SQL markers,
@@ -156,6 +165,15 @@ impl MssqlCurrentTypeSchema {
     pub fn is_valid(&self) -> bool {
         if culprit_model::parse_utc_instant(&self.observed_at).is_err()
             || json_size(self, MAX_MSSQL_CURRENT_TYPE_SCHEMA_BYTES).is_err()
+        {
+            return false;
+        }
+        // A reader sees it as it is, so it's the name of a right and nothing else.
+        let is_a_right = |name: &String| {
+            !name.is_empty() && name.bytes().all(|letter| letter.is_ascii_uppercase() || letter == b' ')
+        };
+        if self.missing_right.is_some() && self.status != MssqlCurrentTypeSchemaStatus::Restricted
+            || !self.missing_right.iter().all(is_a_right)
         {
             return false;
         }

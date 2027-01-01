@@ -306,6 +306,28 @@ mod tests {
     }
 
     #[test]
+    fn a_head_whose_last_statement_is_left_out_still_says_who_it_is_and_why_the_text_is_missing() {
+        let refused = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotUnderstood };
+        let mut holder = idle_session("43");
+        holder.open_transactions = Some(1);
+        holder.previous = Some(PreviousRequest::Statement { text: refused });
+        holder.client = Some(ActivityClient {
+            application: Some("billing".into()),
+            user: Some("app".into()),
+            host: Some("web-1".into()),
+        });
+        let mut waiter = request("42");
+        waits_on(&mut waiter, vec![session_owner(&holder)]);
+        let graph = graph(&[waiter, holder]);
+        let head = graph.chains[0].tree.context.as_ref().unwrap();
+        let client = [&head.user, &head.application, &head.host].map(|name| name.as_ref().map(ToString::to_string));
+        assert_eq!((head.id.as_str(), client), ("43", ["app", "billing", "web-1"].map(|name| Some(name.into()))));
+        assert_eq!((&head.sql, head.sql_context), (&None, None));
+        let why = culprit_check_kit::presentation::statement::why_missing(head.sql_unavailable.unwrap()).render();
+        assert!(why.starts_with("The SQL text isn't shown because the server may have refused it"), "{why}");
+    }
+
+    #[test]
     fn a_blocker_without_a_current_statement_shows_its_code_and_no_statement() {
         let batch = CodeContent::Batch { text: DefinitionPayload::from_redacted_text("SELECT 1; SELECT 2".into()) };
         let module = CodeContent::module(NativeIdentity::new("7"), Some("dbo.close_day".into()), None);

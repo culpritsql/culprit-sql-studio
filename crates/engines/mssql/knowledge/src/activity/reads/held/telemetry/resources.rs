@@ -1,4 +1,5 @@
 //! Compiler, memory, task and worker observations retain the evidence needed by their own final check.
+use super::super::census_scope::CensusScope;
 use super::{ActivityReader, HeldProof, HeldRequest, SqlServerSession};
 use crate::request_work::{
     compiler::{CompilerLookup, CompilerRead, MAX_FOCUSED_COMPILER_GATEWAYS},
@@ -6,9 +7,15 @@ use crate::request_work::{
     task_space::TaskSpaceRead,
     workers::{MAX_WORKER_TASKS, MAX_WORKER_WAITERS, WorkerReadScope, WorkerStarvationRead},
 };
-use crate::{local_source::Context, row::invalid_data, statement_texts};
-use culprit_model::{ObservationBounds, Result};
-use culprit_protocol::{CollectionBudget, CollectionStop, LocalResourceReadScope, NativeReadContext};
+use crate::{local_source::Context, row::invalid_data, source_read::definition, statement_texts};
+use culprit_model::{
+    ObservationBounds, Result,
+    coverage::{SourcePart, WhyPartial},
+};
+use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, LocalResourceReadScope, NativeReadContext, source_read::SourceReadExecutionScope,
+};
 
 pub fn compiler_budget(caller: &CollectionBudget) -> CollectionBudget {
     caller.intersection(&CollectionBudget {
@@ -69,8 +76,8 @@ impl HeldRequest for WorkerReadScope {
     type Frame = WorkerStarvationRead;
     type Proof = ();
     async fn observe<S: SqlServerSession>(&self, reader: &mut ActivityReader<S>) -> Result<(Self::Frame, Self::Proof)> {
-        let point = reader.capture_worker_starvation(self).await?;
-        Ok((WorkerStarvationRead { point, unread_counts: reader.unread_of_record() }, ()))
+        let (point, hidden) = reader.capture_worker_starvation(self).await?;
+        Ok((WorkerStarvationRead { point, hidden, unread_counts: reader.unread_of_record() }, ()))
     }
 }
 pub struct TaskSpaceRequest(pub Option<LocalResourceReadScope>);
@@ -91,21 +98,26 @@ impl HeldRequest for TaskSpaceRequest {
         let snapshot = captured.snapshot;
         let context = NativeReadContext {
             target: captured.context.activity.database.clone().into(),
-            partition: captured.context.source_partition()?,
+            partition: captured.partition,
             observed_from: snapshot.observed_from.clone(),
             observed_until: snapshot.observed_until.clone(),
             database_writable: captured.context.activity.writable,
         };
-        if self.0.as_ref().is_some_and(|scope| !scope.matches_context(&context)) {
-            return Err(culprit_protocol::CollectionStop::SourceChanged.error());
+        if let Some(asked) = &self.0 {
+            asked.check_answer(&context, captured.hidden.start())?;
         }
         let proof = TaskProof { owner: captured.context, until: snapshot.observed_until.clone() };
         Ok((
             TaskSpaceRead {
                 context,
                 snapshot,
+                hidden: captured.hidden,
                 unread_counts: captured.unread_counts,
-                complete_scope: !captured.limited && !captured.partly_visible && captured.context_complete,
+                part: if captured.limited {
+                    Some(SourcePart::FirstRows { of: None })
+                } else {
+                    (!captured.context_complete).then_some(SourcePart::Because(WhyPartial::RequestsGone))
+                },
                 failure: captured.failure,
             },
             proof,
@@ -120,9 +132,15 @@ impl HeldProof for TaskProof {
         reader.verify_task_space_context(&proof.owner, &proof.until).await
     }
 }
-pub struct GrantRequest(pub Option<GrantLookup>);
+pub enum GrantRequest {
+    /// Whoever has or awaits memory for a query there.
+    Everybody(CensusScope),
+    /// One request, and everybody who waits for the same memory.
+    About(Box<GrantLookup>),
+}
 pub struct GrantProof {
     owner: Context,
+    scope: CensusScope,
     output_context: Option<NativeReadContext>,
 }
 
@@ -131,28 +149,28 @@ impl HeldRequest for GrantRequest {
     type Frame = GrantRead;
     type Proof = GrantProof;
     async fn observe<S: SqlServerSession>(&self, reader: &mut ActivityReader<S>) -> Result<(Self::Frame, Self::Proof)> {
-        let (captured, participants, texts) = match &self.0 {
-            Some(lookup) => {
+        let (captured, participants, texts) = match self {
+            Self::About(lookup) => {
                 let (capture, selected, texts) = Box::pin(reader.capture_grant_participants(lookup)).await?;
                 (capture, Some(selected), texts)
             }
-            None => (reader.capture_memory().await?, None, None),
+            Self::Everybody(scope) => (reader.capture_memory(scope.clone()).await?, None, None),
         };
         let observed_from =
             if participants.is_some() { captured.owner.activity.at.clone() } else { captured.context.at.clone() };
         let context = NativeReadContext {
-            target: captured.owner.activity.database.clone().into(),
-            partition: captured.owner.source_partition()?,
-            database_writable: captured.owner.activity.writable,
             observed_from,
             observed_until: captured.context.at,
+            ..captured.scope.native_context(&captured.owner, &captured.owner)?
         };
-        let output_context = self.0.as_ref().is_some_and(|lookup| lookup.execution.is_some()).then(|| context.clone());
-        let proof = GrantProof { owner: captured.owner, output_context };
+        let hidden = captured.owner.hides(&captured.owner, &[], &context.partition)?;
+        let output_context = matches!(self, Self::About(lookup) if lookup.execution.is_some()).then(|| context.clone());
+        let proof = GrantProof { owner: captured.owner, scope: captured.scope, output_context };
         Ok((
             GrantRead {
                 context,
                 complete_scope: captured.complete_scope,
+                hidden,
                 participants,
                 choice: captured.choice,
                 grants: captured.observations,
@@ -168,9 +186,13 @@ impl HeldRequest for GrantRequest {
 impl HeldProof for GrantProof {
     async fn verify<S: SqlServerSession>(proof: Option<&Self>, reader: &mut ActivityReader<S>) -> Result<bool> {
         let proof = proof.ok_or_else(invalid_data)?;
-        match reader.verify_memory_context(&proof.owner).await {
+        match reader.verify_memory_context(&proof.owner, &proof.scope).await {
             Ok(current) => match &proof.output_context {
-                Some(original) => Ok(LocalResourceReadScope::from_context(original)?.matches_context(&current)
+                Some(original) => Ok(SourceReadExecutionScope::under(
+                    definition(MssqlQuestion::OutputGrantRetention).policy,
+                    original,
+                )?
+                .is_place_of(&current)
                     && ObservationBounds::new(&original.observed_until, &current.observed_until).is_some()),
                 None => Ok(true),
             },

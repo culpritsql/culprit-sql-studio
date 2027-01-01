@@ -13,7 +13,7 @@ use culprit_model::{
     CaptureIdentity, DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
     error_detail::CollectionStop, plan::digest, t,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, MAX_READ_CONNECTION_ATTEMPTS,
     MAX_READ_CONNECTION_PHASES, MAX_READ_TEMPLATES, NativeReadContext, ReadConnectionOutcome, ReadConnectionStage,

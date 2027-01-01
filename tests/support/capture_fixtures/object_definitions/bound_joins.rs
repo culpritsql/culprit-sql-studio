@@ -1,15 +1,15 @@
 //! Controlled original native facts for replay conformance. This declares evidence; it implements no classifier.
 use super::{
-    CollectionDescription, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceState, TelemetryRecord,
-    cached_definition, cached_payload_plan, cached_payload_sql, hydration_native_inputs, qualified_source,
+    CollectionDescription, ObjectDefinitionFact, SnapshotDataset, SourceState, TelemetryRecord, cached_definition,
+    cached_payload_plan, cached_payload_sql, hydration_native_inputs, qualified_source,
 };
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::Counter;
 use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::plan_cache::definitions::MssqlRelationalInputBinding;
 use culprit_mssql::plan_cache::definitions::scope::{bind_cached_relational_inputs, bind_retained_relational_inputs};
 use culprit_mssql::plan_cache::definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlCurrentTypeSchemaStatus;
 use culprit_mssql_portable::plan::{MssqlCatalogIndexColumn, MssqlObjectIdentity};
 use culprit_mssql_portable::plan::{
@@ -88,9 +88,7 @@ fn bound_join(sql: &str, raw_xml: &str, retained: bool) -> (CollectionDescriptio
             crate::capture_fixtures::MssqlFact::MssqlCachedDefinition(Box::new(definition)),
         ))
     };
-    let record = TelemetryRecord::ObjectDefinition(
-        ObjectDefinitionRecord::new("native-object-definitions".into(), fact).unwrap(),
-    );
+    let record = super::row_of(&source, fact);
     (source, vec![record])
 }
 
@@ -101,6 +99,7 @@ fn current_type_schema(definition: &MssqlCachedDefinition) -> MssqlCurrentTypeSc
     MssqlCurrentTypeSchema {
         observed_at: "2020-01-01T12:00:00.7500000Z".into(),
         status: MssqlCurrentTypeSchemaStatus::Available,
+        missing_right: None,
         module: Some(MssqlCurrentTypeModule {
             identity: MssqlObjectIdentity {
                 database_id: module.database_id,

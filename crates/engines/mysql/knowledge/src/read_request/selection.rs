@@ -4,9 +4,10 @@ use super::{BlockingRequest, CaptureSelection, ReadKind};
 use crate::{
     blocking_capture::BlockingDetail,
     capture_dataset::MysqlCaptureDataset,
+    conflict_losers::ConflictRequest,
     invalid,
     member_log::MemberLogRequest,
-    reads::capture::member_log::MemberLog,
+    reads::capture::{conflict_losers::ConflictLosersRead, member_log::MemberLog},
     source_question::{MysqlMetadataLockFocus, MysqlPrerequisite},
 };
 use culprit_model::Result;
@@ -52,6 +53,16 @@ impl ReadKind {
                 let CollectionSubject::Shared { resource } = &request.subject else { return Err(invalid()) };
                 let asked = MemberLogRequest::about(loss).ok_or_else(invalid)?;
                 Ok(CaptureSelection::GroupMemberLog(Box::new(MemberLog { server: resource.clone(), asked })))
+            }
+            (Self::ConflictLosers, CollectionSelection::SourceRead { focus, .. }) => {
+                let interval = own_proof(focus).and_then(MysqlPrerequisite::given_up_writes).ok_or_else(invalid)?;
+                let CollectionSubject::Shared { resource } = &request.subject else { return Err(invalid()) };
+                let asked = ConflictRequest::about(interval).ok_or_else(invalid)?;
+                Ok(CaptureSelection::ConflictLosers(Box::new(ConflictLosersRead { server: resource.clone(), asked })))
+            }
+            (Self::ReplicaWriters, CollectionSelection::SourceRead { focus, .. }) => {
+                own_proof(focus).and_then(MysqlPrerequisite::stopped_channel).ok_or_else(invalid)?;
+                Ok(CaptureSelection::ReplicaWriters)
             }
             (Self::CurrentRequestWork, _) => {
                 let focus = selection.database_request_focus(DatasetFields::CurrentRequestWork).ok_or_else(invalid)?;

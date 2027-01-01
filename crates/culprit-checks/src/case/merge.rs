@@ -64,6 +64,7 @@ impl Case {
         case.omitted_entries = case.omitted_entries.max(later.omitted_entries);
         case.omitted_edges = case.omitted_edges.max(later.omitted_edges);
         case.omitted_shared_waits = case.omitted_shared_waits.max(later.omitted_shared_waits);
+        case.misses_waiters |= later.misses_waiters;
         case.omits_looks |= later.omits_looks;
         case.shortens_texts |= later.shortens_texts;
         if let Some(line) = later.small_holders {
@@ -683,8 +684,11 @@ fn joined_part(known: &ResponsiblePart, later: &ResponsiblePart) -> Result<Respo
     if let Some(object) = object {
         part = part.on(object)?;
     }
-    match value {
-        Some(value) => part.at(value),
+    if let Some(value) = value {
+        part = part.at(value)?;
+    }
+    match known.used().or(later.used()) {
+        Some(used) => part.reached(used),
         None => Ok(part),
     }
 }

@@ -3,6 +3,7 @@ mod tests {
     use crate::analysis::cases::with_its_case;
     use crate::test_support::captures;
     use culprit_check_kit::who;
+    use culprit_checks::case::{RowsOfFinding, of_finding};
     use culprit_evidence::original_projection::finding::{FindingLinks, FindingRows};
     use culprit_model::{
         NativeIdentity, NativePlanIdentity, NativeQueryIdentity, TelemetryInterval, WaitClass,
@@ -95,11 +96,10 @@ mod tests {
             let read = Some(DefinedQuery { identity, reference: row.inputs[0].clone(), sql });
             let mut finding = row.finding.clone();
             finding.subject.kind = culprit_model::finding::SubjectKind::Query;
-            let case = culprit_checks::case::of_finding(
+            let case = of_finding(
                 &finding,
                 &finding.facts.base,
-                read,
-                None,
+                RowsOfFinding::of_one(read, None),
                 &looked_at(),
                 culprit_check_kit::who::MEASURED_STATEMENT,
                 &[],
@@ -163,6 +163,7 @@ mod tests {
             };
             FamilyMember {
                 object: Some(longest("object", at)),
+                object_lookup: None,
                 plans: (0..4).map(plan).collect(),
                 periods: hours.clone(),
                 query,
@@ -192,8 +193,14 @@ mod tests {
         let measured = Some(beside(&row.inputs[0], key, culprit_model::plan::digest(b"runtime")));
 
         let mut rows = FindingRows::new(&description, row.database.clone(), owner.spec());
-        let (finding, case) =
-            with_its_case(row.finding.clone(), text, measured, &looked_at(), who::MEASURED_STATEMENT, &[]).unwrap();
+        let (finding, case) = with_its_case(
+            row.finding.clone(),
+            RowsOfFinding::of_one(text, measured),
+            &looked_at(),
+            who::MEASURED_STATEMENT,
+            &[],
+        )
+        .unwrap();
         rows.admit(&row.finding, row.identity.clone(), finding, case, links(&row.inputs)).unwrap();
         let saved = rows.finish().remove(0);
         assert!(saved.is_valid());

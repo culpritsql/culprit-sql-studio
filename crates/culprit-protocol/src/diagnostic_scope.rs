@@ -3,7 +3,12 @@ use crate::{
     ActivityPopulation, CollectionTarget, DiagnosticScopeKey, SourcePartition, TelemetryRange, capture_digest,
     invalid_page, valid_key,
 };
-use culprit_model::{Result, derived_diagnosis::CollectedQueryPopulation, time::ObservationBounds};
+use culprit_model::{
+    MeasurementScope, Result,
+    coverage::{HiddenStart, UnplacedAnswer},
+    derived_diagnosis::CollectedQueryPopulation,
+    time::ObservationBounds,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -60,6 +65,11 @@ impl<Source: DiagnosticSource> DiagnosticPopulation<Source> {
 }
 
 impl<Source> DiagnosticPopulation<Source> {
+    /// Whether a read saw it as it was at that moment. Everything else is a history that the server keeps.
+    pub fn is_of_one_moment(&self) -> bool {
+        matches!(self, Self::Activity { .. } | Self::Source { range: TelemetryRange::Current, .. })
+    }
+
     /// Whose hours these are. `None` if the incident isn't about the hours of a history.
     pub fn history(&self) -> Option<&CollectedQueryPopulation> {
         match self {
@@ -86,8 +96,72 @@ pub struct DiagnosticScope<Source> {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub only_writer: bool,
+    /// The server hides when it was started, and its engine says that its sessions can be followed all the same. As with
+    /// `only_writer`, it says nothing about who that is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hidden_start: Option<Box<HiddenStart>>,
+}
+/// What the poll that opened an incident found out besides who its scope is. It isn't in the key, and two incidents of one
+/// scope can differ in it. One opened before a failover and the other one after it, for example.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SeenAtOpening {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    only_writer: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hidden_start: Option<Box<HiddenStart>>,
+}
+
+impl SeenAtOpening {
+    pub fn is_nothing(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl<Source> DiagnosticScope<Source> {
+    /// Who this is. A new field has to be decided here: what only one poll found out isn't part of it.
+    fn who(
+        &self,
+    ) -> (&CollectionTarget, &SourcePartition, &str, &DiagnosticPopulation<Source>, MeasurementScope, &Option<String>)
+    {
+        let Self {
+            target,
+            partition,
+            source,
+            population,
+            measurement_scope,
+            native_epoch,
+            only_writer: _,
+            hidden_start: _,
+        } = self;
+        (target, partition, source, population, *measurement_scope, native_epoch)
+    }
+
+    /// Who this is, and what else its poll found out.
+    pub fn apart(&self) -> (Self, SeenAtOpening)
+    where
+        Source: Clone,
+    {
+        let seen = SeenAtOpening { only_writer: self.only_writer, hidden_start: self.hidden_start.clone() };
+        (self.with_seen(SeenAtOpening::default()), seen)
+    }
+
+    /// The scope of the incident whose poll found this out.
+    pub fn with_seen(&self, seen: SeenAtOpening) -> Self
+    where
+        Source: Clone,
+    {
+        let SeenAtOpening { only_writer, hidden_start } = seen;
+        Self { only_writer, hidden_start, ..self.clone() }
+    }
 }
 impl<Source> DiagnosticScope<Source> {
+    /// Whether a session that this scope names is the same one in the next poll of it.
+    pub fn follows_sessions(&self) -> bool {
+        self.partition.names_a_run(self.native_epoch.as_deref(), self.hidden_start.as_deref())
+    }
+
     /// Whether one incident can name captures with these two scope IDs. As with one ID, this alone proves nothing about a
     /// scope that outlives a run.
     pub(crate) fn spans_receipts(&self, first: &str, other: &str) -> bool {
@@ -101,7 +175,7 @@ impl<Source> DiagnosticScope<Source> {
     /// The question retains its resource and generation even when its route changes.
     pub fn matches_participant<Row>(&self, focus: &crate::activity::ActivityRequestFocus<Row>) -> bool {
         self.source == focus.source
-            && self.native_epoch.as_deref() == Some(focus.epoch.as_str())
+            && self.native_epoch == focus.epoch
             && self.partition == focus.partition
             && self.target.same_resource(&focus.target)
     }
@@ -117,12 +191,30 @@ impl<Source> DiagnosticScope<Source> {
     }
 
     /// The same scope in the run of the server that this request was seen in. Whether it's the same server is for the
-    /// caller to check.
-    pub fn in_the_run_of<Row>(&self, focus: &crate::activity::ActivityRequestFocus<Row>) -> Self
+    /// caller to check. `answer` is what the server said if it hid its start from this request's poll.
+    pub fn in_the_run_of<Row>(
+        &self,
+        focus: &crate::activity::ActivityRequestFocus<Row>,
+        answer: Option<&UnplacedAnswer>,
+    ) -> Self
     where
         Source: Clone,
     {
-        Self { partition: focus.partition.clone(), native_epoch: Some(focus.epoch.clone()), ..self.clone() }
+        self.in_run(focus.partition.clone(), focus.epoch.clone(), answer)
+    }
+
+    pub(crate) fn in_run(
+        &self,
+        partition: SourcePartition,
+        native_epoch: Option<String>,
+        answer: Option<&UnplacedAnswer>,
+    ) -> Self
+    where
+        Source: Clone,
+    {
+        let answer = answer.filter(|_| native_epoch.is_none());
+        let hidden_start = answer.map(|answer| Box::new(HiddenStart { answer: answer.clone(), ran_since: None }));
+        Self { partition, native_epoch, hidden_start, ..self.clone() }
     }
 }
 impl<Source: DiagnosticSource> DiagnosticScope<Source> {
@@ -137,6 +229,9 @@ impl<Source: DiagnosticSource> DiagnosticScope<Source> {
                 SourcePartition::Target => true,
                 SourcePartition::InstanceLocal { epoch, .. } => epoch == &self.native_epoch,
             }
+            && self.hidden_start.as_ref().is_none_or(|start| {
+                start.is_valid() && self.native_epoch.is_none() && self.partition.member().is_some()
+            })
     }
     /// Unknown actor visibility is never recovery. The source must have read this generation
     /// to the end, or have counted whom it left out.
@@ -144,8 +239,7 @@ impl<Source: DiagnosticSource> DiagnosticScope<Source> {
         matches!(self.population, DiagnosticPopulation::Activity { .. })
             && self.source == read.coverage.source
             && self.is_valid()
-            && self.native_epoch.is_some()
-            && self.partition.is_qualified()
+            && self.follows_sessions()
             && read.can_show_absence()
     }
 
@@ -278,14 +372,18 @@ impl<Source: DiagnosticSource> DiagnosticScopeKey for DiagnosticScope<Source> {
     fn scope_key(&self) -> Result<String> {
         self.key()
     }
+    fn names_the_same(&self, other: &Self) -> bool {
+        self.who() == other.who()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{DiagnosticPeriod, DiagnosticPopulation, DiagnosticScope, DiagnosticSource};
-    use crate::{SourcePartition, TelemetryRange};
+    use crate::{DiagnosticScopeKey, SourcePartition, TelemetryRange};
     use culprit_model::{
-        DatabaseIdentity, EngineId, MeasurementScope, NativeIdentity, TelemetryInterval,
+        DatabaseIdentity, EngineId, MeasurementScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
+        TelemetryInterval, UnplacedAnswer, UtcInstant, coverage::HiddenStart,
         derived_diagnosis::CollectedQueryPopulation,
     };
     use serde::Serialize;
@@ -336,6 +434,41 @@ mod tests {
         assert!(is_valid(CollectedQueryPopulation::Population { identity: identity("primary") }));
         assert!(!is_valid(CollectedQueryPopulation::Population { identity: identity("") }));
         assert!(!is_valid(CollectedQueryPopulation::Unknown));
+    }
+
+    #[test]
+    fn what_a_poll_found_out_is_told_apart_from_who_the_scope_is() {
+        let hidden = |minute: u32| HiddenStart {
+            answer: UnplacedAnswer::new("start", None).needs("a role"),
+            ran_since: UtcInstant::parse(&format!("2026-03-01T10:{minute:02}:00Z")).ok(),
+        };
+        // Only a named server can hide its start.
+        let member = SharedResourceIdentity {
+            engine: EngineId::from_static("fixture-first"),
+            kind: SharedResourceKind::Instance,
+            namespace: NativeIdentity::new("server"),
+            native: NativeIdentity::new("first"),
+        };
+        let partition = SourcePartition::InstanceLocal { member: Some(member), epoch: None };
+        let plain = DiagnosticScope { partition, native_epoch: None, ..database_scope() };
+        let writer = DiagnosticScope { only_writer: true, ..plain.clone() };
+        let first = DiagnosticScope { hidden_start: Some(Box::new(hidden(1))), ..plain.clone() };
+        let second = DiagnosticScope { hidden_start: Some(Box::new(hidden(2))), ..writer.clone() };
+        for scope in [&plain, &writer, &first, &second] {
+            assert!(plain.names_the_same(scope));
+            assert_eq!(plain.key().unwrap(), scope.key().unwrap());
+            let (who, seen) = scope.apart();
+            assert_eq!(who, plain);
+            assert_eq!(who.with_seen(seen), *scope);
+        }
+        assert!(plain.apart().1.is_nothing());
+        for other in [
+            DiagnosticScope { partition: SourcePartition::Target, ..plain.clone() },
+            DiagnosticScope { source: "another".into(), ..plain.clone() },
+        ] {
+            assert!(!plain.names_the_same(&other));
+            assert_ne!(plain.key().unwrap(), other.key().unwrap());
+        }
     }
 
     /// The receipts of an hour are the same, whatever they're used for.
@@ -408,6 +541,7 @@ mod tests {
             measurement_scope: MeasurementScope::Database,
             native_epoch: Some("first".into()),
             only_writer: false,
+            hidden_start: None,
         }
     }
 

@@ -1,0 +1,119 @@
+<event name="xml_deadlock_report" package="sqlserver" timestamp="2026-12-30T22:16:04.607Z"><data name="xml_report"><value><deadlock>
+ <victim-list>
+  <victimProcess id="processf88356868"/>
+  <victimProcess id="processf98b94478"/>
+ </victim-list>
+ <process-list>
+  <process id="processf88356868" taskpriority="0" logused="240" waitresource="KEY: 5:72057594047234048 (8a66415d54f6)" waittime="826" ownerId="8139" transactionname="user_transaction" lasttranstarted="2026-12-30T22:16:03.277" XDES="0xf95ed4480" lockMode="X" schedulerid="1" kpid="1288" status="suspended" spid="85" sbid="0" ecid="0" priority="0" trancount="2" lastbatchstarted="2026-12-30T22:16:03.277" lastbatchcompleted="2026-12-30T22:16:03.277" lastattention="1900-01-01T00:00:00.277" clientapp="measured collision" hostname="worker-1" hostpid="0" loginname="sa" isolationlevel="read committed (2)" xactid="8139" currentdb="5" currentdbname="measured" lockTimeout="4294967295" clientoption1="673185824" clientoption2="128056">
+   <executionStack>
+    <frame procname="adhoc" line="1" stmtstart="114" stmtend="278" sqlhandle="0x020000009b7464156feeb86aba7fa46557cc2502d740c6fe0000000000000000000000000000000000000000">
+unknown    </frame>
+    <frame procname="adhoc" line="1" stmtstart="242" stmtend="390" sqlhandle="0x02000000fc49810f167568c875ed976be2d780ded57c29760000000000000000000000000000000000000000">
+unknown    </frame>
+   </executionStack>
+   <inputbuf>
+SET NOCOUNT ON; BEGIN TRY BEGIN TRAN; UPDATE app.locked SET value += 1 WHERE id = 100 + 1; WAITFOR DELAY &apos;00:00:00.500&apos;; UPDATE app.locked SET value += 1 WHERE id = 100 + (1 / 3) * 3 + (1 + 1) % 3; COMMIT; END TRY BEGIN CATCH IF @@TRANCOUNT &gt; 0 ROLLBACK; END CATCH   </inputbuf>
+  </process>
+  <process id="processf98b9e868" taskpriority="0" logused="240" waitresource="KEY: 5:72057594047234048 (931e04457546)" waittime="825" ownerId="8145" transactionname="user_transaction" lasttranstarted="2026-12-30T22:16:03.277" XDES="0xf95ed8480" lockMode="X" schedulerid="1" kpid="1328" status="suspended" spid="86" sbid="0" ecid="0" priority="0" trancount="2" lastbatchstarted="2026-12-30T22:16:03.277" lastbatchcompleted="2026-12-30T22:16:03.277" lastattention="1900-01-01T00:00:00.277" clientapp="measured collision" hostname="worker-1" hostpid="0" loginname="sa" isolationlevel="read committed (2)" xactid="8145" currentdb="5" currentdbname="measured" lockTimeout="4294967295" clientoption1="673185824" clientoption2="128056">
+   <executionStack>
+    <frame procname="adhoc" line="1" stmtstart="114" stmtend="278" sqlhandle="0x020000009b7464156feeb86aba7fa46557cc2502d740c6fe0000000000000000000000000000000000000000">
+unknown    </frame>
+    <frame procname="adhoc" line="1" stmtstart="242" stmtend="390" sqlhandle="0x02000000f570cf07d2bd10576b4113fb3dc683224942bdf00000000000000000000000000000000000000000">
+unknown    </frame>
+   </executionStack>
+   <inputbuf>
+SET NOCOUNT ON; BEGIN TRY BEGIN TRAN; UPDATE app.locked SET value += 1 WHERE id = 100 + 2; WAITFOR DELAY &apos;00:00:00.500&apos;; UPDATE app.locked SET value += 1 WHERE id = 100 + (2 / 3) * 3 + (2 + 1) % 3; COMMIT; END TRY BEGIN CATCH IF @@TRANCOUNT &gt; 0 ROLLBACK; END CATCH   </inputbuf>
+  </process>
+  <process id="processf98b94478" taskpriority="0" logused="240" waitresource="KEY: 5:72057594047234048 (036044d86810)" waittime="996" ownerId="8101" transactionname="user_transaction" lasttranstarted="2026-12-30T22:16:03.107" XDES="0xf98d00480" lockMode="X" schedulerid="2" kpid="1164" status="suspended" spid="75" sbid="0" ecid="0" priority="0" trancount="2" lastbatchstarted="2026-12-30T22:16:03.107" lastbatchcompleted="2026-12-30T22:16:03.107" lastattention="1900-01-01T00:00:00.107" clientapp="measured collision" hostname="worker-1" hostpid="0" loginname="sa" isolationlevel="read committed (2)" xactid="8101" currentdb="5" currentdbname="measured" lockTimeout="4294967295" clientoption1="673185824" clientoption2="128056">
+   <executionStack>
+    <frame procname="adhoc" line="1" stmtstart="114" stmtend="278" sqlhandle="0x020000009b7464156feeb86aba7fa46557cc2502d740c6fe0000000000000000000000000000000000000000">
+unknown    </frame>
+    <frame procname="adhoc" line="1" stmtstart="242" stmtend="390" sqlhandle="0x02000000fd01ea1f6a2d26330ffe9f86b80bd9cf450d877c0000000000000000000000000000000000000000">
+unknown    </frame>
+   </executionStack>
+   <inputbuf>
+SET NOCOUNT ON; BEGIN TRY BEGIN TRAN; UPDATE app.locked SET value += 1 WHERE id = 100 + 4; WAITFOR DELAY &apos;00:00:00.500&apos;; UPDATE app.locked SET value += 1 WHERE id = 100 + (4 / 3) * 3 + (4 + 1) % 3; COMMIT; END TRY BEGIN CATCH IF @@TRANCOUNT &gt; 0 ROLLBACK; END CATCH   </inputbuf>
+  </process>
+  <process id="processf98b9e478" taskpriority="0" logused="240" waitresource="KEY: 5:72057594047234048 (732a2acab1fa)" waittime="938" ownerId="8111" transactionname="user_transaction" lasttranstarted="2026-12-30T22:16:03.167" XDES="0xf809c8480" lockMode="X" schedulerid="4" kpid="1324" status="suspended" spid="83" sbid="0" ecid="0" priority="0" trancount="2" lastbatchstarted="2026-12-30T22:16:03.163" lastbatchcompleted="2026-12-30T22:16:03.167" lastattention="1900-01-01T00:00:00.167" clientapp="measured collision" hostname="worker-1" hostpid="0" loginname="sa" isolationlevel="read committed (2)" xactid="8111" currentdb="5" currentdbname="measured" lockTimeout="4294967295" clientoption1="673185824" clientoption2="128056">
+   <executionStack>
+    <frame procname="adhoc" line="1" stmtstart="114" stmtend="278" sqlhandle="0x020000009b7464156feeb86aba7fa46557cc2502d740c6fe0000000000000000000000000000000000000000">
+unknown    </frame>
+    <frame procname="adhoc" line="1" stmtstart="242" stmtend="390" sqlhandle="0x02000000f68a9a184386b42896731133e688875833b36f620000000000000000000000000000000000000000">
+unknown    </frame>
+   </executionStack>
+   <inputbuf>
+SET NOCOUNT ON; BEGIN TRY BEGIN TRAN; UPDATE app.locked SET value += 1 WHERE id = 100 + 5; WAITFOR DELAY &apos;00:00:00.500&apos;; UPDATE app.locked SET value += 1 WHERE id = 100 + (5 / 3) * 3 + (5 + 1) % 3; COMMIT; END TRY BEGIN CATCH IF @@TRANCOUNT &gt; 0 ROLLBACK; END CATCH   </inputbuf>
+  </process>
+  <process id="processf9269c478" taskpriority="0" logused="240" waitresource="KEY: 5:72057594047234048 (fa2c2f4f8d1c)" waittime="1025" ownerId="8097" transactionname="user_transaction" lasttranstarted="2026-12-30T22:16:03.077" XDES="0xf8b860480" lockMode="X" schedulerid="3" kpid="1280" status="suspended" spid="82" sbid="0" ecid="0" priority="0" trancount="2" lastbatchstarted="2026-12-30T22:16:03.077" lastbatchcompleted="2026-12-30T22:16:03.077" lastattention="1900-01-01T00:00:00.077" clientapp="measured collision" hostname="worker-1" hostpid="0" loginname="sa" isolationlevel="read committed (2)" xactid="8097" currentdb="5" currentdbname="measured" lockTimeout="4294967295" clientoption1="673185824" clientoption2="128056">
+   <executionStack>
+    <frame procname="adhoc" line="1" stmtstart="114" stmtend="278" sqlhandle="0x020000009b7464156feeb86aba7fa46557cc2502d740c6fe0000000000000000000000000000000000000000">
+unknown    </frame>
+    <frame procname="adhoc" line="1" stmtstart="242" stmtend="390" sqlhandle="0x02000000f61c6109312cd8311987286d455f9ea3cee18b7a0000000000000000000000000000000000000000">
+unknown    </frame>
+   </executionStack>
+   <inputbuf>
+SET NOCOUNT ON; BEGIN TRY BEGIN TRAN; UPDATE app.locked SET value += 1 WHERE id = 100 + 3; WAITFOR DELAY &apos;00:00:00.500&apos;; UPDATE app.locked SET value += 1 WHERE id = 100 + (3 / 3) * 3 + (3 + 1) % 3; COMMIT; END TRY BEGIN CATCH IF @@TRANCOUNT &gt; 0 ROLLBACK; END CATCH   </inputbuf>
+  </process>
+  <process id="processf9269cc58" taskpriority="0" logused="240" waitresource="KEY: 5:72057594047234048 (6a526fd2904a)" waittime="827" ownerId="8118" transactionname="user_transaction" lasttranstarted="2026-12-30T22:16:03.277" XDES="0xf8034c480" lockMode="X" schedulerid="1" kpid="1060" status="suspended" spid="84" sbid="0" ecid="0" priority="0" trancount="2" lastbatchstarted="2026-12-30T22:16:03.273" lastbatchcompleted="2026-12-30T22:16:03.220" lastattention="1900-01-01T00:00:00.220" clientapp="measured collision" hostname="worker-1" hostpid="0" loginname="sa" isolationlevel="read committed (2)" xactid="8118" currentdb="5" currentdbname="measured" lockTimeout="4294967295" clientoption1="673185824" clientoption2="128056">
+   <executionStack>
+    <frame procname="adhoc" line="1" stmtstart="114" stmtend="278" sqlhandle="0x020000009b7464156feeb86aba7fa46557cc2502d740c6fe0000000000000000000000000000000000000000">
+unknown    </frame>
+    <frame procname="adhoc" line="1" stmtstart="242" stmtend="390" sqlhandle="0x02000000fc46852e1356bd69645c762542dbf8d9a4f6277d0000000000000000000000000000000000000000">
+unknown    </frame>
+   </executionStack>
+   <inputbuf>
+SET NOCOUNT ON; BEGIN TRY BEGIN TRAN; UPDATE app.locked SET value += 1 WHERE id = 100 + 0; WAITFOR DELAY &apos;00:00:00.500&apos;; UPDATE app.locked SET value += 1 WHERE id = 100 + (0 / 3) * 3 + (0 + 1) % 3; COMMIT; END TRY BEGIN CATCH IF @@TRANCOUNT &gt; 0 ROLLBACK; END CATCH   </inputbuf>
+  </process>
+ </process-list>
+ <resource-list>
+  <keylock hobtid="72057594047234048" dbid="5" objectname="measured.app.locked" indexname="PK__locked__3213E83FC70E30D6" id="lockf80762b80" mode="X" associatedObjectId="72057594047234048">
+   <owner-list>
+    <owner id="processf98b9e868" mode="X"/>
+   </owner-list>
+   <waiter-list>
+    <waiter id="processf88356868" mode="X" requestType="wait"/>
+   </waiter-list>
+  </keylock>
+  <keylock hobtid="72057594047234048" dbid="5" objectname="measured.app.locked" indexname="PK__locked__3213E83FC70E30D6" id="lockf80740900" mode="X" associatedObjectId="72057594047234048">
+   <owner-list>
+    <owner id="processf9269cc58" mode="X"/>
+   </owner-list>
+   <waiter-list>
+    <waiter id="processf98b9e868" mode="X" requestType="wait"/>
+   </waiter-list>
+  </keylock>
+  <keylock hobtid="72057594047234048" dbid="5" objectname="measured.app.locked" indexname="PK__locked__3213E83FC70E30D6" id="lockf80762d00" mode="X" associatedObjectId="72057594047234048">
+   <owner-list>
+    <owner id="processf98b9e478" mode="X"/>
+   </owner-list>
+   <waiter-list>
+    <waiter id="processf98b94478" mode="X" requestType="wait"/>
+   </waiter-list>
+  </keylock>
+  <keylock hobtid="72057594047234048" dbid="5" objectname="measured.app.locked" indexname="PK__locked__3213E83FC70E30D6" id="lockf8075de00" mode="X" associatedObjectId="72057594047234048">
+   <owner-list>
+    <owner id="processf9269c478" mode="X"/>
+   </owner-list>
+   <waiter-list>
+    <waiter id="processf98b9e478" mode="X" requestType="wait"/>
+   </waiter-list>
+  </keylock>
+  <keylock hobtid="72057594047234048" dbid="5" objectname="measured.app.locked" indexname="PK__locked__3213E83FC70E30D6" id="lockf99001700" mode="X" associatedObjectId="72057594047234048">
+   <owner-list>
+    <owner id="processf98b94478" mode="X"/>
+   </owner-list>
+   <waiter-list>
+    <waiter id="processf9269c478" mode="X" requestType="wait"/>
+   </waiter-list>
+  </keylock>
+  <keylock hobtid="72057594047234048" dbid="5" objectname="measured.app.locked" indexname="PK__locked__3213E83FC70E30D6" id="lockf8075dc00" mode="X" associatedObjectId="72057594047234048">
+   <owner-list>
+    <owner id="processf88356868" mode="X"/>
+   </owner-list>
+   <waiter-list>
+    <waiter id="processf9269cc58" mode="X" requestType="wait"/>
+   </waiter-list>
+  </keylock>
+ </resource-list>
+</deadlock>
+</value></data></event>

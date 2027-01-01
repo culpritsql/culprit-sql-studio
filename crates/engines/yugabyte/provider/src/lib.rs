@@ -12,6 +12,7 @@ mod leaving;
 use culprit_yugabyte_knowledge::plan_capture as native_plan;
 use culprit_yugabyte_knowledge::reads::{history, probe, trust};
 pub use native_plan::YugabytePlan;
+mod node_work;
 mod paged;
 mod progress;
 mod read;
@@ -23,6 +24,8 @@ pub use culprit_yugabyte_knowledge::scan_sources as sources;
 mod telemetry;
 #[cfg(test)]
 mod tests;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod troubles;
 mod waits;
 mod wire;
 
@@ -72,6 +75,7 @@ pub struct YugabyteProvider {
     environment: Environment,
     last_statements: paged::LastStatements,
     last_blockers: telemetry::activity::LastBlockers,
+    last_silence: telemetry::operational::LastSilence,
     /// What the reads before have learned, wherever the host keeps it.
     seen: LastRead<dyn SeenStatements>,
 }
@@ -97,6 +101,7 @@ impl YugabyteProvider {
             environment: spec.environment,
             last_statements: Default::default(),
             last_blockers: Default::default(),
+            last_silence: Default::default(),
             seen: Default::default(),
         })
     }
@@ -260,6 +265,7 @@ impl YugabyteProvider {
 pub use approval::ReadApproval;
 pub use culprit_yugabyte_knowledge::paged_capture::{PageRead, SchemaRead};
 pub use culprit_yugabyte_knowledge::reads::recipes;
+pub use node_work::NodeWorkReader;
 pub use paged::PageReader;
 pub use progress::ProgressReader;
 pub use telemetry::activity::ActivityReader;
@@ -284,12 +290,20 @@ impl YugabyteProvider {
     ) -> ProgressReader {
         ProgressReader::new(self.connector.clone(), origin, budget)
     }
+    pub fn read_node_work(
+        &self,
+        request: culprit_yugabyte_knowledge::node_work::NodeWorkRequest,
+        budget: &culprit_protocol::CollectionBudget,
+        approval: ReadApproval,
+    ) -> NodeWorkReader {
+        NodeWorkReader::new(self.connector.clone(), request, budget, approval)
+    }
     pub fn read_operational(
         &self,
         budget: &culprit_protocol::CollectionBudget,
         approval: ReadApproval,
     ) -> OperationalReader {
-        OperationalReader::new(self.connector.clone(), budget, approval)
+        OperationalReader::new(self.connector.clone(), budget, approval, self.last_silence.clone())
     }
 }
 

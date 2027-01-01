@@ -2,9 +2,13 @@
   "_meta": {
     "source_hashes": {
       "model.observation.source.ysql": "acab4e92475c2359267b045ba894b046760c5b6b7abf0167bd86f4462eb9e1fa",
-      "model.workload.source.ysql": "f6b1e005e9bb24fdf5cdff95cd0e765192b351a00e36567999848b62e679f090"
+      "model.workload.source.ysql": "f6b1e005e9bb24fdf5cdff95cd0e765192b351a00e36567999848b62e679f090",
+      "provider.yugabyte.coverage.no_global_views": "2748a20b788733b01f617e714c11f9f639a3679f9913cf6ca30f1985d0ecd637",
+      "provider.yugabyte.switched_off.plans": "7bbf25a362fc5d4a03b16d6aa20fd13d14b44c81879a296352e13ef5c111d4e9"
     }
   },
   "model.observation.source.ysql": "{relation, select, yb_active_session_history {yb_active_session_history} yb_pg_stat_plans {yb_pg_stat_plans} yb_terminated_queries {yb_terminated_queries} other {[redacted]}}（{scope, select, cluster {構成済みクラスタービュー} node {ノード {node}} other {ノード識別情報不明}}）{limited, select, yes {、ロール {role} のみ} other {}}",
-  "model.workload.source.ysql": "YSQL pg_stat_statements {scope, select, cluster {（クラスター）} node {（ノード {node}）} other {（ノード識別情報不明）}}{limited, select, yes {・ロール {role} のみ} other {}}"
+  "model.workload.source.ysql": "YSQL pg_stat_statements {scope, select, cluster {（クラスター）} node {（ノード {node}）} other {（ノード識別情報不明）}}{limited, select, yes {・ロール {role} のみ} other {}}",
+  "provider.yugabyte.coverage.no_global_views": "このリリースの YugabyteDB にはクラスター全体のビューがないため、有効にすることはできません。",
+  "provider.yugabyte.switched_off.plans": "ここでは、ステートメントがどのプランを使ったかを Culprit は確認できません。サーバーがプランを残すのは {setting} が all または top の間だけで、現在は none です。管理者は、次のステートメントで、その後に始まるすべてのセッションについて有効にできます: {at_once} 各 YB-TServer のフラグでも、次回の起動から同じ効果があります: {configuration}。Culprit が自分で設定を変更することはありません。"
 }

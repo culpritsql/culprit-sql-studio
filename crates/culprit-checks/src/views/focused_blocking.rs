@@ -101,6 +101,10 @@ impl<Row: ActivityFrameEntry, Source> FocusedClosure<'_, '_, Row, Source> {
                 participants = MessageValue::Digits(result.closure.max_participants.to_string())
             )));
         }
+        if let Some(missing) = result.closure.missing {
+            let count = MessageValue::Count(f64::from(missing));
+            limitations.push(ReportText::from(message!("view.blocking.limit.missing", count = count)));
+        }
         if relationships.iter().any(|edge| !edge.owner_observed) {
             limitations.push(ReportText::from(message!("view.blocking.limit.owner_context")));
         }

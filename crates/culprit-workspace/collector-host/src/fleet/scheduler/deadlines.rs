@@ -3,6 +3,7 @@
 use super::{
     BTreeMap, CollectionBudget, Duration, FleetSchedule, FocusStatus, FocusedAdmission, FocusedJob, Moment, NextBatch,
     RESOURCE_GAP, ScheduleClass, ScheduledCollection, ScheduledJob, Scheduler, native_reservation, poll_gaps,
+    pressure::TurnsPastLoad,
 };
 use std::cmp::Ordering;
 
@@ -154,6 +155,7 @@ pub(super) struct PeriodicDeadlines<'a> {
     a_question_was_last: bool,
     /// Whether a question about a live request could start if the polls left it a place, and a read had the last turn.
     a_question_is_waiting: bool,
+    pub(super) past_load: TurnsPastLoad<'a>,
 }
 
 impl PeriodicDeadlines<'_> {
@@ -197,7 +199,7 @@ impl PeriodicDeadlines<'_> {
     }
 
     /// From when on a read starts although a poll behind it could be too late.
-    fn starts_anyway_at<N>(&self, pending: &ScheduledJob<N>) -> Option<Duration> {
+    pub(super) fn starts_anyway_at<N>(&self, pending: &ScheduledJob<N>) -> Option<Duration> {
         if self.a_poll_is_waiting || self.a_question_is_waiting {
             return None;
         }
@@ -347,7 +349,8 @@ impl<N: Clone + Eq> Scheduler<N> {
             return next;
         }
         let polls = self.jobs.iter().filter(|job| peer(job) && !self.is_held(&job.job));
-        let mut polls = polls.map(|job| self.periodic_ready_at(job));
+        let turns = self.turns_past_load();
+        let mut polls = polls.map(|job| self.ready_in_turn_at(job, &turns));
         let Some(anchor) = polls.next().filter(|due| now < *due && *due < next) else {
             return next;
         };
@@ -407,12 +410,13 @@ impl<N: Clone + Eq> Scheduler<N> {
     }
 
     pub(super) fn periodic_deadlines(&self) -> PeriodicDeadlines<'_> {
-        let mut deadlines = PeriodicDeadlines { free_by: self.free_by(), ..Default::default() };
+        let turns = self.turns_past_load();
+        let mut deadlines = PeriodicDeadlines { free_by: self.free_by(&turns), ..Default::default() };
         for (resource, pool) in &self.resources {
             deadlines.last_reads.insert(resource.as_str(), pool.last_reads);
         }
         for pending in self.jobs.iter().filter(|pending| !self.is_held(&pending.job)) {
-            let ready = self.periodic_ready_at(pending);
+            let ready = self.ready_in_turn_at(pending, &turns);
             let due = ready.max(pending.protected_deadline);
             let class = ScheduleClass::for_schedule(&pending.job.schedule);
             if pending.attempts > 0 {
@@ -429,23 +433,30 @@ impl<N: Clone + Eq> Scheduler<N> {
                 deadlines.heavy.protect(&pending.job.resource, due, RESOURCE_GAP);
             }
         }
+        deadlines.past_load = turns;
         deadlines
+    }
+
+    fn poll_schedules(&self) -> impl Iterator<Item = &FleetSchedule<N>> {
+        self.jobs
+            .iter()
+            .filter(|pending| !self.is_held(&pending.job))
+            .map(|pending| &pending.job.schedule)
+            .filter(|schedule| ScheduleClass::for_schedule(schedule) == ScheduleClass::Incident)
+    }
+
+    /// The period of the polls that run the most often, in seconds. The free time between them comes back after it.
+    pub(super) fn poll_round(&self) -> Option<u32> {
+        self.poll_schedules().map(|poll| poll.every_seconds).min()
     }
 
     /// Whether a read of this size fits between the polls at all. All reads share one slot, so the polls of every pool
     /// count, and their timers move until the free time of a round is in one place.
     pub fn leaves_gap(&self, budget: &CollectionBudget) -> bool {
-        let polls = self
-            .jobs
-            .iter()
-            .filter(|pending| !self.is_held(&pending.job))
-            .map(|pending| &pending.job.schedule)
-            .filter(|schedule| ScheduleClass::for_schedule(schedule) == ScheduleClass::Incident)
-            .collect::<Vec<_>>();
-        let Some(round) = polls.iter().map(|poll| poll.every_seconds).min() else { return true };
+        let Some(round) = self.poll_round() else { return true };
         let rest = ScheduleClass::poll_gap();
-        let busy = polls
-            .iter()
+        let busy = self
+            .poll_schedules()
             .map(|poll| (ScheduleClass::healthy_step(poll) + rest).saturating_mul(round) / poll.every_seconds)
             .fold(Duration::ZERO, Duration::saturating_add);
         busy.saturating_add(native_reservation(budget)).saturating_add(rest) <= Duration::from_secs(u64::from(round))
@@ -454,7 +465,7 @@ impl<N: Clone + Eq> Scheduler<N> {
     /// The deadlines of one look at the queue, with the start of the next follow-up that hurries.
     pub(super) fn deadlines(&self, now: Duration, allowed: &impl Fn(&FocusedJob) -> bool) -> PeriodicDeadlines<'_> {
         let mut deadlines = self.periodic_deadlines();
-        deadlines.next_without_turn = self.next_poll_without_turn();
+        deadlines.next_without_turn = self.next_poll_without_turn(&deadlines.past_load);
         deadlines.a_poll_is_waiting = deadlines.next_without_turn.is_some_and(|due| due <= now);
         deadlines.a_question_was_last = self.last_question() > self.last_other_turn();
         deadlines.a_question_is_waiting = !deadlines.a_question_was_last && self.a_question_is_waiting(now, allowed);
@@ -480,7 +491,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         if self.is_held(job) {
             return None;
         }
-        let at = self.periodic_ready_at(pending).max(now);
+        let at = self.ready_in_turn_at(pending, &deadlines.past_load).max(now);
         if ScheduleClass::for_schedule(&job.schedule) == ScheduleClass::Incident {
             return Some(at);
         }

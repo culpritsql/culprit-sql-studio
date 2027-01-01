@@ -2,6 +2,7 @@
 //! The caller authenticates each record key and its source before lending the counter set.
 use crate::{
     innodb_purge::{InnodbPurgeBacklog, InnodbPurgeReading},
+    innodb_transactions::read_views::{self, HolderRows},
     innodb_waits::{InnodbWaitEpoch, InnodbWaitInterval, InnodbWaitReading, InnodbWaitReadings},
     operations::{INNODB_HISTORY_LENGTH, INNODB_METRICS, INNODB_PURGE_LIMIT, complete_counter_source},
 };
@@ -86,9 +87,19 @@ impl InnodbPurgeBacklog {
 pub struct InnodbHistory {
     waits: InnodbWaitReadings,
     purge: Option<Box<InnodbPurgeReading>>,
+    views: HolderRows,
 }
 
 impl InnodbHistory {
+    pub(crate) fn of<D>(snapshot: &StateSnapshotDescription<D>) -> Self {
+        let listed = snapshot.sources.iter().find(|coverage| coverage.source == read_views::SOURCE);
+        Self { views: HolderRows::of(listed), ..Self::default() }
+    }
+
+    pub(crate) fn record_view(&mut self, at: &str, set: &NativeCounterSet) -> Result<()> {
+        self.views.record(at, set)
+    }
+
     pub(crate) fn record<D>(
         &mut self,
         snapshot: &StateSnapshotDescription<D>,
@@ -111,7 +122,7 @@ impl InnodbHistory {
     }
 
     pub fn purge_change(&self, before: &Self) -> Option<InnodbPurgeBacklog> {
-        InnodbPurgeBacklog::between(before.purge.as_deref()?, self.purge.as_deref()?)
+        InnodbPurgeBacklog::between(before.purge.as_deref()?, self.purge.as_deref()?, &self.views)
     }
 
     pub fn purge(&self) -> Option<&InnodbPurgeReading> {
@@ -119,18 +130,24 @@ impl InnodbHistory {
     }
 
     pub fn contains_purge(&self, change: &InnodbPurgeBacklog) -> bool {
-        self.purge.as_deref() == Some(&change.after) && change.exceeded_limit()
+        self.purge.as_deref() == Some(&change.after)
+            && change.exceeded_limit()
+            && change.holder == self.views.between(&change.before.observed_at, &change.after.observed_at)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{INNODB_HISTORY_LENGTH, INNODB_METRICS, InnodbMetric};
-    use culprit_model::{
-        MeasurementScope, NativeIdentity, StateSourceCoverage,
-        native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    use super::*;
+    use crate::{
+        connection_clients::tests::reference_in,
+        innodb_purge::PurgeHolder,
+        innodb_transactions::read_views::{
+            Answer, answer,
+            tests::{LIST, transaction},
+        },
     };
-    use culprit_protocol::StateSnapshotDescription;
+    use culprit_model::{ErrorCode, NativeIdentity, StateSourceCoverage};
 
     #[test]
     fn only_a_complete_bracketed_read_can_bind_an_uninstanced_history_gauge() {
@@ -175,5 +192,70 @@ mod tests {
         header.sources[0] = StateSourceCoverage::collected(INNODB_METRICS.into(), 1);
         header.observed_until.clone_from(&header.observed_from);
         assert!(gauge(&header, &set).is_none());
+    }
+    /// The length in this minute, on a server that allows 1,000. `list` is how its list of the transactions came.
+    fn history(read: &str, minute: u32, length: u64, list: StateSourceCoverage) -> InnodbHistory {
+        let set = NativeCounterSet {
+            identity: NativeIdentity::new(INNODB_HISTORY_LENGTH),
+            scope: MeasurementScope::Server,
+            counters: vec![],
+            ratios: vec![],
+            ratio_gaps: vec![],
+            properties: Default::default(),
+        };
+        let at = format!("2026-12-30T14:{minute:02}:00.000Z");
+        let snapshot = StateSnapshotDescription {
+            dataset: (),
+            observed_from: at.clone(),
+            observed_until: at.clone(),
+            records: 1,
+            sources: vec![StateSourceCoverage::collected(INNODB_METRICS.into(), 1), list],
+        };
+        let reading = InnodbPurgeReading {
+            member: "a".repeat(64),
+            enabled_at: "2026-12-01T00:00:00.000Z".into(),
+            observed_at: at,
+            limit: Counter::new(1_000),
+            history_length: Counter::new(length),
+            reference: reference_in(read, INNODB_METRICS, &set),
+        };
+        InnodbHistory { purge: Some(Box::new(reading)), ..InnodbHistory::of(&snapshot) }
+    }
+
+    fn whole_list() -> StateSourceCoverage {
+        StateSourceCoverage::collected(read_views::SOURCE.into(), 0)
+    }
+
+    /// The counters of InnoDB came in both cases. Only the source of the list says whether nobody was there.
+    #[test]
+    fn nobody_held_up_the_purge_only_if_the_list_of_the_transactions_came() {
+        let denied = StateSourceCoverage::unavailable(read_views::SOURCE.into(), ErrorCode::PermissionDenied, None);
+        let before = history("earlier", 0, 900, whole_list());
+        let holder = |list| history("later", 5, 1_100, list).purge_change(&before).unwrap().holder;
+        assert_eq!(holder(whole_list()), PurgeHolder::Nobody);
+        assert_eq!(holder(denied.clone()), PurgeHolder::Unseen { gap: Some(Box::new(denied)) });
+    }
+
+    /// A saved incident can come from outside. It is only that of this read if all of it is.
+    #[test]
+    fn a_read_shows_only_the_backlog_that_it_has_itself() {
+        type Change = fn(&mut InnodbPurgeBacklog);
+        let mut later = history("later", 5, 1_100, whole_list());
+        let Ok(Answer::Holder(view)) = answer(&transaction("42", 1, 200u64), LIST) else { panic!("a transaction") };
+        later.record_view("2026-12-30T14:05:00.000Z", &view).unwrap();
+        let shown = later.purge_change(&history("earlier", 0, 900, whole_list())).unwrap();
+        assert!(matches!(shown.holder, PurgeHolder::Holds { .. }));
+        assert!(later.contains_purge(&shown));
+        let changes: [(&str, Change); 3] = [
+            ("another length", |shown| shown.after.history_length = Counter::new(1_200)),
+            ("somebody else", |shown| shown.holder = PurgeHolder::Nobody),
+            ("no backlog", |shown| shown.before.history_length = Counter::new(1_050)),
+        ];
+        for (what, change) in changes {
+            let mut other = shown.clone();
+            change(&mut other);
+            assert_eq!(other.exceeded_limit(), what != "no backlog", "{what}");
+            assert!(!later.contains_purge(&other), "{what}");
+        }
     }
 }

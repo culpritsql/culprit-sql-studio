@@ -8,6 +8,7 @@ pub(crate) use culprit_mssql_knowledge::activity::reads::held::fixture::metadata
 use culprit_mssql_knowledge::activity::reads::held::fixture::{
     Call, FakeRead, baseline_reader, gone, healthy, idle, reader, replace, running, without_statement,
 };
+use culprit_mssql_knowledge::activity::reads::page_server_reads::Availability;
 use culprit_mssql_knowledge::statement_texts::query;
 use culprit_protocol::activity::{ActivityPopulation, AnswerPart, CodeContent, MissingPart, MissingReason};
 mod census;
@@ -173,7 +174,6 @@ async fn endpoint_projection_works_for_sql_server_without_azure_database_identit
         &[
             ("edition", Val::Int(3)),
             ("major", Val::Int(16)),
-            ("major", Val::Int(12)),
             ("incarnation", Val::Null),
             ("physical_incarnation", Val::Null),
         ],
@@ -181,10 +181,7 @@ async fn endpoint_projection_works_for_sql_server_without_azure_database_identit
     let mut reader = reader(vec![Ok(vec![row]), Ok(vec![details(0, "SELECT 1")])], IdentityDetail::Endpoint);
     let (live, _) = crate::live::collect_native_from(&mut reader, false).await.unwrap();
     assert_eq!(live.census.rows.len(), 1);
-    assert_eq!(
-        reader.session().calls[1].sql,
-        sql::chosen_sessions(IdentityDetail::Endpoint, sql::RequestFields::COMMON)
-    );
+    assert_eq!(reader.session().calls[1].sql, sql::chosen_sessions(IdentityDetail::Endpoint, Availability::Unknown));
     assert_eq!(reader.query_count(), 3);
 }
 

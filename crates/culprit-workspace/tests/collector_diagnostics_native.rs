@@ -6,8 +6,8 @@ use culprit_model::{
     time::SourceContinuity,
 };
 use culprit_model::{ErrorDetail, Result};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_native_collector::collector::diagnostics::test_support::*;
 use culprit_native_collector::collector::diagnostics::{DiagnosticPolicies, analyze_pending};
@@ -32,7 +32,7 @@ use culprit_admission::SourceGate;
 use culprit_core::read_adapter::FrozenObservation;
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
 use culprit_native_collector::collector::capture::SourceFactory;
-use culprit_native_collector::collector::capture::collect;
+use culprit_native_collector::collector::capture::collect_diagnosed;
 use culprit_read::{FrozenSource, ObservationReader};
 use std::{
     path::{Path, PathBuf},
@@ -267,7 +267,7 @@ impl Harness {
         let mut lease = self.outbox.reserve("fixture", &request).await.unwrap();
         let identity = lease.identity().clone();
         let directory = lease.directory().to_owned();
-        let manifest = collect(
+        let captured = collect_diagnosed(
             &self.gate,
             &factory,
             request,
@@ -278,7 +278,10 @@ impl Harness {
         )
         .await
         .unwrap();
-        assert_eq!(manifest.status, CollectionStatus::Complete);
+        let refused_by =
+            captured.diagnostic.as_ref().and_then(|refused| refused.locator()).map(|rule| rule.to_string());
+        let manifest = captured.manifest;
+        assert_eq!((manifest.status, refused_by), (CollectionStatus::Complete, None));
         assert_eq!(manifest.source_queries, 2);
         lease.finish().await.unwrap();
         assert!(!self.gate.is_closed());
@@ -324,7 +327,7 @@ impl Harness {
                 parent: row.reference.clone(),
                 target: input.source.target.clone(),
                 source: input.source.source.clone(),
-                epoch: native.epoch.clone().unwrap(),
+                epoch: native.epoch.clone(),
                 original_observed_at: native.at.clone(),
                 original: original.as_ref().clone(),
                 statement_identity: original.statement_identity.clone(),

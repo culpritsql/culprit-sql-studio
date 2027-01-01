@@ -15,7 +15,7 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionSubject, activity::MissingReason, recipes::ReadUse,
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod scripted;
@@ -49,6 +49,8 @@ pub struct Opening {
     pub host: String,
     pub port: u16,
     pub approval: Option<crate::activity::profile::ActivityBinding>,
+    /// The failures of the server that the reads before this one found.
+    pub kept_failures: crate::native_failures::reads::KeptFailures,
 }
 
 /// A question that one frozen capture answers.
@@ -229,6 +231,10 @@ pub trait SqlServerSession: Send {
     /// What the read on this session adds to, as its row says. The check of the load goes by it. A session around another
     /// one asks that one, and a read without a row uses everything.
     fn declared_use(&self) -> ReadUse;
+    /// Whether the check of the load may refuse this read. A session around another one asks that one.
+    fn when_busy(&self) -> culprit_protocol::recipes::WhenBusy {
+        Default::default()
+    }
     /// Forward observed loads, including shortages of resources this read does not use.
     fn measured_loads(&mut self, _loads: culprit_protocol::read_metrics::ReadLoads) {}
     /// The next statements belong to this part of the read. An early end then names the part it stopped in.
@@ -249,11 +255,21 @@ pub trait SqlServerSession: Send {
         Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")).into())
     }
     fn queries(&self) -> u32;
+    /// The clock of a read that has to end by itself. A server in a test has its own, and a session around another one asks
+    /// that one.
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
     /// Currently owned transport generation, not the last acquisition counter. None before first acquisition,
     /// after retirement/return, or when ownership is uncertain. An unsettled original task retains its owner;
     /// callers must still await that task and source completion. This is no native server/counter identity.
     fn connection_generation(&self) -> Option<u64> {
         None
+    }
+    /// Only then may a read go on after a statement that ran into its time limit. The driver keeps a session for that when
+    /// SQL Server has confirmed the stop.
+    fn still_holds(&self, connection: Option<u64>) -> bool {
+        culprit_protocol::slow_source::is_same_session(connection, self.connection_generation())
     }
     async fn close(&mut self) -> culprit_protocol::SourceShutdown;
 }

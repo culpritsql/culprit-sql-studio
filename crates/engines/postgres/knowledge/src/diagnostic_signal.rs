@@ -1,21 +1,26 @@
 //! The transaction metadata mechanism is recorded by the PostgreSQL activity reader.
 use crate::{facts::PostgresFact, family::rights::ALL_STATS, transaction_metadata::TransactionMetadataWait};
 use culprit_check_kit::{
-    incident_limit::{IncidentLimit, Trouble, WaitLimit},
-    own_signals::{GeneralQuestion, OwnSignal, OwnWords, SeenInPoll, SeesSignals, SignalName, Unexplained},
+    incident_limit::{Extent, IncidentLimit, WaitLimit},
+    own_signals::{
+        DeclaredSignal, GeneralQuestion, OwnSignal, OwnWords, SeenInPoll, SeenWait, SeesSignals, SignalKind,
+        SignalName, SignalWords, Unanswered, Unexplained,
+    },
 };
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, NativeIdentity, Result,
+    ActivityKey, NativeIdentity, Result,
+    error_detail::DeliveryProblem,
     i18n::{CatalogKey, Message, MessageValue},
-    key, message,
+    key, locate_error, message,
 };
-use culprit_protocol::activity::{ActivityLock, ActivityPoint, NativeSessionDetails};
-use culprit_protocol::blocking::Contended;
-use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
-use culprit_protocol::diagnostic_revision::AfterRestart;
-use culprit_protocol::diagnostic_scope::DiagnosticScope;
-use culprit_protocol::own_focus::SeenByRead;
-use culprit_protocol::recipes::Trigger;
+use culprit_protocol::{
+    activity::{ActivityLock, ActivityPoint, NativeSessionDetails},
+    blocking::Contended,
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
+    diagnostic_scope::DiagnosticScope,
+    own_focus::SeenByRead,
+    recipes::{Asks, OwnCase},
+};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use ts_rs::TS;
@@ -31,12 +36,52 @@ pub enum PostgresDiagnosticSignal {
     },
 }
 
+const TRANSACTION_METADATA_WAIT: SignalKind<PostgresDiagnosticSignal> = SignalKind {
+    of: TroubleOf::Server,
+    opened_by: crate::questions::POLL,
+    asks: Asks::Reads(&["postgres.transaction-metadata"]),
+    // PostgreSQL doesn't measure this wait. So several sessions, or a second poll, have to show that it lasts.
+    limit: IncidentLimit::Wait(WaitLimit::WAIT),
+    responsible: crate::who::METADATA,
+    names: &[],
+    // A request waits, and no request survives the server's processes.
+    over: IncidentRecovery::CompleteScope(AfterRestart::Over),
+    shown_by: |wait| {
+        let SeenWait::Of(class) = wait else { return None };
+        TransactionMetadataWait::from_class(*class).map(|_| Extent::default())
+    },
+    words: SignalWords {
+        name: || SignalName::Own(message!("view.transaction_metadata.title")),
+        first_question: GeneralQuestion::Nothing,
+        // Everybody who waits for the same kind of metadata waits for the same small part of shared memory.
+        in_common: |signal| {
+            Some(Cow::Borrowed(match signal.mechanism() {
+                TransactionMetadataWait::Subtransaction => "subtransaction",
+                TransactionMetadataWait::MultiXact => "multixact",
+            }))
+        },
+        waits_for: |signal| Some(Contended::Shortage(signal.mechanism().class())),
+        unanswered: Unanswered::AroundTheWait {
+            waited: |signal| signal.mechanism().waited(),
+            action: |signal| signal.mechanism().where_to_look(),
+        },
+    },
+};
+
 impl PostgresDiagnosticSignal {
+    const NAME: &'static str = "TransactionMetadataWait";
+    /// What opens a case of each kind, and what the collector asks about it.
+    pub const CASES: &'static [OwnCase] = &[(Self::NAME, TRANSACTION_METADATA_WAIT.reads())];
+
+    pub(crate) fn mechanism(&self) -> TransactionMetadataWait {
+        let Self::TransactionMetadataWait { mechanism, .. } = self;
+        *mechanism
+    }
+
     pub(crate) fn observed_wait<S, L>(point: &ActivityPoint<S, L>) -> Option<TransactionMetadataWait> {
-        if !matches!(point.scope, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::SessionDatabase) {
-            return None;
-        }
-        TransactionMetadataWait::from_class(point.request_wait()?.class?)
+        let class = point.request_wait()?.class?;
+        (TRANSACTION_METADATA_WAIT.shown_by)(&SeenWait::Of(class))?;
+        TransactionMetadataWait::from_class(class)
     }
 
     pub(crate) fn request<S, L>(point: &ActivityPoint<S, L>) -> Option<Self> {
@@ -83,6 +128,13 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay, S, L> SeesSignals<ActivityP
     }
 }
 
+impl DeclaredSignal for PostgresDiagnosticSignal {
+    fn kind(&self) -> (&'static str, &'static SignalKind<Self>) {
+        let Self::TransactionMetadataWait { .. } = self;
+        (Self::NAME, &TRANSACTION_METADATA_WAIT)
+    }
+}
+
 impl OwnSignal for PostgresDiagnosticSignal {
     fn is_valid(&self) -> bool {
         let Self::TransactionMetadataWait { key, statement_identity, .. } = self;
@@ -95,20 +147,13 @@ impl OwnSignal for PostgresDiagnosticSignal {
     }
 
     fn general_question(&self) -> GeneralQuestion {
-        let Self::TransactionMetadataWait { .. } = self;
-        GeneralQuestion::Nothing
+        self.kind().1.words.first_question
     }
 
     /// The poll itself shows the wait.
     fn seen_by_read(&self) -> Option<SeenByRead<'_>> {
         let Self::TransactionMetadataWait { .. } = self;
         None
-    }
-
-    /// A request waits, and no request survives the server's processes.
-    fn after_restart(&self) -> AfterRestart {
-        let Self::TransactionMetadataWait { .. } = self;
-        AfterRestart::Over
     }
 
     fn fits_scope<Source>(&self, _: &DiagnosticScope<Source>) -> bool {
@@ -121,9 +166,8 @@ impl OwnSignal for PostgresDiagnosticSignal {
         _: Unexplained<'_>,
         seen: Option<SeenInPoll<'_, N, L, Source>>,
     ) -> Result<OwnWords> {
-        let Self::TransactionMetadataWait { mechanism, .. } = self;
-        let waited = seen.and_then(|seen| seen.waited(mechanism.waited()));
-        Ok(OwnWords::AroundTheWait { waited, action: mechanism.where_to_look() })
+        let words = self.kind().1.words.unanswered.words(self, seen);
+        words.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))
     }
 
     /// Its question is a read of its own, which names what it lacked.
@@ -133,46 +177,14 @@ impl OwnSignal for PostgresDiagnosticSignal {
     }
 
     fn name(&self) -> SignalName {
-        match self {
-            Self::TransactionMetadataWait { .. } => SignalName::Own(message!("view.transaction_metadata.title")),
-        }
-    }
-}
-
-impl Trouble for PostgresDiagnosticSignal {
-    fn trigger(&self) -> Trigger {
-        Trigger::Own(self.own_trigger())
-    }
-
-    fn responsible(&self) -> Responsibility {
-        let Self::TransactionMetadataWait { .. } = self;
-        crate::who::METADATA
-    }
-
-    /// PostgreSQL doesn't measure this wait. So several sessions, or a second poll, have to show that it lasts.
-    fn incident_limit(&self) -> Option<IncidentLimit> {
-        let Self::TransactionMetadataWait { .. } = self;
-        Some(IncidentLimit::Wait(WaitLimit::WAIT))
-    }
-
-    /// Everybody who waits for the same kind of metadata waits for the same small part of shared memory.
-    fn shared_trouble(&self) -> Option<Cow<'_, str>> {
-        let Self::TransactionMetadataWait { mechanism, .. } = self;
-        Some(Cow::Borrowed(match mechanism {
-            TransactionMetadataWait::Subtransaction => "subtransaction",
-            TransactionMetadataWait::MultiXact => "multixact",
-        }))
-    }
-
-    fn contended(&self) -> Option<Contended> {
-        let Self::TransactionMetadataWait { mechanism, .. } = self;
-        Some(Contended::Shortage(mechanism.class()))
+        (self.kind().1.words.name)()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_check_kit::test_support::saved_signals;
     use culprit_model::NativeActivityIdentity;
     use culprit_protocol::DiagnosticLifecycle;
     use std::convert::Infallible;
@@ -227,5 +239,14 @@ mod tests {
         assert!(!valid("", Some("statement"), None), "a session without a name");
         assert!(!valid("7", None, None), "only a request waits for it");
         assert!(!valid("7", Some("statement"), Some("")), "a statement without a name");
+    }
+
+    /// Reports and open cases have them like this.
+    #[test]
+    fn every_signal_keeps_its_saved_form() {
+        saved_signals::<PostgresDiagnosticSignal>(
+            PostgresDiagnosticSignal::CASES,
+            include_str!("diagnostic_signal/saved.jsonl"),
+        );
     }
 }

@@ -3,7 +3,7 @@ use super::{
     CollectionDescription, CounterIncidentInterval, Deserialize, ReplicationPressureTrigger, Serialize, TS,
     TelemetryRecord,
 };
-use culprit_check_kit::incident_limit::{Extent, IncidentLimit, LimitedIncident};
+use culprit_check_kit::incident_limit::{DeclaredTrouble, Extent, IncidentLimit, LimitedIncident};
 use culprit_check_kit::replication::OwnGauge;
 use culprit_protocol::diagnostic_revision::{Moment, NativeIncident};
 
@@ -89,6 +89,17 @@ impl ProviderIncident {
         match self {
             Self::ReplicationPressure { trigger } => &**trigger,
             Self::Engine(incident) => incident.known(),
+        }
+    }
+
+    pub(super) fn declared(&self) -> DeclaredTrouble {
+        let native = self.native();
+        DeclaredTrouble {
+            of: native.trouble_of(),
+            limit: self.incident_limit(),
+            responsible: native.responsible(),
+            trigger: native.trigger(),
+            over: native.recovery_policy(),
         }
     }
 

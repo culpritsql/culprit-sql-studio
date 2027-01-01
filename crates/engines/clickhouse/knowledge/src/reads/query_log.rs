@@ -13,9 +13,20 @@ use super::{
     CapturedRows, DeclaredRead, Effort, FamilyRow, Identity, LogTimeline, Parameters, QueryFamilies, Session,
     TimelineRow, Window, WorkloadLog, decode_response, instant, invalid_response, profile_events, query_rows,
 };
-use crate::evidence::{CapturedWorkload, ClickHouseObservation};
+use crate::{
+    evidence::{CapturedWorkload, ClickHouseObservation},
+    logged_hours::full_parts,
+};
 
 const SAMPLE_BYTES: usize = 4096;
+
+/// How a text ends that `log_queries_cut_to_length` has cut or left out.
+const CUT_TEXT: &str = "[(](truncated|removed) [0-9]+ characters[)]$";
+
+/// The most of one text that a read of the log takes, and which texts aren't whole there.
+pub(super) fn whole_texts() -> [(&'static str, String); 2] {
+    [("text_bytes", SAMPLE_BYTES.to_string()), ("cut_text", CUT_TEXT.into())]
+}
 
 pub const HISTORY_WORDING: HistoryWording = HistoryWording {
     coverage: |share| culprit_model::t!("provider.clickhouse.compare", share = share),
@@ -25,11 +36,9 @@ pub const HISTORY_WORDING: HistoryWording = HistoryWording {
 
 fn family_parameters(window: &Window, limit: u32, endpoint_labels: &str) -> Parameters {
     let mut parameters = window.parameters(limit);
-    parameters.extend([
-        profile_events(),
-        ("endpoint_labels", endpoint_labels.to_owned()),
-        ("text_bytes", SAMPLE_BYTES.to_string()),
-    ]);
+    parameters.push(("first_part", full_parts(window).start.to_string()));
+    parameters.extend([profile_events(), ("endpoint_labels", endpoint_labels.to_owned())]);
+    parameters.extend(whole_texts());
     parameters
 }
 
@@ -176,13 +185,13 @@ impl QueryFamilies {
         let parameters = |window: &Window| family_parameters(window, limit + 1, session.endpoint_labels());
         let (answer, window) = effort.read(session, &Self::READ, wanted, parameters).await?;
         let mut rows = families(&answer, owner)?;
-        let complete = rows.len() <= limit as usize;
+        let part = super::health::first_rows(rows.len(), limit as usize);
         rows.truncate(limit as usize);
         let rows = rows
             .iter()
             .map(|row| row.archive(owner, &window).map(ClickHouseObservation::QueryFamily))
             .collect::<Result<_>>()?;
-        Ok(CapturedRows { unread_log: window.unread_of(wanted), ..CapturedRows::new(rows, complete) })
+        Ok(CapturedRows { unread_log: window.unread_of(wanted), ..CapturedRows::new(rows, part) })
     }
 }
 

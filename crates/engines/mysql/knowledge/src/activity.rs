@@ -5,12 +5,13 @@ use culprit_model::{
     error::{SourceRefusal, SwitchOn},
 };
 use culprit_mysql_portable::LOCK_WAIT_STATES;
+use culprit_protocol::activity::FIRST_OF_EACH_KIND;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
     innodb_transactions::{self, lists::InnodbLists},
-    label,
+    label, names,
 };
 
 pub type MysqlActivityPoint = culprit_protocol::activity::ActivityPoint<
@@ -32,6 +33,16 @@ pub(crate) fn waits_for_the_application(state: &str) -> bool {
 /// "The thread has invoked a `SLEEP()` call." MariaDB has the same state.
 /// <https://dev.mysql.com/doc/refman/8.4/en/general-thread-states.html>
 pub const OWN_PAUSE_STATE: &str = "User sleep";
+
+/// "The server is writing a packet to the client." It stays there while the client doesn't take what was sent before. MariaDB
+/// has the second name, and MySQL had it before 5.7.8. Only `information_schema.PROCESSLIST` says it.
+/// <https://dev.mysql.com/doc/refman/8.4/en/general-thread-states.html>
+pub(crate) const CLIENT_WAIT_STATES: &[&str] = &["Sending to client", "Writing to net"];
+
+/// The name of this wait, if a request in this state sends something to its client.
+pub(crate) fn wait_for_the_client(state: &str) -> Option<&'static str> {
+    CLIENT_WAIT_STATES.iter().copied().find(|known| state.eq_ignore_ascii_case(known))
+}
 
 /// `known_wait` if another source than the process list says so: InnoDB, or an owner that was read already.
 pub fn waiting_on_lock(state: Option<&str>, known_wait: bool) -> Option<bool> {
@@ -75,7 +86,7 @@ pub(crate) fn can_have_worked_before(state: &str, event: Option<&str>) -> bool {
 }
 
 pub const GENERATION_COLUMNS: &str = "t.THREAD_ID AS thread_id, t.TYPE AS thread_type,t.NAME AS thread_name,t.INSTRUMENTED AS instrumented,
-        e.EVENT_ID AS event_id, e.TIMER_START AS timer_start, e.TIMER_WAIT AS elapsed_ps, e.END_EVENT_ID AS end_event_id,
+        e.THREAD_ID AS statement_thread_id, e.EVENT_ID AS event_id, e.TIMER_START AS timer_start, e.TIMER_WAIT AS elapsed_ps, e.END_EVENT_ID AS end_event_id,
         e.CURRENT_SCHEMA AS request_db, e.DIGEST AS query_hash, e.EVENT_NAME AS statement_event,
         DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at";
 
@@ -94,17 +105,27 @@ pub(crate) const LOCK_WAITING_SESSIONS: &str = "lock_waiting_sessions";
 pub(crate) const WAITING_SESSIONS: &str = "waiting_sessions";
 pub(crate) const RUNNING_SESSIONS: &str = "running_sessions";
 pub(crate) const LEFT_OPEN_SESSIONS: &str = "left_open_sessions";
+/// The sessions of one kind, in the order in which the list keeps them.
+const EACH_KIND: &str = "each_kind";
+/// The kind of a session that runs nothing and has nothing open.
+const IDLE: u32 = 4;
 /// Every count has to use this one window by its name. MySQL copies the whole list into a temporary table for each
 /// `OVER()`, although they're all the same. With 2,000 sessions, a poll with five of them took 95 ms CPU instead of 50
 /// on 8.0.
 const EVERY_SESSION: &str = "every_session";
 
-/// Bind the database after establishing instrumentation on this session. The inclusion of a row
-/// does not make the census complete unless the host also proves process-wide visibility.
+/// Has a place for the database, see [`of_database`]. The inclusion of a row does not make the census complete unless the host
+/// also proves process-wide visibility.
 ///
 /// With `transactions` the answer also says who waits for a row and who has a transaction open. That needs PROCESS. The
-/// sessions that explain a block come first, so that a limit cuts off the others. The server counts each kind before
-/// the limit, so an incident can also end if the poll had to leave sessions out.
+/// sessions that explain a block come first, then those that have a transaction open and run something, those that only
+/// have one open, those that only run something and the rest. In each kind it's the oldest transaction or the longest
+/// statement. A thousand forgotten transactions don't hide a long statement, because that is a kind of its own. The first
+/// of each kind that does something come before everybody else, so a crowd that waits for a lock doesn't hide who has it.
+/// While MariaDB and MySQL 5.7 do without their lists of transactions, nobody knows which idle session has it.
+/// The numbers stand in an inner list, because MariaDB doesn't sort by a window function that only the order has. MySQL 5.7
+/// can't number the sessions of a kind, so there the kinds only follow each other. The server counts each kind before the
+/// limit, so an incident can also end if the poll had to leave sessions out.
 ///
 /// Both joined lists are read once, so don't join the tables themselves. MariaDB has no index on them, and reads each
 /// again for every session. With 3,000 open transactions a plain join took 1.4 to 2.7 s on average there and up to 3.9 s,
@@ -120,15 +141,20 @@ pub fn instrumented_query(flavor: crate::reads::Flavor, version: &str, limit: u3
         columns = format!(", {}, {gaps}", innodb_transactions::columns());
         join = innodb_transactions::join("t.PROCESSLIST_ID", lists);
         waits = format!("trx.trx_state='{}' OR {waits}", innodb_transactions::LOCK_WAIT);
-        holds = "WHEN trx.trx_id IS NOT NULL THEN 1 ".into();
+        holds = "WHEN trx.trx_id IS NOT NULL THEN IF(t.PROCESSLIST_COMMAND<>'Sleep',1,2) ".into();
     } else {
         columns = format!(", {}", innodb_transactions::gaps::only_waits_now(flavor));
     }
-    let oldest = if transactions { "trx.trx_started, " } else { "" };
+    let kind = format!("CASE WHEN {waits} THEN 0 {holds}WHEN t.PROCESSLIST_COMMAND<>'Sleep' THEN 3 ELSE {IDLE} END");
+    let oldest = if transactions { "trx.trx_started," } else { "" };
+    let oldest = format!("{oldest}t.PROCESSLIST_TIME DESC,t.PROCESSLIST_ID");
+    let numbers = flavor.has_window_functions(version);
     let (mut count, mut window) = (String::new(), String::new());
-    if flavor.has_window_functions(version) {
-        window = format!("WINDOW {EVERY_SESSION} AS ()");
-        count = format!(", COUNT(*) OVER {EVERY_SESSION} AS {SESSIONS}");
+    if numbers {
+        window = format!("WINDOW {EVERY_SESSION} AS (), {EACH_KIND} AS (PARTITION BY {kind} ORDER BY {oldest})");
+        count = format!(
+            ", {kind} AS kind, ROW_NUMBER() OVER {EACH_KIND} AS place, COUNT(*) OVER {EVERY_SESSION} AS {SESSIONS}"
+        );
         if transactions {
             let kinds = [
                 (LOCK_WAITING_SESSIONS, waits.clone()),
@@ -141,19 +167,42 @@ pub fn instrumented_query(flavor: crate::reads::Flavor, version: &str, limit: u3
             count.extend(kinds.map(counts));
         }
     }
-    format!(
-        "/* culprit */ SELECT t.PROCESSLIST_ID AS id, t.PROCESSLIST_DB AS db,
+    let list = format!(
+        "SELECT t.PROCESSLIST_ID AS id, t.PROCESSLIST_DB AS db,
         t.PROCESSLIST_USER AS user_name, t.PROCESSLIST_HOST AS host, t.PROCESSLIST_COMMAND AS command,
         t.PROCESSLIST_STATE AS state, t.PROCESSLIST_TIME AS seconds, {GENERATION_COLUMNS}{columns}{count}
         FROM performance_schema.threads t
         {CURRENT_STATEMENT}
         {join}
-        WHERE t.TYPE='FOREGROUND' AND t.PROCESSLIST_ID<>CONNECTION_ID() AND t.PROCESSLIST_DB=?
+        WHERE t.TYPE='FOREGROUND' AND t.PROCESSLIST_ID<>CONNECTION_ID() AND {database}=CAST(? AS BINARY)
           AND t.PROCESSLIST_COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID')
-        {window}
-        ORDER BY CASE WHEN {waits} THEN 0 {holds}WHEN t.PROCESSLIST_COMMAND<>'Sleep' THEN 2 ELSE 3 END,
-          {oldest}t.PROCESSLIST_ID LIMIT {limit}"
-    )
+        {window}",
+        database = names::typed(flavor, "t.PROCESSLIST_DB"),
+    );
+    if numbers {
+        let first = format!("kind={IDLE} OR place>{FIRST_OF_EACH_KIND},kind,place");
+        format!("/* culprit */ SELECT * FROM ({list}) listed ORDER BY {first} LIMIT {limit}")
+    } else {
+        format!("/* culprit */ {list} ORDER BY {kind},{oldest} LIMIT {limit}")
+    }
+}
+
+/// A statement of the poll with the name of its database in the one place that it has for it.
+///
+/// As a bound value the name would cost the server a second query, and a schedule lets the poll send only so many each minute.
+/// `DATABASE()` is NULL, because the session of a read hasn't chosen a database. `USE` would be one more query, and it can wait
+/// for a lock.
+///
+/// The statement has to compare the name as `BINARY`, or it's refused. The server's own comparison takes `shop`, `Shop` and
+/// `shóp` for the same name, and they can be three databases. If the server folds the case of names, it lists them folded.
+pub fn of_database(statement: &str, database: &str) -> culprit_model::Result<String> {
+    let name = culprit_mysql_portable::quote_string_literal(database)?;
+    match statement.split('?').collect::<Vec<_>>()[..] {
+        [before, after] if before.ends_with("=CAST(") && after.starts_with(" AS BINARY)") => {
+            Ok(format!("{before}{name}{after}"))
+        }
+        _ => Err(crate::invalid()),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
@@ -259,8 +308,8 @@ pub fn activity_statement_identity(
 }
 
 /// Both exact live controls and explicit current-work reads retain the same native actor/statement projection.
-pub fn selected_request_query(projection: &str, limit: usize) -> String {
-    selected_query(projection, SelectedRows::Request, limit)
+pub fn selected_request_query(flavor: crate::reads::Flavor, projection: &str, limit: usize) -> String {
+    selected_query(projection, SelectedRows::Request(flavor), limit)
 }
 /// The sessions of a chain without their texts. `payload::texts_query` asks for those.
 pub fn selected_participants_query(
@@ -276,14 +325,17 @@ pub fn chain_size(participants: usize) -> culprit_model::Result<usize> {
     has_room.then_some(participants).ok_or_else(crate::invalid)
 }
 enum SelectedRows {
-    Request,
+    Request(crate::reads::Flavor),
     Participants(usize, InnodbLists),
 }
 fn selected_query(projection: &str, rows: SelectedRows, limit: usize) -> String {
     let (selection, database, lists) = match rows {
-        SelectedRows::Request => ("t.PROCESSLIST_ID=?".to_owned(), "t.PROCESSLIST_DB=? AND ", None),
+        SelectedRows::Request(flavor) => {
+            let database = names::typed(flavor, "t.PROCESSLIST_DB");
+            ("t.PROCESSLIST_ID=?".to_owned(), format!("{database}=CAST(? AS BINARY) AND "), None)
+        }
         SelectedRows::Participants(count, lists) => {
-            (format!("t.PROCESSLIST_ID IN ({})", vec!["?"; count].join(",")), "", Some(lists))
+            (format!("t.PROCESSLIST_ID IN ({})", vec!["?"; count].join(",")), String::new(), Some(lists))
         }
     };
     // Who holds a lock has a transaction open. An idle owner is recognized by it.
@@ -466,9 +518,10 @@ pub fn progress_session_query(flavor: crate::reads::Flavor) -> String {
         CASE WHEN OCTET_LENGTH(INFO)<=? THEN INFO ELSE NULL END AS sql_text,
         OCTET_LENGTH(INFO) AS sql_text_bytes,{stage},
         DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at
-        FROM information_schema.PROCESSLIST WHERE ID=? AND DB=? AND ID<>CONNECTION_ID()
+        FROM information_schema.PROCESSLIST WHERE ID=? AND {database}=CAST(? AS BINARY) AND ID<>CONNECTION_ID()
         AND COMMAND NOT IN ('Daemon','Binlog Dump','Binlog Dump GTID') AND USER<>'system user'
-        AND (INFO IS NULL OR (INFO NOT LIKE '%/* culprit */%' AND INFO NOT LIKE '%/* culprit:%')) LIMIT 2"
+        AND (INFO IS NULL OR (INFO NOT LIKE '%/* culprit */%' AND INFO NOT LIKE '%/* culprit:%')) LIMIT 2",
+        database = names::typed(flavor, "DB"),
     )
 }
 

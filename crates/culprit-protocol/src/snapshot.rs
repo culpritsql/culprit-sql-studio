@@ -2,10 +2,10 @@
 use std::collections::BTreeSet;
 
 use culprit_model::{
-    ObservationBounds, Result, UtcInstant,
+    ObservationBounds, Result, UnplacedAnswer, UtcInstant,
     coverage::{
-        HiddenRows, OtherMembers, SourceFailure, SourcePart, SourceState, StateSourceCoverage, UnreadAnswer,
-        UnreadCount,
+        HiddenRows, HiddenStart, OtherMembers, SourceFailure, SourcePart, SourceState, StateSourceCoverage,
+        UnreadAnswer, UnreadCount,
     },
     parse_utc_instant,
 };
@@ -14,7 +14,7 @@ use ts_rs::TS;
 
 use crate::{
     CollectionBudget, CollectionStop, CollectionTarget, NativeReadContext, ObservationFrame, SourcePartition,
-    TelemetryStream, capture::MAX_SNAPSHOT_SOURCES, subject::same_time, valid_key,
+    TelemetryStream, activity::MOST_SESSIONS, capture::MAX_SNAPSHOT_SOURCES, subject::same_time, valid_key,
 };
 
 /// Original evidence bound to its source, independent of how the driver streams a page.
@@ -34,9 +34,9 @@ impl<R> SnapshotRecord<R> {
 
 /// The source owner qualifies coverage after observing the native rows.
 pub enum SnapshotScope {
+    /// The source has answered. What it lacks is in one of these reasons, so nobody can leave something out in silence.
     Available {
         source: String,
-        complete: bool,
         failure: Option<SourceFailure>,
         unread_counts: Vec<UnreadCount>,
         /// Set when the read ended before the source did, or started where an earlier one had ended.
@@ -49,6 +49,12 @@ pub enum SnapshotScope {
         other_members: Option<OtherMembers>,
         /// Set when the server may have left out rows, and nobody knows whether the login has the right to see them all.
         unproven_right: Option<&'static str>,
+        /// Set when nobody could say which run of the server the rows are from. Every row is there.
+        unplaced: Option<Box<UnplacedAnswer>>,
+        /// Set when the server hides only when it was started.
+        hidden_start: Option<Box<HiddenStart>>,
+        /// Set where nothing else tells the collector when this server was started.
+        server_started_at: Option<Box<UtcInstant>>,
     },
     NotApplicable {
         source: String,
@@ -62,7 +68,6 @@ impl SnapshotScope {
     pub fn complete(source: impl Into<String>) -> Self {
         Self::Available {
             source: source.into(),
-            complete: true,
             failure: None,
             unread_counts: Vec::new(),
             part: None,
@@ -70,15 +75,28 @@ impl SnapshotScope {
             unread_use: None,
             other_members: None,
             unproven_right: None,
+            unplaced: None,
+            hidden_start: None,
+            server_started_at: None,
         }
     }
     /// The server may have left out rows of this source and said nothing.
     pub fn without_hidden(mut self, hidden: Option<HiddenRows>) -> Self {
-        if let (Self::Available { complete, failure, unproven_right, .. }, Some(hidden)) = (&mut self, hidden) {
-            (*complete, *unproven_right) = (false, hidden.unproven_right());
+        if let (Self::Available { failure, unproven_right, .. }, Some(hidden)) = (&mut self, hidden) {
+            *unproven_right = hidden.unproven_right();
             *failure = failure.take().or_else(|| hidden.failure());
         }
         self
+    }
+    /// Whether every row of the source is there, and it's known which server they are from.
+    pub fn is_whole(&self) -> bool {
+        match self {
+            Self::Available { failure, part, unproven_right, unplaced, .. } => {
+                let lacks_a_part = part.as_ref().is_some_and(SourcePart::leaves_something_out);
+                failure.is_none() && !lacks_a_part && unproven_right.is_none() && unplaced.is_none()
+            }
+            Self::NotApplicable { .. } | Self::Unavailable { .. } => false,
+        }
     }
     pub fn source(&self) -> &str {
         match self {
@@ -130,6 +148,16 @@ pub enum TelemetryCollection<D> {
     DerivedDiagnosis,
     CollectorConnections,
     Snapshot(D),
+}
+impl<D> TelemetryCollection<D> {
+    /// What one read may take if nobody configured a budget. Only a poll takes more rows than the others, as many as its
+    /// list of sessions may have.
+    pub fn standard_budget(&self) -> CollectionBudget {
+        match self {
+            Self::Activity => CollectionBudget { max_snapshot_rows: MOST_SESSIONS, ..CollectionBudget::default() },
+            _ => CollectionBudget::default(),
+        }
+    }
 }
 impl<D: SnapshotStreams> TelemetryCollection<D> {
     /// Local synthesis is sealed through the canonical path, never enrolled or acquired by a native provider.
@@ -328,6 +356,7 @@ pub(crate) fn started_before<'a>(source: &'a StateSourceCoverage, read_at: &str)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_model::coverage::{ListedTables, WhyPartial};
 
     fn completed() -> StateSnapshotDescription<String> {
         StateSnapshotDescription {
@@ -342,10 +371,59 @@ mod tests {
         }
     }
 
+    /// The sessions of a list share one page for their statements. A longer list would leave each of them less than a
+    /// question about its request takes along.
+    #[test]
+    fn without_a_budget_only_a_poll_lists_every_session_and_each_has_room_for_its_statement() {
+        let poll = TelemetryCollection::<String>::Activity.standard_budget();
+        assert_eq!(poll.max_snapshot_rows, MOST_SESSIONS);
+        assert!((poll.page_bytes / MOST_SESSIONS) as usize >= crate::activity::MAX_QUESTION_TEXT_BYTES);
+        assert_eq!(crate::monitor::ActivityMonitorOptions::default().budget, poll, "a monitor only polls");
+        let same = CollectionBudget { max_snapshot_rows: 500, ..poll };
+        for other in [
+            TelemetryCollection::Snapshot("inventory".to_owned()),
+            TelemetryCollection::QueryHistory,
+            TelemetryCollection::ResourceHistory,
+            TelemetryCollection::DeadlockHistory,
+        ] {
+            assert_eq!(other.standard_budget(), same, "{other:?}");
+        }
+    }
+
+    /// What lacks nothing is whole, and each reason against that is told. A table that came and went lacks nobody.
+    #[test]
+    fn a_source_is_whole_only_if_nothing_speaks_against_it() {
+        let with = |change: fn(&mut SnapshotScope)| {
+            let mut scope = SnapshotScope::complete("notes");
+            change(&mut scope);
+            scope.is_whole()
+        };
+        macro_rules! set {
+            ($field:ident = $value:expr) => {
+                with(|scope| match scope {
+                    SnapshotScope::Available { $field, .. } => *$field = $value,
+                    _ => panic!("the read has an answer"),
+                })
+            };
+        }
+        assert!(with(|_| ()));
+        assert!(!set!(failure = Some(SourceFailure::missing(&["SEE NOTES"]))));
+        assert!(!set!(unproven_right = Some("SEE NOTES")));
+        assert!(!set!(
+            unplaced = Some(Box::new(UnplacedAnswer { missing: "server".into(), product: None, right: None }))
+        ));
+        assert!(!set!(part = Some(SourcePart::Because(WhyPartial::LeftOut))));
+        assert!(set!(part = Some(SourcePart::Tables(ListedTables::Without { gone: vec!["orders".into()] }))));
+        assert!(!SnapshotScope::NotApplicable { source: "notes".into() }.is_whole());
+        let failure = SourceFailure::missing(&["SEE NOTES"]);
+        assert!(!SnapshotScope::Unavailable { source: "notes".into(), failure }.is_whole());
+    }
+
     #[test]
     fn a_page_whose_server_may_have_left_out_rows_is_not_complete() {
         let said = |scope: SnapshotScope| match scope {
-            SnapshotScope::Available { complete, failure, unproven_right, .. } => (complete, failure, unproven_right),
+            SnapshotScope::Available { .. } if scope.is_whole() => (true, None, None),
+            SnapshotScope::Available { failure, unproven_right, .. } => (false, failure, unproven_right),
             _ => panic!("the read has an answer"),
         };
         let lacks = Some(HiddenRows::Lacks("SEE NOTES"));

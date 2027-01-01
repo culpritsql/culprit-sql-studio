@@ -101,6 +101,8 @@ impl MssqlAgentJobsMetadata {
     pub fn capability(&self, object: MssqlAgentObject) -> Option<&MssqlAgentCapability> {
         self.capabilities.iter().find(|capability| capability.object == object)
     }
+    /// Whether the login may read this object. A table then shows it every row: only the procedures of Agent and
+    /// `sysjobs_view` hide the jobs of others.
     pub fn available(&self, object: MssqlAgentObject) -> bool {
         self.capability(object).is_some_and(|capability| capability.access == MssqlAgentAccess::Available)
     }
@@ -194,8 +196,7 @@ impl MssqlAgentJobsMetadata {
                 return source.records == 0 && !source.complete_scope && source.state == SourceState::Unavailable;
             }
             !source.complete_scope
-                || self.visibility == MssqlAgentVisibility::Sysadmin
-                    && self.recheck == MssqlAgentMetadataRecheck::Unchanged
+                || self.recheck == MssqlAgentMetadataRecheck::Unchanged
                     && source.source != HISTORY
                     && (source.source != CONTEXT
                         || source.records == 2

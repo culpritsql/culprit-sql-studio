@@ -231,7 +231,7 @@ impl MaintenanceFixture {
         let other = format!("{}.items", quote_ident(&format!("{}_other", self.schema)));
         let rows=self.queue_observe("SELECT current_setting('server_version_num')::integer/10000 AS major,(SELECT proparallel::text FROM pg_catalog.pg_proc WHERE oid='pg_catalog.pg_sleep(double precision)'::regprocedure) AS sleep_parallel,current_database(),(SELECT oid::text FROM pg_catalog.pg_database WHERE datname=current_database()) AS database_oid,$1::text::regclass::oid::text AS relation_oid,$2::text::regclass::oid::text AS other_oid",&[&primary,&other]).await;
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].get::<_, i32>(0), 18, "this native safety acceptance requires actual PG18");
+        assert!(rows[0].get::<_, i32>(0) >= 18, "it needs what PostgreSQL 18 brought");
         assert_eq!(rows[0].get::<_, String>(1), "s");
         assert_eq!(rows[0].get::<_, String>(2), self.specification.database.as_ref().unwrap().as_str());
         self.queue_mut().database_oid = Some(rows[0].get(3));

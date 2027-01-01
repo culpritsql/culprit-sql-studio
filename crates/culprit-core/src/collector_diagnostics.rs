@@ -2,7 +2,7 @@
 
 use crate::telemetry::diagnostic_custody::{DiagnosticRoute, diagnostic_route};
 use crate::telemetry::*;
-use culprit_checks::blocking::{EarlierRuns, RunLimits};
+use culprit_checks::blocking::{EarlierRuns, OnThisServer, RunLimits};
 use culprit_model::{
     Result,
     error_detail::{CollectionStop, DeliveryProblem},
@@ -45,6 +45,9 @@ pub struct DiagnosticAnalysisInput<'a> {
     pub historical_episodes: &'a [DiagnosticEpisode],
     pub counter_predecessors: &'a [CounterIncidentFrame],
     pub replication_predecessors: &'a [ReplicationHistoryFrame],
+    /// What else this collector watches on the server that was read. `None` if nothing depends on it, or if the server
+    /// didn't prove which one it is.
+    pub on_this_server: Option<&'a OnThisServer<DiagnosticEpisode>>,
 }
 
 impl DiagnosticAnalysisInput<'_> {
@@ -57,7 +60,8 @@ impl DiagnosticAnalysisInput<'_> {
         let at = culprit_model::UtcInstant::parse(&poll.at)
             .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?;
         let rows = DiagnosticActivityRow::from_originals(self.rows)?;
-        let before = self.checkpoint.and_then(|checkpoint| checkpoint.watch.as_ref());
+        let scope = self.source.diagnostic_scope()?;
+        let before = self.checkpoint.and_then(|checkpoint| checkpoint.watches.of(&scope));
         Ok(culprit_checks::blocking::runs_to_look_up(rows.iter().map(|row| row.observation), before, &at))
     }
 
@@ -77,6 +81,7 @@ impl DiagnosticAnalysisInput<'_> {
                     }),
                 )
             }),
+            self.on_this_server,
         ))
     }
 
@@ -92,7 +97,8 @@ impl DiagnosticAnalysisInput<'_> {
         let update = match route {
             DiagnosticRoute::Activity => {
                 let rows = DiagnosticActivityRow::from_originals(self.rows)?;
-                observe_diagnostic_activity(self.source, self.parent, &rows, self.checkpoint, limits, analyzed_at)?
+                let limits = (limits, self.on_this_server);
+                observe_one_of_several(self.source, self.parent, &rows, self.checkpoint, limits, analyzed_at)?
                     .into_commit()
             }
             DiagnosticRoute::Focused(analysis, intent) => analysis.interpret(
@@ -109,14 +115,15 @@ impl DiagnosticAnalysisInput<'_> {
             DiagnosticRoute::RecordedExecution => {
                 let previous = self.checkpoint.ok_or_else(|| locate_error!(DeliveryProblem::Conflict.error()))?;
                 DiagnosticCheckpoint::check_observation(Some(previous), &self.source.target, self.parent, analyzed_at)?;
-                let (watch, ended, recorded) = previous.remembered();
+                let (watches, ended, recorded) = previous.remembered();
                 let (target, episodes) = (&previous.target, previous.episodes.clone());
-                DiagnosticFocusUpdate::publish(target, self.parent, watch, ended, recorded, episodes, Vec::new())?
+                DiagnosticFocusUpdate::publish(target, self.parent, watches, ended, recorded, episodes, Vec::new())?
             }
             DiagnosticRoute::Original(_) => {
                 let original = DiagnosticOriginalEvidence::new(self.source, self.parent, self.rows)?
                     .with_history(self.checkpoint, self.replication_predecessors)?
-                    .with_counter_predecessors(self.checkpoint, self.counter_predecessors)?;
+                    .with_counter_predecessors(self.checkpoint, self.counter_predecessors)?
+                    .beside(self.on_this_server);
                 // Only the reads before this one show what a counter says, so its groups are known by now and not earlier.
                 if let Some(history) = self.original_history {
                     history_missing = original.lacks_history(|group| history.contains_key(group))?;

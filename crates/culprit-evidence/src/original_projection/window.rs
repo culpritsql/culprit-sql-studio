@@ -6,7 +6,10 @@ use culprit_model::derived_diagnosis::{
     CollectedAnalysisLimit, CollectedAnalysisLimitation, CollectedQueryInput, CollectedQueryPopulation,
     runtime::CapturedTotals,
 };
-use culprit_model::workload::{PlanVariant, QueryStat, Workload, share::RankedStatements};
+use culprit_model::workload::{
+    PlanVariant, QueryStat, Workload,
+    share::{RankedStatements, StatementsWithoutText},
+};
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error, serialization::JsonSizeError};
 use culprit_protocol::{
     CapturedRange, IntervalRecording, MAX_COLLECTED_WINDOW_INPUT_BYTES, MAX_COLLECTED_WINDOW_INPUTS,
@@ -39,6 +42,8 @@ pub struct PreparedPopulation<W> {
     pub workload: Option<W>,
     /// The ranking of an interval that has no workload, such as one in which nothing ran.
     pub ranked: Option<RankedStatements>,
+    /// What only the page of the hour says.
+    pub without_text: Option<StatementsWithoutText>,
     pub partial: bool,
     pub limitations: Vec<CollectedAnalysisLimitation>,
 }

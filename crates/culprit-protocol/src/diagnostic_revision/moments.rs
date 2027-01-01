@@ -1,6 +1,6 @@
 //! Troubles that were over before anybody read about them, such as a job that failed. The engine says when each of them
 //! happened, and this decides whether a read shows one that is already known, or that it happened again.
-use super::{AfterRestart, EpisodeHistory, HOURS_TO_COME_BACK, OldMoment, RevisionSignal};
+use super::{AfterRestart, EpisodeHistory, HOURS_TO_COME_BACK, Often, OldMoment, RevisionSignal};
 use crate::{
     DiagnosticEvidenceRef, DiagnosticLifecycle,
     diagnostic_scope::{DiagnosticScope, DiagnosticSource},
@@ -10,14 +10,12 @@ use chrono::TimeDelta;
 use culprit_model::{
     UtcInstant,
     ids::valid_evidence_key,
+    moment::{MAX_CLOCK_BYTES, MomentTime, is_clock},
     time::{Clock, parse_clock},
     valid_digest,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-
-/// Enough for a time with nanoseconds and an offset.
-const MAX_CLOCK_BYTES: usize = 40;
 
 /// Something that happened once, as the server recorded it.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -29,21 +27,6 @@ pub struct Moment {
     pub at: Option<MomentTime>,
     /// The same one has the same mark in every read, and a later one of the same trouble has a larger one.
     pub mark: String,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "clock", content = "time", rename_all = "kebab-case", deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub enum MomentTime {
-    Utc(UtcInstant),
-    /// The server only counts it. So it happened between two reads, once or more often.
-    Between {
-        after: UtcInstant,
-        until: UtcInstant,
-    },
-    /// The server doesn't say in which time zone. It can't be compared with any other time.
-    OfServer(String),
 }
 
 /// When the trouble of an incident happened.
@@ -60,6 +43,11 @@ pub struct Moments {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub has_gap: bool,
+    /// Set when a read left out the older entries of the log and showed none that was known by then. So it may have
+    /// happened more often before this time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub read_back_to: Option<MomentTime>,
     /// It had happened before that, in an incident of its own. It is known when this one opens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -82,10 +70,6 @@ const LAST_ZONE_HOURS: i64 = 12;
 
 /// It sorts before every time and every number, so one whose time the server lost hides no later one.
 const NO_TIME: &str = "-";
-
-fn is_clock(time: &str) -> bool {
-    time.len() <= MAX_CLOCK_BYTES && parse_clock(time).is_some()
-}
 
 /// What a server wrote as a time, without the name of its time zone if it has one. Such a name says too little.
 fn read_clock(time: &str) -> Option<&str> {
@@ -177,12 +161,7 @@ impl Moment {
     }
 
     pub fn is_valid(&self) -> bool {
-        valid_evidence_key(&self.mark)
-            && match &self.at {
-                Some(MomentTime::OfServer(time)) => is_clock(time),
-                Some(MomentTime::Between { after, until }) => after < until,
-                Some(MomentTime::Utc(_)) | None => true,
-            }
+        valid_evidence_key(&self.mark) && self.at.as_ref().is_none_or(MomentTime::is_valid)
     }
 }
 
@@ -195,7 +174,7 @@ pub(super) fn in_order(mut moments: Vec<Moment>) -> Vec<Moment> {
 
 /// The same if each row is one of its own. Those of the very same time get a number, and it stays the same as long as a
 /// read has all of them. The place of a row in the read doesn't.
-pub(super) fn one_by_one(moments: Vec<Moment>) -> Vec<Moment> {
+fn one_by_one(moments: Vec<Moment>) -> Vec<Moment> {
     let mut moments = moments;
     moments.sort_by(|one, other| one.mark.cmp(&other.mark));
     let mut before: Option<(String, u32)> = None;
@@ -205,6 +184,11 @@ pub(super) fn one_by_one(moments: Vec<Moment>) -> Vec<Moment> {
         before = Some((std::mem::replace(&mut moment.mark, numbered), number));
     }
     moments
+}
+
+/// The moments of these rows, the earliest first. Rows of the same time are the same moment, unless it takes several.
+pub(super) fn of_rows(moments: Vec<Moment>, often: Option<Often>) -> Vec<Moment> {
+    if often.is_some() { one_by_one(moments) } else { in_order(moments) }
 }
 
 /// The ones that a new incident is about, from the first one that is news.
@@ -221,6 +205,7 @@ impl Moments {
             first: found.first()?.clone(),
             last: found.last()?.clone(),
             has_gap: false,
+            read_back_to: None,
             before: None,
         })
     }
@@ -233,6 +218,7 @@ impl Moments {
     pub(crate) fn is_valid(&self) -> bool {
         self.first.is_valid()
             && self.last.is_valid()
+            && !matches!(&self.read_back_to, Some(MomentTime::OfServer(since)) if !is_clock(since))
             && self.before.as_ref().is_none_or(|before| {
                 valid_digest(&before.id) && before.last.is_valid() && before.last.mark < self.first.mark
             })
@@ -245,9 +231,11 @@ impl Moments {
 
     /// Whether the next revision can say this. Only a new sample shows that it happened again.
     pub(super) fn may_become(&self, next: &Self, seen_again: bool) -> bool {
-        let same_so_far = self.first == next.first && self.before == next.before && (!self.has_gap || next.has_gap);
+        let since = |known: &MomentTime| next.read_back_to.as_ref().is_some_and(|next| known.is_no_later_than(next));
+        let lacks_no_less = (!self.has_gap || next.has_gap) && self.read_back_to.as_ref().is_none_or(since);
+        let same_so_far = self.first == next.first && self.before == next.before && lacks_no_less;
         let happened_again = self.times < next.times && self.last.mark < next.last.mark;
-        let is_the_same = self.last == next.last && self.times == next.times && self.has_gap == next.has_gap;
+        let is_the_same = self == next;
         same_so_far && (is_the_same && !seen_again || happened_again && seen_again)
     }
 }
@@ -281,6 +269,13 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
         self
     }
 
+    /// The log was read back only to `since`, and nothing in it was known.
+    pub(super) fn may_have_happened_before(&mut self, since: &MomentTime) {
+        if let Some(moments) = &mut self.moments {
+            moments.read_back_to = Some(since.clone());
+        }
+    }
+
     fn as_earlier_moments(&self) -> Option<EarlierMoments> {
         Some(EarlierMoments { id: self.id.clone(), last: self.moments.as_ref()?.last.clone() })
     }
@@ -311,7 +306,7 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
         if self.signal.is_moment() || self.signal.after_restart() == Some(AfterRestart::GoesOn) {
             self.scope.same_records(scope)
         } else {
-            self.scope.same_scope(scope)
+            self.scope.same_scope(scope) || self.follows_without_the_start(scope)
         }
     }
 

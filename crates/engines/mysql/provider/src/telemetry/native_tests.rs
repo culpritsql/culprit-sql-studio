@@ -16,6 +16,7 @@ use culprit_mysql_knowledge::{
     catalog::Kind,
     frozen_capture::FrozenCapture,
     lock_capture::{METADATA_INSTRUMENT_SQL, metadata_locks_not_listed},
+    names,
     read_request::{BlockingRequest, CaptureSelection},
     reads::capture::blocking::bounded_budget,
     resource_discovery::InstanceRead,
@@ -32,16 +33,21 @@ use culprit_protocol::{
 use culprit_read::FrozenStream;
 
 mod application_locks;
+mod client_waits;
 mod innodb_waits;
+mod leading_texts;
+mod left_behind;
 mod live_plan;
 mod lock_events;
+mod own_sessions;
+mod same_name;
 mod second_look;
 
 pub(in crate::telemetry) fn fixture() -> crate::MysqlProvider {
     crate::MysqlProvider::new(&fixture_spec()).unwrap()
 }
 
-fn fixture_spec() -> ConnectionSpec {
+pub(in crate::telemetry) fn fixture_spec() -> ConnectionSpec {
     ConnectionSpec {
         engine: Some(ID),
         host: "127.0.0.1".into(),
@@ -59,7 +65,7 @@ async fn native_runtime_bins(admin: &mut mysql_async::Conn, digest: &str) -> Vec
         .exec(
             "/* culprit */ SELECT BUCKET_TIMER_LOW,BUCKET_TIMER_HIGH,COUNT_BUCKET
          FROM performance_schema.events_statements_histogram_by_digest
-         WHERE SCHEMA_NAME=? AND DIGEST=? AND COUNT_BUCKET>0 ORDER BY BUCKET_NUMBER LIMIT 513",
+         WHERE SCHEMA_NAME=CAST(? AS BINARY) AND DIGEST=? AND COUNT_BUCKET>0 ORDER BY BUCKET_NUMBER LIMIT 513",
             ("culprit_smoke", digest),
         )
         .await
@@ -105,7 +111,7 @@ async fn runtime_distribution_source_preserves_real_native_populations_without_b
         .exec(
             "/* culprit */ SELECT DIGEST,COUNT_STAR,QUANTILE_95,QUANTILE_99
          FROM performance_schema.events_statements_summary_by_digest
-         WHERE SCHEMA_NAME=? AND DIGEST_TEXT LIKE ? AND DIGEST_TEXT LIKE 'SELECT%' LIMIT 2",
+         WHERE SCHEMA_NAME=CAST(? AS BINARY) AND DIGEST_TEXT LIKE ? AND DIGEST_TEXT LIKE 'SELECT%' LIMIT 2",
             ("culprit_smoke", format!("%{TABLE}%")),
         )
         .await
@@ -160,7 +166,8 @@ async fn runtime_distribution_source_preserves_real_native_populations_without_b
     let after_summary: Option<(u64, Option<u64>, Option<u64>)> = admin
         .exec_first(
             "/* culprit */ SELECT COUNT_STAR,QUANTILE_95,QUANTILE_99
-         FROM performance_schema.events_statements_summary_by_digest WHERE SCHEMA_NAME=? AND DIGEST=?",
+         FROM performance_schema.events_statements_summary_by_digest USE INDEX ()
+         WHERE SCHEMA_NAME=CAST(? AS BINARY) AND DIGEST=?",
             ("culprit_smoke", digest),
         )
         .await
@@ -306,6 +313,15 @@ fn frozen_reader(
     reader
 }
 
+/// Why the poll shows nobody.
+pub(in crate::telemetry) async fn refused_activity(provider: &crate::MysqlProvider) -> culprit_model::Error {
+    let budget = activity::bounded_budget(&CollectionBudget::default());
+    let mut reader = frozen_reader(provider, CaptureSelection::Activity, &budget);
+    let refused = reader.observe().await.err().expect("the poll is refused");
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    refused
+}
+
 async fn read_frozen(reader: &mut FrozenReader) -> FrozenCapture {
     let frame = reader.observe().await.unwrap();
     assert!(reader.verify().await.unwrap());
@@ -378,9 +394,12 @@ async fn every_native_snapshot_preserves_membership_counts_scope_and_native_unit
         (Catalog(Kind::Sequences), false),
     ] {
         let (_, description, records) = capture(&provider, dataset).await;
-        assert!(description.scopes.iter().all(|scope| {
-            matches!(scope, SnapshotScope::Available { complete: true, .. } | SnapshotScope::NotApplicable { .. })
-        }));
+        assert!(
+            description
+                .scopes
+                .iter()
+                .all(|scope| { scope.is_whole() || matches!(scope, SnapshotScope::NotApplicable { .. }) })
+        );
         assert!(records.iter().all(|row| row.complete_scope));
         assert!(!rows_required || !records.is_empty());
         for record in records {
@@ -396,7 +415,9 @@ async fn every_native_snapshot_preserves_membership_counts_scope_and_native_unit
     }
 }
 
-async fn activity(provider: &crate::MysqlProvider) -> (Box<ActivityFrame<MysqlActivityPoint>>, ClientReadMetrics) {
+pub(in crate::telemetry) async fn activity(
+    provider: &crate::MysqlProvider,
+) -> (Box<ActivityFrame<MysqlActivityPoint>>, ClientReadMetrics) {
     let budget = activity::bounded_budget(&CollectionBudget::default());
     let mut reader = frozen_reader(provider, CaptureSelection::Activity, &budget);
     let FrozenCapture::Activity(frame) = read_frozen(&mut reader).await else { panic!("native activity") };
@@ -523,7 +544,7 @@ async fn a_session_that_builds_an_index_is_in_every_poll_once() {
 
 /// Who has a table or the whole server, who else reads the table, who waits first, and the request that Culprit is asked
 /// about. `before` is what the first one in the queue did when nobody stopped it.
-struct LockScene {
+pub(in crate::telemetry) struct LockScene {
     holder: &'static [&'static str],
     bystander: bool,
     before: &'static [&'static str],
@@ -532,7 +553,7 @@ struct LockScene {
 }
 
 impl LockScene {
-    async fn connect(provider: &crate::MysqlProvider) -> mysql_async::Conn {
+    pub(in crate::telemetry) async fn connect(provider: &crate::MysqlProvider) -> mysql_async::Conn {
         use mysql_async::prelude::Queryable;
         let mut session = provider.connector.connect_unconfigured().await.unwrap();
         session.query_drop("USE culprit_smoke").await.unwrap();
@@ -541,7 +562,7 @@ impl LockScene {
 
     /// Whether the server lists its table locks, and what it did before. MariaDB and MySQL 5.7 do it only when somebody
     /// turns it on.
-    async fn list_locks(admin: &mut mysql_async::Conn, on: bool) -> bool {
+    pub(in crate::telemetry) async fn list_locks(admin: &mut mysql_async::Conn, on: bool) -> bool {
         use mysql_async::prelude::Queryable;
         let before: Option<String> = admin.query_first(METADATA_INSTRUMENT_SQL).await.unwrap();
         let wanted = if on { "YES" } else { "NO" };
@@ -551,7 +572,10 @@ impl LockScene {
     }
 
     /// The question about the request, once a poll sees it waiting.
-    async fn asked(provider: &crate::MysqlProvider, id: &str) -> culprit_model::Result<Box<BlockingCapture>> {
+    pub(in crate::telemetry) async fn asked(
+        provider: &crate::MysqlProvider,
+        id: &str,
+    ) -> culprit_model::Result<Box<BlockingCapture>> {
         for _ in 0..100 {
             let (frame, _) = activity(provider).await;
             let waits = |row: &&MysqlActivityPoint| row.key.session.id == id && row.waiting_on_lock == Some(true);
@@ -655,6 +679,8 @@ async fn whoever_keeps_others_from_a_table_or_from_all_of_them_is_named_with_the
         (&["BEGIN", SELECT], false, Some(ALTER), SELECT),
         (&["BEGIN", UPDATE], false, Some(ALTER), UPDATE),
         (&[LOCK_READ], false, Some(UPDATE), LOCK_READ),
+        // Anybody can mark a session as Culprit's own. That hides nobody.
+        (&["SET @culprit_session=1", LOCK_READ], false, None, UPDATE),
     ] {
         LockScene { holder, bystander, before: &[], first, request }.check(&provider).await;
     }
@@ -982,7 +1008,7 @@ async fn scans_and_live_share_the_owned_reader_and_native_catalog_queries() {
 async fn native_settings_use_shared_pages_and_preserve_global_scope_after_session_overrides() {
     let provider = fixture();
     let (_, complete, observations) = capture(&provider, MysqlSnapshotKind::Settings).await;
-    assert!(complete.scopes.iter().all(|scope| matches!(scope, SnapshotScope::Available { complete: true, .. })));
+    assert!(complete.scopes.iter().all(SnapshotScope::is_whole));
     assert!(observations.len() > 2);
     let timeout = observations
         .iter()
@@ -1035,7 +1061,8 @@ fn assert_read_and_found(
     records: &[SnapshotRecord<MysqlSnapshotRow>],
 ) {
     let not_complete = complete.scopes.iter().filter_map(|scope| match scope {
-        SnapshotScope::Available { complete: true, .. } | SnapshotScope::NotApplicable { .. } => None,
+        SnapshotScope::NotApplicable { .. } => None,
+        whole if whole.is_whole() => None,
         SnapshotScope::Available { source, failure, .. } => Some((source.as_str(), failure.as_ref())),
         SnapshotScope::Unavailable { source, failure } => Some((source.as_str(), Some(failure))),
     });
@@ -1173,8 +1200,8 @@ async fn a_run_in_the_slow_log_is_found_in_the_minute_in_which_it_ran() {
 
     let minute = |offset: f64| culprit_model::format::iso_from_epoch(now + offset);
     let mut reader = ReadSession::new(provider.connector.clone(), CollectionBudget::default(), Scope::Database);
-    let (runs, _) =
-        slowlog::read_runs(&mut reader, "culprit_smoke", &minute(-60.0), Some(&minute(60.0))).await.unwrap();
+    let names = names::stored(provider.connector.flavor(), "culprit_smoke");
+    let (runs, _) = slowlog::read_runs(&mut reader, names, &minute(-60.0), Some(&minute(60.0))).await.unwrap();
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let run = runs.iter().find(|run| run.sql.contains("found_in_its_minute")).unwrap();
     assert!((run.at - now).abs() < 60.0 && run.ms >= 100.0, "{} at {now}: {} ms", run.at, run.ms);
@@ -1255,18 +1282,19 @@ async fn retained_error_log_metadata_is_shared_bounded_and_message_free() {
         read: InstanceRead::NativeFailures,
     };
     let mut reader = frozen_reader(&provider, selection(), &budget);
-    let FrozenCapture::ErrorLog { snapshot, complete_scope: _ } = read_frozen(&mut reader).await else {
+    let FrozenCapture::ErrorLog { snapshot, process_epoch, .. } = read_frozen(&mut reader).await else {
         panic!("native error-log capture")
     };
     assert!(reader.query_count() <= crate::native_failures::budget().max_queries);
     assert_eq!(snapshot.resource.as_ref(), Some(&context.instance.resource));
+    assert_eq!(process_epoch, native::local_context::process_epoch(context.instance.started_second));
     assert!(!snapshot.observations.is_empty());
     assert!(snapshot.observations.len() <= error_log::MAX_ROWS);
     assert!(snapshot.observations.iter().all(|row| row.is_valid() && row.message.is_none()));
 
     let limited_budget = CollectionBudget { page_rows: 1, max_snapshot_rows: 1, ..budget.clone() };
     let mut reader = frozen_reader(&provider, selection(), &limited_budget);
-    let FrozenCapture::ErrorLog { snapshot, complete_scope } = read_frozen(&mut reader).await else {
+    let FrozenCapture::ErrorLog { snapshot, complete_scope, .. } = read_frozen(&mut reader).await else {
         panic!("bounded error-log capture")
     };
     assert!(!complete_scope);

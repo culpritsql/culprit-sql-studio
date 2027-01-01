@@ -42,6 +42,7 @@ function recordLabel(point: ClickHouseObservation, id: (queryId: string) => stri
     case "worker-execution": case "query-sample": return id(point.observation.query_id);
     case "execution-pressure": return `${point.observation.event} · ${id(point.observation.request.query_id)}`;
     case "distributed-regression": return point.observation.family;
+    case "node-statement": case "running-statement": case "sending-stop": return point.observation.sample.state === "available" ? point.observation.sample.text : point.observation.family;
     case "view-event": return point.observation.view_name;
     case "execution": return id(point.observation.focus.query_id);
     case QUERY_FAMILY_OBSERVATION: return point.observation.sample.state === "available" ? point.observation.sample.text : point.observation.family;

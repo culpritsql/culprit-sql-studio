@@ -167,7 +167,7 @@ async fn capture_with_budget(fixture: &CostFixture, budget: CollectionBudget) ->
             if strict_row_cap {
                 assert!(captured.limited, "the strict caller cap must retain its native overflow witness");
                 assert!(
-                    (1..=culprit_mssql_knowledge::scan::areas::task_space::MAX_BOXED_QUERIES.min(budget.max_queries))
+                    (1..=culprit_mssql_knowledge::scan::areas::task_space::MAX_QUERIES.min(budget.max_queries))
                         .contains(&reader.query_count()),
                     "a limited capture may short-circuit but cannot exceed the unchanged source budget"
                 );
@@ -175,7 +175,7 @@ async fn capture_with_budget(fixture: &CostFixture, budget: CollectionBudget) ->
                 assert!(!captured.limited, "a capped population cannot qualify the complete cardinality case");
                 assert_eq!(
                     reader.query_count(),
-                    culprit_mssql_knowledge::scan::areas::task_space::MAX_BOXED_QUERIES,
+                    culprit_mssql_knowledge::scan::areas::task_space::BOXED_QUERIES,
                     "native owner checks are measured as source work"
                 );
             }

@@ -4,10 +4,11 @@ use crate::capture_fixtures::fixture;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::Counter;
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity, workload::StatementOrigin};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::plan_cache::runtime::{
     CachedCounterDistribution, CachedRuntimeMetric, CachedStatementContext, CachedStatementRuntime,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::reads::ReadRow as _;
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 
 pub fn cached_runtime_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
@@ -47,7 +48,7 @@ pub fn cached_runtime_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
                 reset: culprit_model::ResetMarker::Unknown,
             };
             assert!(native.is_valid());
-            let source_id = "native-completed-statement-work";
+            let source_id = culprit_mssql::read_sources::query_store::PLAN_CACHE.id;
             let record = TelemetryRecord::Operational(culprit_core::Observation::sample(
                 source_id,
                 native.context.identity.row_name().unwrap().into_text(),

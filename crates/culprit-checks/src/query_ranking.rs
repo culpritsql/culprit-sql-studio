@@ -2,15 +2,21 @@
 //! ([`QueryOrder`]). A recorded period is ranked by every kind at once, because the statement that waits for most locks
 //! can need very little time.
 use crate::query_family::{
-    followed::{has_text, shares_hash},
-    recorded::{Recognized, families, list_main_members},
+    followed::{has_text, hash, shares_hash},
+    recorded::{Recognized, families, list_main_members, statement_id},
 };
 use culprit_check_kit::recorded_statement::RecordedStatements;
 use culprit_model::workload::{
-    family::{FamilyDifference, RecordedInterval, RecordedWork, StatementFamily, StatementId, WorkExtent},
-    share::{MAX_RANKED_STATEMENTS, OmittedStatements, RankedStatements, RecognizedStatements, WorkMeasure},
+    family::{
+        FamilyDifference, RecordedInterval, RecordedQuery, RecordedWork, StatementFamily, StatementId,
+        UndescribedQuery, WorkExtent,
+    },
+    share::{
+        MAX_RANKED_STATEMENTS, OmittedStatements, RankedStatements, RecognizedStatements, StatementsWithoutText,
+        WorkMeasure,
+    },
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 mod window;
 pub use culprit_model::workload::QueryOrder;
@@ -24,22 +30,50 @@ const SAME_HASH: usize = 2;
 
 /// The main statements of one interval.
 pub fn rank_statements(engine: &dyn RecordedStatements, recorded: RecordedInterval<'_>) -> RecognizedStatements {
-    let RecognizedStatements { ranked, ids } = recognize_statements(engine, recorded);
+    let (RecognizedStatements { mut ranked, ids, .. }, undescribed) = recognize(engine, recorded);
+    let mut omitted = ranked.omitted.take().unwrap_or_else(OmittedStatements::nothing);
+    let (without_text, unknown) = known_by_hash(&ranked.statements, undescribed);
+    unknown.iter().for_each(|query| add_unknown(&mut omitted, query));
     let listed = main_statements(std::slice::from_ref(&ranked));
+    // The page of the hour has room for those that would be in the list if anybody knew their text.
+    let candidates = candidates(std::slice::from_ref(&ranked)).chain(without_text.iter().map(WithoutText::candidate));
+    let main = main_of(&candidates.collect::<Vec<_>>());
+    let (main, rest): (Vec<_>, Vec<_>) = without_text.into_iter().partition(|one| main.contains(&one.id));
+    rest.iter().for_each(|one| omitted.add_both(&one.own, &one.nested));
+    ranked.omitted = Some(omitted);
     let mut ranked = keep(ranked, &listed);
+    let others = ranked.omitted.clone();
+    for one in &main {
+        ranked.omitted.get_or_insert_with(OmittedStatements::nothing).add_both(&one.own, &one.nested);
+    }
     put_in_order(&mut ranked.statements);
-    RecognizedStatements { ranked, ids }
+    let statements = main.into_iter().map(|one| (one.id.clone(), one.candidate().work)).collect();
+    RecognizedStatements { ranked, ids, without_text: Some(StatementsWithoutText { statements, others }) }
 }
 
 /// Every statement of one interval, in no order. [`rank_window`] needs all of them, because a statement that did little
 /// in each interval can have done most of them all.
 pub fn recognize_statements(engine: &dyn RecordedStatements, recorded: RecordedInterval<'_>) -> RecognizedStatements {
+    let (mut recognized, undescribed) = recognize(engine, recorded);
+    if !undescribed.is_empty() {
+        // Another interval can have the text, so nobody knows yet which of these belong to a statement with a text.
+        let omitted = recognized.ranked.omitted.get_or_insert_with(OmittedStatements::nothing);
+        undescribed.iter().for_each(|(_, query)| add_unknown(omitted, query));
+    }
+    recognized
+}
+
+/// The second part are the queries without a definition, each with the ID that its hash gives it.
+fn recognize<'a>(
+    engine: &dyn RecordedStatements,
+    recorded: RecordedInterval<'a>,
+) -> (RecognizedStatements, Vec<(Option<StatementId>, UndescribedQuery<'a>)>) {
     let RecordedInterval { whole, queries, undescribed, unlisted } = recorded;
     let Recognized { families, ids } = families(engine, &whole.interval, &queries);
     // Nobody can say which statement such a query is, but its work still counts.
     let unknown = queries.iter().zip(&ids).filter(|(_, id)| id.is_none()).map(|(query, _)| &query.work);
     let mut omitted = unlisted.unwrap_or_else(OmittedStatements::nothing);
-    unknown.chain(&undescribed).for_each(|work| omitted.add(work, false));
+    unknown.for_each(|work| omitted.add(work, false));
     let ranked = RankedStatements {
         whole: vec![whole],
         statements: families,
@@ -50,7 +84,65 @@ pub fn recognize_statements(engine: &dyn RecordedStatements, recorded: RecordedI
         contended: None,
         growing: None,
     };
-    RecognizedStatements { ranked, ids }
+    let undescribed = undescribed.into_iter().map(|query| (id_of(engine, &query), query)).collect();
+    (RecognizedStatements { ranked, ids, without_text: None }, undescribed)
+}
+
+fn id_of(engine: &dyn RecordedStatements, query: &UndescribedQuery<'_>) -> Option<StatementId> {
+    let nothing = BTreeMap::new();
+    let recorded = RecordedQuery {
+        query: query.query?,
+        context: &nothing,
+        text: None,
+        plans: vec![],
+        work: RecordedWork::nothing(),
+    };
+    statement_id(engine.identify(&recorded)?.hash, None)
+}
+
+fn add_unknown(omitted: &mut OmittedStatements, query: &UndescribedQuery<'_>) {
+    if query.is_nested { omitted.add_nested(&query.work, false) } else { omitted.add(&query.work, false) }
+}
+
+/// A statement of which only the hash is known, and no other one of the interval has the same.
+struct WithoutText {
+    id: StatementId,
+    /// Without what it did for others.
+    own: RecordedWork,
+    nested: RecordedWork,
+}
+
+impl WithoutText {
+    fn candidate(&self) -> Candidate<'_> {
+        let mut work = self.own.clone();
+        work.add(&self.nested);
+        Candidate { id: &self.id, work }
+    }
+}
+
+/// The second part are the queries that can be a part of one of these statements.
+fn known_by_hash<'a>(
+    statements: &[StatementFamily],
+    undescribed: Vec<(Option<StatementId>, UndescribedQuery<'a>)>,
+) -> (Vec<WithoutText>, Vec<UndescribedQuery<'a>>) {
+    let (mut found, mut unknown) = (BTreeMap::<StatementId, WithoutText>::new(), Vec::new());
+    let ids: BTreeSet<_> = undescribed.iter().filter_map(|(id, _)| id.clone()).collect();
+    let mut by_hash = HashMap::<_, Vec<_>>::new();
+    for id in statements.iter().map(|statement| &statement.id).chain(&ids) {
+        by_hash.entry(hash(id)).or_default().push(id);
+    }
+    // The only one with this hash is the statement itself.
+    let is_alone = |id: &StatementId| by_hash[&hash(id)].iter().filter(|other| shares_hash(other, id)).count() == 1;
+    for (id, query) in undescribed {
+        let Some(id) = id.filter(is_alone) else {
+            unknown.push(query);
+            continue;
+        };
+        let nothing = RecordedWork::nothing;
+        let one = found.entry(id.clone()).or_insert_with(|| WithoutText { id, own: nothing(), nested: nothing() });
+        if query.is_nested { &mut one.nested } else { &mut one.own }.add(&query.work);
+    }
+    (found.into_values().collect(), unknown)
 }
 
 /// What isn't listed stays in the sums.
@@ -109,16 +201,23 @@ impl Candidate<'_> {
 /// Every kind of work brings its first statement before any brings its second, so a kind with little work isn't pushed
 /// out by one with a lot.
 fn main_statements(intervals: &[RankedStatements]) -> BTreeSet<StatementId> {
+    main_of(&candidates(intervals).collect::<Vec<_>>())
+}
+
+fn candidates(intervals: &[RankedStatements]) -> impl Iterator<Item = Candidate<'_>> {
     let mut work = BTreeMap::<_, RecordedWork>::new();
     for statement in intervals.iter().flat_map(|interval| &interval.statements) {
         work.entry(&statement.id).or_insert_with(RecordedWork::nothing).add(&statement.work());
     }
-    let candidates: Vec<_> = work.into_iter().map(|(id, work)| Candidate { id, work }).collect();
-    let orders: Vec<_> = measures(&candidates)
+    work.into_iter().map(|(id, work)| Candidate { id, work })
+}
+
+fn main_of(candidates: &[Candidate<'_>]) -> BTreeSet<StatementId> {
+    let orders: Vec<_> = measures(candidates)
         .into_iter()
-        .map(|measure| descending(&candidates, |work| work.amount(measure)))
+        .map(|measure| descending(candidates, |work| work.amount(measure)))
         // One that only fails can need so little that no kind of work brings it.
-        .chain([descending(&candidates, slowest_run_above_average), descending(&candidates, |work| work.failed_calls)])
+        .chain([descending(candidates, slowest_run_above_average), descending(candidates, |work| work.failed_calls)])
         .collect();
     let mut listed = BTreeSet::new();
     for at in (0..PER_MEASURE).flat_map(|place| orders.iter().filter_map(move |order| order.get(place))) {
@@ -161,4 +260,4 @@ fn descending(candidates: &[Candidate<'_>], amount: impl Fn(&RecordedWork) -> Op
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

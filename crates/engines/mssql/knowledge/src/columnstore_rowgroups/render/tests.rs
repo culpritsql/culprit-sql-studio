@@ -1,5 +1,6 @@
 //! Which rowgroups belong to the index that was asked for.
 use super::*;
+use crate::reads::Scope;
 use culprit_model::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::SourcePartition;
@@ -46,9 +47,9 @@ fn rowgroup() -> MssqlColumnstoreRowgroup {
 /// Report these rows as the answer to the question that `asked` belongs to.
 fn report(asked: MssqlColumnstoreRowgroup, rows: &[(&str, &MssqlColumnstoreRowgroup)]) -> Result<usize> {
     let coverage = StateSourceCoverage::collected(SOURCE.into(), rows.len() as u32);
-    ColumnstoreRowgroupRead::from_original(asked.context, &asked.target, asked.index_type, &coverage)?
-        .explain(rows.iter().copied().map(Ok), true)
-        .map(|report| report.entries.len())
+    let scope = Scope { target: &asked.target, seen: &asked.index_type, database_writable: true };
+    let original = Original::new(asked.context, scope, &coverage)?;
+    explain(Reported::new(original, rows.iter().copied().map(Ok), true)?).map(|report| report.entries.len())
 }
 
 #[test]
@@ -73,4 +74,22 @@ fn same_ids_from_another_native_owner_target_kind_or_clock_never_attach() {
     }
     assert!(report(rowgroup(), &[(&key, &row), (&key, &row)]).is_err(), "the same rowgroup twice");
     assert!(report(rowgroup(), &[("another-key", &row)]).is_err(), "a row under another key");
+}
+
+#[test]
+fn only_a_report_that_misses_row_groups_says_so() {
+    let row = rowgroup();
+    let key = row.key().unwrap();
+    let limitations = |coverage: StateSourceCoverage, rows: &[(&str, &MssqlColumnstoreRowgroup)]| {
+        let scope = Scope { target: &row.target, seen: &row.index_type, database_writable: true };
+        let original = Original::new(row.context.clone(), scope, &coverage).unwrap();
+        let read = Reported::new(original, rows.iter().copied().map(Ok), coverage.records as usize == rows.len());
+        let report = explain(read.unwrap()).unwrap();
+        (report.source.state, report.limitations.contains(&t!("view.columnstore_rowgroups.partial")))
+    };
+    let source = || SOURCE.to_owned();
+    let one = [(key.as_str(), &row)];
+    assert_eq!(limitations(StateSourceCoverage::collected(source(), 1), &one), (SourceState::Collected, false));
+    assert_eq!(limitations(StateSourceCoverage::collected(source(), 2), &one), (SourceState::Partial, true));
+    assert_eq!(limitations(StateSourceCoverage::collected(source(), 1), &[]), (SourceState::Unavailable, true));
 }

@@ -9,6 +9,7 @@ use crate::{
 use culprit_model::Counter;
 use culprit_model::Result;
 use culprit_mssql_knowledge::plan_cache::runtime::{CachedCounterDistribution, CachedRuntimeMetric};
+use culprit_mssql_knowledge::reads::ReadRow as _;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 use futures_util::FutureExt;
 use std::{

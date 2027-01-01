@@ -1,3 +1,4 @@
+use crate::reads::{Answers, Hidden, WITHOUT_RIGHT};
 use crate::replication::reads::{native, selection};
 use crate::replication::samples::OwnedSample;
 use crate::row::{NativeRow, Val, replace};
@@ -16,6 +17,7 @@ pub fn observed(part: selection::Part) -> Vec<OwnedSample> {
 pub fn layout(enabled: Val, lag: i64) -> NativeRow {
     NativeRow::of(&[
         ("hadr_enabled", enabled),
+        ("names_visible", Val::Int(1)),
         ("lag_column", Val::Int(lag)),
         ("primary_column", Val::Int(1)),
         ("distributed_column", Val::Int(1)),
@@ -126,6 +128,15 @@ pub fn availability() -> NativeRow {
     ])
 }
 
+/// What a login gets that may not see the group and the replica in the catalog.
+pub fn without_names(row: &NativeRow) -> NativeRow {
+    let columns = super::capture::FROM_THE_CATALOG.iter().map(|hidden| match hidden {
+        Hidden::Column(name) => (*name, Val::Null),
+        _ => unreachable!("the catalog only leaves columns empty"),
+    });
+    replace(row, &columns.collect::<Vec<_>>())
+}
+
 pub fn primary() -> NativeRow {
     replace(
         &availability(),
@@ -157,4 +168,32 @@ pub fn geo() -> NativeRow {
         ("last_replication_at", Val::Text("2020-01-01T01:00:00+01:00".into())),
         ("last_commit_at", Val::Text("2020-01-01T01:00:00.1234567+01:00".into())),
     ])
+}
+
+/// A server with every column, and one from before the columns that only newer versions have. On Azure both are the same.
+pub fn recorded() -> Vec<Answers> {
+    use super::{authority, azure_state, selection::fixture::topology};
+    const AT: &str = "2020-01-01T06:00:00Z";
+    let newest = layout(Val::Int(1), 1);
+    let columns = newest.columns().filter(|(name, _)| name.ends_with("_column")).map(|(name, _)| (name, Val::Int(0)));
+    let oldest = replace(&newest, &columns.collect::<Vec<_>>());
+    let of = |layout: NativeRow| -> Answers {
+        const NO_NAMES: &str = crate::rights::EVERY_OBJECT_OF_THE_SERVER;
+        let unnamed = replace(&layout, &[("names_visible", Val::Int(0))]);
+        vec![
+            (&[WITHOUT_RIGHT, NO_NAMES, "AS hadr_enabled"], vec![unnamed]),
+            (
+                &[WITHOUT_RIGHT, NO_NAMES, "FROM sys.dm_hadr_database_replica_states"],
+                vec![without_names(&primary()), without_names(&availability())],
+            ),
+            (&["AS hadr_enabled"], vec![layout]),
+            (&["FROM sys.dm_hadr_database_replica_states"], vec![primary(), availability()]),
+            (&["FROM sys.dm_geo_replication_link_status"], vec![geo()]),
+            (&["AS supported_columns"], vec![authority::fixture::metadata(AT, true)]),
+            (&["FROM sys.dm_hs_database_replicas"], vec![topology(1)]),
+            (&["FROM sys.dm_database_replica_states"], vec![azure_state::fixture::row()]),
+            (&[WITHOUT_RIGHT, native::AVAILABILITY_ERROR], vec![unavailable(300)]),
+        ]
+    };
+    vec![of(newest), of(oldest)]
 }

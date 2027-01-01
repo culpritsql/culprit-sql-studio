@@ -3,7 +3,7 @@
 use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::resources::session_read::{MssqlSessionReadInterval, NativeReadSettlement, NativeReadWorkIssue};
 
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use crate::mssql::captures::LogicalBinding;
 use crate::mssql::outbox_capture;
@@ -19,7 +19,10 @@ use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject, Co
 const FIRST: &str = "2020-01-01T08:01:00Z";
 const LAST: &str = "2020-01-01T08:01:01Z";
 /// All queries of the read, the last one proves that it still is the same database.
-const QUERIES: u32 = 9;
+const QUERIES: u32 = 7;
+/// What the independent observer asks before the read and around it.
+const PREPARES: u32 = 3;
+const OBSERVES: u32 = 6;
 
 async fn capture_measurement(fixture: CompilationCostFixture) -> CollectionManifest {
     capture_source(fixture, CollectionBudget { max_queries: QUERIES, ..Default::default() }).await
@@ -43,7 +46,7 @@ async fn capture_source(fixture: CompilationCostFixture, budget: CollectionBudge
 }
 
 #[tokio::test]
-async fn measurement_capture_uses_nine_original_queries_and_real_same_reader_counters_without_incident_lineage() {
+async fn measurement_capture_uses_its_original_queries_and_real_same_reader_counters_without_incident_lineage() {
     let manifest = capture_measurement(CompilationCostFixture::SelfCounters).await;
     assert_eq!(manifest.status, CollectionStatus::Complete);
     assert_eq!(manifest.source_queries, QUERIES);
@@ -121,7 +124,7 @@ async fn relabelled_endpoints_without_paid_phase_accounting_remain_a_partial_win
         assert_eq!(
             qualification_gaps(&changed, source).contains(&RecipeQualificationGap::PartialNativeMeasurementWindow),
             partial,
-            "{first} to {last} versus nine original capture queries"
+            "{first} to {last} versus the original capture queries"
         );
     }
 }
@@ -270,8 +273,8 @@ async fn independent_original_boundaries_and_paid_phases_remove_only_the_partial
         panic!()
     };
     let paid = work.qualification_work.as_ref().unwrap();
-    assert_eq!(paid.preparation.queries, 3);
-    assert_eq!(paid.observer.queries, 6);
+    assert_eq!(paid.preparation.queries, PREPARES);
+    assert_eq!(paid.observer.queries, OBSERVES);
     assert_eq!(work.interval.as_ref().unwrap().initial.query_ordinal, 0);
     assert_eq!(work.interval.as_ref().unwrap().latest.as_ref().unwrap().query_ordinal, QUERIES);
     let public =
@@ -290,9 +293,10 @@ async fn changed_original_session_with_independent_observer_cannot_supply_a_comp
 }
 #[tokio::test]
 async fn aggregate_query_exhaustion_preserves_partial_evidence_and_never_borrows_the_source_allowance() {
+    const ONE_TOO_FEW: u32 = PREPARES + OBSERVES + QUERIES - 1;
     let manifest = capture_source(
         CompilationCostFixture::IndependentObserver,
-        CollectionBudget { max_queries: 17, ..Default::default() },
+        CollectionBudget { max_queries: ONE_TOO_FEW, ..Default::default() },
     )
     .await;
     assert_ne!(manifest.status, CollectionStatus::Complete);
@@ -304,7 +308,7 @@ async fn aggregate_query_exhaustion_preserves_partial_evidence_and_never_borrows
         panic!()
     };
     let paid = work.qualification_work.as_ref().unwrap();
-    assert_eq!(paid.aggregate_budget.max_queries, 17);
+    assert_eq!(paid.aggregate_budget.max_queries, ONE_TOO_FEW);
     assert!(!paid.covers_source(metrics, manifest.source_queries));
     assert!(
         qualification_gaps(&manifest, manifest.description.as_ref().unwrap())

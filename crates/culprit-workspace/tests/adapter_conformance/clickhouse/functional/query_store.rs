@@ -180,6 +180,7 @@ async fn history_that_no_published_analysis_covers_is_counted_once_per_interval(
         },
         recovery_store_id: range.store_id().into(),
         database: Some(database),
+        servers: vec![],
         clock: PublishedResourceClock::NativeWindowCandidates,
         content: PublishedResourceContent::QueryHistory,
         rules: culprit_evidence::analytical::test_support::reader_rules(),

@@ -28,7 +28,7 @@ use culprit_mssql::request_work::page_waits::{
 use culprit_mssql_portable::{Handle, reports::page_writers::PageWriterRelation};
 use culprit_protocol::{ActivityWaitOwner, DiagnosticEvidenceRef, SourcePartition};
 
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 const PARENT_SEQUENCE: u64 = 820_001;
 const PAGE_SEQUENCE: u64 = 820_002;
@@ -131,7 +131,7 @@ pub fn page_writer_fixture(case: PageWriterCase) -> PageWriterFixture {
         partition: parent_source.partition.clone(),
         database_writable: Some(true),
         source: parent_source.source.clone(),
-        epoch: parent_source.observation.activity().unwrap().epoch.clone().unwrap(),
+        epoch: parent_source.observation.activity().unwrap().epoch.clone(),
         original_observed_at: parent_source.observation.activity().unwrap().at.clone(),
         original: page.request.clone(),
         statement_identity: page.statement_identity.clone(),

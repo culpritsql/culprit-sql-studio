@@ -46,16 +46,6 @@ pub fn bounded(id: &str, caller: &CollectionBudget) -> CollectionBudget {
     of(read, caller)
 }
 
-#[cfg(any(test, feature = "native-test-support"))]
-pub fn catalog(
-    read: culprit_mssql_knowledge::catalog::capture::CatalogRead,
-    caller: &CollectionBudget,
-) -> CollectionBudget {
-    use culprit_mssql_knowledge::capture_recipes::{DECLARED, Reader};
-    let row = DECLARED.iter().find(|row| matches!(row.reader(), Reader::Catalog(kind) if kind == read)).unwrap();
-    of(row, caller)
-}
-
 /// Reserve the same session SET charge as the reader before allocating a source query.
 pub fn after_setup(
     budget: culprit_protocol::CollectionBudget,
@@ -85,15 +75,15 @@ mod tests {
         let upper = CollectionBudget::upper_limits();
         let declared = |id| native::DECLARED.iter().find(|read| read.id == id).unwrap();
         for (recipe, expected_native_queries) in [
-            (declared("mssql.system-health-deadlocks"), 8),
+            (declared("mssql.system-health-deadlocks"), 25),
             (declared("mssql.deadlock-history"), 12),
             (declared("mssql.tables"), 231),
             (declared("mssql.indexes"), 231),
             (declared("mssql.columns"), 231),
             (declared("mssql.statistics"), 231),
-            (declared("mssql.tuning"), 19),
+            (declared("mssql.tuning"), 20),
             (declared("mssql.hyperscale-log-components"), 10),
-            (declared("mssql.pool-operational"), 21),
+            (declared("mssql.pool-operational"), 22),
         ] {
             let advertised = declared_budget(recipe);
             assert_eq!(
@@ -107,8 +97,7 @@ mod tests {
             assert_eq!(bind(recipe.limit, &caller).max_queries, 1);
             assert!(after_setup(bind(recipe.limit, &caller)).is_err());
         }
-        let source = &culprit_mssql_knowledge::suspect_pages::READ.recipe;
-        assert_eq!(bounded(source.id, &upper), source.budget);
+        assert_eq!(bounded("mssql.suspect-pages", &upper), culprit_mssql_knowledge::suspect_pages::BUDGET);
         let query_history = declared("mssql.query-history");
         let history = declared_budget(query_history);
         assert_eq!(history.max_queries, 128);

@@ -5,7 +5,7 @@ use culprit_mysql_knowledge::{
     frozen_capture::FrozenCapture, native_failures::error_log::MysqlErrorLogSnapshot, reads::sources,
     resource_discovery::InstanceRead, session_memory::SessionMemorySnapshot,
 };
-use culprit_protocol::CollectionSubject;
+use culprit_protocol::{CollectionStop, CollectionSubject};
 
 fn instance() -> SharedResourceIdentity {
     culprit_mysql_knowledge::instance::resource(
@@ -23,7 +23,7 @@ fn request(read: InstanceRead) -> CollectionRequest {
     }
 }
 
-fn assert_partial_empty(capture: FrozenCapture, read: InstanceRead) {
+fn assert_partial_empty(capture: FrozenCapture, read: InstanceRead) -> StateSourceCoverage {
     let bound = bind_mysql_frozen(capture, &request(read)).unwrap();
     let SourceObservation::Snapshot { snapshot, .. } = bound.description.observation else {
         panic!("missing instance snapshot");
@@ -32,6 +32,8 @@ fn assert_partial_empty(capture: FrozenCapture, read: InstanceRead) {
     assert_eq!(snapshot.coverage_state().unwrap(), SourceState::Partial);
     assert_eq!(snapshot.records, 0);
     assert!(bound.records.is_empty());
+    let [source] = snapshot.sources.try_into().unwrap();
+    source
 }
 
 #[test]
@@ -43,9 +45,14 @@ fn the_empty_error_log_cannot_be_relabelled_from_another_native_source() {
         resource: Some(instance()),
         observations: vec![],
     };
-    let capture = |snapshot| FrozenCapture::ErrorLog { snapshot, complete_scope: false };
+    let capture = |snapshot| FrozenCapture::ErrorLog {
+        snapshot,
+        process_epoch: "observed-process".into(),
+        complete_scope: false,
+    };
     let read = InstanceRead::NativeFailures;
-    assert_partial_empty(capture(snapshot.clone()), read);
+    let cut = assert_partial_empty(capture(snapshot.clone()), read);
+    assert_eq!(cut.stopped, Some(CollectionStop::RowLimit), "whoever reads the list has to know that it goes on");
     let mut conflicting = snapshot.clone();
     conflicting.source = sources::SESSION_MEMORY.name.into();
     assert!(conflicting.is_valid());
@@ -97,7 +104,7 @@ fn empty_session_memory_keeps_its_source_owner_and_partial_coverage() {
 }
 
 #[test]
-fn thread_pool_admission_preserves_partial_groups_and_refuses_a_false_complete_census() {
+fn thread_pool_admission_preserves_a_cut_list_and_refuses_groups_that_the_read_never_lists() {
     use culprit_mysql_knowledge::{
         frozen_capture::InstanceCapture,
         thread_pool::{MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup},
@@ -117,18 +124,18 @@ fn thread_pool_admission_preserves_partial_groups_and_refuses_a_false_complete_c
             observed_until: "2020-01-01T00:00:01Z".into(),
         };
         let coverage = StateSourceCoverage::observed(MARIADB_THREAD_POOL_GROUPS.into(), groups.len() as u32, complete);
-        bind_mysql_frozen(FrozenCapture::ThreadPool { owner, groups, coverage }, &request)
+        bind_mysql_frozen(FrozenCapture::ThreadPool { owner, groups, coverage, running: None }, &request)
     };
-    let first = MariadbThreadGroup { group: 0, group_count: 2, active: 3, standby: 1, queued: 0, stalled: false };
+    let first = MariadbThreadGroup { group: 0, active: 3, standby: 1, queued: 0, stalled: true };
     let second = MariadbThreadGroup { group: 1, ..first };
     let partial = bind(vec![first], false).unwrap();
     let SourceObservation::Snapshot { snapshot, .. } = partial.description.observation else { panic!() };
     assert_eq!(snapshot.coverage_state().unwrap(), SourceState::Partial);
     assert_eq!(partial.records.len(), 1);
     assert_eq!(bind(vec![second, first], true).unwrap().records.len(), 2);
-    assert!(bind(vec![first], true).is_err());
+    assert_eq!(bind(vec![], true).unwrap().records.len(), 0, "every group takes its work");
     assert!(bind(vec![first, first], true).is_err());
-    assert!(bind(vec![first, MariadbThreadGroup { group_count: 3, ..second }], false).is_err());
+    assert!(bind(vec![first, MariadbThreadGroup { stalled: false, ..second }], false).is_err());
 }
 
 /// A report says when the last statement ended, whichever engine the session is from.

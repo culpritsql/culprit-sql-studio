@@ -6,6 +6,8 @@ mod hosts;
 pub(crate) mod mssql_server_tests;
 #[cfg(all(test, feature = "mysql-native-tests"))]
 pub(crate) mod mysql_server_tests;
+#[cfg(all(test, feature = "collector"))]
+mod read_cost;
 
 use crate::{Provider, ProviderRegistration};
 use culprit_model::{
@@ -20,7 +22,7 @@ use culprit_provider_roster::ProviderDeclaration;
 /// What the package of an engine's adapter says about itself.
 type Declare = fn() -> ProviderDeclaration;
 
-fn declared(engine: &EngineId) -> Option<ProviderDeclaration> {
+pub(crate) fn declared(engine: &EngineId) -> Option<ProviderDeclaration> {
     hosts::HOSTS.iter().map(|declare| declare()).find(|declaration| declaration.engine == *engine)
 }
 
@@ -112,6 +114,27 @@ pub(crate) fn driver_registration(
 ) -> std::result::Result<ProviderRegistration, DriverSelectionError> {
     let declaration = declared(engine).ok_or_else(|| DriverSelectionError::NotInstalled(engine.clone()))?;
     ProviderRegistration::declared(declaration).map_err(DriverSelectionError::Registration)
+}
+
+/// What a read asks about if its declaration names this subject, on a made-up server.
+#[cfg(all(test, feature = "collector"))]
+pub(crate) fn played_subject(
+    engine: &EngineId,
+    subject: &culprit_protocol::recipes::RecipeSubject,
+) -> culprit_protocol::CollectionSubject {
+    use culprit_model::identity::{NativeIdentity, SharedResourceIdentity};
+    use culprit_protocol::{CollectionSubject, recipes::RecipeSubject};
+    match subject {
+        RecipeSubject::Database | RecipeSubject::DatabaseWhenAsked => CollectionSubject::Database,
+        RecipeSubject::Shared(kind) => CollectionSubject::Shared {
+            resource: SharedResourceIdentity {
+                engine: engine.clone(),
+                kind: *kind,
+                namespace: NativeIdentity::new("fixture-network"),
+                native: NativeIdentity::new("fixture-instance"),
+            },
+        },
+    }
 }
 
 #[cfg(test)]
@@ -246,7 +269,7 @@ mod tests {
 
     /// The collector's configuration allows more than this, for long lists. No other read may take it.
     #[test]
-    fn only_a_long_list_of_tables_or_indexes_takes_more_than_an_ordinary_read() {
+    fn only_a_long_list_from_a_catalog_takes_more_than_an_ordinary_read() {
         use culprit_protocol::{CollectionBudget, recipes::RecipeAdmission};
         let ordinary = CollectionBudget::ordinary_read();
         let mut larger = Vec::new();
@@ -272,8 +295,11 @@ mod tests {
             "mssql.tables",
             "mssql.triggers",
             "mysql.indexes",
+            "mysql.sequences",
             "mysql.tables",
             "postgres.indexes",
+            // Like MySQL's, it was measured with 20,001 rows.
+            "postgres.sequences",
             "postgres.tables",
         ];
         assert_eq!(larger, lists);
@@ -283,7 +309,7 @@ mod tests {
     /// comes from the engine's reads, never from the list that its adapter declares.
     #[cfg(feature = "collector")]
     fn belongs_to_the_default_schedule(recipe: &culprit_core::telemetry::RecipeDescriptor) -> bool {
-        recipe.purpose == culprit_protocol::RecipePurpose::Baseline
+        recipe.purpose.serves(culprit_protocol::RecipePurpose::Baseline)
             && matches!(recipe.admission, culprit_core::telemetry::RecipeAdmission::BuiltinSafety(_))
     }
 
@@ -307,8 +333,7 @@ mod tests {
     #[test]
     fn every_read_that_the_default_schedule_enrolls_opens_with_its_builtin_policy() {
         use culprit_core::telemetry::{CollectionRequest, RecipeAdmission};
-        use culprit_model::identity::{NativeIdentity, SharedResourceIdentity};
-        use culprit_protocol::{CollectionBudget, CollectionSubject, recipes::RecipeSubject};
+        use culprit_protocol::CollectionBudget;
         for owner in culprit_portable_roster::builtin_roster().engines() {
             let engine = owner.id();
             let registration = registration(engine.clone()).unwrap();
@@ -329,20 +354,13 @@ mod tests {
                     .unwrap();
                 for subject in &recipe.subjects {
                     let request = CollectionRequest {
-                        subject: match subject {
-                            RecipeSubject::Database => CollectionSubject::Database,
-                            RecipeSubject::Shared(kind) => CollectionSubject::Shared {
-                                resource: SharedResourceIdentity {
-                                    engine: engine.clone(),
-                                    kind: *kind,
-                                    namespace: NativeIdentity::new("fixture-network"),
-                                    native: NativeIdentity::new("fixture-instance"),
-                                },
-                            },
-                        },
+                        subject: played_subject(&engine, subject),
                         selection: scheduled(&recipe.selector),
                         budget: CollectionBudget::default().intersection(&recipe.budget),
                     };
+                    if !recipe.is_scheduled_for(&request.subject) {
+                        continue;
+                    }
                     let route = culprit_model::plan::digest(b"saved route");
                     let budget = request.budget.clone();
                     let profile =
@@ -447,9 +465,17 @@ mod tests {
             let engine = owner.id();
             let Some(declaration) = declared(&engine) else { continue };
             let approves = declaration.builtin_safety.is_some();
-            let registration = ProviderRegistration::declared(declaration).unwrap();
+            // Without it no workspace of this build opens, whatever engine somebody asks for.
+            let registration = ProviderRegistration::declared(declaration)
+                .unwrap_or_else(|error| panic!("{engine:?} can't be registered: {error:?}"));
             let mut approved = 0;
             for recipe in registration.telemetry_recipes() {
+                #[cfg(feature = "collector")]
+                assert!(
+                    !recipe.is_approved_baseline() || registration.supports_profile_source(&recipe.selector),
+                    "{engine:?} {}",
+                    recipe.id
+                );
                 let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else { continue };
                 assert!(registration.verify_builtin_safety(policy).unwrap(), "{engine:?} {}", recipe.id);
                 let mut forged = policy.as_ref().clone();
@@ -474,7 +500,6 @@ mod tests {
 mod builtin_safety_tests {
     use culprit_model::plan::digest;
     use culprit_portable_roster::engine_ids;
-    use culprit_protocol::CollectionSubject;
     use culprit_protocol::RecipePurpose;
 
     use super::*;
@@ -494,9 +519,11 @@ mod builtin_safety_tests {
             let mut forged = policy.as_ref().clone();
             forged.templates_sha256 = digest(b"not-the-selected-reader");
             assert!(!registration.verify_builtin_safety(&forged).unwrap());
-            if recipe.purpose == RecipePurpose::Baseline {
+            let subjects =
+                if recipe.purpose.serves(RecipePurpose::Baseline) { recipe.subjects.as_slice() } else { &[] };
+            for subject in subjects {
                 let request = CollectionRequest {
-                    subject: CollectionSubject::Database,
+                    subject: played_subject(registration.engine(), subject),
                     selection: match &recipe.selector {
                         RecipeSelector::Collection(TelemetryCollection::Activity) => {
                             CollectionSelection::plain_activity()
@@ -590,15 +617,24 @@ mod mysql_safety_tests {
         assert_eq!(
             admitted,
             [
+                "mariadb.galera",
+                "mariadb.thread-pool",
                 "mysql.activity",
                 "mysql.blocking",
+                "mysql.conflict-losers",
                 "mysql.current-request-work",
                 "mysql.deadlock-history",
                 "mysql.group-member-log",
                 "mysql.group-replication",
                 "mysql.indexes",
                 "mysql.metadata-lock-context",
+                "mysql.native-failures",
+                "mysql.operational",
+                "mysql.replica-writers",
+                "mysql.replication",
+                "mysql.sequences",
                 "mysql.settings",
+                "mysql.statement-counters",
                 "mysql.tables",
             ]
         );

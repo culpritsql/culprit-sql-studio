@@ -49,7 +49,8 @@ impl WindowArrival {
         let until = UtcInstant::parse(&request.window.until)?;
         let mut gaps = Vec::new();
         if let Some(counted) = counted {
-            if counted.analyses == 0 {
+            // What somebody found out about its server says nothing about the database itself.
+            if counted.own == 0 {
                 gaps.push(self.why_nobody_looked(&until));
             }
             if counted.unread > 0 {

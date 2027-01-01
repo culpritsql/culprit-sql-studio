@@ -1,34 +1,73 @@
-//! One row per dataset, for what the collection path and the checks have to know about it.
-use super::{DatabaseAnalysis, IncidentFamily, LocalResourceRead, MssqlDataset, UnscopedRead};
-use crate::resources::processor_capture::ProcessorRead;
-use culprit_model::derived_diagnosis::EvidenceUse;
-use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
-use culprit_protocol::{TelemetryStream, saved_scan::ScanUse};
+//! What the collection path and the checks have to know about a dataset. The read that fills it says so.
+use super::{DatabaseAnalysis, LocalResourceRead, UnscopedRead};
+use culprit_model::SharedResourceKind;
+use culprit_protocol::{CollectionSubject, TelemetryStream, recipes::RecipeSubject, saved_scan::ScanUse};
 
 /// Every column is required, so a new dataset answers each question before it compiles.
-pub(super) struct Row {
+pub struct DatasetFacts {
     /// The first stream carries the counted rows.
     pub streams: &'static [TelemetryStream],
-    /// Whom a request without an input may name.
+    /// Whom a request may name that says no more than the dataset.
     pub plain_subject: PlainSubject,
-    /// Whether a capture can stand without an input or a native scope.
-    pub plain_capture: bool,
+    /// Whether a capture is complete that recorded no request, no question and no scope.
+    pub complete_without_scope: bool,
+    /// What such a capture has to prove instead.
     pub unscoped: Unscoped,
-    pub commit_point: bool,
-    pub local: Option<LocalResourceRead>,
-    pub incident: Option<IncidentFamily>,
+    /// Which process may answer for a database, so that the capture names both.
+    pub answered_by: Option<LocalResourceRead>,
     /// What the checks do with a capture of it.
-    pub scan: ScanUse<DatabaseAnalysis>,
+    pub read_by: ScanUse<DatabaseAnalysis>,
 }
 
-pub(super) enum PlainSubject {
+impl DatasetFacts {
+    /// The facts of a read whose rows say everything themselves, so its capture records no scope.
+    pub(crate) fn of_plain_rows(
+        subjects: &[RecipeSubject],
+        answered_by: Option<LocalResourceRead>,
+        read_by: ScanUse<DatabaseAnalysis>,
+    ) -> Self {
+        Self {
+            streams: SAMPLES,
+            plain_subject: PlainSubject::among(subjects),
+            complete_without_scope: true,
+            unscoped: Unscoped::Always(UnscopedRead::NativeMeasurement),
+            answered_by,
+            read_by,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum PlainSubject {
     Any,
     Database,
     Instance,
     Nobody,
 }
 
-pub(super) enum Unscoped {
+impl PlainSubject {
+    pub fn admits(self, subject: &CollectionSubject) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Nobody => false,
+            Self::Database => subject.require_database().is_ok(),
+            Self::Instance => {
+                matches!(subject, CollectionSubject::Shared { resource }
+                    if resource.engine == crate::ID && resource.kind == SharedResourceKind::Instance)
+            }
+        }
+    }
+
+    fn among(subjects: &[RecipeSubject]) -> Self {
+        match subjects {
+            [RecipeSubject::Database] => Self::Database,
+            [RecipeSubject::Shared(SharedResourceKind::Instance)] => Self::Instance,
+            _ => Self::Any,
+        }
+    }
+}
+
+pub enum Unscoped {
     Always(UnscopedRead),
     /// The read answers one question, so a plain snapshot of it is refused.
     NeedsInput,
@@ -36,244 +75,4 @@ pub(super) enum Unscoped {
     RefusedForPool,
 }
 
-const SAMPLES: &[TelemetryStream] = &[TelemetryStream::OperationalSamples];
-
-pub(super) fn row(dataset: MssqlDataset) -> Row {
-    match dataset {
-        MssqlDataset::CompilerAdmission | MssqlDataset::WorkerStarvation | MssqlDataset::CurrentExecutionProfile => {
-            Row {
-                streams: SAMPLES,
-                plain_subject: PlainSubject::Any,
-                plain_capture: true,
-                unscoped: Unscoped::NeedsInput,
-                commit_point: false,
-                local: None,
-                incident: None,
-                scan: ScanUse::EvidenceOnly(EvidenceUse::Incidents),
-            }
-        }
-        MssqlDataset::ColumnstoreRowgroups | MssqlDataset::TableMemory | MssqlDataset::FullTextPopulations => Row {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Nobody,
-            plain_capture: true,
-            unscoped: Unscoped::NeedsInput,
-            commit_point: false,
-            local: None,
-            incident: None,
-            scan: ScanUse::EvidenceOnly(EvidenceUse::Report),
-        },
-        MssqlDataset::BlockingStatements
-        | MssqlDataset::CacheEntryMemory
-        | MssqlDataset::PageWaitWriters
-        | MssqlDataset::PageTaskHolders => Row {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Nobody,
-            plain_capture: false,
-            unscoped: Unscoped::NeedsInput,
-            commit_point: false,
-            local: None,
-            incident: None,
-            scan: ScanUse::EvidenceOnly(EvidenceUse::Incidents),
-        },
-        MssqlDataset::PageWaitTargets => Row {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Any,
-            plain_capture: false,
-            unscoped: Unscoped::NeedsInput,
-            commit_point: false,
-            local: None,
-            incident: None,
-            scan: ScanUse::EvidenceOnly(EvidenceUse::Incidents),
-        },
-        MssqlDataset::CurrentRequestMemory => Row {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Any,
-            plain_capture: true,
-            unscoped: Unscoped::Always(UnscopedRead::RequestMeasurement),
-            commit_point: false,
-            local: None,
-            incident: None,
-            scan: ScanUse::EvidenceOnly(EvidenceUse::Incidents),
-        },
-        MssqlDataset::TaskSpace => Row {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Any,
-            plain_capture: true,
-            unscoped: Unscoped::Always(UnscopedRead::RequestMeasurement),
-            commit_point: false,
-            local: Some(LocalResourceRead::Measurement),
-            incident: Some(IncidentFamily::TaskSpace),
-            scan: ScanUse::EvidenceOnly(EvidenceUse::Incidents),
-        },
-        MssqlDataset::MemoryFailures => Row {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Any,
-            plain_capture: true,
-            unscoped: Unscoped::Always(UnscopedRead::NativeMeasurement),
-            commit_point: false,
-            local: None,
-            incident: Some(IncidentFamily::MemoryFailures),
-            scan: ScanUse::EvidenceOnly(EvidenceUse::Incidents),
-        },
-        MssqlDataset::MissingIndexes => {
-            Row { scan: ScanUse::Read(DatabaseAnalysis::SuggestedIndexes), ..row(MssqlDataset::IndexOperations) }
-        }
-        MssqlDataset::IndexOperations => Row {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Any,
-            plain_capture: true,
-            unscoped: Unscoped::Always(UnscopedRead::NativeMeasurement),
-            commit_point: false,
-            local: Some(LocalResourceRead::Catalog),
-            incident: None,
-            scan: ScanUse::Read(DatabaseAnalysis::IndexCounters),
-        },
-        MssqlDataset::QueryCompilation => Row {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Any,
-            plain_capture: true,
-            unscoped: Unscoped::Always(UnscopedRead::NativeMeasurement),
-            commit_point: false,
-            local: None,
-            incident: None,
-            // It counts finished compilations. How many requests wait to compile is in the activity captures, and
-            // those open an incident for it.
-            scan: ScanUse::Read(DatabaseAnalysis::Compilations),
-        },
-        MssqlDataset::HyperscaleLogComponents => Row {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Database,
-            plain_capture: true,
-            unscoped: Unscoped::Always(UnscopedRead::NativeMeasurement),
-            commit_point: true,
-            local: None,
-            incident: None,
-            scan: ScanUse::EvidenceOnly(EvidenceUse::Report),
-        },
-        MssqlDataset::DatabasePerformanceCounters => Row {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Any,
-            plain_capture: true,
-            unscoped: Unscoped::Always(UnscopedRead::Refused),
-            commit_point: true,
-            local: None,
-            incident: None,
-            scan: ScanUse::EvidenceOnly(EvidenceUse::Report),
-        },
-        MssqlDataset::SuspectPages => Row {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Any,
-            plain_capture: true,
-            unscoped: Unscoped::Always(UnscopedRead::Refused),
-            commit_point: false,
-            local: None,
-            incident: None,
-            scan: ScanUse::Read(DatabaseAnalysis::DamagedPages),
-        },
-        MssqlDataset::BackupHistory => Row {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Any,
-            plain_capture: true,
-            unscoped: Unscoped::Always(UnscopedRead::Refused),
-            commit_point: false,
-            local: None,
-            incident: None,
-            scan: ScanUse::Read(DatabaseAnalysis::LastFullBackup),
-        },
-        MssqlDataset::ProcessCpu => Row {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Instance,
-            plain_capture: true,
-            unscoped: Unscoped::Always(UnscopedRead::Processor(ProcessorRead::ProcessCpu)),
-            commit_point: false,
-            local: None,
-            incident: None,
-            scan: ScanUse::EvidenceOnly(EvidenceUse::Report),
-        },
-        MssqlDataset::NumaNodes => Row {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Any,
-            plain_capture: true,
-            unscoped: Unscoped::Always(UnscopedRead::Processor(ProcessorRead::NumaNodes)),
-            commit_point: false,
-            local: None,
-            incident: None,
-            scan: ScanUse::EvidenceOnly(EvidenceUse::Report),
-        },
-        MssqlDataset::Cdc => Row {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Any,
-            plain_capture: true,
-            unscoped: Unscoped::Always(UnscopedRead::ChangeCapture(MssqlChangeCaptureFamily::Cdc)),
-            commit_point: false,
-            local: None,
-            incident: None,
-            scan: ScanUse::EvidenceOnly(EvidenceUse::Report),
-        },
-        MssqlDataset::ChangeFeed => Row {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Any,
-            plain_capture: true,
-            unscoped: Unscoped::Always(UnscopedRead::ChangeCapture(MssqlChangeCaptureFamily::ChangeFeed)),
-            commit_point: false,
-            local: None,
-            incident: None,
-            scan: ScanUse::EvidenceOnly(EvidenceUse::Report),
-        },
-        MssqlDataset::WaitCounters => Row {
-            streams: &[TelemetryStream::WaitCounterSamples],
-            plain_subject: PlainSubject::Any,
-            plain_capture: true,
-            unscoped: Unscoped::RefusedForPool,
-            commit_point: false,
-            local: None,
-            incident: None,
-            scan: ScanUse::Read(DatabaseAnalysis::Waits),
-        },
-        MssqlDataset::PlanCacheSummary => Row {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Any,
-            plain_capture: true,
-            unscoped: Unscoped::Always(UnscopedRead::PlanCacheSummary),
-            commit_point: false,
-            local: None,
-            incident: None,
-            scan: ScanUse::Read(DatabaseAnalysis::PlanCache),
-        },
-        MssqlDataset::Tuning => Row {
-            streams: &[TelemetryStream::TuningObservations],
-            plain_subject: PlainSubject::Any,
-            plain_capture: true,
-            unscoped: Unscoped::Always(UnscopedRead::Standard),
-            commit_point: false,
-            local: None,
-            incident: None,
-            scan: ScanUse::Read(DatabaseAnalysis::Tuning),
-        },
-        MssqlDataset::CachedDefinitions => Row {
-            streams: &[TelemetryStream::ObjectDefinitions],
-            plain_subject: PlainSubject::Any,
-            plain_capture: true,
-            unscoped: Unscoped::Always(UnscopedRead::Standard),
-            commit_point: false,
-            local: None,
-            incident: None,
-            scan: ScanUse::EvidenceOnly(EvidenceUse::OtherCaptures),
-        },
-        MssqlDataset::StatementGrants => Row {
-            streams: SAMPLES,
-            plain_subject: PlainSubject::Any,
-            plain_capture: true,
-            unscoped: Unscoped::Always(UnscopedRead::Standard),
-            commit_point: false,
-            local: None,
-            incident: None,
-            scan: ScanUse::Read(DatabaseAnalysis::MemoryGrants),
-        },
-        MssqlDataset::CachedRuntime => Row {
-            local: Some(LocalResourceRead::Measurement),
-            scan: ScanUse::Read(DatabaseAnalysis::Spills),
-            ..row(MssqlDataset::StatementGrants)
-        },
-    }
-}
+pub const SAMPLES: &[TelemetryStream] = &[TelemetryStream::OperationalSamples];

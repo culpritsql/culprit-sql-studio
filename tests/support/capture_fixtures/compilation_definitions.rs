@@ -2,6 +2,7 @@
 use super::{CollectionDescription, SourceObservation, TelemetryRecord};
 use culprit_model::Counter;
 use culprit_model::{
+    NativeIdentity, SharedResourceIdentity, SharedResourceKind,
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::TelemetryInterval,
     workload::StatementOrigin,
@@ -9,7 +10,9 @@ use culprit_model::{
 use culprit_mssql::query_store::compilation::MssqlQueryCompilation;
 use culprit_mssql_portable::reports::compilation::QueryStoreStatementBinding;
 use culprit_protocol::query_definitions::{NativeDefinitionIdentity, QueryDefinition};
-use culprit_protocol::{CollectionTarget, QueryHistoryDescription, QueryHistoryPopulationBinding};
+use culprit_protocol::{
+    CollectionTarget, QueryHistoryDescription, QueryHistoryPopulationBinding, QueryIdGeneration, SourcePartition,
+};
 
 pub struct CompilationDefinitionCase {
     pub name: &'static str,
@@ -46,6 +49,9 @@ pub fn compilation_definition_evidence_cases() -> Vec<CompilationDefinitionCase>
         "internal",
         "unknown_origin",
         "short_unicode_sql",
+        "own_server",
+        "restored_own_server",
+        "own_server_hides_its_state",
     ]
     .into_iter()
     .map(case)
@@ -145,6 +151,24 @@ fn case(name: &'static str) -> CompilationDefinitionCase {
                 roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),
             );
         }
+        "own_server" | "restored_own_server" | "own_server_hides_its_state" => {
+            // It was restarted between the two reads. Query Store and its numbers stay.
+            on_own_server(&mut baseline, "2020-01-01T05:00:00Z");
+            on_own_server(&mut current, "2020-01-01T12:00:30Z");
+            database(&mut definitions.0).incarnation = None;
+            let SourceObservation::QueryHistory(history) = &mut definitions.0.observation else { panic!() };
+            history.query_ids = state_of_database("as it is now");
+            if name == "restored_own_server" {
+                history.query_ids = state_of_database("before a restore");
+                binding = Some(QueryStoreStatementBinding::SourceChanged);
+                expensive_directive = false;
+            }
+            if name == "own_server_hides_its_state" {
+                native(&mut current.1[0]).query_ids = QueryIdGeneration::Unknown { refusal: None };
+                binding = Some(QueryStoreStatementBinding::SourceUnverified);
+                expensive_directive = false;
+            }
+        }
         _ => unreachable!(),
     }
     for record in &mut definitions.1 {
@@ -161,6 +185,24 @@ fn case(name: &'static str) -> CompilationDefinitionCase {
     }
 }
 
+fn state_of_database(name: &str) -> QueryIdGeneration {
+    QueryIdGeneration::Known { id: digest(name.as_bytes()) }
+}
+
+/// Outside Azure SQL Database, the target has no ID, so each row says which state of the database its query is from. The
+/// capture names the server that answered.
+fn on_own_server(capture: &mut (CollectionDescription, Vec<TelemetryRecord>), started_at: &str) {
+    database(&mut capture.0).incarnation = None;
+    let member = SharedResourceIdentity {
+        engine: culprit_mssql::ID,
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("own-server"),
+        native: NativeIdentity::new("MSSQLSERVER"),
+    };
+    capture.0.partition = SourcePartition::InstanceLocal { member: Some(member), epoch: Some(started_at.into()) };
+    native(&mut capture.1[0]).query_ids = state_of_database("as it is now");
+}
+
 fn definitions(
     current: &(CollectionDescription, Vec<TelemetryRecord>),
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
@@ -169,7 +211,7 @@ fn definitions(
     source.source = "original-query-store-definitions".into();
     source.observation = SourceObservation::QueryHistory(QueryHistoryDescription {
         recording: culprit_protocol::IntervalRecording::Throughout,
-        query_ids: culprit_protocol::QueryIdGeneration::InTarget,
+        query_ids: QueryIdGeneration::InTarget,
         acquisition_owner: None,
         interval: TelemetryInterval {
             native_id: "independent-runtime-history".into(),

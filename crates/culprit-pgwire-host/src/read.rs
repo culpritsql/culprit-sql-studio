@@ -7,11 +7,12 @@ pub use application::ApplicationReadScope;
 use culprit_driver_stream::{RowOutput, next_stream_batch, session::StreamingCursor};
 use culprit_model::Result;
 use culprit_pgwire::{
-    WireClient,
+    Login, WireClient,
     rows::{IdleReader, Row},
 };
-use culprit_protocol::read_metrics::ClientReadMetrics;
-use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, SourceShutdown, read_metrics::ClientReadMetrics, slow_source,
+};
 use culprit_read::{Connecting, ConnectionStep, ReadBatch, ReadMetricsRecorder, ReaderObservation, SettledSession};
 use response::{ReadOutput, ReadRows};
 use std::{
@@ -31,17 +32,19 @@ pub(crate) struct CompletedRead {
 pub struct NativeReadFailure {
     pub error: culprit_model::Error,
     pub sql_state: Option<tokio_postgres::error::SqlState>,
+    /// Whether the server had already sent rows.
+    pub rows_arrived: bool,
 }
 pub type NativeResult<T> = std::result::Result<T, NativeReadFailure>;
 impl From<culprit_model::Error> for NativeReadFailure {
     fn from(error: culprit_model::Error) -> Self {
-        Self { error, sql_state: None }
+        Self { error, sql_state: None, rows_arrived: false }
     }
 }
 impl From<tokio_postgres::Error> for NativeReadFailure {
     fn from(error: tokio_postgres::Error) -> Self {
         let sql_state = error.as_db_error().map(|error| error.code().clone());
-        Self { error: crate::connect::map_error(error), sql_state }
+        Self { error: crate::connect::map_read_error(error), sql_state, rows_arrived: false }
     }
 }
 
@@ -63,10 +66,10 @@ impl QueryRead for BorrowedQuery<'_, WireClient> {
         crate::rows::checked_query(self.0, sql, row_limit).await
     }
     async fn batch_execute(&mut self, sql: &str) -> Result<()> {
-        WireClient::batch_execute(self.0, sql).await.map_err(crate::connect::map_error)
+        WireClient::batch_execute(self.0, sql).await.map_err(crate::connect::map_read_error)
     }
     async fn query_array_rows(&mut self, sql: &str, values: ArrayParameter, limit: usize) -> Result<Vec<Row>> {
-        let rows = self.0.query_array(sql, array_value(&values)).await.map_err(crate::connect::map_error)?;
+        let rows = self.0.query_array(sql, array_value(&values)).await.map_err(crate::connect::map_read_error)?;
         response::text_projection(rows, limit).await
     }
 }
@@ -77,14 +80,14 @@ impl QueryRead for BorrowedQuery<'_, Client> {
         crate::rows::checked_query(self.0, sql, row_limit).await
     }
     async fn batch_execute(&mut self, sql: &str) -> Result<()> {
-        Client::batch_execute(self.0, &culprit_pgwire::rows::tagged(sql)).await.map_err(crate::connect::map_error)
+        Client::batch_execute(self.0, &culprit_pgwire::rows::tagged(sql)).await.map_err(crate::connect::map_read_error)
     }
     async fn query_array_rows(&mut self, sql: &str, values: ArrayParameter, limit: usize) -> Result<Vec<Row>> {
         let rows = self
             .0
             .query_raw(culprit_pgwire::rows::tagged(sql).as_str(), [array_value(&values)])
             .await
-            .map_err(crate::connect::map_error)?;
+            .map_err(crate::connect::map_read_error)?;
         response::text_projection(rows, limit).await
     }
 }
@@ -129,6 +132,11 @@ pub struct ReadSession {
     streaming: Option<StreamingCursor<Row>>,
     active: Option<JoinHandle<CompletedRead>>,
     budget: CollectionBudget,
+    /// After this time the server ends a statement itself. The connection of this session is set up with it, and a read can
+    /// lower it later.
+    server_limit: Duration,
+    /// It can say as late as this that it has ended one. Only a server that waits for others needs longer than its limit.
+    server_answers_after: Duration,
     time: culprit_read::ReadTime,
     queries: u32,
     /// The connection that is being opened or set up. It stays here if the caller stops waiting for it.
@@ -141,16 +149,20 @@ pub struct ReadSession {
     fence: culprit_read::ReadFence,
     metrics: ReadMetricsRecorder,
     notices: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
+    /// Hangs up on a server that doesn't get ready.
+    driver: Option<tokio::task::AbortHandle>,
     observation: Option<ReaderObservation<ClientReadMetrics>>,
     connection_work: Option<culprit_read::ReadConnectionRecorder>,
     first_query_attempt: Option<culprit_read::ReadConnectionAttemptRecorder>,
     connection_generation: u64,
-    /// The process ID that the last login was answered with.
-    login: Option<i32>,
+    /// What the server said to the last login.
+    login: Login,
     /// Why this session couldn't connect. Every later read gets the same answer, without another login.
     refused: Option<culprit_model::Error>,
     /// Whether it opens another connection after a statement that has stopped.
     continues: bool,
+    /// Whether it has sent a batch. That is how a read opens a transaction block.
+    may_be_in_a_block: bool,
     /// Whoever no longer wants the read waits until this session is closed.
     _unanswered: culprit_read::Unanswered,
 }
@@ -175,6 +187,8 @@ impl ReadSession {
             streaming: None,
             active: None,
             time: culprit_read::ReadTime::new(&budget, sessions),
+            server_limit: Duration::from_millis(budget.statement_timeout_ms.into()),
+            server_answers_after: Duration::ZERO,
             budget,
             queries: 0,
             connecting: None,
@@ -186,13 +200,15 @@ impl ReadSession {
             fence,
             metrics: ReadMetricsRecorder::with_grammar(grammar),
             notices: None,
+            driver: None,
             observation,
             connection_work,
             first_query_attempt: None,
             connection_generation: 0,
-            login: None,
+            login: Login::default(),
             refused: None,
             continues: false,
+            may_be_in_a_block: false,
             _unanswered: culprit_read::Unanswered::begin(),
         }
     }
@@ -250,6 +266,17 @@ impl ReadSession {
     fn remaining(&self) -> Result<Duration> {
         Ok(self.remaining_total()?.min(Duration::from_millis(self.budget.statement_timeout_ms.into())))
     }
+    /// How long a statement may take until this session stops it. The server gets a little more time to do that itself:
+    /// then nobody sent a request to stop it that could still arrive late, and the session goes on.
+    fn statement_time(&self) -> Result<Duration> {
+        let own = Duration::from_millis(self.budget.statement_timeout_ms.into());
+        let most = if own < self.server_limit {
+            own
+        } else {
+            slow_source::until_the_server_ends_it(self.server_limit.max(self.server_answers_after))
+        };
+        Ok(self.remaining_total()?.min(most))
+    }
     /// The end of its own time, or of the operation that it belongs to.
     fn deadline(&self) -> Instant {
         let own = self.time.end();
@@ -274,7 +301,7 @@ impl ReadSession {
                 return Err(CollectionStop::Cancelled.error());
             }
             self.connecting = Some(connecting);
-            let written = self.time.limit(limit, self.connector.write_down(&session, self.login)).await;
+            let written = self.time.limit(limit, self.connector.write_down(&session, &self.login)).await;
             self.connecting = None;
             let Some(written) = written else {
                 self.fence.mark_uncertain();
@@ -327,7 +354,7 @@ impl ReadSession {
         self.observe_work();
         let dial = async {
             let session = self.connector.dial().await?;
-            let login = session.login_process().await;
+            let login = session.login().await;
             Ok((session, login))
         };
         let result = self.time.limit(timeout, dial).await;
@@ -339,8 +366,8 @@ impl ReadSession {
                 if let Some(attempt) = &attempt {
                     attempt.acquired(self.connection_generation);
                 }
-                let (client, notices) = session.into_reader();
-                self.notices = Some(notices);
+                let (client, notices, driver) = session.into_reader();
+                (self.notices, self.driver) = (Some(notices), Some(driver));
                 client
             }),
             None => {
@@ -378,7 +405,7 @@ impl ReadSession {
             Some(client) => client,
             None => self.acquire().await?,
         };
-        let timeout = self.remaining()?;
+        let timeout = self.statement_time()?;
         if let Some(profile) = &self.profile
             && let Err(error) = profile.check_connection(Some(self.connection_generation))
         {
@@ -398,12 +425,16 @@ impl ReadSession {
         self.active = Some(tokio::spawn(
             owned::ReadTask {
                 client,
+                driver: self.driver.clone(),
                 connector: self.connector.clone(),
                 request: owned::ReadRequest {
+                    before: self.connector.policy().before_each_read.filter(|_| self.initialized),
                     sql: sql.to_owned(),
                     row_limit,
                     byte_limit,
                     timeout,
+                    server_limit: self.server_limit,
+                    deadline: self.deadline(),
                     dispatch,
                     profile: self.profile.clone(),
                 },
@@ -421,6 +452,31 @@ impl ReadSession {
         self.execute_text(sql, row_limit).await.map_err(|failure| failure.error)
     }
     async fn execute_text(&mut self, sql: &str, row_limit: usize) -> NativeResult<Vec<Row>> {
+        let failure = match self.execute_once(sql, row_limit).await {
+            Err(failure) if self.may_send_again(&failure) => failure,
+            result => return result,
+        };
+        // It is another query of this read, and has only the time that the read has left.
+        self.execute_once(sql, row_limit).await.map_err(|again| {
+            // The first error says what happened, unless nobody knows whether the second statement still runs.
+            if self.fence.is_uncertain() { again } else { failure }
+        })
+    }
+    /// A read of the collector has a counted number of queries, all of them planned, and the next poll asks again. In a
+    /// block that has failed the server refuses every statement, so there it would only cost a query.
+    fn may_send_again(&self, failure: &NativeReadFailure) -> bool {
+        let state = failure.sql_state.as_ref().map(tokio_postgres::error::SqlState::code);
+        let has_room = self.queries < self.budget.max_queries
+            && self.application_scope.as_ref().is_none_or(ApplicationReadScope::has_room);
+        self.continues
+            && has_room
+            && !self.may_be_in_a_block
+            && self.initialized
+            && self.client.is_some()
+            && !failure.rows_arrived
+            && state.is_some_and(|state| self.connector.policy().once_more_after.contains(&state))
+    }
+    async fn execute_once(&mut self, sql: &str, row_limit: usize) -> NativeResult<Vec<Row>> {
         let owner = self
             .start_dispatch(
                 sql,
@@ -562,9 +618,20 @@ impl QueryRead for ReadSession {
     fn connection_ended(&self) -> bool {
         self.connection_generation != 0 && self.client.is_none() && self.active.is_none()
     }
+    async fn server_version(&mut self) -> Result<Option<String>> {
+        self.initialize().await?;
+        Ok(self.login.server_version.clone())
+    }
+    fn server_may_answer_after(&mut self, most: Duration) {
+        self.server_answers_after = most;
+    }
     async fn query(&mut self, sql: &str, row_limit: usize) -> Result<Vec<Row>> {
         self.initialize().await?;
         self.execute(sql, row_limit).await
+    }
+    async fn batch_execute(&mut self, sql: &str) -> Result<()> {
+        self.may_be_in_a_block = true;
+        self.query(sql, culprit_model::limits::MAX_RESULT_ROWS).await.map(drop)
     }
     async fn query_array_rows(&mut self, sql: &str, values: ArrayParameter, row_limit: usize) -> Result<Vec<Row>> {
         match self.execute_array(sql, values, row_limit, ReadOutput::Text(RowOutput::buffered())).await? {
@@ -615,6 +682,10 @@ impl culprit_protocol::text_query::TimedQuery for ReadSession {
     fn shorten_statements(&mut self, most: Duration) {
         let most = u32::try_from(most.as_millis()).unwrap_or(u32::MAX);
         self.budget.statement_timeout_ms = self.budget.statement_timeout_ms.min(most);
+    }
+    fn server_stops_after(&mut self, most: Duration) {
+        self.shorten_statements(most);
+        self.server_limit = self.server_limit.min(most);
     }
 }
 impl Drop for ReadSession {

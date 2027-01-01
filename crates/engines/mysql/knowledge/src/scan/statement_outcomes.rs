@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_model::{
     Counter, DatabaseIdentity, ErrorCode, NativeQueryIdentity, ObservationWindow, Result, SourceFailure,
-    StateSourceCoverage, UtcInstant,
+    StateSourceCoverage, UtcInstant, coverage::WhyPartial, message,
 };
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourcePartition};
 
@@ -44,7 +44,16 @@ impl DigestPoint {
 pub fn digest_identity(row: &impl NativeEvidenceRow, database: &str, has_birth: bool) -> Result<NativeQueryIdentity> {
     let schema = row.native_text("schema_name")?;
     if schema.as_deref() != Some(database) || database.is_empty() {
-        return Err(invalid());
+        let refused = invalid();
+        return Err(match schema {
+            // Whoever reads the whole list loses it with this row, so the reason has to say more than "invalid".
+            Some(found) => refused.with_message(message!(
+                "provider.mysql.workload.other_database",
+                database = database,
+                found = found
+            )),
+            None => refused,
+        });
     }
     let digest = row.native_text("digest")?.ok_or_else(invalid)?;
     if !crate::workload::native_digest(&digest) {
@@ -103,7 +112,7 @@ impl StatementOutcomeRead {
         if context.as_ref().is_some_and(|context| !context.is_valid()) {
             return Err(invalid());
         }
-        let source = StateSourceCoverage::observed(SUMMARY.into(), points.len() as u32, false);
+        let source = StateSourceCoverage::partial(SUMMARY.into(), points.len() as u32, WhyPartial::FilteredLog);
         Ok(Self { context, source, points })
     }
 

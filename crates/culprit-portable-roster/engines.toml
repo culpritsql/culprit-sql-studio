@@ -45,7 +45,7 @@ plan_rules = [
 ]
 
 # datasets names the types of the datasets and questions that only this engine has. They are variants of the unions of its
-# host. An engine that has some and doesn't say so doesn't compile.
+# host. An engine that has some and doesn't say so doesn't compile. Without a question, it asks none about an open case.
 # histories says that an engine compares its counters over several captures.
 # signal is the type of the signals that open and carry on a case of this engine alone.
 # gauge is the type of the numbers with which this engine shows that a replica falls behind.
@@ -72,6 +72,7 @@ plan_rules = [
 # group in its `answers` makes the compiler ask it for every answer of that group.
 [answer_groups]
 samples = "Rows sampled again and again, each with its own time and proof."
+extents = "How far a trouble goes that one of its rows shows, for an engine whose rows can open an incident."
 request_work = "Statements running now."
 jobs = "Scheduled jobs and their last runs."
 failures = "Failures the engine wrote to its own log."
@@ -138,7 +139,7 @@ cached_statement = "plan_cache::runtime::CachedStatementIdentity"
 remote_reads = "query_store::page_server_reads::PageServers"
 session_work = "resources::session_read::qualification::accounting::RecordedSessionWork"
 over = ["Activity", "Source", "Row"]
-answers = ["samples", "request_work", "jobs", "failures", "questions", "cleanup", "commits", "recovery", "failure_files", "wording", "definitions", "cached_statements", "investigations", "replication", "scopes", "selections", "request_signals", "waits", "wait_counters", "session_work", "settings_sources", "log_growth", "diagnostic_inputs", "incident_datasets", "lock_guidance", "pressure", "publication", "own_state"]
+answers = ["samples", "extents", "request_work", "jobs", "failures", "questions", "cleanup", "commits", "recovery", "failure_files", "wording", "definitions", "cached_statements", "investigations", "replication", "scopes", "selections", "request_signals", "waits", "wait_counters", "session_work", "settings_sources", "log_growth", "diagnostic_inputs", "incident_datasets", "lock_guidance", "pressure", "publication", "own_state"]
 datasets = { dataset = "dataset::MssqlDataset", question = "source_read::MssqlQuestion" }
 signal = "diagnostic_signal::MssqlDiagnosticSignal"
 interval = "resources::managed_instance::MssqlManagedInstanceResourceSample"
@@ -175,7 +176,7 @@ session = "family::activity_point::BackendSample"
 settings = "settings::cohort::PostgresSettingsFormat"
 lock = "relation_locks::PostgresLockPoint"
 over = ["Row", "FocusedRequest", "Activity", "RequestFocus", "CounterSet", "ReplicaSample"]
-answers = ["samples", "request_work", "jobs", "failures", "questions", "health", "cleanup", "commits", "maintenance", "recovery", "failure_files", "scopes", "activity_scopes", "gaps", "settings_reads", "request_signals"]
+answers = ["samples", "extents", "request_work", "jobs", "failures", "questions", "health", "cleanup", "commits", "maintenance", "recovery", "failure_files", "scopes", "activity_scopes", "gaps", "settings_reads", "request_signals"]
 datasets = { dataset = "source_question::PostgresDataset", question = "source_question::PostgresQuestion" }
 histories = true
 signal = "diagnostic_signal::PostgresDiagnosticSignal"
@@ -208,8 +209,10 @@ session_of = "postgres"
 # The wire variant stays the same when only this member of the family is selected.
 kept_of = { command = "postgres" }
 over = ["MaintenanceRead"]
-answers = ["samples", "commits", "maintenance", "wording", "gaps", "retries", "waits", "machines"]
+answers = ["samples", "extents", "failures", "commits", "maintenance", "failure_files", "wording", "gaps", "retries", "waits", "questions", "machines"]
+datasets = { dataset = "capture_dataset::YugabyteCaptureDataset", question = "source_question::YugabyteQuestion" }
 incidents = { incident = "diagnostic_incident::YugabyteDiagnosticIncident", family = "diagnostic_incident::YugabyteIncidentFamily" }
+conditions = { condition = "own_conditions::YugabyteOriginalCondition" }
 counted = "statement_report::NodeStatements"
 reports = "own_reports::YugabyteReport"
 kept = { table = "catalog_scan::DocdbTable", index = "catalog_scan::DocdbIndex", query = "statement_metrics::DocdbStatementMetrics", retries = "retries::StatementRetryCounts" }
@@ -235,7 +238,7 @@ session = "session_context::MysqlSessionContext"
 settings = "settings::MysqlSettingsFormat"
 lock = "metadata_locks::MysqlMetadataLockPoint"
 over = ["Row", "SnapshotRead", "BlockingFocus"]
-answers = ["samples", "request_work", "jobs", "failures", "questions", "health", "scopes", "activity_scopes", "lock_reads", "members"]
+answers = ["samples", "extents", "request_work", "jobs", "failures", "questions", "health", "scopes", "activity_scopes", "lock_reads", "members"]
 datasets = { dataset = "capture_dataset::MysqlCaptureDataset", question = "source_question::MysqlQuestion" }
 histories = true
 gauge = "replication_trends::MysqlReplicationGauge"
@@ -264,7 +267,8 @@ host = true
 package = "culprit-sqlite-knowledge"
 fact = "evidence::SqliteFact"
 over = []
-answers = ["health"]
+answers = ["samples", "health"]
+datasets = { dataset = "reads::SqliteDataset" }
 prepared = "own_checks::SqlitePrepared"
 
 [[engines]]
@@ -285,7 +289,7 @@ host = true
 package = "culprit-clickhouse-knowledge"
 fact = "evidence::ClickhouseFact"
 over = []
-answers = ["samples", "request_work", "scopes", "selections"]
+answers = ["samples", "extents", "request_work", "scopes", "selections"]
 conditions = { condition = "own_conditions::ClickhouseCondition", family = "own_conditions::ClickhouseConditionFamily" }
 kept = { query = "evidence::ClickHouseQueryResources" }
 prepared = "own_checks::ClickhousePrepared"

@@ -45,6 +45,8 @@ fn runs(tables: &[&str], written_rows: u64) -> ClickHouseQueryResources {
         endpoint: None,
         focus,
         family: "1".into(),
+        client: None,
+        statement: None,
         outcome: "QueryFinish".into(),
         exception_code: 0,
         query_duration_ms: 1,

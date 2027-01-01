@@ -1,6 +1,7 @@
 """The trial runs on a tiny repository whose only guard compares its rules with its list."""
 import contextlib
 import io
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -8,7 +9,6 @@ import tempfile
 import unittest
 from unittest import mock
 
-import captured_read_trial
 import shared_check_trial as trial
 
 LISTED = """
@@ -113,6 +113,10 @@ class SharedCheckTrial(unittest.TestCase):
         self.edit("trial/expected.toml", 'list = "listed"', 'list = "UNNOTICED"')
         self.assertEqual(self.run_trial()[0], ["list: listed notices this now, but the list says UNNOTICED"])
 
+    def test_an_addition_without_tests_of_its_own_forgets_none(self):
+        self.edit("trial/rule.rs", "#[cfg(test)]\nmod tests {}\n", "")
+        self.assertEqual(self.run_trial()[0], ["own tests: only in the list"])
+
     def test_one_more_necessary_edit_fails_until_it_is_a_step_and_then_until_it_is_allowed(self):
         (self.root / "extra.txt").write_text("early\n", encoding="utf-8")
         self.guards(listed="list.txt", extra="extra.txt")
@@ -127,18 +131,15 @@ class SharedCheckTrial(unittest.TestCase):
             "extra: only in the trial",
         ])
 
-    def test_a_pinned_count_counts_as_an_edit_and_has_to_stay_below_its_anchor(self):
-        (self.root / "pin.rs").write_text("let all = checks();\n    assert_eq!(all.len(), 7);\n", encoding="utf-8")
+    def test_a_step_that_only_a_long_test_asks_for_counts_as_an_edit_and_is_not_tried(self):
+        (self.root / "pin.rs").write_text("let all = checks();\n", encoding="utf-8")
         with (self.trial / "trial.toml").open("a", encoding="utf-8") as steps:
-            steps.write('\n[[step]]\nname = "pin"\nfile = "pin.rs"\nafter = "let all = checks();"\npinned = "pin test"\n')
+            steps.write('\n[[step]]\nname = "pin"\nfile = "pin.rs"\nafter = "let all = checks();"\n'
+                        'insert = "one();"\npinned = "pin test"\n')
         problems, output = self.run_trial()
         self.assertEqual(problems, ["a rule takes 4 hand edits, but the list says 3",
                                     "pin.rs takes 1 of them, but the list says 0"])
         self.assertRegex(output, r"(?m)^pin +not tried: pin test fails$")
-        self.edit("pin.rs", "7", "many")
-        with self.assertRaisesRegex(trial.TrialError, r"step pin: expected the line 'let all = checks\(\);' once in pin.rs, "
-                                                      "followed by a count"):
-            self.run_trial()
 
     def test_an_anchor_that_moved_names_the_step_and_the_file(self):
         self.edit("labels.txt", "second = [\nearly\n]", "second = [\n]")
@@ -160,6 +161,17 @@ class SharedCheckTrial(unittest.TestCase):
         self.assertEqual(trial.differences(*result, builds=("compiler",)), [])
         self.assertEqual(trial.differences(*result), ["rule: compiler used to notice this, now nothing does"])
 
+    def test_the_quick_run_names_what_it_leaves_to_a_build_and_the_full_run_tries_it(self):
+        build = json.dumps([sys.executable, "listed.py", "labels.txt"])
+        self.edit("trial/trial.toml", "owner =", f'what = "a rule"\nguards = ["listed"]\nbuilds.compiler = {build}\nowner =')
+        self.edit("trial/expected.toml", 'label = "UNNOTICED"', 'label = "compiler"')
+        with mock.patch.dict(trial.FAST, self.addition.guards):
+            quick, full = trial.described(self.trial), trial.described(self.trial, build=True)
+        for self.addition, left in ((quick, True), (full, False)):
+            problems, output = self.run_trial()
+            self.assertEqual(problems, [])
+            self.assertEqual("because only a build or a test notices it: label\n" in output, left)
+
     def test_the_reason_is_the_error_and_not_the_last_line(self):
         self.assertEqual(trial.reason("   Compiling a\nerror: no module `often`\n\nerror: aborting"),
                          "error: no module `often`")
@@ -167,17 +179,25 @@ class SharedCheckTrial(unittest.TestCase):
                          "keys not in English")
         self.assertEqual(trial.reason("loading\nnot listed"), "not listed")
 
+    def test_a_command_that_runs_no_test_proves_nothing(self):
+        for ran, said in (("0 tests", "it ran no test"), ("1 test", "")):
+            command = (sys.executable, "-c", f"print('compiled', 'running {ran}', 'test result: ok', sep=chr(10))")
+            self.assertEqual(trial.run(command, self.trial), said)
+
 
 class TodaysSource(unittest.TestCase):
     def test_every_step_still_finds_its_place(self):
         """Needs no scratch copy and no compiler, so a moved line is noticed in the change that moves it."""
-        for addition in (trial.SHARED_CHECK, captured_read_trial.CAPTURED_READ):
+        others = map(trial.described, ("new_incident_trial/one_engine", "new_incident_trial/all_engines",
+                                       "captured_read_trial", "captured_read_trial/sqlite"))
+        for addition in (trial.SHARED_CHECK, *others):
             with self.subTest(addition.what):
                 today, expected = trial.Trial(addition.definition, trial.ROOT), addition.expected()
                 self.assertNotEqual(today.files(), today.before)
                 left_out = {step["name"] for step in today.steps if "pinned" not in step}
                 noticed = expected["noticed_by"]
-                also = {"own tests", "abandoned halfway", *(["generate"] if today.generate else [])}
+                also = {"abandoned halfway", *(["generate"] if today.generate else []),
+                        *(["own tests"] if today.has_own_tests() else [])}
                 self.assertEqual(noticed.keys(), left_out | also)
                 edits = trial.edits_outside(today)
                 self.assertEqual(trial.differences(addition.what, expected, len(today.steps), edits, noticed), [])

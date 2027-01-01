@@ -95,6 +95,8 @@ MySQL 8.0 and 8.4 start with all three on, and MySQL 5.7 without the last one.
 
 In the hour that repeats when clocks go back, a local time of the server doesn't name one moment. The age of a transaction that began in that hour is unknown, and a run in the slow log can be off by an hour.
 
+On a server with `lower_case_table_names = 2`, MariaDB counts a statement once for each way in which clients write the name of the database (`Shop`, `shop`, `SHOP`). No counter then has the whole number, so Culprit shows none and says why. The slow query log, sessions, locks and the counters of tables aren't affected.
+
 ## Live activity and waits
 
 Live combines `information_schema.PROCESSLIST` (including MariaDB's sub-second `TIME_MS` precision and `STAGE` / `MAX_STAGE` progress for `ALTER TABLE` and `LOAD DATA`), `INNODB_TRX`, `INNODB_LOCK_WAITS` and `INNODB_LOCKS`.
@@ -122,26 +124,28 @@ Background `culprit collect` shares the owned MySQL-family wire reader with Mari
 
 ### Galera cluster observations (`mariadb.galera`)
 
-Ordinary scans capture a lightweight 5-variable Galera readiness and flow-control summary (`wsrep_*`), treating `Donor/Desynced` state as operational context rather than an automatic outage. For deeper cluster troubleshooting on MariaDB nodes exposing native `server_uid`, run the explicit `mariadb.galera` collector recipe:
+Ordinary scans capture a lightweight 5-variable Galera readiness and flow-control summary (`wsrep_*`), treating `Donor/Desynced` state as operational context rather than an automatic outage. On MariaDB nodes with a native `server_uid`, the collector reads more once a minute with its recipe `mariadb.galera`:
 
 | `wsrep` metric group | Captured meaning and boundaries |
 |---|---|
 | Queue depths | Current receive/send write-set queues waiting to apply or transmit at capture time |
 | Cumulative totals | Certification failures, local applier aborts, transaction replays, local commits and flow-control paused nanoseconds (kept with unknown reset epoch) |
 | Flow-control fraction | `wsrep_flow_control_paused` covers the interval since the last `FLUSH STATUS` (Culprit never runs `FLUSH STATUS` and excludes read-relative min/max/avg variables) |
-| Safety ceiling | Shared-instance scope; capped at 17 SQL statements total (including 3-point context verification), 17 allowlisted variables (`<= 32 KiB`), 1s statement timeout and 5s total budget ([Galera status reference](https://mariadb.com/docs/galera-cluster/reference/galera-cluster-status-variables)) |
+| Safety ceiling | Shared-instance scope; capped at 17 SQL statements total (including 3-point context verification), 18 allowlisted variables (`<= 32 KiB`), 1s statement timeout and 5s total budget ([Galera status reference](https://mariadb.com/docs/galera-cluster/reference/galera-cluster-status-variables)) |
 
-Two complete captures of the same synced member can explain writes rejected during certification and local transactions aborted by the applier. One transaction can contribute to both counts, so the incident shows them separately. Flow control has its own incident when the node records at least one new second paused and the increase covers at least 20% of the interval between the earliest and latest capture times. Both readings carry the member identity and original timestamps. Locating the member that requested the pause requires additional evidence.
+Two complete captures of the same synced member can explain writes rejected during certification and local transactions aborted by the applier. One transaction can contribute to both counts, so the incident shows them separately. Flow control has its own incident when the node records at least one new second paused and the increase covers at least 20% of the interval between the earliest and latest capture times. Both readings carry the member identity and original timestamps. Each member also counts how often it asked for a pause. So the incident of the member that asked names it, and that of any other says that it wasn't the one.
 
 ### Thread-pool admission
 
-Schedule `mariadb.thread-pool` on a discovered MariaDB instance using the Unix thread pool. A stalled worker and waiting requests in the same group open an incident. Later captures show whether it persists. A capture of the same group with an empty queue and a cleared stall flag verifies recovery. The original records include active workers, standby workers and queue length. The group summary cannot identify the waiting SQL.
+On a server that uses the thread pool of MariaDB for Unix, the collector reads its groups once a minute with its recipe `mariadb.thread-pool`. A stalled worker and waiting requests in the same group open an incident. Later captures show whether it persists. The incident is over when a complete capture no longer has the group, because then its queue is empty and its stall flag is cleared. The original records include active workers, standby workers and queue length. MariaDB doesn't show which requests wait in the queue.
 
-The profile reads one summary per configured group, up to 128 groups. A larger configuration, unavailable instrumentation or a saturated listener can leave a coverage gap. This read uses the collector's existing connection settings and requires target qualification for scheduled collection.
+If a group stands still, the read also asks who has its threads: `information_schema.PROCESSLIST` has the sessions, and what is left of a session's ID divided by `thread_pool_size` is the number of its group. The incident names up to three sessions for each of the 16 groups with the longest queues, those that have run their statement the longest, with login, application, host and masked SQL. The names of the applications need `performance_schema`; without it the rest is still there. If this question fails, the incident opens all the same and says why the sessions are missing.
+
+The profile keeps only groups with waiting requests or a stalled worker, up to 512 of them. Those that stand still while requests wait come first. If more than 512 groups are in trouble at once, the capture says that it's incomplete, and an incident whose group is missing says that its end can't be seen. Unavailable instrumentation or a saturated listener can leave a coverage gap. This read uses the collector's existing connection settings.
 
 ## Verification
 
-Verified across **MariaDB 10.5.29, 10.6.28, 10.11 and 11.8**—exercising `performance_schema` on and off, `mysql.slow_log` + `userstat` fallback, `ANALYZE FORMAT=JSON` plans, `IGNORED` indexes, blocking chains, InnoDB deadlocks and `SHOW ANALYZE` live progress.
+Verified across **MariaDB 10.5.29, 10.6.28, 10.11, 11.8 and 12.3**—exercising `performance_schema` on and off, `mysql.slow_log` + `userstat` fallback, `ANALYZE FORMAT=JSON` plans, `IGNORED` indexes, blocking chains, InnoDB deadlocks and `SHOW ANALYZE` live progress.
 
 - Reproducible Docker fixture: [`dev/mysql/README.md`](../../dev/mysql/README.md)
 - Declared MySQL/MariaDB sources: [`culprit-mysql/src/sources.rs`](../../crates/engines/mysql/provider/src/sources.rs)

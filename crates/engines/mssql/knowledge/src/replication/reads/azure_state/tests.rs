@@ -7,7 +7,7 @@ use crate::replication::samples::OwnedSample;
 use crate::row::{NativeRow, Val, replace};
 use crate::session::scripted::FakeRead;
 use crate::session::{ReadError, SqlServerSession};
-use culprit_model::Counter;
+use culprit_model::{Counter, coverage::WhyPartial};
 use culprit_protocol::{CollectionStop, SourceShutdown};
 
 #[tokio::test]
@@ -17,9 +17,9 @@ async fn original_local_rows_preserve_null_group_ids_and_exact_progress_without_
     let mut reader = FakeRead::new(vec![Ok(vec![row()])]);
     let (part, at) = read(&mut reader, &owner, &layout, 1).await.unwrap();
     assert!(at.is_some());
-    let Part::Observed { facts, complete, .. } = part else { panic!() };
+    let Part::Observed { facts, why_partial, .. } = part else { panic!() };
     assert_eq!(facts.len(), 1);
-    assert!(!complete);
+    assert_eq!(why_partial, Some(WhyPartial::OneReplica));
     let OwnedSample::AzureLocal(point) = &facts[0] else { panic!() };
     assert!(point.group_id.is_none() && point.group_database_id.is_none());
     assert_eq!(point.progress.log_send_queue_kb, Some(Counter::new(9_007_199_254_740_993)));

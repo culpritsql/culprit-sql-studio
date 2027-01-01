@@ -526,8 +526,9 @@ mod tests {
         use culprit_mssql::query_store::compilation::MssqlQueryCompilation;
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-        let source = "embedded.compilation-observations";
+        let source = culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id;
         let native = MssqlQueryCompilation {
+            query_ids: culprit_protocol::QueryIdGeneration::InTarget,
             statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
             origin: StatementOrigin::Unknown,
             identity: NativeQueryIdentity {

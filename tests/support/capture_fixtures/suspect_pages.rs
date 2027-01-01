@@ -102,6 +102,10 @@ pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (Collectio
                 database_writable: Some(true),
                 active_rows: culprit_model::Counter::parse(active).unwrap(),
                 retained_rows: culprit_model::Counter::parse(total).unwrap(),
+                table_is_full: false,
+                page_verify: None,
+                last_good_checkdb_without_offset: None,
+                before_database: None,
                 last_reported_time_without_offset: case.native_time().map(str::to_owned),
                 pages: Vec::new(),
             },
@@ -109,7 +113,7 @@ pub fn suspect_page_history_evidence(case: SuspectPageHistoryCase) -> (Collectio
         )
         .unwrap();
         let (source, key) = (point.source.as_str().to_owned(), point.key.clone());
-        let fact = crate::capture_fixtures::MssqlFact::MssqlSuspectPages(Box::new(point));
+        let fact = crate::capture_fixtures::MssqlFact::from(point);
         vec![TelemetryRecord::Operational(culprit_core::Observation::engine_sample(source, key, fact.into()))]
     } else {
         Vec::new()

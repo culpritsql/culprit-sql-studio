@@ -66,6 +66,14 @@ impl NativeSessionDetails for Session {
     fn run_keys(&self, _: RunningRequest<'_>) -> Vec<RunKey> {
         vec![]
     }
+    fn works_for(
+        &self,
+    ) -> Option<(
+        culprit_model::derived_diagnosis::DerivedPartKind,
+        culprit_protocol::derived_diagnosis::responsibility::PartName,
+    )> {
+        None
+    }
     fn hide_for_sharing(&mut self) {}
 }
 
@@ -74,6 +82,9 @@ impl RequestSession for Session {
         Some(&PROFILE)
     }
     fn waits_between_statements(_: &EngineId) -> bool {
+        false
+    }
+    fn reads_one_as_a_chain(_: &EngineId) -> bool {
         false
     }
 }
@@ -355,7 +366,7 @@ pub(super) fn focus(source: &Source, rows: &[Point]) -> ActivityRequestFocus<Poi
         partition: source.partition.clone(),
         database_writable: Some(true),
         source: SOURCE.into(),
-        epoch: "started".into(),
+        epoch: Some("started".into()),
         original_observed_at: source.snapshot.at.clone(),
         statement_identity: original.statement_identity.clone(),
         original,

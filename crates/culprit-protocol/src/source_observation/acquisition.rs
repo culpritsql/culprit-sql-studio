@@ -4,7 +4,7 @@ use crate::{
     CollectionTarget, DatasetFields, NativeReadContext, PagedCaptureHeader, SnapshotCaptureHeader, SourcePartition,
     StateSnapshotDescription, invalid_page, subject::same_time,
 };
-use culprit_model::Result;
+use culprit_model::{Result, coverage::UnplacedAnswer};
 
 impl<Dataset, Settings, Activity, Blocking, Scope, Fact: SnapshotProof<Dataset>>
     SourceObservation<Dataset, Settings, crate::request_work::FocusedRequestResult<Activity>, Blocking, Scope, Fact>
@@ -53,6 +53,13 @@ impl<Dataset, Settings, Activity, Blocking, Scope, Fact: SnapshotProof<Dataset>>
         Ok(context)
     }
 
+    /// Why the capture doesn't fully know its server, as one of its sources says.
+    pub fn unplaced(&self) -> Option<&UnplacedAnswer> {
+        let of_state = self.snapshot().into_iter().flat_map(|snapshot| &snapshot.sources);
+        let of_sessions = self.activity().map(|sessions| &sessions.coverage);
+        of_state.chain(of_sessions).find_map(|source| source.hidden_from())
+    }
+
     /// A snapshot inherits the recorded target and partition. Only a declared native role
     /// can distinguish a writable database from one whose role was not collected.
     pub fn snapshot_read_context(source: &impl CollectionSource<Observation = Self>) -> Result<NativeReadContext> {
@@ -63,7 +70,7 @@ impl<Dataset, Settings, Activity, Blocking, Scope, Fact: SnapshotProof<Dataset>>
         }
         let database_writable = match observation {
             Self::Snapshot {
-                header: Some(SnapshotCaptureHeader::LocalResource { database_writable }),
+                header: Some(SnapshotCaptureHeader::LocalResource { database_writable, .. }),
                 scope: None,
                 ..
             } => Some(*database_writable),
@@ -83,6 +90,8 @@ impl<Dataset, Settings, Activity, Blocking, Scope, Fact: SnapshotProof<Dataset>>
 }
 
 impl<D> DatasetFields<D> {
+    /// Whose data a read brings that names the server that answered. `None` refuses its answer, so each kind of data has a
+    /// line here, and a new one doesn't compile without its own.
     fn acquisition_namespace<'a, Settings>(
         &self,
         from: &str,
@@ -95,22 +104,46 @@ impl<D> DatasetFields<D> {
         if execution.target.database().is_none() || !same_time(from, &execution.observed_from) {
             return None;
         }
+        if settings.is_some() && !matches!(self, Self::Settings) {
+            return None;
+        }
         let engine = execution.target.engine();
-        let names_its_server = execution.names_its_server(D::servers_have_role(&engine));
-        match (self, settings) {
-            (Self::StatementCounters | Self::StatementDefinitions | Self::RetainedPlans, None) => {
-                names_its_server.then_some(&execution.partition)
+        let names_its_server = || execution.names_its_server(D::servers_have_role(&engine));
+        match self {
+            Self::StatementCounters | Self::StatementDefinitions | Self::RetainedPlans => {
+                names_its_server().then_some(&execution.partition)
             }
-            // The tables are those of the whole database, whichever server lists them.
-            (dataset, None) if dataset.supports_standalone_catalog() => {
-                names_its_server.then_some(&SourcePartition::Target)
+            // These are of the whole database, whichever server lists them.
+            Self::Tables
+            | Self::Indexes
+            | Self::Columns
+            | Self::Statistics
+            | Self::ForeignKeys
+            | Self::CheckConstraints
+            | Self::Triggers
+            | Self::Partitions
+            | Self::Sequences
+            | Self::Objects => names_its_server().then_some(&SourcePartition::Target),
+            // A counter names the server that counted, so two reads of different servers are never compared. The incident goes
+            // on when another server takes over the database.
+            Self::Operational | Self::Cleanup => names_its_server().then_some(&SourcePartition::Target),
+            Self::Settings => {
+                execution.database_writable?;
+                D::settings_partition(execution, settings?)
             }
-            _ if execution.database_writable.is_none() => None,
-            (Self::Settings, Some(settings)) => D::settings_partition(execution, settings),
-            (Self::Replication, None) if execution.names_its_instance() && D::owns_database_replication(&engine) => {
-                Some(&execution.partition)
+            Self::Replication => {
+                let is_owned = execution.database_writable.is_some()
+                    && execution.names_its_instance()
+                    && D::owns_database_replication(&engine);
+                is_owned.then_some(&execution.partition)
             }
-            _ => None,
+            // The scope or the header of these reads names their owner, and none of them comes in pages.
+            Self::CurrentRequestWork
+            | Self::ReadableSecondaryRecovery
+            | Self::NativeFailures
+            | Self::Jobs
+            | Self::MaintenanceProgress
+            | Self::Native(_) => None,
         }
     }
 }

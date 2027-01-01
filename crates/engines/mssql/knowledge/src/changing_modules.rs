@@ -28,10 +28,21 @@ const MOST_OBJECTS: u32 = 128;
 /// Statements for the beginning of a batch that reads texts. `handles` is a SELECT with one column, `handle`, that holds
 /// sql_handle values as hexadecimal text. Only the handle of a module begins with 03, and only a module can be changed.
 pub fn probe(handles: &str) -> String {
-    each(
-        &format!("SELECT q.handle+'.' FROM({handles}) q WHERE q.handle LIKE '03%'"),
-        "SELECT @object=objectid FROM sys.dm_exec_sql_text(CONVERT(varbinary(64),LEFT(@module,LEN(@module)-1),2))",
-    )
+    each(&joined(&format!("SELECT q.handle+'.' FROM({handles}) q WHERE q.handle LIKE '03%'")), ASK_FOR_ITS_TEXT)
+}
+
+/// The same for a caller that lists the modules itself. `modules` is a parameter with their handles, each once and with a
+/// point behind it.
+pub fn probe_listed(modules: &str) -> String {
+    each(modules, ASK_FOR_ITS_TEXT)
+}
+
+const ASK_FOR_ITS_TEXT: &str =
+    "SELECT @object=objectid FROM sys.dm_exec_sql_text(CONVERT(varbinary(64),LEFT(@module,LEN(@module)-1),2))";
+
+/// The rows of a SELECT, one after the other.
+fn joined(rows: &str) -> String {
+    format!("({rows} FOR XML PATH(''))")
 }
 
 /// The same for a batch that reads names with OBJECT_NAME. `objects` is a SELECT with `database_id` and `object_id`.
@@ -39,7 +50,7 @@ pub fn probe(handles: &str) -> String {
 pub fn probe_names(objects: &str) -> String {
     let second = "CHARINDEX(':',@module,2)";
     each(
-        &format!("SELECT {}+'.' FROM({objects}) q", named("q.database_id", "q.object_id")),
+        &joined(&format!("SELECT {}+'.' FROM({objects}) q", named("q.database_id", "q.object_id"))),
         &format!(
             "SET @object=LEN(OBJECT_NAME(SUBSTRING(@module,{second}+1,LEN(@module)-{second}-1),\
              SUBSTRING(@module,2,{second}-2)))"
@@ -56,7 +67,7 @@ pub fn named(database: &str, object: &str) -> String {
 /// while sessions wait for memory.
 fn each(objects: &str, ask: &str) -> String {
     format!(
-        r#"DECLARE @modules varchar(max)=ISNULL(({objects} FOR XML PATH('')),''),@changing varchar(max)='',
+        r#"DECLARE @modules varchar(max)=ISNULL({objects},''),@changing varchar(max)='',
  @module varchar(131),@probes int={MOST_OBJECTS},@object int;
 WHILE @modules<>'' AND @probes>0
 BEGIN

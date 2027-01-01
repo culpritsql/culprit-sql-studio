@@ -17,14 +17,17 @@ fn qualified_complete_definition_is_redacted_bounded_and_bound_by_full_native_in
     assert_eq!(plain_stmt.statement.recompile_on_execution(), Some(false));
     let mut native = Compilation::decode(&crate::query_store::reads::fixture::compilation_row()).unwrap();
     assert!(bind_statement(&mut native, [Some(&statement), Some(&statement)]));
-    assert_eq!(native.observation().statement, statement.statement);
-    assert_eq!(native.observation().origin, StatementOrigin::Application);
+    assert_eq!(native.observation(&culprit_protocol::QueryIdGeneration::InTarget).statement, statement.statement);
+    assert_eq!(native.observation(&culprit_protocol::QueryIdGeneration::InTarget).origin, StatementOrigin::Application);
     for qualifier in ["context_settings_id", "object_id", "query_hash", "initial_compile_at"] {
         let mut changed = statement.clone();
         changed.identity.qualifiers.insert(qualifier.into(), "another-incarnation".into());
         assert!(!bind_statement(&mut native, [Some(&changed)]));
-        assert!(!native.observation().statement.is_available());
-        assert_eq!(native.observation().compilations, Counter::new(9_007_199_254_740_993));
+        assert!(!native.observation(&culprit_protocol::QueryIdGeneration::InTarget).statement.is_available());
+        assert_eq!(
+            native.observation(&culprit_protocol::QueryIdGeneration::InTarget).compilations,
+            Counter::new(9_007_199_254_740_993)
+        );
     }
 }
 

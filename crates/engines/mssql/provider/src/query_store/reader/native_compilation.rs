@@ -145,15 +145,15 @@ async fn measured_selection(
     let mut reader = open(fixture, budget(), cancellation, directory, &format!("compilation-selected-{count}")).await?;
     let result = until_cancelled(cancellation, reader.compilations(ids)).await;
     let mut receipt = settle(&mut reader, started, &result).await;
-    receipt["native_observations"] = json!(
-        result.as_ref().ok().map(|points| points.iter().map(costs::Compilation::observation).collect::<Vec<_>>())
-    );
+    receipt["native_observations"] = json!(result.as_ref().ok().map(|points| {
+        points.iter().map(|point| point.observation(&culprit_protocol::QueryIdGeneration::InTarget)).collect::<Vec<_>>()
+    }));
     save_cost_receipt(directory, &format!("compilation-selected-{count}"), &receipt)?;
     let points = result?;
     assert_eq!(points.len(), count, "all explicitly selected native entries must be present");
     for point in points {
         assert_eq!(originals.get(&point.identity.query_id), Some(&point.identity));
-        let raw = point.observation();
+        let raw = point.observation(&culprit_protocol::QueryIdGeneration::InTarget);
         assert!(raw.is_valid(), "native NULL remains unknown; no phase is fabricated from another field");
         let _ = raw.key()?;
     }
@@ -182,7 +182,7 @@ async fn measured_snapshot(
     assert!((CARDINALITIES[2]..=witness_limit).contains(&rows.len()), "every seeded query is there: {}", rows.len());
     let mut identities = std::collections::BTreeSet::new();
     for row in rows {
-        let point = costs::Compilation::decode(&row)?.observation();
+        let point = costs::Compilation::decode(&row)?.observation(&culprit_protocol::QueryIdGeneration::InTarget);
         assert!(point.is_valid());
         assert!(identities.insert(point.key()?));
     }

@@ -47,7 +47,7 @@ async fn owned_system_health_native_failures_roundtrip_scan_and_outbox_without_t
             assert_eq!(fixture.written_buffers().await?, written, "SQL Server wrote buffers during the scan");
             assert_eq!(deadlocks.count(), 1, "the deadlock in the file, without the one in memory");
             assert_eq!(outcome.state, SourceState::Partial, "the session of a stock server filters its errors");
-            let only_filtered = culprit_model::t!("provider.mssql.native_failures.partial");
+            let only_filtered = culprit_model::t!("collection.partial.filtered_log", source = NATIVE_FAILURES.id);
             assert_eq!(outcome.reason_text(), Some(only_filtered.as_str()), "no file was left out");
             assert_eq!(db_provider.0.source_shutdown(), SourceShutdown::Quiescent);
             Ok(())

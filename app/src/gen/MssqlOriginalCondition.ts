@@ -3,7 +3,7 @@ import type { ActivityKey } from "./ActivityKey";
 import type { NativeActivityIdentity } from "./NativeActivityIdentity";
 import type { NativeIdentity } from "./NativeIdentity";
 
-export type MssqlOriginalCondition = { "kind": "mssql-out-of-memory" } | { "kind": "mssql-worker-queue" } | { "kind": "mssql-extended-event", 
+export type MssqlOriginalCondition = { "kind": "mssql-worker-queue" } | { "kind": "mssql-extended-event" } & { 
 /**
  * The number of the error.
  */
@@ -11,4 +11,4 @@ error: string,
 /**
  * The mark of its moment, only if each one is a trouble of its own, as a deadlock is.
  */
-only_at?: string, } | { "kind": "mssql-cleanup-boundary", session: NativeActivityIdentity, transaction: NativeActivityIdentity, } | { "kind": "mssql-temporary-space", request: ActivityKey, statement_identity: NativeIdentity, };
+only_at?: string, } | { "kind": "mssql-temporary-space" } & { request: ActivityKey, statement_identity: NativeIdentity, } | { "kind": "mssql-out-of-memory" } | { "kind": "mssql-cleanup-boundary" } & { session: NativeActivityIdentity, transaction: NativeActivityIdentity, } | { "kind": "mssql-damaged-pages" } & { database: string, };

@@ -5,31 +5,31 @@ use super::{
     DiagnosticRevision, DiagnosticScope, DiagnosticSignal, NativeRecordIdentity, Result, Serialize, SourcePartition,
     TS, TelemetryRecord, invalid,
 };
-use culprit_check_kit::incident_limit::{IncidentLimit, LimitedIncident, RecordedTrouble};
-use culprit_check_kit::{own_conditions::ConditionTitle, who};
-use culprit_checks::work_share::incident;
+use culprit_check_kit::incident_limit::{DeclaredTrouble, IncidentLimit, RepeatedFailure};
+use culprit_checks::{
+    deadlocks,
+    work_share::incident::{self, HourIncident},
+};
 use culprit_model::{
-    Digest, UtcInstant,
-    i18n::{Message, MessageValue},
-    ids::valid_evidence_key,
-    message,
-    time::ObservationBounds,
+    Digest, UtcInstant, i18n::Message, ids::valid_evidence_key, time::ObservationBounds,
     workload::heavy::HeavyStatement,
 };
-use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
 use culprit_protocol::diagnostic_revision::{
-    AfterRestart, IncidentRecovery, Moment, NativeIncident, OldMoment, OriginalAcquisition, RecoveryInventory,
-    RevisionEpisode, WorkRow, episode_id,
+    IncidentRecovery, Moment, NativeIncident, OriginalAcquisition, RecoveryInventory, RevisionEpisode, WorkRow,
+    episode_id,
 };
-use culprit_protocol::recipes::{SharedTrigger, Trigger};
-use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticEvidenceRef, collector_fleet::DiagnosticAnalysisIssue};
+use culprit_protocol::{
+    DiagnosticAnalysisStatus, DiagnosticEvidenceRef,
+    collector_fleet::DiagnosticAnalysisIssue,
+    derived_diagnosis::responsibility::{Named, StatementPart},
+};
 
 use crate::telemetry::{CounterIncidentInterval, ReplicationPressureTrigger, SnapshotDataset, TelemetryCollection};
 mod classifier;
 pub(in crate::telemetry) use classifier::OriginalCaptureClassifier;
 mod conditions;
 pub use conditions::{EngineCondition, EngineConditionSource};
-pub(crate) use conditions::{logged_failure, recorded_meaning, selects_execution};
+pub(crate) use conditions::{logged_failure, logged_statement, recorded_meaning, selects_execution};
 mod provider;
 pub(crate) use provider::capture_context;
 use provider::{ByRow, shared_extent};
@@ -161,61 +161,30 @@ impl DiagnosticOriginalCondition {
         }
     }
 
-    /// Each engine declares what it recorded itself. What every engine can record is declared here.
-    #[deny(clippy::wildcard_enum_match_arm)]
-    fn declared(&self) -> RecordedTrouble {
-        let (limit, responsible, trigger) = match self {
-            Self::Provider { incident } => {
-                let native = incident.native();
-                (incident.incident_limit(), native.responsible(), native.trigger())
-            }
-            Self::Engine(condition) => return condition.known().declared(),
-            Self::DeadlockEvent => (
-                IncidentLimit::Once("the server ended the work of one of them"),
-                who::DEADLOCK,
-                Trigger::Shared(SharedTrigger::Deadlock),
-            ),
-            Self::RepeatedFailure { .. } => {
-                return RecordedTrouble { limit: IncidentLimit::SAME_EVENT, ..RecordedTrouble::LOGGED_FAILURE };
-            }
-            Self::HeavyStatement { opened } if opened.is_about_failures() => (
-                IncidentLimit::Decided("it failed far more often in an hour than in the hours before"),
-                who::STOPPED_STATEMENT,
-                Trigger::Shared(SharedTrigger::FailingStatement),
-            ),
-            Self::HeavyStatement { .. } => (
-                IncidentLimit::Decided("it needed far more of an hour than in the hours before"),
-                who::HEAVY_STATEMENT,
-                Trigger::Shared(SharedTrigger::HeavyStatement),
-            ),
-        };
-        RecordedTrouble { limit, responsible, trigger }
+    /// The owner says it: the engine for what only its server records, and culprit-checks for what every engine can have.
+    pub(super) fn declared(&self) -> DeclaredTrouble {
+        match self {
+            Self::Provider { incident } => incident.declared(),
+            Self::Engine(condition) => condition.known().declared(),
+            Self::DeadlockEvent => deadlocks::incident::INCIDENT.trouble(),
+            Self::HeavyStatement { opened } => HourIncident::of(opened).declared().trouble(),
+            Self::RepeatedFailure { .. } => RepeatedFailure::INCIDENT.trouble(),
+        }
     }
 
     pub(crate) fn incident_limit(&self) -> IncidentLimit {
         self.declared().limit
     }
 
-    pub(super) fn responsible(&self) -> Responsibility {
-        self.declared().responsible
-    }
-
-    pub(super) fn trigger(&self) -> Trigger {
-        self.declared().trigger
-    }
-
     pub fn investigation_label(&self) -> Message {
-        let of = |kind| message!("view.incident_history.condition", kind = MessageValue::keyword(kind));
         match self {
             Self::Provider { incident } => incident.native().title(),
-            Self::Engine(condition) => match condition.known().title() {
-                ConditionTitle::Own(title) => title,
-                ConditionTitle::Failure => of("failure"),
-                ConditionTitle::Other => of("other"),
-            },
-            Self::HeavyStatement { opened } => incident::title(opened).unwrap_or_else(|| of("other")),
-            Self::DeadlockEvent => of("deadlock"),
-            Self::RepeatedFailure { .. } => of("failure"),
+            Self::Engine(condition) => condition.known().title(),
+            Self::HeavyStatement { opened } => {
+                incident::title(opened).unwrap_or_else(|| HourIncident::of(opened).declared().title())
+            }
+            Self::DeadlockEvent => deadlocks::incident::INCIDENT.title(),
+            Self::RepeatedFailure { .. } => RepeatedFailure::INCIDENT.title(),
         }
     }
 
@@ -236,7 +205,7 @@ impl DiagnosticOriginalCondition {
         match self {
             Self::Engine(condition) => condition.known().is_valid(),
             Self::Provider { incident } => incident.native().is_valid(),
-            Self::HeavyStatement { opened } => opened.is_valid(),
+            Self::HeavyStatement { opened } => incident::is_valid(opened),
             Self::RepeatedFailure { error, .. } => valid_evidence_key(error),
             Self::DeadlockEvent => true,
         }
@@ -302,12 +271,12 @@ impl DiagnosticOriginalCondition {
             )));
         }
         if let Self::HeavyStatement { opened } = self {
-            let failures = opened.is_about_failures();
-            let same = ("diagnostic-heavy-statement-v2", &opened.statement, opened.text_rules, failures);
+            let kind = HourIncident::of(opened).trigger.name();
+            let same = ("diagnostic-heavy-statement-v3", &opened.statement, opened.text_rules, kind);
             return Some(culprit_protocol::capture_digest(&same));
         }
         if let Some(subject) = self.happens_to() {
-            let trouble = (self.trigger().name(), subject);
+            let trouble = (self.declared().trigger.name(), subject);
             let policy = self.recovery_policy();
             return Some(if let (IncidentRecovery::FailedRun { .. }, Self::Provider { incident }) = (policy, self) {
                 incident.source().work_digest(&trouble.1)
@@ -320,6 +289,11 @@ impl DiagnosticOriginalCondition {
             });
         }
         self.group_namespace().map(|namespace| culprit_protocol::capture_digest(&(namespace, self)))
+    }
+
+    /// Whether this moment is a trouble of its own, so that no other one counts with it.
+    pub(in crate::telemetry) fn is_named_by(&self, moment: &Moment) -> bool {
+        self.happens_to().is_none_or(|names| names.contains(&moment.mark.as_str()))
     }
 
     /// To what it happens. `None` if nothing of it can change, and for a deadlock: in each of them others take part.
@@ -338,8 +312,21 @@ impl DiagnosticOriginalCondition {
     /// what lasts can have other numbers by then.
     pub(in crate::telemetry) fn is_same_trouble(&self, other: &Self) -> bool {
         match (self.happens_to(), other.happens_to()) {
-            (Some(one), Some(another)) => one == another && self.trigger().name() == other.trigger().name(),
+            (Some(one), Some(another)) => {
+                one == another && self.declared().trigger.name() == other.declared().trigger.name()
+            }
             _ => self == other,
+        }
+    }
+
+    /// The jobs, limits, settings and maintenance that the incident or the row that opened it names as responsible.
+    pub(crate) fn names(&self, source: &CollectionDescription, record: &TelemetryRecord) -> Vec<Named> {
+        match self {
+            Self::Provider { incident } => incident.native().names(),
+            Self::Engine(condition) => {
+                record.operational().map(|row| conditions::names(condition, source, row)).unwrap_or_default()
+            }
+            Self::DeadlockEvent | Self::RepeatedFailure { .. } | Self::HeavyStatement { .. } => Vec::new(),
         }
     }
 
@@ -349,27 +336,21 @@ impl DiagnosticOriginalCondition {
         source: &CollectionDescription,
         record: &TelemetryRecord,
     ) -> Option<Moment> {
-        match (self, record) {
-            (Self::DeadlockEvent, TelemetryRecord::Deadlock(event)) => {
+        match self {
+            Self::Provider { incident } => incident.moment(source, record),
+            Self::Engine(condition) => conditions::moment(condition, source, record.operational()?),
+            Self::RepeatedFailure { .. } => conditions::logged_at(source, record.operational()?),
+            Self::DeadlockEvent => {
+                let TelemetryRecord::Deadlock(event) = record else { return None };
                 Some(Moment::at(&UtcInstant::parse(&event.at).ok()?))
             }
-            (Self::Engine(condition), TelemetryRecord::Operational(row)) => conditions::moment(condition, source, row),
-            (Self::RepeatedFailure { .. }, TelemetryRecord::Operational(row)) => conditions::logged_at(source, row),
-            (Self::Provider { incident }, record) => incident.moment(source, record),
-            _ => None,
+            Self::HeavyStatement { .. } => None,
         }
     }
 
     /// Whether it was a single moment, or how a later read shows that it's over.
     pub(super) fn recovery_policy(&self) -> IncidentRecovery {
-        match self {
-            Self::Engine(condition) => condition.known().recovery_policy(),
-            Self::Provider { incident } => incident.native().recovery_policy(),
-            // Its history says itself when the statement has been quiet for long enough.
-            Self::HeavyStatement { .. } => IncidentRecovery::CompleteScope(AfterRestart::GoesOn),
-            // The log says when each of them was, and not whether there will be another one. The report lists all of them.
-            Self::DeadlockEvent | Self::RepeatedFailure { .. } => IncidentRecovery::Moment(OldMoment::ShownElsewhere),
-        }
+        self.declared().over
     }
     /// This classification is shared by the observer and authenticated journal validation.
     /// It cannot grant source admission or restore an unavailable body.
@@ -403,19 +384,22 @@ pub fn diagnostic_original_source_kind(source: &CollectionDescription) -> Option
 pub(in crate::telemetry) fn scope(source: &CollectionDescription) -> Result<DiagnosticScope> {
     let (kind, measurement_scope) =
         qualification::qualify(source).map_err(|_| culprit_model::locate_error!(invalid()))?;
+    // Query history remains in its data namespace. The present acquisition process is not a historical executor.
+    let native_epoch = match source.query_history() {
+        Some(history) => history.query_ids.id(),
+        None => source.partition.native_epoch(),
+    };
+    let sources = source.observation.snapshot().into_iter().flat_map(|snapshot| &snapshot.sources);
+    let hidden_start = sources.filter(|_| native_epoch.is_none()).find_map(|read| read.hidden_start.clone());
     let scope = DiagnosticScope {
         target: source.target.clone(),
         partition: source.partition.clone(),
         source: source.source.clone(),
         population: DiagnosticPopulation::Source { source: kind, range: source.observation.range()?.canonical()? },
         measurement_scope,
-        // Query history remains in its data namespace. The present acquisition process is not a historical executor.
-        native_epoch: match source.query_history() {
-            Some(history) => history.query_ids.id(),
-            None => source.partition.native_epoch(),
-        }
-        .map(str::to_owned),
+        native_epoch: native_epoch.map(str::to_owned),
         only_writer: source.is_from_only_writer(),
+        hidden_start,
     };
     scope.is_valid().then_some(scope).ok_or_else(|| culprit_model::locate_error!(invalid()))
 }
@@ -435,6 +419,12 @@ impl DiagnosticSignal {
         self.native_incident()?.statement()
     }
 
+    /// The part that this statement had, as far as its own counters show it.
+    pub fn part_of_the_statement(&self) -> Option<StatementPart> {
+        let named = self.native_incident()?.names().into_iter();
+        named.filter_map(|named| if let Named::Statement(part) = named { Some(part) } else { None }).next()
+    }
+
     /// What opened the incident of a statement.
     pub fn heavy_statement(&self) -> Option<&HeavyStatement> {
         match self {
@@ -444,14 +434,9 @@ impl DiagnosticSignal {
             _ => None,
         }
     }
-    /// Whether this is an incident of the same statement, as far as the same rules made both IDs. That it fails is another
-    /// trouble than that it needs much time.
+    /// Whether this is an incident of the same statement about the same kind of trouble.
     pub(in crate::telemetry) fn is_about(&self, heavy: &HeavyStatement) -> bool {
-        self.heavy_statement().is_some_and(|opened| {
-            opened.statement == heavy.statement
-                && opened.text_rules == heavy.text_rules
-                && opened.is_about_failures() == heavy.is_about_failures()
-        })
+        self.heavy_statement().is_some_and(|opened| incident::is_same_trouble(opened, heavy))
     }
     /// The row in which a later read can show that it's over, if it ends in this way.
     pub(super) fn row_that_ends_it(

@@ -4,15 +4,17 @@ use crate::{plan_cache::runtime::CachedStatementContext, request_work::participa
 use culprit_model::redact::public;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, Counter, NativeIdentity, Result,
+    error::SourceRefusal,
     plan::DefinitionPayload,
     time::{ObservationBounds, canonical_time},
     workload::StatementOrigin,
 };
 use culprit_mssql_portable::Handle;
 use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
+use culprit_protocol::collector_fleet::MissingIdentity;
 use culprit_protocol::request_work::NativeRequestOrigin;
 use culprit_protocol::{
-    NativeReadContext,
+    DefinitionContentKind, DefinitionFields, NativeReadContext,
     request_work::{
         RequestWorkEvidence, RequestWorkPoint, redact_request_statement, request_work_key, valid_request_work_fields,
     },
@@ -60,9 +62,36 @@ pub enum MssqlCurrentRequestPlan {
         origin: StatementOrigin,
         plan: DefinitionPayload,
     },
+    /// The request itself names this plan, and SQL Server didn't say whether a run with it has ended.
+    RunsUnknown {
+        observed_from: String,
+        observed_until: String,
+        origin: StatementOrigin,
+        plan: DefinitionPayload,
+        missing: MssqlRunsMissing,
+    },
     Unavailable {
         reason: MssqlCurrentPlanUnavailable,
     },
+}
+/// Why nobody knows the finished runs of a plan.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum MssqlRunsMissing {
+    /// The login lacks a right.
+    Refused { refusal: SourceRefusal },
+    /// The server ended the statement after so long, and the session went on.
+    NotInTime { limit_ms: u32 },
+}
+impl MssqlRunsMissing {
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Self::Refused { refusal } => refusal.is_worded(),
+            Self::NotInTime { limit_ms } => *limit_ms > 0,
+        }
+    }
 }
 impl MssqlCurrentRequestPlan {
     pub fn is_valid(&self) -> bool {
@@ -73,15 +102,20 @@ impl MssqlCurrentRequestPlan {
                     DefinitionPayload::Available { text, .. } => text.len() <= MAX_CURRENT_REQUEST_WORK_PLAN_BYTES,
                     DefinitionPayload::Unavailable { .. } => true,
                 }
-        }) && self.context().is_none_or(|context| {
-            context.is_valid() && context.identity.has_plan_handle() && context.identity.has_sql_handle()
-        })
+        }) && match self {
+            Self::Observed { context, .. } => {
+                context.is_valid() && context.identity.has_plan_handle() && context.identity.has_sql_handle()
+            }
+            Self::RunsUnknown { missing, .. } => missing.is_valid(),
+            Self::NoFinishedRun { .. } | Self::Unavailable { .. } => true,
+        }
     }
     /// The plan of the running statement, with or without a finished run to compare it with.
     pub fn shown(&self) -> Option<ShownPlan<'_>> {
         match self {
             Self::Observed { observed_from, observed_until, plan, .. }
-            | Self::NoFinishedRun { observed_from, observed_until, plan, .. } => {
+            | Self::NoFinishedRun { observed_from, observed_until, plan, .. }
+            | Self::RunsUnknown { observed_from, observed_until, plan, .. } => {
                 Some(ShownPlan { observed_from, observed_until, plan })
             }
             Self::Unavailable { .. } => None,
@@ -91,7 +125,7 @@ impl MssqlCurrentRequestPlan {
         if let Self::Observed { context, .. } = self { Some(context) } else { None }
     }
     pub(super) fn redact(&mut self) {
-        if let Self::Observed { plan, .. } | Self::NoFinishedRun { plan, .. } = self
+        if let Self::Observed { plan, .. } | Self::NoFinishedRun { plan, .. } | Self::RunsUnknown { plan, .. } = self
             && let DefinitionPayload::Available { text, .. } = plan
         {
             *plan = redact_showplan_payload(text);
@@ -100,7 +134,9 @@ impl MssqlCurrentRequestPlan {
     pub fn matches_statement(&self, statement: &NativeIdentity) -> bool {
         match self {
             // The cache was asked for the plan of exactly this statement.
-            Self::NoFinishedRun { .. } | Self::Unavailable { .. } => decode_statement_identity(statement).is_some(),
+            Self::NoFinishedRun { .. } | Self::RunsUnknown { .. } | Self::Unavailable { .. } => {
+                decode_statement_identity(statement).is_some()
+            }
             Self::Observed { context, .. } => context.is_statement(statement),
         }
     }
@@ -118,6 +154,9 @@ pub struct ShownPlan<'a> {
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlCurrentRequestWork {
     pub native_database_id: u32,
+    /// Whether that database takes writes. SQL Server names no role for a database that the login can't see.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub database_writable: Option<bool>,
     pub checked_until: String,
     /// Native signed int milliseconds. A negative value is retained but is not a duration estimate.
     pub elapsed_ms: Option<i32>,
@@ -130,6 +169,17 @@ pub struct MssqlCurrentRequestWork {
     /// Same current native plan token at request endpoints, independently of cache metadata availability.
     pub request_plan: Option<NativeIdentity>,
     pub current_plan: MssqlCurrentRequestPlan,
+}
+/// The text of the request and of the plan that it runs with, by where a row keeps them.
+pub(crate) fn record_work<'a>(
+    fields: &mut DefinitionFields<'a, '_>,
+    statement: &'a DefinitionPayload,
+    work: Option<&'a MssqlCurrentRequestWork>,
+) {
+    fields.add(DefinitionContentKind::Sql, "statement", statement);
+    if let Some(shown) = work.and_then(|work| work.current_plan.shown()) {
+        fields.add(DefinitionContentKind::Plan, "work/current_plan/plan", shown.plan);
+    }
 }
 impl MssqlCurrentRequestWork {
     pub fn is_valid(&self) -> bool {
@@ -145,7 +195,9 @@ impl MssqlCurrentRequestWork {
                     let plan = self.request_plan.as_ref().and_then(request_plan);
                     plan.is_some_and(|plan| context.identity.plan_handle.is_same(&plan))
                 }
-                MssqlCurrentRequestPlan::NoFinishedRun { .. } => self.request_plan.is_some(),
+                MssqlCurrentRequestPlan::NoFinishedRun { .. } | MssqlCurrentRequestPlan::RunsUnknown { .. } => {
+                    self.request_plan.is_some()
+                }
                 MssqlCurrentRequestPlan::Unavailable { .. } => true,
             }
     }
@@ -193,6 +245,10 @@ impl RequestWorkEvidence for MssqlCurrentRequestWorkObservation {
             observed_at: &self.observed_at,
         })
     }
+
+    fn database_writable(&self) -> Option<bool> {
+        self.work.database_writable
+    }
 }
 
 impl MssqlCurrentRequestWorkObservation {
@@ -238,22 +294,22 @@ pub fn current_work_origin<N: RequestSession, L: ActivityLock>(
         request.has_established_session(),
         &request.key.session.generation,
         &focus.source,
-        focus.database_writable,
+        focus.database_writable.is_some() == focus.target.database().is_some(),
         &focus.partition,
-        &focus.epoch,
+        focus.epoch.as_deref(),
     )?;
     Ok(focus.request_origin().into_owned())
 }
 
-/// Structural/session authority defects fail as `InvalidPage` before missing writability or epoch (`SourceUnavailable`).
+/// Structural/session authority defects fail as `InvalidPage` before a missing role of the database or epoch (`SourceUnavailable`).
 fn validate_current_work_focus(
     accepts_profile: bool,
     has_session_generation_authority: bool,
     session_generation: &str,
     source: &str,
-    database_writable: Option<bool>,
+    role_is_known: bool,
     partition: &culprit_protocol::SourcePartition,
-    epoch: &str,
+    epoch: Option<&str>,
 ) -> Result<()> {
     if !accepts_profile
         || !has_session_generation_authority
@@ -265,7 +321,8 @@ fn validate_current_work_focus(
     {
         return Err(culprit_protocol::CollectionStop::InvalidPage.error());
     }
-    if database_writable.is_none() || !partition.is_qualified() || partition.native_epoch() != Some(epoch) {
+    let is_known = partition.is_qualified() || partition.hidden_part() == Some(MissingIdentity::Epoch);
+    if !role_is_known || !is_known || partition.native_epoch() != epoch {
         return Err(culprit_protocol::CollectionStop::SourceUnavailable.error());
     }
     Ok(())
@@ -295,24 +352,25 @@ mod focus_validation_tests {
                 true,
                 established,
                 ACTIVITY_SESSIONS_SOURCE,
-                Some(true),
+                true,
                 &qualified,
-                "ep1"
+                Some("ep1")
             )
             .is_ok()
         );
-        assert!(
-            validate_current_work_focus(
-                true,
-                true,
-                established,
-                ACTIVITY_SESSIONS_SOURCE,
-                Some(false),
-                &qualified,
-                "ep1",
-            )
-            .is_ok()
-        );
+
+        // A copy that hides its start still says which one it is. Several copies can have been started at one moment, so a
+        // start without a name says nothing.
+        let known_by = |partition: SourcePartition| {
+            let (source, epoch) = (ACTIVITY_SESSIONS_SOURCE, partition.native_epoch());
+            validate_current_work_focus(true, true, established, source, true, &partition, epoch)
+        };
+        let SourcePartition::InstanceLocal { member, epoch } = qualified.clone() else { unreachable!() };
+        assert!(known_by(SourcePartition::InstanceLocal { member, epoch: None }).is_ok());
+        for epoch in [None, epoch] {
+            let refused = known_by(SourcePartition::InstanceLocal { member: None, epoch }).unwrap_err();
+            assert_eq!(CollectionStop::from_error(&refused), CollectionStop::SourceUnavailable);
+        }
 
         // Stage 1: InvalidPage takes precedence even if stage 2 would also fail.
         for err in [
@@ -321,36 +379,36 @@ mod focus_validation_tests {
                 true,
                 established,
                 ACTIVITY_SESSIONS_SOURCE,
-                None,
+                false,
                 &SourcePartition::Target,
-                "wrong",
+                Some("wrong"),
             ),
             validate_current_work_focus(
                 true,
                 false,
                 established,
                 ACTIVITY_SESSIONS_SOURCE,
-                None,
+                false,
                 &SourcePartition::Target,
-                "wrong",
+                Some("wrong"),
             ),
             validate_current_work_focus(
                 true,
                 true,
                 prelogin,
                 ACTIVITY_SESSIONS_SOURCE,
-                None,
+                false,
                 &SourcePartition::Target,
-                "wrong",
+                Some("wrong"),
             ),
             validate_current_work_focus(
                 true,
                 true,
                 established,
                 "other-source",
-                None,
+                false,
                 &SourcePartition::Target,
-                "wrong",
+                Some("wrong"),
             ),
         ] {
             assert_eq!(CollectionStop::from_error(&err.unwrap_err()), CollectionStop::InvalidPage);
@@ -358,24 +416,32 @@ mod focus_validation_tests {
 
         // Stage 2: SourceUnavailable when authority passes but writability, partition, or epoch fails.
         for err in [
-            validate_current_work_focus(true, true, established, ACTIVITY_SESSIONS_SOURCE, None, &qualified, "ep1"),
             validate_current_work_focus(
                 true,
                 true,
                 established,
                 ACTIVITY_SESSIONS_SOURCE,
-                Some(true),
-                &SourcePartition::Target,
-                "ep1",
+                false,
+                &qualified,
+                Some("ep1"),
             ),
             validate_current_work_focus(
                 true,
                 true,
                 established,
                 ACTIVITY_SESSIONS_SOURCE,
-                Some(true),
+                true,
+                &SourcePartition::Target,
+                Some("ep1"),
+            ),
+            validate_current_work_focus(
+                true,
+                true,
+                established,
+                ACTIVITY_SESSIONS_SOURCE,
+                true,
                 &qualified,
-                "ep2",
+                Some("ep2"),
             ),
         ] {
             assert_eq!(CollectionStop::from_error(&err.unwrap_err()), CollectionStop::SourceUnavailable);

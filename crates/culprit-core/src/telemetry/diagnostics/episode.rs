@@ -5,7 +5,7 @@ use super::{
     DiagnosticScope, DiagnosticSignal, DiagnosticSourceKind, Result,
 };
 use crate::telemetry::{ActivityObservation, EngineDiagnosis, EngineSignal, ReplicationGauge};
-use culprit_check_kit::{incident_limit::Trouble, own_signals::OwnSignal};
+use culprit_check_kit::incident_limit::Trouble;
 use culprit_checks::blocking::quiet_before_the_end;
 use culprit_model::{UtcInstant, i18n::Message, workload::family::StatementId};
 use culprit_protocol::DiagnosticCaptureRef;
@@ -13,9 +13,9 @@ use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::NativeRecordIdentity;
 use culprit_protocol::diagnostic_revision::{
     AfterRestart, EpisodeHistory, IncidentRecovery, NativeIncident, OldMoment, OriginalSpan, RecoveryBasis, Recurrence,
-    ReportOrigin, RevisionEpisode, RevisionEvidence, RevisionReport, RevisionSignal,
+    ReportOrigin, RevisionEpisode, RevisionEvidence, RevisionReport, RevisionSignal, TroubleOf,
 };
-use culprit_protocol::own_focus::{AskingIncident, OwnAnswer};
+use culprit_protocol::own_focus::{AskingIncident, OwnAnswer, SeenByRead};
 
 impl RevisionSignal for DiagnosticSignal {
     type Gauge = ReplicationGauge;
@@ -28,7 +28,7 @@ impl RevisionSignal for DiagnosticSignal {
     }
 
     fn recovery_basis(&self) -> RecoveryBasis<'_, ReplicationGauge> {
-        if self.seen_by_read().is_some() || self.original_span().is_some_and(OriginalSpan::is_point) {
+        if self.original_span().is_some_and(OriginalSpan::is_point) {
             RecoveryBasis::PointOnly
         } else if self.heavy_statement().is_some() {
             RecoveryBasis::QuietHours
@@ -41,15 +41,20 @@ impl RevisionSignal for DiagnosticSignal {
         } else if let Some(trigger) = self.replication_pressure() {
             RecoveryBasis::Replication(trigger)
         } else {
-            let original = match self {
+            // Between two polls, the case itself knows how long it was quiet.
+            let between_reads = match self {
                 Self::OriginalObservation { condition, .. } => Some(condition.incident_limit()),
-                _ => None,
+                _ => self.seen_by_read().map(|_| self.declared().limit),
             };
             RecoveryBasis::Population {
-                quiet_for: original.map(quiet_before_the_end).unwrap_or_default(),
+                quiet_for: between_reads.map(quiet_before_the_end).unwrap_or_default(),
                 whole_at: self.native_incident().and_then(NativeIncident::whole_at),
             }
         }
+    }
+
+    fn seen_by_read(&self) -> Option<SeenByRead<'_>> {
+        Self::seen_by_read(self)
     }
 
     fn original_span(&self) -> Option<OriginalSpan<'_>> {
@@ -75,7 +80,7 @@ impl RevisionSignal for DiagnosticSignal {
     fn failed_run(&self) -> Option<&'static str> {
         let Self::OriginalObservation { condition, .. } = self else { return None };
         match condition.recovery_policy() {
-            IncidentRecovery::FailedRun { listed_in } => Some(listed_in),
+            IncidentRecovery::FailedRun { listed_in, .. } => Some(listed_in),
             _ => None,
         }
     }
@@ -84,13 +89,15 @@ impl RevisionSignal for DiagnosticSignal {
         match self {
             // The hours that are read later show whether the statement still needs that much.
             Self::OriginalObservation { condition: DiagnosticOriginalCondition::HeavyStatement { .. }, .. } => None,
-            Self::OriginalObservation { condition, .. } => condition.recovery_policy().after_restart(),
             // Nobody works in a transaction like this, for example a prepared one, and it keeps its locks over a restart.
             Self::LockWait { head: Some(head), .. } if head.owner.has_no_session() => Some(AfterRestart::GoesOn),
-            // No session survives the process, and neither do its request, its transaction and its locks.
-            Self::Activity { .. } | Self::LockWait { .. } | Self::ClientResultOutput { .. } => Some(AfterRestart::Over),
-            Self::Engine(signal) => Some(signal.after_restart()),
+            _ => self.declared().over.after_restart(),
         }
+    }
+
+    /// Behind a session that has only a number, it goes on with those who have waited before.
+    fn follows_a_session(&self) -> bool {
+        matches!(self, Self::LockWait { .. })
     }
 
     fn key(&self) -> Result<String> {
@@ -102,7 +109,11 @@ impl RevisionSignal for DiagnosticSignal {
     }
 
     fn opened_by(&self) -> &'static str {
-        self.trigger().name()
+        self.declared().trigger.name()
+    }
+
+    fn trouble_of(&self) -> TroubleOf {
+        self.declared().of
     }
 
     /// The next request that waits for the same can open the new incident, or the next hour of the same statement.
@@ -136,11 +147,8 @@ impl RevisionReport<DiagnosticSignal> for DiagnosticReport {
             (DiagnosticSignal::Engine(signal), Self::Native(answer)) if answer.answers(signal) => {
                 Some(ReportOrigin::Analysis)
             }
-            (DiagnosticSignal::LockWait { .. }, Self::Blocking { .. })
-            | (
-                DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. },
-                Self::CurrentRequestWork { .. },
-            ) => Some(ReportOrigin::Analysis),
+            (DiagnosticSignal::LockWait { .. }, Self::Blocking { .. }) => Some(ReportOrigin::Analysis),
+            (signal, Self::CurrentRequestWork { .. }) if signal.asks_about_its_work() => Some(ReportOrigin::Analysis),
             _ => None,
         }
     }
@@ -151,12 +159,6 @@ impl DiagnosticEpisode {
         self.envelope_is_valid()
             && self.source_reads.is_valid()
             && self.source_reads.iter().all(|stage| stage.matches_episode(self))
-    }
-
-    /// The row at which it begins. If no poll shows it, that is the row of a later read, and the request belongs to the poll
-    /// that this read was for.
-    pub fn opened_in(&self) -> &DiagnosticEvidenceRef {
-        self.signal.seen_by_read().map_or(&self.first, |seen| seen.request)
     }
 
     /// Whether a server's log showed it, which has the errors of failed statements.
@@ -232,6 +234,7 @@ impl DiagnosticEpisode {
     pub fn matches_focus(&self, focus: &DiagnosticFocus) -> bool {
         match focus {
             DiagnosticFocus::RecordedExecution { focus } => {
+                // Both are from the row that opened the incident, so not even what its read found out can differ.
                 self.is_valid()
                     && focus.is_valid()
                     && self.scope == focus.scope

@@ -6,10 +6,14 @@ use crate::resources::managed_instance::{
     MssqlManagedInstanceResourceHistory, bounded_budget, owns_target, row_limit, supported_edition,
 };
 use crate::resources::reads::history::{Window, managed_instance as native};
+use crate::rights;
 use crate::row::{NativeRow, invalid_data};
 use crate::session::{SqlServerSession, StreamQuery};
 use culprit_model::time::ObservationBounds;
-use culprit_model::{Error, ErrorCode, Result, SharedResourceIdentity, SourceFailure, StateSourceCoverage};
+use culprit_model::{
+    Error, ErrorCode, Result, SharedResourceIdentity, SourceFailure, StateSourceCoverage,
+    coverage::{SourcePart, WhyPartial},
+};
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget};
 use culprit_protocol::{NativeReadContext, SourcePartition};
 pub struct ManagedInstanceSelection {
@@ -83,6 +87,7 @@ impl Capture {
             return Err(CollectionStop::SourceChanged.error());
         }
         let generation = connection(io)?;
+        // No other edition has this history.
         let layout = if supported_edition(before.edition) {
             native::layout(io, before.major).await?
         } else {
@@ -90,30 +95,29 @@ impl Capture {
         };
         require_connection(io, generation)?;
         let selected = &self.selection.window;
-        let (context, observed_at, coverage, native_rows, records) =
-            if layout.available() && supported_edition(before.edition) {
-                let context = before.context(io).await?.ok_or_else(unsupported)?;
-                require_connection(io, generation)?;
-                let query = native::HistoryRead::new(selected, &layout, row_limit(&self.selection.budget))?;
-                let rows = stream(io, query.stream()).await?;
-                let read = query.finish(rows, &context)?;
-                if ObservationBounds::new(&before.observed_at, &read.observed_at).is_none() {
-                    return Err(CollectionStop::SourceChanged.error());
-                }
-                let mut coverage = StateSourceCoverage::observed(
-                    MANAGED_INSTANCE_RESOURCES.id.into(),
-                    read.records.len() as u32,
-                    !read.records.is_empty() && !read.limited,
-                );
-                if read.limited {
-                    coverage.stopped = Some(CollectionStop::RowLimit);
-                }
-                (Some(context), read.observed_at, coverage, read.native_rows, read.records)
+        let (context, observed_at, coverage, native_rows, records) = if layout.available() {
+            let context = before.context(io).await?.ok_or_else(unsupported)?;
+            require_connection(io, generation)?;
+            let query = native::HistoryRead::new(selected, &layout, row_limit(&self.selection.budget))?;
+            let rows = stream(io, query.stream()).await?;
+            let read = query.finish(rows, &context)?;
+            if ObservationBounds::new(&before.observed_at, &read.observed_at).is_none() {
+                return Err(CollectionStop::SourceChanged.error());
+            }
+            // The server writes down its resources all the time. If it has nothing about a time, it no longer has it.
+            let part = if read.limited {
+                Some(SourcePart::FirstRows { of: None })
             } else {
-                let failure = SourceFailure::coded(layout.unavailable_code(), crate::rights::MANAGED_INSTANCE_STATE);
-                let coverage = StateSourceCoverage::unavailable(MANAGED_INSTANCE_RESOURCES.id.into(), failure, None);
-                (None, before.observed_at.clone(), coverage, 0, Vec::new())
+                read.records.is_empty().then_some(SourcePart::Because(WhyPartial::KeptHistory))
             };
+            let count = read.records.len() as u32;
+            let coverage = StateSourceCoverage::collected(MANAGED_INSTANCE_RESOURCES.id.into(), count).with_part(part);
+            (Some(context), read.observed_at, coverage, read.native_rows, read.records)
+        } else {
+            let failure = SourceFailure::coded(layout.unavailable_code(), rights::MANAGED_INSTANCE_STATE.named);
+            let coverage = StateSourceCoverage::unavailable(MANAGED_INSTANCE_RESOURCES.id.into(), failure, None);
+            (None, before.observed_at.clone(), coverage, 0, Vec::new())
+        };
         require_connection(io, generation)?;
         let current_reader = if let Some(context) = &context {
             Some(Box::new(NativeReadContext {
@@ -160,5 +164,40 @@ impl Capture {
             return Ok(false);
         }
         Ok(connection(io)? == before.connection)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        instance::fixture::epoch,
+        resources::reads::history::managed_instance::fixture::{frame, layout_rows, metadata},
+        session::scripted::FakeRead,
+    };
+
+    /// The rows say that it's 06:10. If it was already later when the read began, somebody has set the clock back, and
+    /// nobody knows which time the intervals belong to.
+    #[tokio::test]
+    async fn a_history_from_before_its_read_began_is_no_answer() {
+        let window = ["2020-01-01T06:00:00Z", "2020-01-01T06:01:00Z"];
+        let window: [chrono::DateTime<chrono::Utc>; 2] = window.map(|at| at.parse().unwrap());
+        for (began, is_kept) in [("06:09:59", true), ("06:10:00", true), ("06:10:01", false)] {
+            let answers = metadata(&format!("2020-01-01T{began}Z"));
+            let resource = instance::observation(&answers).unwrap().identity().unwrap().clone();
+            let subject = CollectionSubject::Shared { resource };
+            let selection =
+                ManagedInstanceSelection::new(&subject, window.into(), &CollectionBudget::default()).unwrap();
+            let mut io = FakeRead::new(vec![Ok(vec![answers]), Ok(layout_rows()), Ok(vec![epoch(100)])]);
+            let rows = vec![frame("2020-01-01T06:00:00Z", "2020-01-01T06:00:15Z")];
+            let read = Capture::new(selection).observe(&mut io, async |_: &mut FakeRead, _| Ok(rows)).await;
+            match read {
+                Ok(read) => assert_eq!((is_kept, read.samples.len()), (true, 1), "{began}"),
+                Err(error) => {
+                    assert!(!is_kept, "{began}: {error}");
+                    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+                }
+            }
+        }
     }
 }

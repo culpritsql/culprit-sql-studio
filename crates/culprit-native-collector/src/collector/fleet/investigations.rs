@@ -89,12 +89,13 @@ impl Investigations {
         if !is_baseline(job) {
             return Ok(());
         }
-        // A finished poll replaces what the last one knew. Any other read says nothing about the route, unless it went
-        // over a different one.
+        // A finished poll replaces what the last one knew, or confirms what the operational read of its server knew. Any
+        // other read says nothing about the route, unless it went over a different one.
         let bound = self.bindings.get(&job.target);
         let went_another_way = bound.zip(route).is_some_and(|(bound, route)| bound.revision != route);
-        let ended =
-            finds_route(&job.subject, &job.schedule.collection) && !bound.is_some_and(|bound| bound.outlasts(result));
+        let is_poll = matches!(job.schedule.collection, ScheduledCollection::Activity { .. });
+        let stays = |bound: &routes::RouteBinding| is_poll && bound.is_confirmed_by(result) || bound.outlasts(result);
+        let ended = finds_route(&job.subject, &job.schedule.collection) && !bound.is_some_and(stays);
         if ended || went_another_way {
             self.bindings.invalidate(&job.target);
         }
@@ -107,14 +108,19 @@ impl Investigations {
                 return Err(locate_error!(CollectionStop::InvalidPage.error()));
             }
             self.bindings.observe_shared(&job.target, source, owner, revision)?;
-        } else if (matches!(job.schedule.collection, ScheduledCollection::Activity { .. })
-            || DiagnosticSourceKind::supports_collection(job.schedule.collection.collection()))
-            && !self.has_operational_read(&job.target)
+        } else if (is_poll || DiagnosticSourceKind::supports_collection(job.schedule.collection.collection()))
             && result.event.status == CollectionStatus::Complete
             && let (Some(source), Some(revision)) = (&result.source, route)
             && RouteBindings::accepts_source(source)
         {
-            self.bindings.observe(&job.target, source, revision)?;
+            // Only a poll knows who was connected, and only the operational read of a server knows its databases. If another
+            // regular read took their place, a question that waits for its turn would find no way any more.
+            let bound = self.bindings.get(&job.target);
+            if self.has_operational_read(&job.target) || bound.is_some_and(|bound| bound.stays_after(source)) {
+                self.bindings.answered(&job.target, source);
+            } else {
+                self.bindings.observe(&job.target, source, revision)?;
+            }
         }
         Ok(())
     }

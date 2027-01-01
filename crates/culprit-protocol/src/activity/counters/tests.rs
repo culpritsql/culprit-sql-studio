@@ -11,3 +11,11 @@ fn unknown_counters_remain_unknown_and_resets_are_not_progress() {
     assert_eq!(high.progress(&zero), ActivityProgress::ChangedCounters);
     assert_eq!(zero.progress(&high), ActivityProgress::Unknown);
 }
+
+#[test]
+fn a_statement_that_sends_rows_makes_progress_and_one_whose_client_takes_none_does_not() {
+    let sent = |rows| ActivityCounters { rows_sent: Some(Counter::new(rows)), ..ActivityCounters::default() };
+    assert_eq!(sent(11).progress(&sent(10)), ActivityProgress::ChangedCounters);
+    assert_eq!(sent(10).progress(&sent(10)), ActivityProgress::NoObservedCounterChange);
+    assert_eq!(sent(10).progress(&ActivityCounters::default()), ActivityProgress::Unknown);
+}

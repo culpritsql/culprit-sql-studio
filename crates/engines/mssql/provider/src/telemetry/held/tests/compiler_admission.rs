@@ -29,7 +29,7 @@ fn native_lookup() -> CompilerLookup {
             code: None,
         }
         .into_owned(),
-        epoch,
+        epoch: Some(epoch),
         query_hash: Some("0123456789ABCDEF".into()),
         shared: None,
         ran: None,

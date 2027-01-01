@@ -11,8 +11,9 @@ use culprit_model::{
     message,
 };
 use culprit_protocol::{
+    SourcePartition,
     activity::{ActivityIndex, ActivityLock, ActivityPoint, ActivitySession, CountedWaiters},
-    blocking::{Contended, EarlierTexts, PollWatch, WaitRecurrence, WatchMark},
+    blocking::{Contended, EarlierTexts, PollWatch, REMEMBERED_HOURS, WaitRecurrence, WatchMark},
     collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity},
 };
 use std::time::Duration;
@@ -22,9 +23,6 @@ pub(super) const QUIET_MS: u64 = 15 * 60 * 1_000;
 /// A poll says this much at most about the time before it. The time between two polls that lie further apart, because
 /// others failed, isn't quiet.
 pub(super) const POLL_COVERS_MS: u64 = 2 * 60 * 1_000;
-
-/// Statements of a nightly job come back the next day. The read has to stay in the collector's store until then.
-const TEXTS_LAST_HOURS: i64 = 25;
 
 /// Everybody whom one poll saw wait for the same thing.
 pub struct SharedWait<'a, Wait, Row> {
@@ -77,14 +75,21 @@ fn carries_on(contended: &Contended, request: &ActivityKey, last_shown_by: Optio
     !is_normal_for_a_moment(contended) || last_shown_by == Some(request)
 }
 
-/// What the polls have covered with this one, which is at `at`.
-pub fn watched(previous: Option<&PollWatch>, scope_id: &str, at: &UtcInstant, sees_every_waiter: bool) -> PollWatch {
+/// What the polls of this server have covered with this one, which is at `at`.
+pub fn watched(
+    previous: Option<&PollWatch>,
+    (server, scope_id): (&SourcePartition, &str),
+    at: &UtcInstant,
+    sees_every_waiter: bool,
+) -> PollWatch {
     let previous = previous.filter(|watch| watch.scope_id == scope_id);
     let before = previous.map_or(NOTHING, |watch| watch.reached);
     let gap = previous.filter(|_| sees_every_waiter).map(|watch| at.datetime() - watch.at.datetime());
     let covered = gap.and_then(|gap| u64::try_from(gap.num_milliseconds()).ok()).unwrap_or_default();
     PollWatch {
         scope_id: scope_id.into(),
+        partition: server.clone(),
+        hides_its_start: false,
         at: at.clone(),
         reached: WatchMark {
             polls: before.polls.saturating_add(1),
@@ -101,7 +106,7 @@ pub fn watched(previous: Option<&PollWatch>, scope_id: &str, at: &UtcInstant, se
 }
 
 fn still_useful(texts: &[EarlierTexts], at: &UtcInstant) -> Vec<EarlierTexts> {
-    let is_recent = |read: &&EarlierTexts| (at.datetime() - read.read_at.datetime()).num_hours() < TEXTS_LAST_HOURS;
+    let is_recent = |read: &&EarlierTexts| (at.datetime() - read.read_at.datetime()).num_hours() < REMEMBERED_HOURS;
     texts.iter().filter(is_recent).cloned().collect()
 }
 
@@ -110,7 +115,7 @@ pub fn shared_waits<'a, Wait: Trouble, S, L>(
     waits: impl IntoIterator<Item = (Wait, &'a ActivityPoint<S, L>)>,
     polls: TwoPolls<'_>,
 ) -> Vec<SharedWait<'a, Wait, ActivityPoint<S, L>>> {
-    let order = |(wait, row): (Wait, &'a ActivityPoint<S, L>)| (polls.order(row, wait.incident_limit()), wait, row);
+    let order = |(wait, row): (Wait, &'a ActivityPoint<S, L>)| (polls.order(row, wait.declared().limit), wait, row);
     let mut waits: Vec<_> = waits.into_iter().map(order).collect();
     waits.sort_by_key(|(order, ..)| *order);
     let mut shared: Vec<(Option<Contended>, SharedWait<'a, Wait, _>)> = Vec::new();
@@ -141,11 +146,13 @@ pub fn is_same_trouble(case: &WaitRecurrence, contended: &Contended) -> bool {
     case.waited_for == *contended
 }
 
-/// The case with one more poll that saw the wait. Without a case it is the first poll of a new one.
+/// The case with one more poll that saw the wait. Without a case it is the first poll of a new one, after `already` others
+/// in a row that saw the wait and weren't enough for a case.
 pub fn seen_again(
     case: Option<&WaitRecurrence>,
     contended: Contended,
     waiters: u32,
+    already: u32,
     watch: &PollWatch,
 ) -> WaitRecurrence {
     match case {
@@ -160,10 +167,10 @@ pub fn seen_again(
         None => WaitRecurrence {
             earlier: watch.ended.iter().rev().find(|ended| ended.waited_for == contended).cloned(),
             waited_for: contended,
-            samples: 1,
-            polls: 1,
+            samples: already.saturating_add(1),
+            polls: already.saturating_add(1),
             most_waiting: waiters,
-            waiting: waiters,
+            waiting: waiters.saturating_add(already),
             last: watch.reached,
         },
     }
@@ -181,10 +188,14 @@ pub fn quiet_before_the_end(limit: IncidentLimit) -> Duration {
     if matches!(limit, IncidentLimit::Wait(_)) { Duration::from_millis(QUIET_MS) } else { Duration::ZERO }
 }
 
-/// Whether to ask once more what an earlier question came too late for, when this poll saw the wait again. A page that is
-/// contended for hours gets only a few more questions.
+/// Whether to ask once more what an earlier question came too late for, when this poll saw the wait again.
 pub fn asks_again(case: &WaitRecurrence, has_answer: bool, issue: Option<&DiagnosticAnalysisIssue>) -> bool {
-    !has_answer && came_too_late(issue) && case.samples.is_power_of_two()
+    !has_answer && came_too_late(issue) && is_time_to_ask_again(case)
+}
+
+/// What many wait for during hours gets only a few more questions.
+pub fn is_time_to_ask_again(case: &WaitRecurrence) -> bool {
+    case.samples.is_power_of_two()
 }
 
 /// Whether this poll names somebody who waits after the server had only counted them. Nobody was asked before, so the
@@ -200,7 +211,8 @@ pub fn may_ask_again(has_answer: bool, is_open: bool, issue: Option<&DiagnosticA
     !has_answer && (is_open || came_too_late(issue))
 }
 
-pub(super) fn came_too_late(issue: Option<&DiagnosticAnalysisIssue>) -> bool {
+/// Whether the question about it came when what it asks about was over.
+pub fn came_too_late(issue: Option<&DiagnosticAnalysisIssue>) -> bool {
     matches!(issue, Some(DiagnosticAnalysisIssue::NativeContextGone))
 }
 

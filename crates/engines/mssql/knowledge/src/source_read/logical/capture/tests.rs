@@ -4,13 +4,16 @@ use super::*;
 use crate::{
     activity::reads::held::database_context,
     instance::fixture::{epoch, metadata},
-    query_store::reads::fixture::compilation_row,
+    query_store::{
+        compilation::{baseline::compilation_context_is_valid, compilation_owner},
+        reads::fixture::compilation_row,
+    },
     resources::reads::history::fixture::{instance_pressure_row, latest_row},
     row::{Val, lacks, replace},
     session::{StreamDeclaration, scripted::FakeRead},
 };
-use culprit_model::error::SourceRefusal;
-use culprit_protocol::QueryIdGeneration;
+use culprit_model::{UnplacedAnswer, error::SourceRefusal};
+use culprit_protocol::{NativeReadContext, QueryIdGeneration, source_read::SameAs};
 
 const HOST: &str = "fixture.invalid";
 const PORT: u16 = 1433;
@@ -86,21 +89,12 @@ async fn after_a_compile_wait(edition: i64, recorded: usize, state: &str, max_sn
 async fn read(edition: i64, asked: Asked, recorded: usize, state: &str, max_snapshot_rows: u32) -> Kept {
     let mut answers = vec![Ok(one("edition", Val::Int(edition)))];
     answers.extend(authority(edition, BEFORE));
-    answers.extend([
-        Ok(clock(BEFORE)),
-        Ok(calm(edition)),
-        Ok(calm(edition)),
-        Ok(one("actual_state_desc", Val::Text(state.into()))),
-    ]);
-    // An export from Azure SQL Database belongs to the database and not to one server.
+    // An export from Azure SQL Database belongs to the database and not to one server, so no proof of a server says when it was.
     let of_the_database = edition == AZURE && matches!(asked, Asked::Export);
-    if of_the_database {
-        answers.extend(authority(edition, AFTER));
-    }
-    answers.push(Ok(clock(AFTER)));
-    if !of_the_database {
-        answers.extend(authority(edition, AFTER));
-    }
+    answers.extend(of_the_database.then(|| Ok(clock(BEFORE))));
+    answers.extend([Ok(calm(edition)), Ok(calm(edition)), Ok(one("actual_state_desc", Val::Text(state.into())))]);
+    answers.extend(authority(edition, AFTER));
+    answers.extend(of_the_database.then(|| Ok(clock(AFTER))));
     let mut io = FakeRead::new(answers);
     let budget = CollectionBudget { max_snapshot_rows, ..CollectionBudget::default() };
     let focus = match asked {
@@ -126,7 +120,14 @@ async fn read(edition: i64, asked: Asked, recorded: usize, state: &str, max_snap
     let complete = match capture.recheck(&mut io).await {
         Err(error) => Err(Some(error.diagnostic().and_then(|cause| cause.refusal.clone()).expect("a setting"))),
         Ok(recheck) => match recheck.scopes.as_slice() {
-            [SnapshotScope::Available { complete, failure: None, .. }] if recheck.unchanged => Ok(*complete),
+            [scope @ SnapshotScope::Available { failure: None, part, .. }] if recheck.unchanged => {
+                let why = match state {
+                    "READ_WRITE" => SourcePart::FirstRows { of: None },
+                    _ => SourcePart::Because(WhyPartial::NotRecording),
+                };
+                assert_eq!(part.as_ref(), (!scope.is_whole()).then_some(&why));
+                Ok(scope.is_whole())
+            }
             [SnapshotScope::Unavailable { failure, .. }] if failure.code() == ErrorCode::Unsupported => Err(None),
             _ => panic!("one source"),
         },
@@ -152,8 +153,113 @@ async fn a_server_of_its_own_has_no_log_components() {
     let budget = CollectionBudget::default();
     let mut capture = LogicalCapture::new(read, &budget, None, HOST.into(), PORT, SnapshotPurpose::Dataset);
     let mut io = FakeRead::new(vec![Ok(one("edition", Val::Int(ENTERPRISE)))]);
-    assert_eq!(capture.describe(&mut io).await.err().unwrap().code, ErrorCode::Unsupported);
+    let error = capture.describe(&mut io).await.err().unwrap();
+    assert!(error.diagnostic().is_some_and(|diagnostic| diagnostic.is_not_offered()), "{error:?}");
     assert_eq!(io.queries(), 1);
+}
+
+/// Databases in a pool share their server, so a right on one of them doesn't show when that server started. The components
+/// are there without that.
+#[tokio::test]
+async fn a_database_in_a_pool_keeps_its_log_components_and_names_the_right_that_shows_their_server() {
+    use crate::resources::hyperscale_log_components::fixture::{layout_row, native_row};
+    let read = |started: bool| async move {
+        let database = |at: &str| -> Vec<NativeRow> {
+            let hyperscale = [
+                ("database_edition", Val::Text("Hyperscale".into())),
+                ("replica_id", Val::Text("00000001-2222-3333-4444-555555555555".into())),
+                ("observed_at", Val::Text(at.into())),
+            ];
+            let row = replace(&database_context::fixture::row(AZURE), &hyperscale);
+            vec![replace(&row, &database_context::fixture::epoch_fields(started))]
+        };
+        let mut io = FakeRead::new(vec![
+            Ok(one("edition", Val::Int(AZURE))),
+            Ok(database(BEFORE)),
+            Ok(calm(AZURE)),
+            Ok(vec![layout_row()]),
+            Ok(calm(AZURE)),
+            Ok(vec![layout_row()]),
+            Ok(database(AFTER)),
+        ]);
+        let (read, budget) = (LogicalRead::HyperscaleLogComponents, CollectionBudget::default());
+        let mut capture = LogicalCapture::new(read, &budget, None, HOST.into(), PORT, SnapshotPurpose::Dataset);
+        capture.describe(&mut io).await.unwrap();
+        capture.begin(&mut io).await.unwrap().unwrap();
+        assert_eq!(capture.decode(&[native_row()]).unwrap().len(), 1);
+        let scope = capture.recheck(&mut io).await.unwrap().scopes.pop().unwrap();
+        let whole = scope.is_whole();
+        let SnapshotScope::Available { failure: None, unplaced, .. } = scope else { panic!("one source") };
+        (whole, unplaced.map(|answer| *answer))
+    };
+    assert_eq!(read(true).await, (true, None));
+    let missing = UnplacedAnswer::new("sqlserver_start_time", Some("Hyperscale")).needs("##MS_ServerStateReader##");
+    assert_eq!(read(false).await, (false, Some(missing)));
+}
+
+/// The question is about a report of another moment, and the server hides whether it was restarted since then. Its answer is
+/// only kept as a whole if the connection was there before that report.
+#[tokio::test]
+async fn an_answer_about_the_log_components_counts_only_if_the_server_was_already_running_at_the_report() {
+    use crate::resources::hyperscale_log_components::fixture::{layout_row, native_row};
+    let answer = |login: &'static str| async move {
+        let database = |at: &str| vec![database_context::fixture::row_without_a_start(at, login)];
+        let platform = || Ok(vec![crate::local_source::fixture::azure_platform()]);
+        let reported =
+            Context::read(&mut FakeRead::new(vec![platform(), Ok(database(BEFORE))]), HOST, PORT).await.unwrap();
+        let owner = LocalResourceReadScope::for_question(SameAs::Run, &reported.completed(&reported).unwrap()).unwrap();
+        let mut io = FakeRead::new(vec![
+            Ok(one("edition", Val::Int(AZURE))),
+            Ok(database(BEFORE)),
+            Ok(calm(AZURE)),
+            Ok(vec![layout_row()]),
+            Ok(calm(AZURE)),
+            Ok(vec![layout_row()]),
+            Ok(database(AFTER)),
+        ]);
+        let (read, budget) = (LogicalRead::HyperscaleLogComponents, CollectionBudget::default());
+        let focus = Some(LogicalFocus { owner, query: None });
+        let mut capture = LogicalCapture::new(read, &budget, focus, HOST.into(), PORT, SnapshotPurpose::Dataset);
+        capture.describe(&mut io).await.unwrap();
+        capture.begin(&mut io).await.unwrap().unwrap();
+        assert_eq!(capture.decode(&[native_row()]).unwrap().len(), 1);
+        capture.recheck(&mut io).await
+    };
+    let scope = answer("2020-01-01T08:00:59").await.unwrap().scopes.pop().unwrap();
+    assert!(scope.is_whole(), "every row of the run that the question is about");
+    assert!(matches!(scope, SnapshotScope::Available { unplaced: None, hidden_start: Some(_), .. }));
+    let dropped = answer("2020-01-01T08:01:00.5").await.err().unwrap();
+    let why = dropped.diagnostic().and_then(|said| said.refusal.clone()).unwrap();
+    assert_eq!(why.labels(), ("unproven-run", "##MS_ServerStateReader##".to_owned()));
+}
+
+/// A login without the right has only its own requests in an answer. It can also get the right, or lose it, while the
+/// answer comes in.
+#[tokio::test]
+async fn an_answer_is_only_about_everybody_if_the_login_had_the_right_from_its_start_to_its_end() {
+    for sees_everybody in [[true, true], [false, true], [true, false], [false, false]] {
+        let server = |at: &str, sees: bool| {
+            let mut said = authority(ENTERPRISE, at);
+            let database = said.pop().unwrap().ok().unwrap();
+            said.push(Ok(vec![replace(&database[0], &[("database_wide", Val::Int(sees.into()))])]));
+            said
+        };
+        let mut answers = vec![Ok(one("edition", Val::Int(ENTERPRISE)))];
+        answers.extend(server(BEFORE, sees_everybody[0]));
+        answers.extend([Ok(calm(ENTERPRISE)), Ok(calm(ENTERPRISE))]);
+        answers.push(Ok(one("actual_state_desc", Val::Text("READ_WRITE".into()))));
+        answers.extend(server(AFTER, sees_everybody[1]));
+        let mut io = FakeRead::new(answers);
+        let (read, budget) = (LogicalRead::QueryCompilation, CollectionBudget::default());
+        let mut capture = LogicalCapture::new(read, &budget, None, HOST.into(), PORT, SnapshotPurpose::Dataset);
+        capture.describe(&mut io).await.unwrap();
+        capture.begin(&mut io).await.unwrap().unwrap();
+        capture.decode(&[compilation_row()]).unwrap();
+        let scope = capture.recheck(&mut io).await.unwrap().scopes.pop().unwrap();
+        let SnapshotScope::Available { failure, .. } = scope else { panic!("the rows were read") };
+        let lacks_a_right = failure.map(|failure| failure.code() == ErrorCode::PermissionDenied);
+        assert_eq!(lacks_a_right, (sees_everybody != [true, true]).then_some(true), "{sees_everybody:?}");
+    }
 }
 
 /// Without the start of the server, nobody knows which run of it an answer is from. The right is what's missing.
@@ -246,13 +352,88 @@ async fn a_failed_run_from_before_a_restore_isnt_looked_up() {
     }
 }
 
+/// So nobody takes the text of another query for this one.
+#[tokio::test]
+async fn each_compile_counter_says_which_state_of_the_database_its_query_is_from() {
+    let saved = async |edition, asked: Asked, fork: &str| {
+        let mut database = authority(edition, BEFORE);
+        let Some(Ok(rows)) = database.last_mut() else { panic!("the database comes last") };
+        if edition != AZURE {
+            rows[0] = replace(&rows[0], &[("recovery_fork_guid", Val::Text(fork.into()))]);
+        }
+        let mut answers = vec![Ok(one("edition", Val::Int(edition)))];
+        answers.extend(database);
+        answers.extend((edition == AZURE && matches!(asked, Asked::Export)).then(|| Ok(clock(BEFORE))));
+        answers.push(Ok(calm(edition)));
+        let mut io = FakeRead::new(answers);
+        let focus = match asked {
+            Asked::Export => None,
+            Asked::Query => Some(focus(edition, Some("1")).await),
+            Asked::AfterACompileWait => Some(focus(edition, None).await),
+        };
+        let (read, budget) = (LogicalRead::QueryCompilation, CollectionBudget::default());
+        let mut capture = LogicalCapture::new(read, &budget, focus, HOST.into(), PORT, SnapshotPurpose::Dataset);
+        capture.describe(&mut io).await.unwrap();
+        let row = replace(&compilation_row(), &[("query_id", Val::Int(1))]);
+        let Some(LogicalRow::Compilation(row)) = capture.decode(&[row]).unwrap().pop() else { panic!("one query") };
+        assert!(row.is_valid());
+        row.query_ids
+    };
+    let now = "native-recovery-fork";
+    let of_the_server = saved(ENTERPRISE, Asked::Export, now).await;
+    assert!(matches!(of_the_server, QueryIdGeneration::Known { .. }), "{of_the_server:?}");
+    assert_ne!(saved(ENTERPRISE, Asked::Export, "another-after-a-restore").await, of_the_server);
+    for asked in [Asked::Query, Asked::AfterACompileWait] {
+        assert_eq!(saved(ENTERPRISE, asked, now).await, of_the_server);
+    }
+    for asked in [Asked::Export, Asked::Query, Asked::AfterACompileWait] {
+        assert_eq!(saved(AZURE, asked, now).await, QueryIdGeneration::InTarget);
+    }
+}
+
+/// The files of a database that is older than SQL Server 2005 have no GUID. So nobody can say which run of its server
+/// answered. The counters are kept as a part, and the report takes them.
+#[tokio::test]
+async fn an_export_of_a_very_old_database_is_kept_without_the_run_of_its_server() {
+    let old = |at| {
+        let mut answers = authority(ENTERPRISE, at);
+        let Some(Ok(rows)) = answers.last_mut() else { panic!("the database comes last") };
+        rows[0] = replace(&rows[0], &[("database_file_guid", Val::Null)]);
+        answers
+    };
+    let mut answers = vec![Ok(one("edition", Val::Int(ENTERPRISE)))];
+    answers.extend(old(BEFORE));
+    answers.extend([Ok(calm(ENTERPRISE)), Ok(calm(ENTERPRISE))]);
+    answers.push(Ok(one("actual_state_desc", Val::Text("READ_WRITE".into()))));
+    answers.extend(old(AFTER));
+    let mut io = FakeRead::new(answers);
+    let (read, budget) = (LogicalRead::QueryCompilation, CollectionBudget::default());
+    let mut capture = LogicalCapture::new(read, &budget, None, HOST.into(), PORT, SnapshotPurpose::Dataset);
+    let header = capture.describe(&mut io).await.unwrap();
+    capture.begin(&mut io).await.unwrap().unwrap();
+    let Some(LogicalRow::Compilation(row)) = capture.decode(&[compilation_row()]).unwrap().pop() else {
+        panic!("a query")
+    };
+    let after = capture.recheck(&mut io).await.unwrap();
+    let why = Some(SourcePart::Because(WhyPartial::UnknownServer));
+    assert!(matches!(after.scopes.as_slice(), [SnapshotScope::Available { part, failure: None, .. }] if *part == why));
+
+    let partition = header.partition;
+    assert!(matches!(&partition, SourcePartition::InstanceLocal { member: Some(_), epoch: None }), "{partition:?}");
+    let (observed_from, observed_until) = (header.observed_from, after.observed_until);
+    let database_writable = Some(true);
+    let context =
+        NativeReadContext { target: header.target, partition, observed_from, observed_until, database_writable };
+    assert!(compilation_context_is_valid(&context));
+    assert!(compilation_owner(&context, &row.query_ids).is_some());
+}
+
 #[tokio::test]
 async fn a_number_that_can_not_be_right_costs_at_most_its_own_query() {
     let mut answers = vec![Ok(one("edition", Val::Int(ENTERPRISE)))];
     answers.extend(authority(ENTERPRISE, BEFORE));
-    answers.extend([Ok(clock(BEFORE)), Ok(calm(ENTERPRISE)), Ok(calm(ENTERPRISE))]);
+    answers.extend([Ok(calm(ENTERPRISE)), Ok(calm(ENTERPRISE))]);
     answers.push(Ok(one("actual_state_desc", Val::Text("READ_WRITE".into()))));
-    answers.push(Ok(clock(AFTER)));
     answers.extend(authority(ENTERPRISE, AFTER));
     let mut io = FakeRead::new(answers);
     let (budget, focus) = (CollectionBudget::default(), Some(focus(ENTERPRISE, None).await));

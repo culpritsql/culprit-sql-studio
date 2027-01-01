@@ -12,7 +12,14 @@ doctest = false
 
 [features]
 # Explicit owned-fixture composition only; absent from ordinary provider/desktop/MCP graphs.
-native-test-support = ["dep:tokio-util", "dep:futures-util", "culprit-mysql-knowledge/native-test-support"]
+native-test-support = [
+    "dep:tokio-util",
+    "dep:futures-util",
+    "culprit-mysql-knowledge/native-test-support",
+    "culprit-read/test-support",
+    "tokio/io-util",
+    "tokio/net",
+]
 
 [dependencies]
 culprit-mysql-knowledge = { path = "../knowledge" }

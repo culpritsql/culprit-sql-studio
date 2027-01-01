@@ -9,19 +9,17 @@ use super::{
 };
 use crate::facts::EngineFact;
 use culprit_check_kit::{
-    incident_limit::{IncidentLimit, Trouble, WaitLimit},
+    incident_limit::{DeclaredTrouble, Trouble},
     own_signals::OwnSignal,
-    who,
 };
-use culprit_checks::blocking::stopped_waiting;
+use culprit_checks::blocking::{incidents, stopped_waiting};
 use culprit_model::{
     ActivityKey, UtcInstant,
     error_detail::CollectionStop,
     identity::{FocusedRequestBinding, NativeIdentity},
 };
 
-use culprit_protocol::derived_diagnosis::responsibility::Responsibility;
-use culprit_protocol::recipes::{SharedTrigger, Trigger};
+use culprit_protocol::recipes::Trigger;
 use culprit_protocol::{
     ActivityCondition, CollectionTarget, NativeRecordIdentity, SourcePartition,
     activity::SessionKind,
@@ -30,6 +28,7 @@ use culprit_protocol::{
 };
 use std::borrow::Cow;
 mod episode;
+mod later_reads;
 mod originals;
 mod participants;
 mod tasks;
@@ -40,7 +39,7 @@ pub use originals::{
     diagnostic_original_source_kind, original_revision,
 };
 pub(super) use originals::{OriginalCaptureClassifier, scope as qualified_scope};
-pub(crate) use originals::{capture_context, logged_failure, recorded_meaning, selects_execution};
+pub(crate) use originals::{capture_context, logged_failure, logged_statement, recorded_meaning, selects_execution};
 
 pub use culprit_protocol::DiagnosticRecoveryProof;
 pub use culprit_protocol::MAX_DIAGNOSTIC_INPUTS;
@@ -66,6 +65,7 @@ impl CollectionDescription {
             population: DiagnosticPopulation::Activity { population: frame.population },
             measurement_scope: frame.scope,
             only_writer: self.is_from_only_writer(),
+            hidden_start: frame.coverage.hidden_start.clone(),
         };
         if !value.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
@@ -123,6 +123,13 @@ impl DiagnosticEpisode {
         {
             return intent.is_none() && self.can_end_in(source, proof) && self.accepts_recovery_receipt(proof);
         }
+        // Whether the server has the other incident is for the journal to say.
+        if let DiagnosticRecoveryProof::GoesOnAtTheServer { observed_at, .. } = proof {
+            return intent.is_none()
+                && source.target.same_resource(&self.scope.target)
+                && source.looked_at().as_ref() == Some(observed_at)
+                && self.accepts_recovery_receipt(proof);
+        }
         if proof.is_by_new_process() {
             let read = source.diagnostic_scope().ok().zip(source.looked_at());
             let ended = read.and_then(|(scope, at)| {
@@ -154,7 +161,11 @@ impl DiagnosticEpisode {
             | DiagnosticRecoveryProof::QuietHours { .. }
             | DiagnosticRecoveryProof::HistoryReplaced { .. }
             | DiagnosticRecoveryProof::ServerRestarted { .. }
-            | DiagnosticRecoveryProof::AnotherCopyTookOver { .. } => false,
+            | DiagnosticRecoveryProof::AnotherCopyTookOver { .. }
+            | DiagnosticRecoveryProof::GoesOnAtTheServer { .. } => false,
+            DiagnosticRecoveryProof::CompleteScope { .. } if source.observation.activity().is_none() => {
+                self.can_end_in_later_read(source)
+            }
             DiagnosticRecoveryProof::CompleteScope { .. } => source.observation.activity().is_some_and(|snapshot| {
                 snapshot.is_valid()
                     && UtcInstant::parse(&snapshot.at).is_ok_and(|at| self.history().is_ended_by(proof, &at))
@@ -212,35 +223,13 @@ culprit_knowledge_roster::engine_signals! {
 }
 
 impl Trouble for DiagnosticSignal {
-    fn responsible(&self) -> Responsibility {
+    fn declared(&self) -> DeclaredTrouble {
         match self {
-            Self::OriginalObservation { condition, .. } => condition.responsible(),
-            Self::Activity { condition: ActivityCondition::LongRunning, .. } => who::LONG_REQUEST,
-            Self::Activity { condition: ActivityCondition::Blocked | ActivityCondition::IdleBlocker, .. }
-            | Self::LockWait { .. } => who::LOCK_HOLDER,
-            Self::ClientResultOutput { .. } => who::CLIENT,
-            Self::Engine(signal) => signal.responsible(),
-        }
-    }
-
-    fn trigger(&self) -> Trigger {
-        Trigger::Shared(match self {
-            Self::OriginalObservation { condition, .. } => return condition.trigger(),
-            Self::Engine(signal) => return signal.trigger(),
-            Self::Activity { condition: ActivityCondition::LongRunning, .. } => SharedTrigger::LongRequest,
-            Self::Activity { condition: ActivityCondition::Blocked | ActivityCondition::IdleBlocker, .. }
-            | Self::LockWait { .. } => SharedTrigger::LockWait,
-            Self::ClientResultOutput { .. } => SharedTrigger::ClientWait,
-        })
-    }
-
-    fn incident_limit(&self) -> Option<IncidentLimit> {
-        match self {
-            Self::LockWait { .. } => Some(IncidentLimit::Wait(WaitLimit::WAIT)),
-            Self::ClientResultOutput { .. } => Some(IncidentLimit::Wait(WaitLimit::CLIENT)),
-            // The policy already says how long a request has to run or to wait for these. The others don't come from a poll.
-            Self::Activity { .. } | Self::OriginalObservation { .. } => None,
-            _ => self.of_its_engine()?.incident_limit(),
+            Self::OriginalObservation { condition, .. } => condition.declared(),
+            Self::Engine(signal) => signal.declared(),
+            Self::Activity { condition, .. } => incidents::of(*condition).trouble(),
+            Self::LockWait { .. } => incidents::LOCK_WAIT.trouble(),
+            Self::ClientResultOutput { .. } => incidents::CLIENT_WAIT.trouble(),
         }
     }
 
@@ -274,6 +263,10 @@ impl DiagnosticSignal {
         Self::Engine(signal.into())
     }
 
+    pub(crate) fn is_deadlock(&self) -> bool {
+        matches!(self, Self::OriginalObservation { condition: DiagnosticOriginalCondition::DeadlockEvent, .. })
+    }
+
     pub(crate) fn of_its_engine(&self) -> Option<&EngineSignal> {
         match self {
             Self::Engine(signal) => Some(signal),
@@ -297,8 +290,22 @@ impl DiagnosticSignal {
         Ok(())
     }
 
+    pub(super) fn waits_for_client(&self) -> bool {
+        matches!(self, Self::ClientResultOutput { .. })
+    }
+
+    /// The wait of a request for its client, with what an earlier poll knew about that client.
+    pub(super) fn with_client_of(self, earlier: &Self) -> Self {
+        match (self, earlier) {
+            (Self::ClientResultOutput { key, statement_identity, .. }, Self::ClientResultOutput { client, .. }) => {
+                Self::ClientResultOutput { key, statement_identity, client: client.clone() }
+            }
+            (signal, _) => signal,
+        }
+    }
+
     fn source_produces_client_output(id: &culprit_model::EngineId) -> bool {
-        crate::own_policies(id).wait_rules.client_output.is_some()
+        !crate::own_policies(id).wait_rules.client_output.is_empty()
     }
 
     pub fn is_valid(&self) -> bool {
@@ -370,7 +377,8 @@ impl DiagnosticSignal {
     }
     fn matches_reference(&self, reference: &DiagnosticEvidenceRef) -> bool {
         if let Some(seen) = self.seen_by_read() {
-            return seen.row == reference;
+            // Another read of the same kind can show it again. What such a row is about, only the row itself says.
+            return later_reads::is_of_the_same_read(&seen.row.native_key, &reference.native_key);
         }
         match self {
             Self::OriginalObservation { condition, native_key } => {
@@ -387,7 +395,7 @@ impl DiagnosticSignal {
 /// Bind the journal record to this host's registered signals, reports and follow-ups.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[serde(transparent)]
-#[engine_owners(owner = Self::admission_owner, validate = Self::validate_admission_structure)]
+#[engine_owners(validate = Self::validate_admission_structure)]
 pub struct DiagnosticEpisode(
     pub(crate) EpisodeHistory<DiagnosticSourceKind, DiagnosticSignal, DiagnosticReport, SourceReadStages>,
 );
@@ -433,11 +441,7 @@ impl DiagnosticEpisode {
 
     /// What opened the case.
     pub fn trigger(&self) -> Trigger {
-        self.signal.trigger()
-    }
-
-    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
-        Some(self.scope.target.engine())
+        self.signal.declared().trigger
     }
 
     fn validate_admission_structure(

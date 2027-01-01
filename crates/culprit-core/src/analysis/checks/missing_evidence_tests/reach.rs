@@ -14,8 +14,10 @@ use crate::Report;
 const ONLY_IN_SCANS: [(&str, &str, &str); 0] = [];
 
 /// What the tests of an engine's packages put into a scan and none of its readers, and why that is right.
-const ONLY_IN_TESTS: [(&str, &str, &str); 2] = [
+const ONLY_IN_TESTS: [(&str, &str, &str); 4] = [
     ("mysql", "CounterRatioGap.native_instance", "a test shows that a saved counter with an instance is refused"),
+    ("mysql", "NativeCounterSet.ratios", "a test shows that a saved thread group with a ratio is refused"),
+    ("mysql", "NativeCounterSet.ratio_gaps", "a test shows that a saved thread group with such a gap is refused"),
     ("yugabyte", "DatabaseIdentity.incarnation", "a test shows that a scan that says this is refused"),
 ];
 

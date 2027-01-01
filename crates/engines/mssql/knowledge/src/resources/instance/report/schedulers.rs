@@ -466,7 +466,7 @@ mod tests {
             observed_until: until.into(),
             database_writable: Some(true),
         };
-        let failure = culprit_model::SourceFailure::missing(crate::rights::POOL_STATE);
+        let failure = culprit_model::SourceFailure::missing(crate::rights::POOL_STATE.named);
         let coverage =
             StateSourceCoverage::unavailable(crate::read_sources::resources::SCHEDULERS.id.into(), failure, None);
         let report = explain_source_samples(context, &coverage, &[], true, Some(&hidden)).unwrap();

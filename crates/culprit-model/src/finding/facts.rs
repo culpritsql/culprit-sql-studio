@@ -73,6 +73,11 @@ pub struct FindingFacts {
     #[serde(skip)]
     #[ts(skip)]
     pub query_share: Option<Box<crate::workload::share::RecordedShare>>,
+    /// The statements that needed the most of the storage, if the finding is about it. The first one needed the most. They
+    /// had a part in it, and nothing says that one of them is the reason. It has the same use.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub used_storage: Vec<StatementStorage>,
     /// Private source identity used only to issue the original allocation receipt during synthesis.
     #[serde(skip)]
     #[ts(skip)]
@@ -643,6 +648,16 @@ pub enum QueryPart {
     DidTheWork { basis: crate::workload::family::FamilyBasis },
     /// It failed, or it waited for something that others had. Nothing says that the query is the reason.
     HadTheTrouble,
+    /// The server's log shows that it asked for exactly this, and that nothing has taken it back.
+    AskedForIt,
+}
+
+/// What a statement needed of the storage. `query` is the ID that the report has for it.
+#[derive(Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct StatementStorage {
+    pub query: String,
+    pub used: crate::workload::share::StorageUse,
 }
 
 /// Evidence used to relate findings, independent of a check's public naming convention.

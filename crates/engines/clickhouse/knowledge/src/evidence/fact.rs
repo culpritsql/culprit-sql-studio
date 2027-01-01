@@ -28,6 +28,10 @@ impl CapturedFact {
         Ok(Self { source, key, fact })
     }
 
+    pub(crate) fn observation(&self) -> Option<&ClickHouseObservation> {
+        self.fact.observation()
+    }
+
     pub fn into_parts(self) -> (&'static str, String, ClickhouseFact) {
         (self.source, self.key, self.fact)
     }
@@ -101,6 +105,11 @@ impl ClickhouseFact {
         match self {
             Self::Observation(point) => match point.as_mut() {
                 ClickHouseObservation::QueryFamily(row) => row.redact_statement(),
+                ClickHouseObservation::Execution(row) => row.redact_statement(),
+                ClickHouseObservation::NodeStatement(row) | ClickHouseObservation::RunningStatement(row) => {
+                    row.redact_statement()
+                }
+                ClickHouseObservation::SendingStop(row) => row.redact_statement(),
                 // Names, IDs, states, clocks and counts. An exception has its name without its message.
                 ClickHouseObservation::NodeMinute(_)
                 | ClickHouseObservation::NodePressure(_)
@@ -114,7 +123,6 @@ impl ClickhouseFact {
                 | ClickHouseObservation::DistributedRegression(_)
                 | ClickHouseObservation::ExecutionPressure(_)
                 | ClickHouseObservation::Failure(_)
-                | ClickHouseObservation::Execution(_)
                 | ClickHouseObservation::PlanComparison(_)
                 | ClickHouseObservation::Replica(_)
                 | ClickHouseObservation::ReplicationTask(_)
@@ -169,11 +177,42 @@ impl ClickhouseFact {
     pub fn record_definitions<'a>(&'a self, fields: &mut culprit_protocol::DefinitionFields<'a, '_>) {
         use culprit_protocol::DefinitionContentKind::Sql;
         match self {
-            Self::Observation(point) => {
-                if let ClickHouseObservation::QueryFamily(row) = point.as_ref() {
-                    fields.add(Sql, "observation/sample", &row.sample);
+            Self::Observation(point) => match point.as_ref() {
+                ClickHouseObservation::QueryFamily(row) => fields.add(Sql, "observation/sample", &row.sample),
+                ClickHouseObservation::NodeStatement(row) | ClickHouseObservation::RunningStatement(row) => {
+                    fields.add(Sql, "observation/sample", &row.sample)
                 }
-            }
+                ClickHouseObservation::SendingStop(row) => fields.add(Sql, "observation/sample", &row.sample),
+                ClickHouseObservation::Execution(row) => {
+                    if let Some(statement) = &row.statement {
+                        fields.add(Sql, "observation/statement", statement);
+                    }
+                }
+                // None of these has SQL.
+                ClickHouseObservation::NodeMinute(_)
+                | ClickHouseObservation::NodePressure(_)
+                | ClickHouseObservation::WorkerPoolWindow(_)
+                | ClickHouseObservation::ActivityMinute(_)
+                | ClickHouseObservation::DiskSpace(_)
+                | ClickHouseObservation::PartsMinute(_)
+                | ClickHouseObservation::QuerySample(_)
+                | ClickHouseObservation::ViewEvent(_)
+                | ClickHouseObservation::WorkerExecution(_)
+                | ClickHouseObservation::DistributedRegression(_)
+                | ClickHouseObservation::ExecutionPressure(_)
+                | ClickHouseObservation::Failure(_)
+                | ClickHouseObservation::PlanComparison(_)
+                | ClickHouseObservation::Replica(_)
+                | ClickHouseObservation::ReplicationTask(_)
+                | ClickHouseObservation::DistributedQueue(_)
+                | ClickHouseObservation::AsyncInsert(_)
+                | ClickHouseObservation::PartEvent(_)
+                | ClickHouseObservation::PartRetention(_)
+                | ClickHouseObservation::Parts(_)
+                | ClickHouseObservation::PartLimit(_)
+                | ClickHouseObservation::Merge(_)
+                | ClickHouseObservation::Mutation(_) => {}
+            },
             Self::CurrentRequestWork(row) => fields.add(Sql, "statement", &row.statement),
             Self::ClickHouseInvestigationScope { .. } => {}
         }

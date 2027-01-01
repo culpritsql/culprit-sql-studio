@@ -1,11 +1,12 @@
 //! Bracket the declared process-list read on the same native session.
 use super::*;
 use crate::{
-    evidence::{self, ActivityClocks, CURRENT_REQUEST_WORK},
+    evidence::{self, ActivityClocks, CURRENT_REQUEST_WORK, Unnamed},
     reads::{PROCESS_POLICY_SQL, ProcessRow, recipes::rights},
 };
 use culprit_model::{
     NativeIdentity, SourceFailure, StatementMaintenance,
+    coverage::{SourcePart, WhyPartial},
     identity::{ActivityKey, ActivityScopeBasis, FocusedRequestBinding, FocusedRequestMembership},
 };
 use culprit_protocol::{
@@ -20,7 +21,7 @@ pub struct ActivityFocus {
     pub actor: ActivityKey,
     pub scope: ActivityScopeBasis,
     pub statement_identity: Option<NativeIdentity>,
-    pub epoch: String,
+    pub epoch: Option<String>,
 }
 
 pub struct ActivityFrame {
@@ -106,7 +107,7 @@ impl<S: Session> CaptureReader<S> {
             return Err(CollectionStop::SourceChanged.error());
         }
         let clocks = ActivityClocks::read(before, &after)?;
-        let epoch = clocks.server_witness(focus.map(|f| f.epoch.as_str()));
+        let epoch = clocks.server_witness(focus.map(|asked| asked.epoch.as_deref().unwrap_or_default()));
         let partition = partition(before, epoch.clone());
         let context = NativeReadContext {
             target: target.clone().into(),
@@ -142,30 +143,40 @@ impl ActivityFrame {
         &self.context
     }
 
+    /// The requests that a later poll can find again. One of the last seconds isn't among them yet. A busy server always has
+    /// some of those, and nobody misses them.
     pub fn activity<Session, Lock>(self) -> culprit_protocol::activity::ActivityFrame<RequestPoint<Session, Lock>> {
-        let rows: Vec<_> = self
-            .rows
-            .iter()
-            .filter_map(|row| {
-                let work = row.activity(self.clocks.processes, &self.context.observed_until)?;
-                let mut request: RequestPoint<Session, Lock> = work.into_activity_row();
-                request.statement_maintenance =
-                    row.maintenance().map(|kind| StatementMaintenance::Maintenance { kind });
-                Some(request)
-            })
-            .collect();
+        let (mut rows, mut unusable) = (Vec::new(), 0);
+        for row in &self.rows {
+            match row.activity(self.clocks.processes, &self.context.observed_until) {
+                Ok(work) => {
+                    let mut request: RequestPoint<Session, Lock> = work.into_activity_row();
+                    request.statement_maintenance =
+                        row.maintenance().map(|kind| StatementMaintenance::Maintenance { kind });
+                    rows.push(request);
+                }
+                Err(Unnamed::JustBegun) => {}
+                Err(Unnamed::Unusable) => unusable += 1,
+            }
+        }
         let observations = rows.len() as u32;
         // Only a poll that has the requests of every login can show that one of them has ended, and only on a server that
         // can be told from the one before a restart. In its first half minute nobody can say when it started.
-        let is_complete = self.epoch.is_some() && self.hidden.is_none() && !self.capped;
+        let part = if self.capped {
+            Some(SourcePart::FirstRows { of: None })
+        } else if self.epoch.is_none() {
+            Some(SourcePart::Because(WhyPartial::UnknownServer))
+        } else {
+            (unusable > 0).then_some(SourcePart::Because(WhyPartial::NotUnderstood))
+        };
+        let not_known = self.hidden == Some(Hidden::NotKnown);
         let hidden = (self.hidden == Some(Hidden::ByPolicy)).then(|| SourceFailure::missing(rights::EVERY_PROCESS));
         let source = CURRENT_REQUEST_WORK.source().into();
-        let mut coverage = StateSourceCoverage::observed(source, observations, is_complete)
+        let coverage = StateSourceCoverage::collected(source, observations)
+            .with_part(part)
             .with_server_start(self.clocks.server_started_at())
+            .with_unproven_right(not_known.then(|| rights::EVERY_PROCESS[0].right))
             .with_failure(hidden);
-        if self.capped {
-            coverage.stopped = Some(CollectionStop::RowLimit);
-        }
         let snapshot = ActivitySnapshotDescription {
             epoch: self.epoch,
             database_writable: self.context.database_writable,
@@ -174,7 +185,7 @@ impl ActivityFrame {
             at: self.context.observed_until.clone(),
             scope: culprit_model::MeasurementScope::Node,
             population: ActivityPopulation::InitialQueriesInCurrentDatabase,
-            native_rows: self.rows.len() as u32 + u32::from(self.capped),
+            native_rows: observations + unusable + u32::from(self.capped),
             counted: Default::default(),
             observations,
             coverage,
@@ -202,11 +213,7 @@ impl ActivityFrame {
             if sample.is_some() { FocusedRequestMembership::Observed } else { FocusedRequestMembership::NotObserved };
         Ok(FocusedRequestRead {
             context: self.context,
-            coverage: StateSourceCoverage::observed(
-                CURRENT_REQUEST_WORK.source().into(),
-                u32::from(sample.is_some()),
-                true,
-            ),
+            coverage: StateSourceCoverage::collected(CURRENT_REQUEST_WORK.source().into(), u32::from(sample.is_some())),
             outcome: FocusedRequestOutcome { binding, membership },
             observations: sample.into_iter().collect(),
         })

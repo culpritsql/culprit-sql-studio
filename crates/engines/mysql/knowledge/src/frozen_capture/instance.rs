@@ -1,6 +1,6 @@
 //! Bind the original native population before its per-read metadata is discarded.
 
-use super::InstanceCapture;
+use super::{GroupSessionsRead, InstanceCapture};
 use crate::{
     capture_dataset::MysqlCaptureDataset, invalid, native_failures::error_log::MysqlErrorLogSnapshot, reads::Flavor,
     reads::sources, resource_discovery::InstanceRead, session_memory::SessionMemorySnapshot,
@@ -9,9 +9,9 @@ use crate::{
     galera::{MariadbGaleraMetadata, MariadbGaleraPoint},
     group_replication::{MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint},
     replication_trends::ReplicationCaptureScope,
-    thread_pool::MariadbThreadGroup,
+    thread_pool::{MariadbThreadGroup, sessions},
 };
-use culprit_model::{Result, SharedResourceIdentity, StateSourceCoverage};
+use culprit_model::{Result, SharedResourceIdentity, StateSourceCoverage, coverage::SourcePart};
 use culprit_protocol::captured_snapshot::population::SourcePopulation;
 use culprit_protocol::{
     CollectionSubject, CollectionTarget, DatasetFields, NativeReadContext, SourcePartition, StateSnapshotDescription,
@@ -27,14 +27,25 @@ pub struct InstanceHeader<D> {
 }
 
 impl<D: From<MysqlCaptureDataset> + PartialEq> InstanceHeader<D> {
-    pub fn error_log(subject: &CollectionSubject, native: &MysqlErrorLogSnapshot, complete: bool) -> Result<Self> {
+    pub fn error_log(
+        subject: &CollectionSubject,
+        native: &MysqlErrorLogSnapshot,
+        process_epoch: String,
+        complete: bool,
+    ) -> Result<Self> {
         if native.source != sources::NATIVE_FAILURES.name || !native.is_valid() {
             return Err(invalid());
         }
-        let context =
-            mysql_target(native.resource.as_ref().ok_or_else(invalid)?, &native.observed_from, &native.observed_until)?;
+        let member = native.resource.as_ref().ok_or_else(invalid)?;
+        let context = NativeReadContext {
+            // Only a named run of a named server can open an incident.
+            partition: SourcePartition::InstanceLocal { member: Some(member.clone()), epoch: Some(process_epoch) },
+            ..mysql_target(member, &native.observed_from, &native.observed_until)?
+        };
         let records = u32::try_from(native.observations.len()).map_err(|_| invalid())?;
-        let coverage = StateSourceCoverage::observed(native.source.clone(), records, complete);
+        // Nothing but its limit ends this list early.
+        let coverage = StateSourceCoverage::collected(native.source.clone(), records)
+            .with_part((!complete).then_some(SourcePart::FirstRows { of: None }));
         Self::single_source(subject, InstanceRead::NativeFailures, context, coverage)
     }
 
@@ -120,13 +131,22 @@ impl<D: From<MysqlCaptureDataset> + PartialEq> InstanceHeader<D> {
         owner: InstanceCapture,
         groups: &[MariadbThreadGroup],
         coverage: StateSourceCoverage,
+        running: Option<&GroupSessionsRead>,
     ) -> Result<Self> {
+        let is_foreign =
+            |read: &GroupSessionsRead| !sessions::matches_population(groups, &read.sessions, &read.coverage);
         if !crate::instance::identifies(Flavor::Mariadb, &owner.member)
             || !MariadbThreadGroup::matches_population(groups, &coverage)
+            || running.is_some_and(is_foreign)
         {
             return Err(invalid());
         }
-        Self::single_source(subject, InstanceRead::ThreadPool, owner.context(), coverage)
+        let (read, context) = (InstanceRead::ThreadPool, owner.context());
+        let rows = groups.len() + running.map_or(0, |read| read.sessions.len());
+        let sources = [coverage].into_iter().chain(running.map(|read| read.coverage.clone())).collect();
+        let at = [context.observed_from, context.observed_until];
+        let snapshot = StateSnapshotDescription::of_rows(read.dataset(), at, rows, sources)?;
+        Self::new(subject, read, context.target, context.partition, snapshot)
     }
 
     fn single_source(

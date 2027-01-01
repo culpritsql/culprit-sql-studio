@@ -16,6 +16,14 @@ pub const ACTIVITY_TEXTS: [&str; 4] = ["statement", "code/content/text", "previo
 /// The most rows that a server can have for one read of its activity.
 pub const MAX_ACTIVITY_NATIVE_ROWS: u32 = 100_001;
 
+/// The most sessions that a poll lists, on every engine. Nobody reads a longer list, and each session in it costs the
+/// server, the queue and the archive something. The server still counts those that a poll leaves out.
+pub const MOST_SESSIONS: u32 = 1_000;
+
+/// So many of each kind come first if a list of sessions stops at its limit, such as the oldest transactions or the
+/// longest statements. Otherwise a crowd that waits for one lock would hide everybody else.
+pub const FIRST_OF_EACH_KIND: usize = 50;
+
 /// Source identifier for a native census of active database sessions.
 pub const ACTIVITY_SESSIONS_SOURCE: &str = "sessions";
 
@@ -60,9 +68,11 @@ pub use context::{
 mod evidence;
 pub use evidence::ActivityEvidence;
 mod focus;
+#[cfg(test)]
+pub(crate) use focus::tests as focused_requests;
 pub use focus::{
     ActivityFocusSource, ActivityRequestFocus, ActivityWaitFocus, MAX_QUESTION_TEXT_BYTES, OriginalActivity,
-    RequestPoint, RequestSession, SnapshotSelectionFocus,
+    RequestPoint, RequestSession, RequestSubject, SnapshotSelectionFocus,
 };
 mod frame;
 pub use frame::{ActivityFrameEvidence, ActivityFrameRow, ActivityFrameSource};
@@ -292,6 +302,19 @@ impl ActivityPopulation {
     ) -> impl Serialize + 'a {
         (epoch, self, scope, identity)
     }
+
+    /// Whether a session ID means one session at a time, so that two generations of it in one poll are a mistake. In a list of
+    /// queries each query counts as a session of its own, and all those of one user have the name of that user as their ID.
+    pub(crate) fn names_each_session(self) -> bool {
+        match self {
+            Self::InitialQueriesInCurrentDatabase => false,
+            Self::ClientBackends
+            | Self::ActiveRequestsOpenTransactionsAndBlockers
+            | Self::UserSessionsCurrentRequestsAndBlockers
+            | Self::DefaultDatabaseConnections
+            | Self::NodeClientBackendsAndConnectionWorkers => true,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -379,7 +402,8 @@ impl ActivitySnapshotDescription {
 
     pub fn is_valid(&self) -> bool {
         self.epoch.as_deref().is_none_or(identifier)
-            && (self.epoch.is_some() || !self.coverage.complete_scope)
+            && (self.epoch.is_some() || self.coverage.hidden_start.is_some() || !self.coverage.complete_scope)
+            && (self.epoch.is_none() || self.coverage.hidden_start.is_none())
             && ObservationBounds::new(&self.observed_from, &self.observed_until)
                 .is_some_and(|bounds| bounds.contains(&self.at))
             && self.coverage.is_valid()
@@ -444,6 +468,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::CollectionStop;
     use crate::collector_fleet::ActivityPolicy;
+    use culprit_model::coverage::{HiddenStart, UnplacedAnswer};
 
     #[test]
     fn activity_frame_requires_a_current_clock_and_complete_native_population() {
@@ -506,6 +531,21 @@ pub(crate) mod tests {
         assert!(unqualified.is_valid(), "positive native actors can remain unowned");
         unqualified.coverage = StateSourceCoverage::collected("activity".into(), 1);
         assert!(!unqualified.is_valid(), "an unknown epoch cannot authorize absence");
+    }
+
+    /// A login without the right to see the start still gets the whole list. A poll with both would have two answers.
+    #[test]
+    fn a_whole_poll_says_when_its_server_started_or_that_the_server_hides_it() {
+        let answer = UnplacedAnswer::new("started_at", None).needs("SEE THE START");
+        let known = description(2, true);
+        let mut hidden = ActivitySnapshotDescription { epoch: None, ..known.clone() };
+        assert!(known.is_valid() && !hidden.is_valid(), "nobody says which run of the server has these sessions");
+        hidden.coverage.hidden_start = Some(Box::new(HiddenStart { answer, ran_since: None }));
+        assert!(hidden.is_valid());
+        assert!(
+            !ActivitySnapshotDescription { epoch: known.epoch, ..hidden }.is_valid(),
+            "it can't be hidden and known"
+        );
     }
 
     #[test]

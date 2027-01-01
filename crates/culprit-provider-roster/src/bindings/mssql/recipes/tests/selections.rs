@@ -1,6 +1,9 @@
 //! Exercise the installed routes with the same original evidence used by the report and recovery fixtures.
 
 use culprit_core::telemetry::NativeDataset;
+use culprit_mssql::catalog::reads::{
+    columnstore_rowgroups::ColumnstoreRowgroups, full_text_populations::FullTextPopulations, table_memory::TableMemory,
+};
 use culprit_mssql::{
     request_work::{
         mssql_request_statement_identity,
@@ -12,12 +15,15 @@ use culprit_mssql::{
     },
 };
 
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use super::*;
 use crate::mssql::selections as binding;
 use culprit_core::Observation;
-use culprit_model::{CaptureIdentity, CaptureRevision, NativeActivityIdentity, plan::digest, time::SourceContinuity};
+use culprit_model::{
+    ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity, SharedResourceIdentity, plan::digest,
+    time::SourceContinuity,
+};
 use culprit_mssql::focused_recipe::MssqlFocusedRecipeKind as Focused;
 use culprit_mssql::source_read::{
     MssqlQuestion,
@@ -157,6 +163,25 @@ fn cleanup_focus() -> (SourceReadFocus, NativeReadContext) {
     };
     (focus, source.snapshot_read_context().unwrap())
 }
+/// The same request that waits for its client, as the poll of a whole server saw it.
+fn seen_on_a_server(
+    mut focus: SourceReadFocus,
+    server: &SharedResourceIdentity,
+) -> (SourceReadFocus, SourceReadExecutionScope) {
+    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedClientOutputWait { request }) =
+        &mut focus.prerequisite
+    else {
+        panic!("a request that waits for its client")
+    };
+    request.target = CollectionTarget::Shared(server.clone());
+    request.partition = SourcePartition::InstanceLocal { member: Some(server.clone()), epoch: request.epoch.clone() };
+    request.database_writable = None;
+    request.original.scope = ActivityScopeBasis::InstanceMember;
+    focus.target = request.target.clone();
+    let context = super::profiles::request_context(request);
+    let execution = SourceReadExecutionScope::from_context(focus.question, &context).unwrap();
+    (focus, execution)
+}
 /// The selection a collector sends for a question, from the original evidence that raised it.
 pub(super) fn source_read(question: SourceReadQuestion, subject: &CollectionSubject) -> CollectionSelection {
     let execution = |focus: &SourceReadFocus, context: &NativeReadContext| {
@@ -172,7 +197,10 @@ pub(super) fn source_read(question: SourceReadQuestion, subject: &CollectionSubj
         }
         SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention) => {
             let (_, focus, execution) = saved::output_grant_question();
-            (focus, execution)
+            match subject {
+                CollectionSubject::Shared { resource } => seen_on_a_server(focus, resource),
+                _ => (focus, execution),
+            }
         }
         SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents) => {
             let (source, original, _) = saved::output_grant_question();
@@ -324,21 +352,21 @@ pub(super) fn selection(selector: RecipeSelector) -> CollectionSelection {
             Focused::TableMemory => {
                 let (source, _) = recorded::table_memory_evidence(TableMemoryCase::Exact);
                 let MssqlFact::TableMemoryScope { target, .. } = sql_scope(&source) else { panic!("selected table") };
-                binding::table_memory_selection(target.clone())
+                binding::about::<TableMemory>((**target).clone())
             }
             Focused::FullTextPopulations => {
                 let (source, _) = recorded::full_text_population_evidence(FullTextPopulationCase::Processing);
                 let MssqlFact::FullTextPopulationsScope { target, .. } = sql_scope(&source) else {
                     panic!("selected full-text population")
                 };
-                binding::full_text_populations_selection(target.clone())
+                binding::about::<FullTextPopulations>((**target).clone())
             }
             Focused::ColumnstoreRowgroups => {
                 let (source, _) = recorded::columnstore_rowgroup_evidence(ColumnstoreRowgroupCase::States);
                 let MssqlFact::ColumnstoreRowgroupsScope { target, .. } = sql_scope(&source) else {
                     panic!("selected columnstore rowgroups")
                 };
-                binding::columnstore_rowgroups_selection(target.clone())
+                binding::about::<ColumnstoreRowgroups>((**target).clone())
             }
             Focused::CacheEntryMemory => {
                 let (source, _) = saved::cache_entry_memory();

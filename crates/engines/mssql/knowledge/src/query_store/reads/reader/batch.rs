@@ -141,8 +141,12 @@ impl<R: SqlServerSession> Reader<R> {
     async fn discover_membership(&mut self, minutes: u32) -> Result<RuntimePopulationCatalog> {
         let native = self.native_layout().await?;
         self.prepare_population_catalog(native).await?;
-        if self.membership.relies_on_summaries() {
-            self.load_summaries(minutes).await?;
+        if self.chooses_by_rows() {
+            let read = self.load_summaries(minutes).await;
+            // Listed groups are known without their rows too. Then each of them says that it couldn't be read.
+            if self.membership.relies_on_summaries() || self.retirement_reason().is_some() {
+                read?;
+            }
         }
         self.membership.catalog().cloned().ok_or_else(invalid_data)
     }

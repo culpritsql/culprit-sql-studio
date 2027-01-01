@@ -49,6 +49,7 @@ pub fn state(row: &impl NativeRow, position: u32) -> Result<TimescaleJobState> {
             reported_job_state: optional_text(row, "stats_job_status")?.map(TimescaleReportedJobState::from_native),
             last_run_status: optional_text(row, "stats_last_run_status")?.map(TimescaleJobLastRun::from_native),
             last_run_started_at: timestamp(row, "stats_last_run_started_at")?,
+            last_run_finished_at: timestamp(row, "stats_last_run_finished_at")?,
             last_successful_finish: timestamp(row, "stats_last_successful_finish")?,
             last_run_duration: optional_text(row, "stats_last_run_duration")?,
             next_start: timestamp(row, "stats_next_start")?,
@@ -65,6 +66,7 @@ pub fn state(row: &impl NativeRow, position: u32) -> Result<TimescaleJobState> {
         job_id: text(row, "job_id")?,
         procedure: TimescaleJobProcedure { schema: text(row, "proc_schema")?, name: text(row, "proc_name")? },
         owner: text(row, "owner")?,
+        runs_shown: flag(row, "runs_shown")?,
         scheduled: flag(row, "scheduled")?,
         schedule_interval: text(row, "schedule_interval")?,
         max_runtime: text(row, "max_runtime")?,
@@ -132,7 +134,7 @@ mod tests {
         let point = run(&row, 1, TimescaleJobProcedureOrigin::Stored).unwrap();
         assert_eq!(point.native_run_id, None);
         assert_eq!(point.succeeded, None);
-        assert_eq!(point.failure_kind(), None, "a condition without an outcome is not a failed run");
+        assert_eq!(point.failed_with(), None, "a condition without an outcome is not a failed run");
         let retained: TimescaleJobRun = serde_json::from_slice(&serde_json::to_vec(&point).unwrap()).unwrap();
         assert_eq!(retained, point);
         row.0.remove("native_run_id");

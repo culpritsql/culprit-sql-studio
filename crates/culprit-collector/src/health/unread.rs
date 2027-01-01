@@ -3,13 +3,14 @@
 use super::{Schedule, State, readiness::NOTHING_READ};
 use crate::service::name_text;
 use culprit_model::{
+    SourceState,
     error::{DatabaseFailure, FailureClass},
     error_detail::CollectionStop,
     format,
     i18n::MessageValue,
     message, t,
 };
-use culprit_protocol::{FleetCollectionEvent, MissingRead, RestingPool, UnreadCause, UnreadDatabase};
+use culprit_protocol::{DiagnosisRefusal, FleetCollectionEvent, MissingRead, RestingPool, UnreadCause, UnreadDatabase};
 use std::{collections::BTreeMap, time::Duration};
 use tokio::time::Instant;
 
@@ -21,26 +22,35 @@ type Database<'a> = (&'a str, &'a str);
 
 struct Gap {
     missing: MissingRead,
-    since: Instant,
+    since_ms: i64,
     cause: Option<UnreadCause>,
+}
+
+/// Nothing of the last polls of a database could be used, so its incidents stand still.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Standstill {
+    /// The first of these polls, on the clock of the collector's machine.
+    pub since_ms: i64,
+    /// What the newest of them met.
+    pub why: DiagnosisRefusal,
 }
 
 impl State {
     /// The worst first, and among those the longest. Whatever is missing of a database, only the worst is told.
     pub(super) fn unread(&self, now: Instant) -> Vec<UnreadDatabase> {
         let Some(watched_since) = self.initialized.filter(|_| self.source_enabled) else { return Vec::new() };
-        let schedules = self.schedules.iter().map(|((target, _), schedule)| (target.as_str(), schedule));
-        let databases = by_database(schedules);
+        let databases = by_database(self.offered());
         // What is held isn't tried, and it has a reason of its own.
         let looks = by_database(self.readable().filter(|(_, schedule)| schedule.finds_incidents));
         let mut unread = Vec::new();
         for (&database, schedules) in &databases {
             let looks = looks.get(&database).map_or(&[][..], Vec::as_slice);
+            let is_watched = schedules.iter().any(|schedule| schedule.finds_incidents);
             let gap = self
                 .nothing_read(database, schedules, watched_since, now)
+                .or_else(|| self.stands_still(database).filter(|_| is_watched))
                 .or_else(|| self.nobody_looks(database, looks, watched_since, now))
-                .or_else(|| limited_sources(schedules, now));
-            let is_watched = schedules.iter().any(|schedule| schedule.finds_incidents);
+                .or_else(|| self.limited_sources(schedules, now));
             unread.extend(gap.map(|gap| self.unread_database(database, is_watched, gap)));
         }
         // Nothing of these is scheduled, unless the configuration names their reads itself.
@@ -48,7 +58,7 @@ impl State {
             let is_known = databases.keys().any(|(_, known)| known == connection);
             if !is_known && now.saturating_duration_since(watched_since) >= NOTHING_READ {
                 let cause = Some(UnreadCause::Unusable);
-                let gap = Gap { missing: MissingRead::Everything, since: watched_since, cause };
+                let gap = Gap { missing: MissingRead::Everything, since_ms: self.on_the_clock(watched_since), cause };
                 unread.push(self.unread_database((connection, connection), true, gap));
             }
         }
@@ -68,7 +78,13 @@ impl State {
         let cause = self.unread_because(database, schedules);
         let rests = cause.is_none() && schedules.iter().any(|schedule| schedule.rests_by_itself(now));
         let is_long = now.saturating_duration_since(since) >= NOTHING_READ.max(shortest_silence(schedules));
-        (is_long && !rests).then_some(Gap { missing: MissingRead::Everything, since, cause })
+        let since_ms = self.on_the_clock(since);
+        (is_long && !rests).then_some(Gap { missing: MissingRead::Everything, since_ms, cause })
+    }
+
+    fn stands_still(&self, (_, connection): Database<'_>) -> Option<Gap> {
+        let Standstill { since_ms, why } = self.standstills.get(connection)?.clone();
+        Some(Gap { missing: MissingRead::Diagnoses, since_ms, cause: Some(UnreadCause::Unused { why }) })
     }
 
     /// The read that looks for incidents was tried, and it has shown nothing for longer than its schedule allows. The
@@ -88,20 +104,36 @@ impl State {
         let rests = looks.iter().any(|look| look.rests_by_itself(now));
         (tried > seen && is_long && !rests).then(|| {
             let cause = self.unread_because(database, looks);
-            Gap { missing: MissingRead::Incidents, since, cause }
+            Gap { missing: MissingRead::Incidents, since_ms: self.on_the_clock(since), cause }
         })
     }
 
     fn unread_database(&self, (target, connection): Database<'_>, is_watched: bool, gap: Gap) -> UnreadDatabase {
-        let Gap { missing, since, cause } = gap;
+        let Gap { missing, since_ms, cause } = gap;
         UnreadDatabase {
             target: target.to_owned(),
             connection: connection.to_owned(),
             missing,
             incidents_unseen: is_watched,
-            since_ms: self.on_the_clock(since),
+            since_ms,
             cause,
         }
+    }
+
+    /// The sources that a read has had nothing of for longer than its schedule allows, with the reason of the first one.
+    fn limited_sources(&self, schedules: &[&Schedule], now: Instant) -> Option<Gap> {
+        let mut sources = BTreeMap::<&str, &Limited>::new();
+        for schedule in schedules {
+            let limited = schedule.limited_sources.0.iter();
+            let is_long = |limited: &Limited| now.saturating_duration_since(limited.since) > schedule.maximum_silence;
+            sources.extend(
+                limited.filter(|(_, limited)| is_long(limited)).map(|(source, limited)| (source.as_str(), limited)),
+            );
+        }
+        let Limited { since, stop } = sources.values().min_by_key(|limited| limited.since)?;
+        let cause = Some(UnreadCause::Stopped { stop: *stop, failure: None });
+        let missing = MissingRead::Sources(sources.keys().map(|source| (*source).to_owned()).collect());
+        Some(Gap { missing, since_ms: self.on_the_clock(*since), cause })
     }
 
     fn on_the_clock(&self, moment: Instant) -> i64 {
@@ -144,8 +176,9 @@ impl Schedule {
 fn order(missing: &MissingRead) -> u8 {
     match missing {
         MissingRead::Everything => 0,
-        MissingRead::Incidents => 1,
-        MissingRead::Sources(_) => 2,
+        MissingRead::Diagnoses => 1,
+        MissingRead::Incidents => 2,
+        MissingRead::Sources(_) => 3,
     }
 }
 
@@ -180,7 +213,8 @@ impl LimitedSources {
     /// What a complete read lacks. A source that it doesn't name is there again.
     pub(super) fn record(&mut self, event: &FleetCollectionEvent, now: Instant) {
         let limited = event.unavailable_sources.iter().filter_map(|source| {
-            let stop = source.stopped.filter(|stop| {
+            let nothing_came = source.state == SourceState::Unavailable;
+            let stop = source.stopped.filter(|_| nothing_came).filter(|stop| {
                 matches!(stop, CollectionStop::RowLimit | CollectionStop::ByteLimit | CollectionStop::TimedOut)
             })?;
             let since = self.0.get(&source.source).map_or(now, |known| known.since);
@@ -188,22 +222,6 @@ impl LimitedSources {
         });
         self.0 = limited.collect();
     }
-}
-
-/// The sources that a read has had nothing of for longer than its schedule allows, with the reason of the first one.
-fn limited_sources(schedules: &[&Schedule], now: Instant) -> Option<Gap> {
-    let mut sources = BTreeMap::<&str, &Limited>::new();
-    for schedule in schedules {
-        let limited = schedule.limited_sources.0.iter();
-        let is_long = |limited: &Limited| now.saturating_duration_since(limited.since) > schedule.maximum_silence;
-        sources.extend(
-            limited.filter(|(_, limited)| is_long(limited)).map(|(source, limited)| (source.as_str(), limited)),
-        );
-    }
-    let Limited { since, stop } = sources.values().min_by_key(|limited| limited.since)?;
-    let cause = Some(UnreadCause::Stopped { stop: *stop, failure: None });
-    let missing = MissingRead::Sources(sources.keys().map(|source| (*source).to_owned()).collect());
-    Some(Gap { missing, since: *since, cause })
 }
 
 pub(super) fn failure(class: Option<FailureClass>) -> Option<DatabaseFailure> {
@@ -222,6 +240,12 @@ fn word(missing: &MissingRead, cause: Option<&UnreadCause>) -> &'static str {
         Some(UnreadCause::Refused(_)) => "refused",
         Some(UnreadCause::OutboxFull) => "room",
         Some(UnreadCause::NoConnection { .. }) => "no-connection",
+        Some(UnreadCause::Unused { why }) => match why {
+            DiagnosisRefusal::ClockWentBack => "clock",
+            DiagnosisRefusal::HistoryMissing => "history",
+            DiagnosisRefusal::Quarantined { .. } => "damaged",
+            _ => "rule",
+        },
         Some(UnreadCause::Stopped { stop, failure }) => match (stop, failure) {
             (CollectionStop::SourceChanged, _) => "changed",
             (CollectionStop::CancellationUnconfirmed, _) => "held",
@@ -229,7 +253,7 @@ fn word(missing: &MissingRead, cause: Option<&UnreadCause>) -> &'static str {
             (CollectionStop::PressureUnavailable, _) => "load-unknown",
             (CollectionStop::DatabaseUnavailable, _) => "unavailable",
             (CollectionStop::RowLimit | CollectionStop::ByteLimit, _) => "too-much",
-            (CollectionStop::TimedOut, _) if only_sources => "too-slow",
+            (CollectionStop::TimedOut | CollectionStop::AfterSlowPart, _) if only_sources => "too-slow",
             (CollectionStop::TimedOut, _) | (_, Some(DatabaseFailure::Timeout)) => "late",
             (_, Some(DatabaseFailure::Permission)) => "denied",
             (_, Some(DatabaseFailure::Unavailable)) => "unreachable",
@@ -242,6 +266,7 @@ fn word(missing: &MissingRead, cause: Option<&UnreadCause>) -> &'static str {
 fn missing_word(missing: &MissingRead) -> &'static str {
     match missing {
         MissingRead::Everything => "everything",
+        MissingRead::Diagnoses => "diagnoses",
         MissingRead::Incidents => "incidents",
         MissingRead::Sources(_) => "sources",
     }
@@ -259,6 +284,11 @@ fn sentence(database: &UnreadDatabase, now_ms: i64) -> String {
             let tried = MessageValue::Timestamp(format::iso_from_epoch(*tried_ms as f64 / 1_000.0));
             message!("collector.ready.no_connection", tried = tried).render()
         }
+        Some(UnreadCause::Unused { why }) => {
+            let reason = MessageValue::keyword(word(missing, cause.as_ref()));
+            let rule = why.rule().unwrap_or("unknown").to_owned();
+            message!("collector.ready.samples_unused", reason = reason, rule = rule).render()
+        }
         cause => {
             let reason = MessageValue::keyword(word(missing, cause.as_ref()));
             message!("collector.ready.unread_reason", reason = reason).render()
@@ -268,6 +298,10 @@ fn sentence(database: &UnreadDatabase, now_ms: i64) -> String {
     let text = match missing {
         MissingRead::Everything => {
             t!("collector.ready.database_unread", database = name, waited = waited, reason = reason)
+        }
+        MissingRead::Diagnoses => {
+            let since = MessageValue::Timestamp(format::iso_from_epoch(*since_ms as f64 / 1_000.0));
+            message!("collector.ready.incidents_stand_still", database = name, since = since, reason = reason).render()
         }
         MissingRead::Incidents => {
             t!("collector.ready.incidents_unseen", database = name, waited = waited, reason = reason)

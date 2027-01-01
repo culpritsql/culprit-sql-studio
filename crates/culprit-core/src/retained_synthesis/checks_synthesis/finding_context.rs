@@ -1,8 +1,11 @@
 //! One admitted snapshot per report supplies every disclosure projection.
 //! Each source binds its own evidence to the unredacted finding.
 use super::{Finding, ReportPartsBuilder, ResolvedSnapshot, Result, RetainedAccess};
-use crate::{Report, analysis::cases::with_its_case};
+use crate::{
+    Report, analysis::cases::with_its_case, retained_synthesis::collected_evidence::storage_use::StorageUsers,
+};
 use culprit_checks::{
+    case::RowsOfFinding,
     cause::{self, Places},
     ledger::{ReadInterval, page_of_levels},
 };
@@ -34,6 +37,8 @@ pub(super) struct FindingContext<'a> {
     pub server: Option<String>,
     /// The waits that polls saw in the time of the primary, with the recorded queries of everybody who took part.
     pub seen: Vec<SeenWait>,
+    /// Who used a storage that was slow, if the primary shows one and a history beside it can say so.
+    pub storage_users: Option<StorageUsers>,
 }
 
 impl FindingContext<'_> {
@@ -70,7 +75,9 @@ impl FindingContext<'_> {
                 queries.iter().find(|query| query.id == id).map(Into::into)
             })?;
             let rule = self.pipeline.responsible(&finding.check)?;
-            let (projected, case) = with_its_case(public, text, measured, &self.looked_at, rule, &self.seen)?;
+            let users = self.storage_users.as_ref().map(|users| users.of(&finding.facts.base.used_storage));
+            let rows = RowsOfFinding { text, measured, used_storage: users.transpose()?.unwrap_or_default() };
+            let (projected, case) = with_its_case(public, rows, &self.looked_at, rule, &self.seen)?;
             self.rows.admit(finding, identity, projected, case, links)?;
         }
         Ok(())

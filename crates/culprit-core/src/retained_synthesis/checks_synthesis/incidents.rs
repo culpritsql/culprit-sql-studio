@@ -130,6 +130,15 @@ impl explanations::IncidentExplanations<'_> {
                 if !episode.matches_recovery_header(proof, original.source(), capture, None) {
                     return Err(locate_error!(invalid()));
                 }
+            } else if !original.source().is_poll() {
+                let rows = (0..original.records().len()).map(|row| original.reference(row));
+                let rows = rows.collect::<Result<Vec<_>>>()?;
+                if !original.is_read_complete()
+                    || !episode.matches_recovery_header(proof, original.source(), capture, None)
+                    || !episode.is_absent_from(&rows)
+                {
+                    return Err(locate_error!(invalid()));
+                }
             } else {
                 let activity = crate::retained_synthesis::activity::recorded(original)?;
                 if !activity.is_read_complete() {
@@ -219,7 +228,7 @@ pub(super) fn project(
         revisions.entries(),
         revisions.is_read_complete(),
     )?;
-    let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
+    let database = IncidentDatabaseSelector::of(&primary.source().target)?;
     let polls = replay.polls.iter().flat_map(|page| &page.kept).map(|wait| wait.capture.clone());
     let others = explanations.other_answers().iter().flat_map(|other| other.case.captures());
     let kept: Vec<_> = polls.chain(others).collect();
@@ -231,10 +240,11 @@ pub(super) fn project(
         let episode = &revision.episode;
         let own = refused.get(&revision.id).map(|captures| explanations.refusing(captures.clone()));
         let answered = own.as_ref().unwrap_or(explanations).for_replay(replay, episode)?;
-        let Answered { explained: JudgedExplanation { explanation, verdict }, earlier, history, interval, mut refused } =
-            answered;
+        let Answered { explained, earlier, history, interval, trouble, mut refused } = answered;
+        let JudgedExplanation { explanation, verdict } = explained;
         let engine = replay.engine.id();
         let mut incident = explanation.finish(verdict, engine, entry, description, database.clone(), interval)?;
+        incident.trouble = trouble;
         // Which statement comes first is known only now.
         match usable(history.map(|history| history.waits_of(&incident.case)).transpose())? {
             Ok(Some(waits)) if !waits.is_empty() => incident.case.impact.shares = waits,

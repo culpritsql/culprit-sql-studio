@@ -6,7 +6,8 @@ use crate::paged_capture::PageRead::{
     self, Catalog, Cleanup, Definitions, Indexes, InstanceOperational, Operational, Replication, Sequences, Settings,
     Statements, Tables,
 };
-use culprit_model::{Result, SharedResourceKind::Instance, error::DeclaredRight};
+use crate::retention::MAX_RETENTION_HOLDERS;
+use culprit_model::{Result, SharedResourceKind::Instance, error::DeclaredRight, releases::Release};
 use culprit_protocol::{
     CatalogDefinitionKind as Kind, CollectionBudget, RecipePurpose,
     recipes::{
@@ -20,31 +21,45 @@ pub(super) mod statements;
 #[cfg(test)]
 mod tests;
 
-/// Major releases of PostgreSQL, the oldest first.
-pub type Releases = &'static [u32];
+pub use culprit_model::releases::Releases;
 
-/// The releases that a read was run on: it was complete there, it named the same rows as on the others here, and its cost
-/// was measured. Any other release is refused, and the refusal names these.
-mod measured {
-    use super::Releases;
+const fn release(name: &'static str, major: &'static [u32]) -> Release {
+    Release { name, numbers: major }
+}
 
-    pub const EVERY: Releases = &[14, 15, 16, 17, 18];
-    /// `pg_stat_get_backend_subxact` came with 16.
-    pub const SINCE_16: Releases = &[16, 17, 18];
-    /// The recovery of a standby needs `stats_fetch_consistency` from 15, and it hasn't been run on 15 to 17 yet.
-    pub const ONLY_18: Releases = &[18];
-    /// No built-in safety policy covers the read. It needs an approval of its own on every release.
-    pub const NONE: Releases = &[];
+/// The releases that the statements are written for, the oldest first. A later one gets those of the last.
+pub const RELEASES: &[Release] = &[
+    release("14", &[14]),
+    release("15", &[15]),
+    release("16", &[16]),
+    release("17", &[17]),
+    release("18", &[18]),
+    release("19", &[19]),
+];
+
+/// The counters are complete since version 1.9 of `pg_stat_statements`, which came with 14.
+const SINCE_14: Releases = Releases::Since(release("14", &[14]));
+/// Two readings of a standby's conflicts can only be compared if the server says how it fetches its statistics. 15 was the
+/// first to say it.
+const SINCE_15: Releases = Releases::Since(release("15", &[15]));
+/// `pg_stat_get_backend_subxact` came with 16.
+const SINCE_16: Releases = Releases::Since(release("16", &[16]));
+/// `pg_stat_subscription_stats` says since 18 which conflicts stopped the worker of a subscription.
+pub(super) const SINCE_18: Releases = Releases::Since(release("18", &[18]));
+
+/// What the server says for this release, without a minor one.
+pub fn version_of(release: &Release) -> u32 {
+    release.numbers[0] * 10_000
 }
 
 /// The releases on which the built-in safety policy covers the read with this ID. An unknown read is covered on none.
 pub fn approved(recipe: &str) -> Releases {
-    REGISTRATIONS.iter().find(|read| read.id == recipe).map_or(measured::NONE, |read| read.approved)
+    REGISTRATIONS.iter().find(|read| read.id == recipe).map_or(Releases::NONE, |read| read.approved)
 }
 
-/// Refuse a server of another release than the approval covers. Without an approval every supported one is read.
+/// Refuse a server that the approval doesn't cover. A read that a person starts has no approval and goes to every server.
 pub(super) fn check_release(approved: Option<Releases>, version: u32) -> Result<()> {
-    crate::family::approved_release::check_release("PostgreSQL", approved, &(version / 10_000))
+    approved.map_or(Ok(()), |approved| approved.admit("PostgreSQL", RELEASES, &[version / 10_000]))
 }
 
 /// A capture gives up early, so a slow server keeps its capacity for its own work.
@@ -59,6 +74,7 @@ pub enum Route {
     MaintenanceProgress,
     CurrentRequestWork,
     TransactionMetadata,
+    SubscriptionWriters,
     ReadableSecondaryRecovery,
     Snapshot(PageRead),
 }
@@ -77,7 +93,7 @@ pub struct Registration {
     pub purpose: RecipePurpose,
     pub subject: RecipeSubject,
     pub route: Route,
-    /// The releases on which the built-in safety policy covers this read. It signs the statements of each of them.
+    /// The releases on which the built-in safety policy covers this read. It signs the statements of each one that is known.
     pub approved: Releases,
     /// The most that one capture may cost. A caller can only ask for less.
     pub limit: CollectionBudget,
@@ -86,11 +102,29 @@ pub struct Registration {
     statements: fn(&Self, u32) -> Result<Vec<String>>,
 }
 
+/// So many places a server has for each connection, unless somebody changed it.
+/// https://www.postgresql.org/docs/current/runtime-config-locks.html
+const LOCKS_OF_ONE_CONNECTION: u64 = 64;
+
+/// The locks on the catalogs that a read looks into, and one of so many of the server's places for what it reads there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LockLimit {
+    pub own: u64,
+    pub one_of: Option<u64>,
+}
+
 impl Registration {
     /// Every statement that the read can send to a server of this version, in the order of their first use.
     /// Object names and extension columns are examples, and another budget changes only the numbers.
     pub fn statements(&self, version: u32) -> Result<Vec<String>> {
         (self.statements)(self, version)
+    }
+
+    /// The most locks that one transaction of this read has at once. All sessions of a server share one table of locks, and
+    /// once it's full, their statements fail. `dev/postgres_read_cost.py` counts them.
+    pub fn most_locks(&self) -> LockLimit {
+        let one_of = matches!(self.route, Route::Snapshot(Sequences)).then_some(native::sequences::PLACES_FOR_ONE);
+        LockLimit { own: LOCKS_OF_ONE_CONNECTION, one_of }
     }
 
     /// Whether the built-in safety policy covers this read on some release.
@@ -104,8 +138,8 @@ impl Registration {
             return Err(native::invalid());
         }
         let mut templates = Vec::new();
-        for major in self.approved {
-            for statement in self.statements(major * 10_000)? {
+        for release in self.approved.among(RELEASES) {
+            for statement in self.statements(version_of(release))? {
                 if !templates.contains(&statement) {
                     templates.push(statement);
                 }
@@ -143,35 +177,44 @@ macro_rules! recipes {
 }
 
 const PAGES: CollectionBudget = CollectionBudget::upper_limits();
+/// A short list that a schedule reads. On PostgreSQL 14 to 18 none of them took more than 0.3 s in all.
+const SHORT_LIST: CollectionBudget = CollectionBudget { max_queries: 8, ..TELEMETRY };
+/// The row that says what the read covers, and as many holders as one answer can have.
+const CLEANUP: CollectionBudget =
+    CollectionBudget { max_snapshot_rows: MAX_RETENTION_HOLDERS as u32 + 1, ..SHORT_LIST };
 
 // Recipe ID and version, purpose, subject, read, the releases that the built-in safety policy covers, budget, rights, statements.
 recipes! {
-    "postgres.readable-secondary-recovery", 2, Investigation, Database, [Route::ReadableSecondaryRecovery], measured::ONLY_18, native::readable_secondary_recovery::acquire::LIMIT, ALL_STATS, statements::recovery;
-    "postgres.transaction-metadata", 4, Investigation, Database, [Route::TransactionMetadata], measured::SINCE_16, native::transaction_metadata::LIMIT, ALL_STATS, statements::transactions;
-    "postgres.timescale-jobs", 5, Investigation, Database, [Route::Jobs], measured::NONE, native::jobs::LIMIT, native::jobs::RIGHTS, native::jobs::statements;
-    "postgres.activity", 10, Baseline, Database, [Route::Activity], measured::EVERY, activity::LIMIT, ALL_STATS, statements::activity;
-    "postgres.maintenance-progress", 2, Investigation, Database, [Route::MaintenanceProgress], measured::EVERY, progress::LIMIT, ALL_STATS, statements::maintenance;
-    "postgres.current-request-work", 2, Investigation, Database, [Route::CurrentRequestWork], measured::EVERY, progress::CURRENT_WORK_LIMIT, ALL_STATS, statements::current_work;
-    "postgres.blocking", 9, Investigation, Database, [Route::Blocking], measured::EVERY, native::activity::blocking::capture::LIMIT, ALL_STATS, statements::blocking;
-    "postgres.statement-counters", 5, Baseline, Database, [Route::Snapshot(Statements)], measured::EVERY, paged::STATEMENTS_LIMIT, ALL_STATS, paged::statements;
-    "postgres.statement-definitions", 3, Investigation, Database, [Route::Snapshot(Definitions)], measured::NONE, paged::DEFINITIONS_LIMIT, ALL_STATS, paged::statements;
-    "postgres.operational", 2, Baseline, Database, [Route::Snapshot(Operational)], measured::NONE, PAGES, OPEN, paged::statements;
-    "postgres.instance-operational", 1, Baseline, Shared(Instance), [Route::Snapshot(InstanceOperational)], measured::NONE, PAGES, ALL_STATS, paged::statements;
-    "postgres.settings", 3, Baseline, Database, [Route::Snapshot(Settings)], measured::EVERY, paged::SETTINGS_LIMIT, OPEN, paged::statements;
-    "postgres.tables", 4, Baseline, Database, [Route::Snapshot(Tables)], measured::EVERY, paged::CATALOG_LIMIT, OPEN, paged::statements;
-    "postgres.indexes", 4, Baseline, Database, [Route::Snapshot(Indexes)], measured::EVERY, paged::CATALOG_LIMIT, ALL_STATS, paged::statements;
-    "postgres.replication", 1, Baseline, Database, [Route::Snapshot(Replication)], measured::NONE, PAGES, ALL_STATS, paged::statements;
-    "postgres.sequences", 1, Baseline, Database, [Route::Snapshot(Sequences)], measured::NONE, PAGES, SEQUENCES, paged::statements;
-    "postgres.cleanup", 1, Baseline, Database, [Route::Snapshot(Cleanup)], measured::NONE, PAGES, ALL_STATS, paged::statements;
-    "postgres.columns", 1, Investigation, Database, [Route::Snapshot(Catalog(Kind::Columns))], measured::NONE, PAGES, OPEN, paged::statements;
-    "postgres.foreign-keys", 1, Investigation, Database, [Route::Snapshot(Catalog(Kind::ForeignKeys))], measured::NONE, PAGES, OPEN, paged::statements;
+    "postgres.readable-secondary-recovery", 2, Investigation, Database, [Route::ReadableSecondaryRecovery], SINCE_15, native::readable_secondary_recovery::acquire::LIMIT, ALL_STATS, statements::recovery;
+    "postgres.transaction-metadata", 5, Investigation, Database, [Route::TransactionMetadata], SINCE_16, native::transaction_metadata::LIMIT, ALL_STATS, statements::transactions;
+    "postgres.subscription-writers", 1, Investigation, Database, [Route::SubscriptionWriters], SINCE_18, native::subscription_writers::LIMIT, ALL_STATS, statements::subscription_writers;
+    // The standard period of five minutes finds a failed job soon, and the most that the read took is 0.3% of one core then.
+    "postgres.timescale-jobs", 6, Baseline, Database, [Route::Jobs], Releases::Every, native::jobs::LIMIT, native::jobs::RIGHTS, native::jobs::statements;
+    "postgres.activity", 10, Baseline, Database, [Route::Activity], Releases::Every, activity::LIMIT, ALL_STATS, statements::activity;
+    // A person asks for this read. No case asks for it yet, so an approval would do nothing, and nobody has measured its cost.
+    // It gets one with its numbers once a lock wait asks how far the CREATE INDEX or VACUUM is that it waits for.
+    "postgres.maintenance-progress", 2, Investigation, Database, [Route::MaintenanceProgress], Releases::NONE, progress::LIMIT, ALL_STATS, statements::maintenance;
+    "postgres.current-request-work", 2, Investigation, Database, [Route::CurrentRequestWork], Releases::Every, progress::CURRENT_WORK_LIMIT, ALL_STATS, statements::current_work;
+    "postgres.blocking", 9, Investigation, Database, [Route::Blocking], Releases::Every, native::activity::blocking::capture::LIMIT, ALL_STATS, statements::blocking;
+    "postgres.statement-counters", 5, Baseline, Database, [Route::Snapshot(Statements)], SINCE_14, paged::STATEMENTS_LIMIT, ALL_STATS, paged::statements;
+    "postgres.statement-definitions", 3, Investigation, Database, [Route::Snapshot(Definitions)], Releases::NONE, paged::DEFINITIONS_LIMIT, ALL_STATS, paged::statements;
+    "postgres.operational", 3, Baseline, Database, [Route::Snapshot(Operational)], Releases::Every, SHORT_LIST, OPEN, paged::statements;
+    "postgres.instance-operational", 1, Baseline, Shared(Instance), [Route::Snapshot(InstanceOperational)], Releases::Every, SHORT_LIST, ALL_STATS, paged::statements;
+    "postgres.settings", 3, Baseline, Database, [Route::Snapshot(Settings)], Releases::Every, paged::SETTINGS_LIMIT, OPEN, paged::statements;
+    "postgres.tables", 4, Baseline, Database, [Route::Snapshot(Tables)], Releases::Every, paged::CATALOG_LIMIT, OPEN, paged::statements;
+    "postgres.indexes", 4, Baseline, Database, [Route::Snapshot(Indexes)], Releases::Every, paged::CATALOG_LIMIT, ALL_STATS, paged::statements;
+    "postgres.replication", 2, Baseline, Database, [Route::Snapshot(Replication)], Releases::Every, SHORT_LIST, ALL_STATS, paged::statements;
+    "postgres.sequences", 2, Baseline, Database, [Route::Snapshot(Sequences)], Releases::Every, paged::SEQUENCES_LIMIT, SEQUENCES, paged::statements;
+    "postgres.cleanup", 2, Baseline, Database, [Route::Snapshot(Cleanup)], Releases::Every, CLEANUP, ALL_STATS, paged::statements;
+    "postgres.columns", 1, Investigation, Database, [Route::Snapshot(Catalog(Kind::Columns))], Releases::NONE, PAGES, OPEN, paged::statements;
+    "postgres.foreign-keys", 1, Investigation, Database, [Route::Snapshot(Catalog(Kind::ForeignKeys))], Releases::NONE, PAGES, OPEN, paged::statements;
     // Only a scan asks for the unvalidated constraints alone.
     "postgres.check-constraints", 1, Investigation, Database, [Route::Snapshot(Catalog(Kind::Checks))]
-        or [Route::Snapshot(Catalog(Kind::UnvalidatedChecks | Kind::UnvalidatedConstraints))], measured::NONE, PAGES, OPEN, paged::statements;
-    "postgres.objects", 2, Investigation, Database, [Route::Snapshot(Catalog(Kind::Objects))], measured::NONE, PAGES, OPEN, paged::statements;
-    "postgres.triggers", 1, Investigation, Database, [Route::Snapshot(Catalog(Kind::Triggers))], measured::NONE, PAGES, OPEN, paged::statements;
-    "postgres.partitions", 2, Investigation, Database, [Route::Snapshot(Catalog(Kind::Partitions))], measured::NONE, PAGES, OPEN, paged::statements;
-    "postgres.statistics", 1, Investigation, Database, [Route::Snapshot(Catalog(Kind::Statistics))], measured::NONE, PAGES, TABLES, paged::statements;
+        or [Route::Snapshot(Catalog(Kind::UnvalidatedChecks | Kind::UnvalidatedConstraints))], Releases::NONE, PAGES, OPEN, paged::statements;
+    "postgres.objects", 2, Investigation, Database, [Route::Snapshot(Catalog(Kind::Objects))], Releases::NONE, PAGES, OPEN, paged::statements;
+    "postgres.triggers", 1, Investigation, Database, [Route::Snapshot(Catalog(Kind::Triggers))], Releases::NONE, PAGES, OPEN, paged::statements;
+    "postgres.partitions", 2, Investigation, Database, [Route::Snapshot(Catalog(Kind::Partitions))], Releases::NONE, PAGES, OPEN, paged::statements;
+    "postgres.statistics", 1, Investigation, Database, [Route::Snapshot(Catalog(Kind::Statistics))], Releases::NONE, PAGES, TABLES, paged::statements;
 }
 
 /// What a host registers for PostgreSQL.

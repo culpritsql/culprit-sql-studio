@@ -1,12 +1,13 @@
 //! What a paged read sends: the context of the server, the digest layout where it needs one, then its sources in order.
-use super::{Recipe, table_list};
+use super::{Recipe, digest_texts::MAX_TEXT_BYTES, folded_tables::FoldedTables, table_list, unopened};
 use crate::{
-    digest_history::{DigestList, DigestOverview, LeastWork},
+    catalog::{HeldTables, WARNINGS_SQL},
+    digest_history::{DigestList, DigestOverview, LEADING_PLACES, LeastWork},
     instance,
     read_request::{ReadDeclaration, ReadKind},
     reads::{
         capture::recipes::Server,
-        native::{self, operational::Kind, statements::Layout},
+        native::{self, operational::Way, statements::Layout},
     },
     workload,
 };
@@ -15,9 +16,8 @@ use culprit_model::Result;
 pub(in crate::reads::capture) fn declared(read: &ReadDeclaration, server: Server<'_>) -> Result<Vec<String>> {
     let ReadKind::Snapshot(kind) = read.kind else { return Err(native::invalid()) };
     let (recipes, budget) = (kind.recipes(), read.budget());
-    let mut statements = vec![instance::connection_context_sql()];
-    statements.extend(member(read, &recipes, server));
-    statements.push(crate::grants::SHOW_GRANTS_SQL.into());
+    let mut statements =
+        vec![instance::connection_context_sql(), server.started_member(), crate::grants::SHOW_GRANTS_SQL.into()];
     let layout = Layout::known();
     let mut lists = vec![];
     if let Some(recipe) = recipes.iter().find(|recipe| recipe.reads_digests()) {
@@ -37,31 +37,37 @@ pub(in crate::reads::capture) fn declared(read: &ReadDeclaration, server: Server
         }
     }
     for recipe in recipes.iter().filter(|recipe| recipe.exists_on(server.flavor, server.version)) {
-        let send = |digests| recipe.query(server.flavor, server.version, digests, &budget);
-        if let Some(kind) = recipe.list_in_parts() {
-            let limit = budget.max_snapshot_rows as usize;
-            statements.extend(table_list::declared(kind, server.flavor, server.version, limit));
+        let send = |digests, held, way| recipe.query(server.flavor, server.version, digests, held, way, &budget);
+        let both: &[HeldTables] = if recipe.leaves_out_held(server.flavor, server.version) {
+            &HeldTables::ALL
+        } else {
+            &HeldTables::ALL[..1]
+        };
+        let limit = budget.max_snapshot_rows as usize;
+        if recipe.column_of_folded_tables().is_some() {
+            statements.push(FoldedTables::declared(limit));
+        }
+        if let Some(kind) = recipe.list_in_parts(server.flavor) {
+            for held in both {
+                statements.extend(table_list::declared(kind, server.flavor, server.version, limit, *held));
+            }
         } else if recipe.reads_digests() {
             for (list, limit) in &lists {
-                statements.push(send(Some((&layout, list, *limit)))?);
+                statements.push(send(Some((&layout, list, *limit)), HeldTables::LeftOut, Way::Usual)?);
             }
         } else {
-            statements.push(send(None)?);
+            for held in both {
+                for way in recipe.ways(server.flavor, server.version) {
+                    statements.push(send(None, *held, way)?);
+                }
+            }
+        }
+        if *recipe == Recipe::Statements {
+            statements.push(layout.texts_query(LEADING_PLACES.iter().sum(), MAX_TEXT_BYTES));
+        }
+        if matches!(recipe, Recipe::Catalog(_)) && unopened::only_warns(server.flavor, server.version) {
+            statements.push(WARNINGS_SQL.into());
         }
     }
     Ok(statements)
-}
-
-/// Which instance answers matters to only some datasets, and a small budget or a refused uptime leaves it unknown.
-/// A guard holds the instance for the whole read, so a read with one always names it.
-fn member(read: &ReadDeclaration, recipes: &[Recipe], server: Server<'_>) -> Vec<String> {
-    let owned = instance::member_sql(server.member(), false);
-    match recipes {
-        _ if server.profiled && read.is_guarded() => vec![server.started_member()],
-        [Recipe::Operational(Kind::Status), ..] => vec![owned],
-        [Recipe::Replication | Recipe::Statements | Recipe::Definitions] if server.configuration().is_some() => {
-            vec![instance::UPTIME_SHOW_SQL.into(), instance::member_sql(server.member(), true), owned]
-        }
-        _ => vec![],
-    }
 }

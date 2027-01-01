@@ -22,23 +22,34 @@ fn operational_request() -> CollectionRequest {
     }
 }
 
-fn local_file_rows() -> Vec<NativeRow> {
-    let group = replace(&space_row(), &[("database_name", Val::Text("shop".into()))]);
-    let data = replace(&file_row(), &[("database_name", Val::Text("shop".into())), ("database_id", Val::Int(7))]);
-    let log = replace(
-        &data,
-        &[
-            ("native_id", Val::Int(2)),
-            ("name", Val::Text("shop-log".into())),
-            ("file_type", Val::Int(1)),
-            ("file_type_desc", Val::Text("LOG".into())),
-            ("data_space_id", Val::Int(0)),
-            ("filegroup_read_only", Val::Null),
-            ("size_pages", Val::Int(32)),
-            ("used_pages", Val::Null),
-        ],
-    );
-    vec![group, data, log]
+// Where the answers stand in the scripts below. The server's pressure is asked for before each of the others.
+const PROPERTIES: usize = 4;
+const LOG_READ: usize = 6;
+const FILE_READ: usize = 8;
+const SEQUENCES_READ: usize = 10;
+const IO_READ: usize = 12;
+const VERSION_READ: usize = 14;
+const PVS_LAYOUT: usize = 16;
+const PVS_ADR: usize = 17;
+const PVS_READ: usize = 18;
+/// All of them, with the four that name the server at the end, and the one that opens the connection.
+const FULL_QUERIES: u32 = 24;
+
+/// The properties of the database and its clock. With an `error` the server gave only the clock.
+fn properties(ed: i64, writable: bool, error: i64) -> NativeRow {
+    let (name, id) = (Val::Text("shop".into()), Val::Int(7));
+    let updateability = if writable { "READ_WRITE" } else { "READ_ONLY" };
+    let values = [
+        ("property_error_number", Val::Int(error)),
+        ("database_name", name.clone()),
+        ("selected_database", name),
+        ("selected_database_id", id.clone()),
+        ("catalog_database_id", id.clone()),
+        ("local_role_catalog_id", id),
+        ("native_engine_edition", Val::Int(ed)),
+        ("updateability", Val::Text(updateability.into())),
+    ];
+    replace(&database_properties_row("2020-01-01T06:02:00Z"), &values)
 }
 
 fn local_file_replies(ed: i64, writable: bool) -> Replies {
@@ -50,11 +61,13 @@ fn local_file_replies(ed: i64, writable: bool) -> Replies {
         Ok(vec![platform.clone()]),
         Ok(vec![instance_epoch(100)]),
         Ok(vec![local_authority(ed, "2020-01-01T06:00:00Z", writable)]),
-        Ok(vec![clock(true, "2020-01-01T06:02:00Z")]),
+        Ok(vec![properties(ed, writable, 208)]),
         Ok(vec![pressure()]),
         unsupported(),
         Ok(vec![pressure()]),
-        Ok(local_file_rows()),
+        Ok(files("shop", 7)),
+        Ok(vec![pressure()]),
+        unsupported(),
         Ok(vec![pressure()]),
         unsupported(),
         Ok(vec![pressure()]),
@@ -68,20 +81,22 @@ fn local_file_replies(ed: i64, writable: bool) -> Replies {
     ]
 }
 
-pub(in super::super) fn full_local_replies(ed: i64, writable: bool) -> Replies {
+fn full_local_replies(ed: i64, writable: bool) -> Replies {
     let mut full = local_file_replies(ed, writable);
-    full[6] = Ok(vec![replace(&space_row(), &[("database_name", Val::Text("shop".into()))])]);
+    full[PROPERTIES] = Ok(vec![properties(ed, writable, 0)]);
+    full[LOG_READ] = Ok(vec![replace(&space_row(), &[("database_name", Val::Text("shop".into()))])]);
+    full[SEQUENCES_READ] = Ok(vec![sequence_row()]);
     let io_data = replace(&storage_io_row(), &[("database_id", Val::Int(7)), ("engine_edition", Val::Int(ed))]);
     let io_log = replace(&io_data, &[("file_id", Val::Int(2)), ("native_type", Val::Text("1".into()))]);
-    full[10] = Ok(vec![io_data, io_log]);
-    full[12] = Ok(vec![NativeRow::of(&[
+    full[IO_READ] = Ok(vec![io_data, io_log]);
+    full[VERSION_READ] = Ok(vec![NativeRow::of(&[
         ("native_rows", Val::Int(1)),
         ("known_rows", Val::Int(1)),
         ("reserved_space_kb", Val::Int(9_007_199_254_740_993)),
     ])]);
-    full[14] = Ok(vec![pvs_layout(ed, if ed == 8 { 12 } else { 16 }, 1, 1)]);
-    full.insert(15, Ok(vec![NativeRow::of(&[("adr", Val::Int(1))])]));
-    full.insert(16, Ok(vec![pvs_row()]));
+    full[PVS_LAYOUT] = Ok(vec![pvs_layout(ed, if ed == 8 { 12 } else { 16 }, 1, 1)]);
+    full.insert(PVS_ADR, Ok(vec![NativeRow::of(&[("adr", Val::Int(1))])]));
+    full.insert(PVS_READ, Ok(vec![pvs_row()]));
     full
 }
 
@@ -123,7 +138,7 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
     }
 
     let mut denied = local_file_replies(3, true);
-    denied[8] = Err(scripted::refusal(ErrorCode::PermissionDenied, 300));
+    denied[FILE_READ] = Err(scripted::refusal(ErrorCode::PermissionDenied, 300));
     let (mut source, _) = source(denied, &operational_request(), Some(1));
     let description = source.describe().await.unwrap();
     let rows = drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
@@ -136,9 +151,9 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
     let mut unknown = local_file_replies(3, true);
-    let mut files = local_file_rows();
+    let mut files = files("shop", 7);
     files[1] = replace(&files[1], &[("used_pages", Val::Null), ("database_is_snapshot", Val::Null)]);
-    unknown[8] = Ok(files);
+    unknown[FILE_READ] = Ok(files);
     let (mut source, _) = super::super::source(unknown, &operational_request(), Some(1));
     let description = source.describe().await.unwrap();
     let rows = drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
@@ -176,12 +191,12 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
     let mut full_req = operational_request();
-    full_req.budget.max_queries = 22;
+    full_req.budget.max_queries = FULL_QUERIES;
     for (ed, writable) in [(2, true), (3, true), (4, true), (8, true), (3, false), (8, false)] {
         let (mut source, _) = super::super::source(full_local_replies(ed, writable), &full_req, Some(1));
         let description = source.describe().await.unwrap();
         let rows = drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
-        assert_eq!(rows.len(), 8);
+        assert_eq!(rows.len(), 10);
         for row in &rows {
             export_roundtrip(&description, &format!("local-operational-{ed}-{writable}"), row.clone());
         }
@@ -216,23 +231,25 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
     for case in ["permission", "null", "disabled", "missing-layout", "pvs-null"] {
         let mut data = full_local_replies(3, true);
         match case {
-            "permission" => data[12] = Err(scripted::refusal(ErrorCode::PermissionDenied, 300)),
+            "permission" => data[VERSION_READ] = Err(scripted::refusal(ErrorCode::PermissionDenied, 300)),
             "null" => {
-                data[12] = Ok(vec![NativeRow::of(&[
+                data[VERSION_READ] = Ok(vec![NativeRow::of(&[
                     ("native_rows", Val::Int(1)),
                     ("known_rows", Val::Int(1)),
                     ("reserved_space_kb", Val::Null),
                 ])])
             }
             "disabled" => {
-                data[15] = Ok(vec![NativeRow::of(&[("adr", Val::Int(0))])]);
-                let _ = data.remove(16);
+                data[PVS_ADR] = Ok(vec![NativeRow::of(&[("adr", Val::Int(0))])]);
+                let _ = data.remove(PVS_READ);
             }
             "missing-layout" => {
-                data[14] = Ok(vec![pvs_layout(3, 16, 0, 1)]);
-                data.drain(15..=16);
+                data[PVS_LAYOUT] = Ok(vec![pvs_layout(3, 16, 0, 1)]);
+                data.drain(PVS_ADR..=PVS_READ);
             }
-            "pvs-null" => data[16] = Ok(vec![replace(&pvs_row(), &[("persistent_version_store_size_kb", Val::Null)])]),
+            "pvs-null" => {
+                data[PVS_READ] = Ok(vec![replace(&pvs_row(), &[("persistent_version_store_size_kb", Val::Null)])])
+            }
             _ => unreachable!(),
         }
         let (mut source, _) = super::super::source(data, &full_req, Some(1));
@@ -282,7 +299,7 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
     }
 
     let mut empty_zero = full_local_replies(8, false);
-    empty_zero[12] = Ok(vec![NativeRow::of(&[
+    empty_zero[VERSION_READ] = Ok(vec![NativeRow::of(&[
         ("native_rows", Val::Int(0)),
         ("known_rows", Val::Int(0)),
         ("reserved_space_kb", Val::Null),
@@ -297,23 +314,23 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
-pub(in super::super) fn shared_operational_replies(final_meta: NativeRow) -> Replies {
+fn shared_operational_replies(final_meta: NativeRow) -> Replies {
     vec![
         Ok(vec![instance_metadata()]),
         Ok(vec![instance_epoch(100)]),
         Ok(vec![clock(false, "2020-01-01T06:02:00Z")]),
+        Ok(scheduler_columns()),
+        Ok(vec![schedulers_row()]),
         Ok(vec![replace(&space_row(), &[("database_name", Val::Null)])]),
         Ok(vec![temp_log_layout_row()]),
         Ok(vec![temp_log_row()]),
-        Ok(vec![memory_clerks_row()]),
         Ok(vec![tempdb_metadata_layout_row()]),
         Ok(vec![tempdb_metadata_row()]),
         Ok(vec![replace(&instance_pressure(), &[("observed_at", Val::Text("2020-01-01T06:02:00.5Z".into()))])]),
-        Ok(scheduler_columns()),
-        Ok(vec![schedulers_row()]),
-        Ok(vec![instance_performance_row("2020-01-01T06:02:00.5Z")]),
         Ok(vec![replace(&processor_row(), &[("observed_at", Val::Text("2020-01-01T06:02:00.5Z".into()))])]),
         Ok(vec![compiler_gateway_row()]),
+        Ok(vec![instance_performance_row("2020-01-01T06:02:00.5Z")]),
+        Ok(vec![memory_clerks_row()]),
         Ok(vec![clock(false, "2020-01-01T06:02:01Z")]),
         Ok(vec![final_meta]),
         Ok(vec![instance_epoch(100)]),
@@ -573,16 +590,16 @@ fn pool_operational_replies() -> Replies {
         Ok(vec![process()]),
         Ok(roster()),
         Ok(vec![pressure()]),
-        Ok(vec![memory_clerks_row()]),
-        Ok(vec![pressure()]),
         Ok(scheduler_columns()),
         Ok(vec![schedulers_row()]),
+        Ok(vec![pressure()]),
+        Ok(vec![tempdb]),
         Ok(vec![pressure()]),
         Ok(counters),
         Ok(vec![pressure()]),
         Ok(vec![file]),
         Ok(vec![pressure()]),
-        Ok(vec![tempdb]),
+        Ok(vec![memory_clerks_row()]),
         Ok(vec![pool_current_member(UNTIL)]),
         Ok(vec![process()]),
         Ok(roster()),
@@ -621,7 +638,7 @@ async fn pool_operational_rejects_foreign_rows_and_preserves_readonly_anchor_rol
         [("database_name", Val::Text("fixture-db".into())), ("observed_at", Val::Text("2020-01-01T05:59:59Z".into()))]
     {
         let mut bad_tempdb = pool_operational_replies();
-        bad_tempdb[14] = Ok(vec![replace(&bad_tempdb[14].as_ref().unwrap()[0], &[change])]);
+        bad_tempdb[8] = Ok(vec![replace(&bad_tempdb[8].as_ref().unwrap()[0], &[change])]);
         let (mut src, _) = source(bad_tempdb, &request, Some(1));
         assert!(src.describe().await.is_err());
         assert!(src.read_page(TelemetryStream::OperationalSamples, None).await.is_err());

@@ -3,10 +3,11 @@ pub mod contention;
 pub mod summary;
 
 use super::valid_counter;
+use crate::reads::{ReadRow, Shared, Texts};
 use crate::row::{
     NativeRow, RowError, invalid_data, optional_boolean, optional_count, optional_integer, optional_text,
 };
-use culprit_model::{Counter, Result, measurement::CounterUnit, plan::digest};
+use culprit_model::{Counter, MeasurementScope, Result, measurement::CounterUnit, plan::digest};
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -164,15 +165,26 @@ impl MssqlIndexOperations {
         Ok(value)
     }
 
-    pub fn is_valid(&self) -> bool {
+    pub fn counter(&self, kind: MssqlIndexCounter) -> Option<Counter> {
+        self.counters.get(&kind).copied().flatten()
+    }
+}
+
+impl ReadRow for MssqlIndexOperations {
+    const TEXTS: Texts<Self> = Texts::None;
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
+
+    fn key(&self) -> Result<String> {
+        self.identity.key()
+    }
+
+    fn is_valid(&self) -> bool {
         self.identity.is_valid()
             && [&self.schema, &self.object, &self.index, &self.object_type]
                 .into_iter()
                 .all(|name| name.as_deref().is_none_or(|name| !name.is_empty() && name.len() <= 2048))
             && matches!(self.reset, culprit_model::ResetMarker::Unknown)
-    }
-    pub fn counter(&self, kind: MssqlIndexCounter) -> Option<Counter> {
-        self.counters.get(&kind).copied().flatten()
     }
 }
 

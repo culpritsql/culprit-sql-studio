@@ -123,6 +123,7 @@ pub fn clickhouse_failure_with_family() -> (CollectionDescription, Vec<Telemetry
             p95_ms: Some(50.),
             stddev_ms: 845_000.0_f64.sqrt(),
             network_send_us: None,
+            bytes_written: None,
             examples: vec![ClickHouseExecution {
                 tables: vec!["sales.orders".into()],
                 endpoint: Some("checkout".into()),
@@ -134,6 +135,8 @@ pub fn clickhouse_failure_with_family() -> (CollectionDescription, Vec<Telemetry
                     ended_us: 1735732780050000,
                 },
                 family: "941122".into(),
+                client: None,
+                statement: None,
                 outcome: "QueryFinish".into(),
                 exception_code: 0,
                 query_duration_ms: 50,
@@ -150,7 +153,8 @@ pub fn clickhouse_failure_with_family() -> (CollectionDescription, Vec<Telemetry
         family: "941122".into(),
         from: "2025-01-01T11:46:00Z".into(),
         until: header.observed_from.clone(),
-        population: ClickHousePopulation { executions: 20, elapsed_ms: 14000, families: 5 },
+        population: ClickHousePopulation { executions: 20, elapsed_ms: 14000, families: 5, parts: vec![] },
+        parts: vec![],
         first_seen: "2025-01-01T11:59:00Z".into(),
         last_seen: "2025-01-01T12:00:00Z".into(),
         sample: DefinitionPayload::sql_with_grammar(
@@ -193,6 +197,7 @@ pub fn clickhouse_incident_capture() -> (CollectionDescription, Vec<TelemetryRec
         exception_code: 6,
         read_rows: 1,
         written_rows: 0,
+        cpu_us: None,
     });
     let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
     header.records += 1;

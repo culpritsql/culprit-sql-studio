@@ -9,9 +9,9 @@ use pragmas::FilePragmas;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use culprit_model::{
-    Capability, Counter, Coverage, DatabaseIdentity, DatabaseLocation, Error, ErrorCode, Result, ServerInfo,
-    UtcInstant,
+    Capability, Coverage, DatabaseIdentity, DatabaseLocation, Error, ErrorCode, Result, ServerInfo, UtcInstant,
     catalog::{ColumnInfo, ForeignKey, IndexStat, TableStat},
+    error::{DatabaseFailure, FailureClass},
     i18n::Message,
     snapshot::{Environment, SnapshotBase, SnapshotBaseFields},
     snapshot_options::SnapshotOptions,
@@ -25,15 +25,14 @@ use crate::{
     foreign_keys::{self, BrokenForeignKeys},
     invalid,
     reads::{CATALOG_SOURCE, SIZES_SOURCE, STAT_SOURCE, STATISTICS_SOURCE},
-    session::{NativeRow, Session},
+    session::{FileSession, NativeRow, Session},
 };
 
-pub trait ScanSession: Session {
+pub trait ScanSession: FileSession {
     /// How long all reads of the whole file may take together. A rollback journal makes writers wait for them.
     fn allow_whole_file(&mut self, budget_ms: u32);
     /// Read in what is left of that time. [`ErrorCode::Timeout`] says that it ran out.
     fn read_whole_file(&mut self, sql: &str, parameters: &[&str]) -> Result<Vec<NativeRow>>;
-    fn wal_bytes(&self) -> Result<Counter>;
 }
 
 /// Only SQLite Knowledge constructs this settled value. The host supplies the saved format and union tag.
@@ -299,7 +298,13 @@ pub fn acquire(
 
 /// Why a read of the whole file has no result.
 pub fn whole_file_stopped(error: &Error) -> Message {
-    if error.code == ErrorCode::Timeout {
+    let class = error.diagnostic().and_then(|diagnostic| diagnostic.class);
+    // A locked file has the same code, but another reason.
+    let is_locked = matches!(
+        class,
+        Some(FailureClass::Database { kind: DatabaseFailure::Timeout | DatabaseFailure::Contention, .. })
+    );
+    if error.code == ErrorCode::Timeout && !is_locked {
         culprit_model::message!("provider.sqlite.sizes.reading_interrupted")
     } else {
         culprit_model::message!("provider.sqlite.sizes.reading_stopped", error = error.message_source())

@@ -6,7 +6,9 @@ use super::{
 use crate::activity::reads::held::blocking::RecordedWork;
 use crate::read_sources::activity::PAGE_WAIT_TARGETS;
 use crate::row::invalid_data;
-use culprit_model::{ActivityKey, Result, SharedResourceIdentity, StateSourceCoverage, locate_error};
+use culprit_model::{
+    ActivityKey, Result, SharedResourceIdentity, SourceFailure, StateSourceCoverage, coverage::WhyPartial, locate_error,
+};
 use culprit_protocol::activity::{
     ACTIVITY_SESSIONS_SOURCE, ActivityLock, ActivityWaitFocus, AskedChain, RequestPoint, RequestSession,
 };
@@ -124,7 +126,7 @@ impl PagePopulation {
             {
                 Ok(Self::SharedTempdb(resource.clone()))
             }
-            (CollectionSubject::Database, PagePopulationSelection::Paired { original, requests }, None) => {
+            (_, PagePopulationSelection::Paired { original, requests }, None) if subject.is_where(&original.target) => {
                 Ok(Self::Paired { original: Box::new(original.clone()), requests: requests.to_vec() })
             }
             _ => Err(invalid_data()),
@@ -142,7 +144,10 @@ impl PagePopulation {
             let ran = waiters.map(|others| asked_texts::recorded(focus.participant(), others));
             Ok(PageWaitLookup { ran, ..PageWaitLookup::for_wait(focus)? })
         };
-        Self::focused_with(subject, partition, focus.is_valid_for(subject), lookup)
+        // A question about a request that a poll of the whole server saw has no run of its own.
+        let seen = focus.participant();
+        let run = partition.or_else(|| seen.target.shared().map(|_| &seen.partition));
+        Self::focused_with(subject, run, focus.is_valid_for(subject), lookup)
     }
 
     fn focused_with(
@@ -173,12 +178,19 @@ pub struct PagePopulationRead {
     pub limited: bool,
     pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
     pub unread_tasks: Option<UnreadTasks>,
+    /// Why those who have waited for long may be missing from a cut list.
+    pub long_waits_failure: Option<SourceFailure>,
     pub focus: Option<PageWaitFocusCheck>,
 }
 
-/// Page reads establish only a point or a selected roster, never the entire population.
-pub(super) fn page_coverage(count: u32) -> StateSourceCoverage {
-    StateSourceCoverage::observed(PAGE_WAIT_TARGETS.id.into(), count, false)
+/// Page reads establish only a point or a selected roster, never the entire population. `usually` says which of the two, if
+/// the read asked for the tasks as well.
+pub(super) fn page_coverage(count: u32, usually: WhyPartial, unread: Option<UnreadTasks>) -> StateSourceCoverage {
+    let why = match unread {
+        Some(UnreadTasks::ManyLockWaits) => WhyPartial::TooCostly,
+        Some(UnreadTasks::RightMissing) | None => usually,
+    };
+    StateSourceCoverage::partial(PAGE_WAIT_TARGETS.id.into(), count, why)
 }
 
 /// A page read never covers a whole server, but it sees every waiting task of the requests that it asks about, unless
@@ -215,8 +227,11 @@ impl PagePopulationRead {
         }
         let alone = usize::from(self.focus.as_ref().is_some_and(|check| check.page.is_some()));
         let count = u32::try_from(snapshot.observations.len() + alone).map_err(|_| invalid_data())?;
-        let hidden = self.unread_tasks.and_then(UnreadTasks::failure);
-        let mut coverage = page_coverage(count).with_failure(hidden).with_unread_counts(self.unread_counts.clone());
+        let failure = self.unread_tasks.and_then(UnreadTasks::failure).or_else(|| self.long_waits_failure.clone());
+        let usually = if self.focus.is_some() { WhyPartial::OnlyAsked } else { WhyPartial::OneMoment };
+        let mut coverage = page_coverage(count, usually, self.unread_tasks)
+            .with_failure(failure)
+            .with_unread_counts(self.unread_counts.clone());
         coverage.stopped = self.stopped();
         Ok(coverage)
     }
@@ -234,7 +249,8 @@ impl PagePopulationRead {
 /// The host authenticates the parent receipt. The reader needs only these original native coordinates.
 pub struct PageWaitLookup {
     pub origin: NativeRequestOrigin,
-    pub epoch: String,
+    /// `None` if the server hid it from the poll.
+    pub epoch: Option<String>,
     pub query_hash: Option<String>,
     pub wait_type: String,
     pub resource: culprit_model::wait_resources::ObservedWaitResource,
@@ -489,6 +505,7 @@ mod tests {
             },
             limited,
             unread_tasks,
+            long_waits_failure: None,
             focus: None,
             unread_counts: Vec::new(),
         }
@@ -506,6 +523,23 @@ mod tests {
         assert_eq!(read(false, Some(RightMissing)), (Some(CollectionStop::SourceUnavailable), denied));
         assert_eq!(read(false, Some(ManyLockWaits)), (Some(CollectionStop::Pressure), None));
         assert_eq!(read(false, None), (None, None));
+    }
+
+    /// Neither is the whole list of who waits for pages. Of a question about one request nobody can expect that.
+    #[test]
+    fn a_page_read_says_whether_it_was_about_one_request_or_only_one_moment() {
+        let asked = || PageWaitFocusCheck {
+            observed_from: "2026-01-01T00:00:00Z".into(),
+            observed_until: "2026-01-01T00:00:01Z".into(),
+            request: PageWaitRequestState::SameStatement,
+            wait: PageWaitRelation::NoLongerObserved,
+            page: None,
+            texts: None,
+        };
+        for (focus, why) in [(None, WhyPartial::OneMoment), (Some(asked()), WhyPartial::OnlyAsked)] {
+            let read = PagePopulationRead { focus, ..population_read(false, None) };
+            assert_eq!(read.coverage().unwrap().why_partial, Some(why));
+        }
     }
 
     #[test]
@@ -542,7 +576,7 @@ mod tests {
                 code: None,
             }
             .into_owned(),
-            epoch: "2026-01-01T00:00:00Z".into(),
+            epoch: Some("2026-01-01T00:00:00Z".into()),
             query_hash: Some("0x01".into()),
             wait_type: "PAGELATCH_EX".into(),
             resource: ObservedWaitResource { kind: WaitResourceKind::MemoryPage, native: NativeIdentity::new("2:1:1") },

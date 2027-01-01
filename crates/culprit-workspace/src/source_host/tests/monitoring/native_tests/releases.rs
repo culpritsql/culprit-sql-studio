@@ -5,7 +5,7 @@ use super::*;
 const CONNECTION: &str = "owned-builtin-pg-release";
 
 #[tokio::test]
-#[ignore = "requires an owned PostgreSQL 14, 15, 16, 17 or 18 server with pg_stat_statements"]
+#[ignore = "requires an owned PostgreSQL 14, 15, 16, 17, 18 or 19 server with pg_stat_statements"]
 async fn a_standard_collector_polls_a_server_of_every_release_that_its_baselines_are_approved_for() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().canonicalize().unwrap();

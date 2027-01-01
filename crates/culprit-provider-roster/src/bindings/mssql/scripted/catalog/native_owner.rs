@@ -31,23 +31,19 @@ fn native_owner(edition: i64, row: NativeRow) -> Replies {
     ]
 }
 
-pub(super) fn replies(read: CatalogRead, edition: i64, before: NativeRow, after: NativeRow) -> Replies {
+pub(super) fn replies(read: DeclaredRead, edition: i64, before: NativeRow, after: NativeRow) -> Replies {
     let mut replies = vec![Ok(vec![NativeRow::of(&[("edition", Val::Int(edition))])])];
     replies.extend(native_owner(edition, before));
-    if read != CatalogRead::IndexOperations {
-        replies.push(Ok(vec![native::clock(FROM)]));
-    }
+    replies.push(Ok(vec![native::clock(FROM)]));
     replies.push(Ok(vec![instance_pressure()]));
-    replies.extend(native::catalog_layout(read).map(Ok));
-    replies.extend((0..native::statements(read)).map(|_| Ok(vec![instance_pressure()])));
+    replies.extend(read.layout().map(Ok));
+    replies.extend((0..read.statements()).map(|_| Ok(vec![instance_pressure()])));
     replies.extend(native_owner(edition, after));
-    if read != CatalogRead::IndexOperations {
-        replies.push(Ok(vec![native::clock(UNTIL)]));
-    }
+    replies.push(Ok(vec![native::clock(UNTIL)]));
     replies
 }
 
-fn source(read: CatalogRead, script: StreamScript, budget: CollectionBudget) -> (Source, Arc<ReadTrace>) {
+fn source(read: DeclaredRead, script: StreamScript, budget: CollectionBudget) -> (Source, Arc<ReadTrace>) {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(catalog_dataset(read)),
@@ -56,10 +52,10 @@ fn source(read: CatalogRead, script: StreamScript, budget: CollectionBudget) -> 
     bind(read, &request, script)
 }
 
-async fn completes(read: CatalogRead, edition: i64, writable: bool) {
+async fn completes(read: DeclaredRead, edition: i64, writable: bool) {
     let script = StreamScript {
         replies: replies(read, edition, authority(edition, writable, FROM), authority(edition, writable, UNTIL)),
-        batches: vec![batch(native::row(read), true)],
+        batches: vec![batch(read.row(), true)],
         generation: Some(1),
         ..Default::default()
     };
@@ -88,10 +84,10 @@ async fn completes(read: CatalogRead, edition: i64, writable: bool) {
         completed.observation,
         SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::LocalResource { .. }), scope: None, .. }
     ));
-    let statements = native::statements(read);
+    let statements = read.statements();
     assert_eq!(trace.stream_count(), statements);
-    let index_access_probe = u32::from(read == CatalogRead::Indexes);
-    assert!(source.query_count() + SESSION_SETUP_QUERIES <= 11 + index_access_probe + 2 * statements);
+    let layout = u32::from(read.layout().is_some());
+    assert!(source.query_count() + SESSION_SETUP_QUERIES <= 11 + layout + 2 * statements);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
 }
@@ -101,16 +97,16 @@ async fn every_catalog_uses_the_same_stream_and_decoders_under_exact_boxed_or_ma
     for edition in [2, 3, 4, 8] {
         for writable in [true, false] {
             for read in [
-                CatalogRead::Tables,
-                CatalogRead::Indexes,
-                CatalogRead::IndexOperations,
-                CatalogRead::Partitions,
-                CatalogRead::Columns,
-                CatalogRead::Statistics,
-                CatalogRead::ForeignKeys,
-                CatalogRead::CheckConstraints,
-                CatalogRead::Objects,
-                CatalogRead::Triggers,
+                DeclaredRead::Tables,
+                DeclaredRead::Indexes,
+                DeclaredRead::IndexOperations,
+                DeclaredRead::Partitions,
+                DeclaredRead::Columns,
+                DeclaredRead::Statistics,
+                DeclaredRead::ForeignKeys,
+                DeclaredRead::CheckConstraints,
+                DeclaredRead::Objects,
+                DeclaredRead::Triggers,
             ] {
                 completes(read, edition, writable).await;
             }
@@ -130,12 +126,12 @@ async fn changed_file_recovery_creation_member_process_role_or_transport_cannot_
         ] {
             let after = replace(&authority(edition, true, UNTIL), &[(field, value)]);
             let script = StreamScript {
-                replies: replies(CatalogRead::Tables, edition, authority(edition, true, FROM), after),
-                batches: vec![batch(native::row(CatalogRead::Tables), true)],
+                replies: replies(DeclaredRead::Tables, edition, authority(edition, true, FROM), after),
+                batches: vec![batch(DeclaredRead::Tables.row(), true)],
                 generation: Some(1),
                 ..Default::default()
             };
-            let (mut source, _) = source(CatalogRead::Tables, script, CollectionBudget::default());
+            let (mut source, _) = source(DeclaredRead::Tables, script, CollectionBudget::default());
             source.describe().await.unwrap();
             source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
             assert_eq!(
@@ -147,7 +143,7 @@ async fn changed_file_recovery_creation_member_process_role_or_transport_cannot_
         }
         for change in ["member", "process", "transport"] {
             let mut data =
-                replies(CatalogRead::Tables, edition, authority(edition, true, FROM), authority(edition, true, UNTIL));
+                replies(DeclaredRead::Tables, edition, authority(edition, true, FROM), authority(edition, true, UNTIL));
             if change == "member" {
                 let Ok(rows) = &data[8] else { panic!() };
                 data[8] = Ok(vec![replace(&rows[0], &[("server_name", Val::Text("different-member".into()))])]);
@@ -156,12 +152,12 @@ async fn changed_file_recovery_creation_member_process_role_or_transport_cannot_
             }
             let script = StreamScript {
                 replies: data,
-                batches: vec![batch(native::row(CatalogRead::Tables), true)],
+                batches: vec![batch(DeclaredRead::Tables.row(), true)],
                 generation: Some(1),
                 change_generation_at: (change == "transport").then_some(10),
                 ..Default::default()
             };
-            let (mut source, _) = source(CatalogRead::Tables, script, CollectionBudget::default());
+            let (mut source, _) = source(DeclaredRead::Tables, script, CollectionBudget::default());
             source.describe().await.unwrap();
             source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
             assert_eq!(
@@ -177,20 +173,20 @@ async fn changed_file_recovery_creation_member_process_role_or_transport_cannot_
 #[tokio::test]
 async fn missing_native_owner_role_or_transport_stops_before_pressure_layout_and_stream() {
     for field in ["database_file_guid", "database_guid", "recovery_fork_guid", "updateability"] {
-        let mut data = replies(CatalogRead::Tables, 8, authority(8, true, FROM), authority(8, true, UNTIL));
+        let mut data = replies(DeclaredRead::Tables, 8, authority(8, true, FROM), authority(8, true, UNTIL));
         data[3] = Ok(vec![replace(&authority(8, true, FROM), &[(field, Val::Null)])]);
         let script = StreamScript { replies: data, generation: Some(1), ..Default::default() };
-        let (mut source, trace) = source(CatalogRead::Tables, script, CollectionBudget::default());
+        let (mut source, trace) = source(DeclaredRead::Tables, script, CollectionBudget::default());
         assert!(source.describe().await.is_err(), "{field}");
         assert_eq!(source.query_count(), 4);
         assert_eq!(trace.stream_count(), 0);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
     let script = StreamScript {
-        replies: replies(CatalogRead::Tables, 8, authority(8, true, FROM), authority(8, true, UNTIL)),
+        replies: replies(DeclaredRead::Tables, 8, authority(8, true, FROM), authority(8, true, UNTIL)),
         ..Default::default()
     };
-    let (mut source, trace) = source(CatalogRead::Tables, script, CollectionBudget::default());
+    let (mut source, trace) = source(DeclaredRead::Tables, script, CollectionBudget::default());
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::SourceUnavailable);
     assert_eq!(source.query_count(), 4);
     assert_eq!(trace.stream_count(), 0);
@@ -200,16 +196,16 @@ async fn missing_native_owner_role_or_transport_stops_before_pressure_layout_and
 #[tokio::test]
 async fn hidden_initial_metadata_never_becomes_an_empty_catalog_and_lost_final_visibility_stays_partial() {
     for final_visibility in [false, true] {
-        let mut data = replies(CatalogRead::Tables, 8, authority(8, true, FROM), authority(8, true, UNTIL));
+        let mut data = replies(DeclaredRead::Tables, 8, authority(8, true, FROM), authority(8, true, UNTIL));
         let position = if final_visibility { 11 } else { 4 };
         data[position] = Ok(vec![replace(&native::clock(UNTIL), &[("metadata_visibility", Val::Int(0))])]);
         let script = StreamScript {
             replies: data,
-            batches: vec![batch(native::row(CatalogRead::Tables), true)],
+            batches: vec![batch(DeclaredRead::Tables.row(), true)],
             generation: Some(1),
             ..Default::default()
         };
-        let (mut source, trace) = source(CatalogRead::Tables, script, CollectionBudget::default());
+        let (mut source, trace) = source(DeclaredRead::Tables, script, CollectionBudget::default());
         if !final_visibility {
             assert_eq!(source.describe().await.unwrap_err().code, culprit_model::error::ErrorCode::PermissionDenied);
             assert_eq!(trace.stream_count(), 0);
@@ -232,17 +228,17 @@ async fn only_a_drained_single_stream_can_recheck_and_empty_scope_is_confirmed_w
         let batches = if empty {
             vec![Ok(ReadBatch { rows: vec![], complete: true })]
         } else {
-            vec![batch(native::row(CatalogRead::Tables), false), Ok(ReadBatch { rows: vec![], complete: true })]
+            vec![batch(DeclaredRead::Tables.row(), false), Ok(ReadBatch { rows: vec![], complete: true })]
         };
         let script = StreamScript {
-            replies: replies(CatalogRead::Tables, 8, authority(8, true, FROM), authority(8, true, UNTIL)),
+            replies: replies(DeclaredRead::Tables, 8, authority(8, true, FROM), authority(8, true, UNTIL)),
             batches,
             generation: Some(1),
             ..Default::default()
         };
         // A page waits for the next batch until it's full. The first row fills this one, so the server isn't done with it.
         let budget = CollectionBudget { page_rows: 1, ..CollectionBudget::default() };
-        let (mut source, trace) = source(CatalogRead::Tables, script, budget);
+        let (mut source, trace) = source(DeclaredRead::Tables, script, budget);
         let initial = source.describe().await.unwrap();
         let CollectionRead::Page { next_cursor, .. } =
             source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
@@ -275,9 +271,9 @@ async fn only_a_drained_single_stream_can_recheck_and_empty_scope_is_confirmed_w
 async fn foreign_rows_late_errors_and_a_caller_that_cannot_pay_final_proof_never_publish_complete_catalogs() {
     for case in ["foreign-row", "late-error", "caller-14"] {
         let row = if case == "foreign-row" {
-            replace(&native::row(CatalogRead::Tables), &[("database_id", Val::Int(6))])
+            replace(&DeclaredRead::Tables.row(), &[("database_id", Val::Int(6))])
         } else {
-            native::row(CatalogRead::Tables)
+            DeclaredRead::Tables.row()
         };
         let batches = if case == "late-error" {
             vec![Err(ScriptError::Stopped(CollectionStop::CancellationUnconfirmed))]
@@ -285,7 +281,7 @@ async fn foreign_rows_late_errors_and_a_caller_that_cannot_pay_final_proof_never
             vec![batch(row, true)]
         };
         let script = StreamScript {
-            replies: replies(CatalogRead::Tables, 8, authority(8, true, FROM), authority(8, true, UNTIL)),
+            replies: replies(DeclaredRead::Tables, 8, authority(8, true, FROM), authority(8, true, UNTIL)),
             batches,
             unconfirmed_shutdown: case == "late-error",
             generation: Some(1),
@@ -293,7 +289,7 @@ async fn foreign_rows_late_errors_and_a_caller_that_cannot_pay_final_proof_never
         };
         let budget =
             CollectionBudget { max_queries: if case == "caller-14" { 14 } else { 15 }, ..CollectionBudget::default() };
-        let (mut source, trace) = source(CatalogRead::Tables, script, budget);
+        let (mut source, trace) = source(DeclaredRead::Tables, script, budget);
         source.describe().await.unwrap();
         let page = source.read_page(TelemetryStream::OperationalSamples, None).await;
         let stop = if case == "caller-14" {
@@ -323,13 +319,13 @@ async fn foreign_rows_late_errors_and_a_caller_that_cannot_pay_final_proof_never
 
 #[tokio::test]
 async fn unsupported_boxed_profile_cannot_borrow_managed_or_azure_catalog_admission() {
-    let mut data = replies(CatalogRead::Tables, 3, authority(3, true, FROM), authority(3, true, UNTIL));
+    let mut data = replies(DeclaredRead::Tables, 3, authority(3, true, FROM), authority(3, true, UNTIL));
     let Ok(platform) = &mut data[1] else { panic!() };
-    platform[0] = replace(&platform[0], &[("major", Val::Text("17".into()))]);
+    platform[0] = replace(&platform[0], &[("major", Val::Text("13".into()))]);
     let Ok(before) = &mut data[3] else { panic!() };
-    before[0] = replace(&before[0], &[("major", Val::Int(17))]);
+    before[0] = replace(&before[0], &[("major", Val::Int(13))]);
     let script = StreamScript { replies: data, generation: Some(1), ..Default::default() };
-    let (mut source, trace) = source(CatalogRead::Tables, script, CollectionBudget::default());
+    let (mut source, trace) = source(DeclaredRead::Tables, script, CollectionBudget::default());
     assert_eq!(source.describe().await.unwrap_err().code, culprit_model::error::ErrorCode::Unsupported);
     assert_eq!(source.query_count(), 4);
     assert_eq!(trace.stream_count(), 0);

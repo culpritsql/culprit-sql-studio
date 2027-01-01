@@ -5,7 +5,7 @@ use crate::retained_synthesis::collected_evidence::{catalogs::CatalogContext, cr
 use crate::telemetry::TelemetryRecord;
 use culprit_evidence::original_projection::finding::{FindingEvidence, FindingLinks, OperationalEvidence};
 use culprit_model::resources::OpenTransaction;
-use culprit_protocol::{AnalyzedHour, derived_diagnosis::DerivedFindingScope};
+use culprit_protocol::derived_diagnosis::DerivedFindingScope;
 
 pub(super) fn supports(original: &NativeProjection<'_>) -> bool {
     crate::retained_synthesis::collected_evidence::supports_operational(original)
@@ -29,7 +29,8 @@ pub(super) fn findings(
         context.engine.roster(),
         context.engine.owner(),
     )?;
-    context.hours.extend(analysis.hours.iter().cloned().map(AnalyzedHour::from));
+    context.hours.extend(analysis.hours.iter().cloned());
+    context.storage_users = analysis.storage_users;
     let cleanup = analysis.report.snapshot.pressure.as_ref().and_then(|pressure| pressure.oldest_transaction.as_ref());
     context.project(
         DerivedFindingScope::Operational,

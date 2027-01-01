@@ -1,6 +1,6 @@
 use super::super::{
     holders::tests::{amount, holder, waiter},
-    tests::{FIRST, LATER, case, seen},
+    tests::{FIRST, LATER, case, saved, seen},
 };
 use super::*;
 use crate::{blocking::made_up_engine::ANYBODY, case::JudgedCase};
@@ -11,7 +11,7 @@ fn holders(count: u32, held: &DerivedHolding, at: &str) -> Vec<DerivedParticipan
 }
 
 fn headline(judged: &JudgedCase) -> String {
-    judged.verdict.headline.as_ref().unwrap().render()
+    saved(judged.verdict.headline.as_ref().unwrap())
 }
 
 fn counts(judged: &JudgedCase) -> Vec<(Role, u32)> {

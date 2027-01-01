@@ -15,6 +15,11 @@ use culprit_protocol::{
 };
 use culprit_yugabyte_host::native::YugabyteProvider;
 
+#[path = "node_work.rs"]
+mod node_work;
+#[path = "scripted_rows.rs"]
+mod scripted_rows;
+
 fn spec() -> ConnectionSpec {
     let mut spec = ConnectionSpec {
         engine: Some(engine_ids::YUGABYTE),

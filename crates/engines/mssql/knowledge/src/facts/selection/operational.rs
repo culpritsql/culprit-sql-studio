@@ -5,6 +5,7 @@ use crate::{
     authority::invalid,
     dataset::MssqlDataset,
     facts::{MssqlFact, snapshot::SnapshotSample},
+    reads::{DeclaredRead, scopes_of_reads},
     request_work::compiler::focus::CompilerEvidence,
     resources::{performance::DatabaseCounterRead, sample::ResourceSample},
     suspect_pages::PageHistorySample,
@@ -36,19 +37,15 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
         target: &culprit_protocol::CollectionTarget,
         sample: &culprit_protocol::ObservedSample<'_>,
     ) -> bool {
-        use crate::{
-            catalog::capture::CatalogRead, memory_failures::MemoryFailureSnapshot, read_sources,
-            source_read::logical::LogicalRead,
-        };
+        use crate::source_read::logical::LogicalRead;
         if !sample.is_plain() {
             return false;
         }
         let source = sample.source.as_str();
+        if let Some(read) = DeclaredRead::of(DatasetFields::Native(dataset)) {
+            return self.declared_read() == Some(read) && source == read.source() && read.asks_about(target);
+        }
         match (dataset, self) {
-            (MssqlDataset::MemoryFailures, Self::MssqlOutOfMemory(_)) => {
-                source == read_sources::resources::MEMORY_FAILURES.id
-                    && MemoryFailureSnapshot::retained_resource(target).is_some()
-            }
             (MssqlDataset::QueryCompilation, Self::MssqlQueryCompilation(_)) => {
                 source == LogicalRead::QueryCompilation.source() && target.database().is_some()
             }
@@ -56,47 +53,8 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
                 source == LogicalRead::HyperscaleLogComponents.source()
                     && target.database().is_some_and(|database| point.fits_database(database))
             }
-            (MssqlDataset::IndexOperations, Self::MssqlIndexOperations(_)) => {
-                source == CatalogRead::IndexOperations.source() && target.database().is_some()
-            }
-            (MssqlDataset::MissingIndexes, Self::MssqlMissingIndex(_)) => {
-                source == read_sources::catalog::MISSING_INDEXES.id && target.database().is_some()
-            }
             // The row belongs to another dataset, or to one whose scope or question says which rows it holds.
-            (
-                MssqlDataset::Cdc
-                | MssqlDataset::ChangeFeed
-                | MssqlDataset::BackupHistory
-                | MssqlDataset::ColumnstoreRowgroups
-                | MssqlDataset::TableMemory
-                | MssqlDataset::FullTextPopulations
-                | MssqlDataset::NumaNodes
-                | MssqlDataset::ProcessCpu
-                | MssqlDataset::DatabasePerformanceCounters
-                | MssqlDataset::SuspectPages
-                | MssqlDataset::HyperscaleLogComponents
-                | MssqlDataset::WaitCounters
-                | MssqlDataset::PlanCacheSummary
-                | MssqlDataset::CacheEntryMemory
-                | MssqlDataset::Tuning
-                | MssqlDataset::StatementGrants
-                | MssqlDataset::CurrentRequestMemory
-                | MssqlDataset::PageWaitTargets
-                | MssqlDataset::PageWaitWriters
-                | MssqlDataset::PageTaskHolders
-                | MssqlDataset::TaskSpace
-                | MssqlDataset::MemoryFailures
-                | MssqlDataset::IndexOperations
-                | MssqlDataset::MissingIndexes
-                | MssqlDataset::QueryCompilation
-                | MssqlDataset::CompilerAdmission
-                | MssqlDataset::WorkerStarvation
-                | MssqlDataset::BlockingStatements
-                | MssqlDataset::CurrentExecutionProfile
-                | MssqlDataset::CachedRuntime
-                | MssqlDataset::CachedDefinitions,
-                _,
-            ) => false,
+            _ => false,
         }
     }
 
@@ -117,10 +75,7 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
             Self::MssqlCleanupHorizon(_) | Self::MssqlPersistentVersionStore(_) => {
                 matches!(dataset, DatasetFields::Cleanup | DatasetFields::Operational)
             }
-            _ => {
-                self.cache_measurement().map(|read| read.dataset()).or_else(|| self.retained_catalog_dataset())
-                    == Some(dataset)
-            }
+            _ => self.only_dataset() == Some(dataset),
         }
     }
 
@@ -199,10 +154,7 @@ where
             Self::MssqlAgentJobsScope { metadata } => row
                 .agent_sample()
                 .is_some_and(|sample| bounds().is_some_and(|window| sample.row.fits(metadata, sample.source, &window))),
-            Self::BackupHistoryScope { .. }
-            | Self::TableMemoryScope { .. }
-            | Self::ColumnstoreRowgroupsScope { .. }
-            | Self::FullTextPopulationsScope { .. } => row
+            Self::BackupHistoryScope { .. } | scopes_of_reads!() => row
                 .native_fact()
                 .is_some_and(|point| self.selected_read(snapshot, source).is_ok_and(|read| read.contains(point))),
             Self::DatabasePerformanceCountersScope { .. } => row.counter_set().is_some_and(|sample| {

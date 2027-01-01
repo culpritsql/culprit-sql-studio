@@ -9,6 +9,23 @@ pub use crate::activity::FRAME_CLOCK;
 /// poll or a memory investigation has to show.
 pub const LOOP_JOINS_ONLY: &str = "OPTION(MAXDOP 1, LOOP JOIN)";
 
+/// SQL Server keeps rows for a second look in tempdb, unless the statement forbids it. A question about waits for a page of
+/// tempdb would then wait there itself. The first relation of the statement is read once, and each of the others is asked for
+/// one row after the other.
+pub const NO_SPOOLS: &str = "OPTION(MAXDOP 1,LOOP JOIN,FORCE ORDER,NO_PERFORMANCE_SPOOL)";
+
+/// These reads say who waits for a page of tempdb and who fills it. So they have to answer when nobody gets a page there.
+#[cfg(any(test, feature = "native-test-support"))]
+pub const WITHOUT_TEMPDB: [&str; 7] = [
+    "mssql.page-wait-targets",
+    "mssql.page-wait-tasks",
+    "mssql.shared-tempdb-page-wait-targets",
+    "mssql.focused-page-wait",
+    "mssql.focused-shared-tempdb-page-wait",
+    "mssql.focused-page-task-holders",
+    "mssql.task-space",
+];
+
 /// Context and visibility are identical for the ordinary activity and explicit request-resource profiles.
 pub fn frame_query(rows: &str, identity: IdentityDetail) -> String {
     format!("{FRAME_CLOCK}{}", frame_select_with_context(rows, identity, ""))
@@ -16,6 +33,10 @@ pub fn frame_query(rows: &str, identity: IdentityDetail) -> String {
 
 /// Context columns remain present even when OUTER APPLY returns no activity rows.
 pub fn frame_select_with_context(rows: &str, identity: IdentityDetail, context_columns: &str) -> String {
+    frame_select(rows, identity, context_columns, LOOP_JOINS_ONLY)
+}
+
+fn frame_select(rows: &str, identity: IdentityDetail, context_columns: &str, hints: &str) -> String {
     let (identity_columns, identity_join) = match identity {
         IdentityDetail::Endpoint => {
             ("CAST(NULL AS varchar(36)) AS incarnation,CAST(NULL AS varchar(36)) AS physical_incarnation", "")
@@ -44,7 +65,7 @@ pub fn frame_select_with_context(rows: &str, identity: IdentityDetail, context_c
 FROM (SELECT {current_database_name} AS database_name) d
 {identity_join}
 OUTER APPLY ({rows}) a
- {LOOP_JOINS_ONLY}"#,
+ {hints}"#,
         replica_id = crate::replica::ID_EXPRESSION,
         catalog_predicate = crate::database_identity::catalog::predicate(""),
         current_database_name = crate::database_identity::catalog::CURRENT_DATABASE_NAME
@@ -58,20 +79,22 @@ pub fn request_frame_query(rows: &str, identity: IdentityDetail) -> String {
 }
 
 pub fn request_frame_select_with_context(rows: &str, identity: IdentityDetail, context_columns: &str) -> String {
-    let context = format!("{} AS request_page_server_read_capability,{context_columns}", page_server_reads::CAPABILITY);
-    frame_select_with_context(rows, identity, &context)
+    frame_select_with_context(rows, identity, &with_capability(context_columns))
 }
 
-/// What the statement of a poll may ask for, and not every server has.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct RequestFields {
-    pub page_server_reads: Availability,
-    /// What Query Store calls the running statement.
-    pub statement_names: bool,
+/// The same for a question that has to answer while tempdb has no page to give.
+pub fn request_frame_without_tempdb(rows: &str, identity: IdentityDetail, context_columns: &str) -> String {
+    frame_select(rows, identity, &with_capability(context_columns), NO_SPOOLS)
 }
-impl RequestFields {
-    /// Every server has the other fields.
-    pub const COMMON: Self = Self { page_server_reads: Availability::Unknown, statement_names: false };
+
+fn with_capability(context_columns: &str) -> String {
+    format!("{} AS request_page_server_read_capability,{context_columns}", page_server_reads::CAPABILITY)
+}
+
+/// Where a request works, as [`super::roster::Presence::in_row`] reads it. `of_a_server` holds in a question about a whole
+/// server, where the connected database says nothing about a request.
+pub(crate) fn scope_of_request(of_a_server: &str) -> String {
+    format!("CASE WHEN {of_a_server} THEN 6 WHEN r.database_id=DB_ID() THEN 1 ELSE 5 END AS scope_basis")
 }
 
 /// One request projection and decoder own generations, waits, application context and guarded SQL locators.
@@ -88,12 +111,12 @@ pub fn request_columns(availability: Availability) -> String {
 /// The second statement of a poll: what the sessions that the third parameter names are doing.
 ///
 /// Each of them finds its request and its blocker by the number, so this costs the same however many others there are.
-pub fn chosen_sessions(identity: IdentityDetail, fields: RequestFields) -> String {
-    request_frame_query(&chosen_rows(fields, "", ""), identity)
+pub fn chosen_sessions(identity: IdentityDetail, page_server_reads: Availability) -> String {
+    request_frame_query(&chosen_rows(page_server_reads, "", ""), identity)
 }
 
 /// The same with columns of another relation. `b` is the session that holds a request up.
-pub fn chosen_rows(fields: RequestFields, extra_columns: &str, extra_relation: &str) -> String {
+pub fn chosen_rows(page_server_reads: Availability, extra_columns: &str, extra_relation: &str) -> String {
     format!(
         r#"SELECT {columns},{session_context}{extra_columns}
  FROM sys.dm_exec_sessions s
@@ -101,7 +124,10 @@ pub fn chosen_rows(fields: RequestFields, extra_columns: &str, extra_relation: &
  LEFT LOOP JOIN sys.dm_exec_sessions b ON b.session_id=r.blocking_session_id{extra_relation}
  WHERE SUBSTRING(@P3,s.session_id,1)='1'
 "#,
-        columns = request_columns(fields.page_server_reads),
-        session_context = super::session_context::columns(fields.statement_names),
+        columns = request_columns(page_server_reads),
+        session_context = super::session_context::columns(),
     )
 }
+
+#[cfg(test)]
+mod tests;

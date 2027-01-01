@@ -1,0 +1,31 @@
+# What the trial of an incident for all engines finds today. It fails when a gap opens, and also when one closes: then name
+# the guard that notices it, so the gap can't come back.
+hand_edits = 13
+
+# Hand edits outside the package that decides about incidents.
+[outside]
+# A measure that the hours of a statement didn't have yet: its name and where the ledger has it.
+"crates/culprit-model" = { now = 2 }
+# The name of the incident.
+"crates/culprit-protocol" = { now = 1 }
+# What each engine asks about it, and which of its reads shows it.
+"crates/engines" = { now = 5 }
+# The test in which it happens.
+"crates/culprit-workspace" = { now = 1 }
+
+[noticed_by]
+"abandoned halfway" = "compiler"
+measure = "compiler"
+measure-work = "compiler"
+trigger = "compiler"
+clickhouse = "compiler"
+mssql = "compiler"
+mysql = "compiler"
+postgres = "compiler"
+yugabyte = "compiler"
+incident = "compiler"
+module = "compiler"
+registration = "compiler"
+english = "message keys"
+proof = "compiler"
+generate = "catalog ownership"

@@ -25,7 +25,7 @@ fn original_requests() -> Vec<ActivityRequestSelector> {
     selectors(&[page_wait(42, "PAGELATCH_EX", "7:1:4144")])
 }
 
-fn selectors(rows: &[NativeRow]) -> Vec<ActivityRequestSelector> {
+pub(super) fn selectors(rows: &[NativeRow]) -> Vec<ActivityRequestSelector> {
     let mut requests = rows
         .iter()
         .map(|row| {
@@ -109,6 +109,22 @@ async fn unknown_original_does_no_native_work_and_unknown_current_role_does_not_
     assert_eq!(native.close().await, SourceShutdown::Quiescent);
 }
 
+/// 64 others that wait for a page would otherwise take the whole list.
+#[tokio::test]
+async fn a_list_about_known_requests_has_no_room_for_others() {
+    let mut native = reader(successful_replies(vec![page_wait(42, "PAGELATCH_EX", "7:1:4144")]));
+    native.capture_paired_page_wait_targets(&original_context(), &original_requests()).await.unwrap();
+    let asked = &native.session().calls[1];
+    let SqlParameter::Text(sessions) = &asked.parameters[1] else { panic!("the sessions have to be named") };
+    assert_eq!(sessions, ".42.");
+    for named in [
+        "CHARINDEX('.'+CONVERT(varchar(11),session_id)+'.',@P2)>0",
+        "CHARINDEX('.'+CONVERT(varchar(11),r.session_id)+'.',@P2)>0",
+    ] {
+        assert!(asked.sql.contains(named), "{named}");
+    }
+}
+
 fn assert_no_deep_reads(reader: &ActivityReader<FakeRead>) {
     assert!(reader.session().calls.iter().all(|call| {
         !call.sql.contains("sys.dm_db_page_info(")
@@ -188,12 +204,13 @@ async fn all_eligible_original_siblings_share_one_bounded_capture_without_enrich
 #[tokio::test]
 async fn a_broad_native_row_limit_remains_partial_after_unrelated_requests_are_filtered() {
     let current = (100..=164).map(|session| page_wait(session, "PAGELATCH_EX", "7:1:4144")).collect();
-    let mut native = reader(vec![Ok(vec![context()]), Ok(current), Ok(vec![context()])]);
+    let nobody_waited_for_long = vec![context()];
+    let mut native = reader(vec![Ok(vec![context()]), Ok(current), Ok(nobody_waited_for_long), Ok(vec![context()])]);
     let capture = native.capture_paired_page_wait_targets(&original_context(), &original_requests()).await.unwrap();
     assert!(capture.snapshot.observations.is_empty());
     assert!(capture.limited, "filtering a bounded prefix cannot establish full original-request visibility");
     assert_no_deep_reads(&native);
-    assert_eq!(native.query_count(), 3);
+    assert_eq!(native.query_count(), 4);
     assert_eq!(native.close().await, SourceShutdown::Quiescent);
 }
 

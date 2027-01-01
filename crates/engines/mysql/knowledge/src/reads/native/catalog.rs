@@ -1,7 +1,7 @@
 //! Allowlisted catalog projections. Defaults, histogram values and stored program bodies are never metadata.
 use super::*;
 pub use crate::catalog::Kind;
-use crate::catalog::{CatalogRow, IndexPart};
+use crate::catalog::{CatalogRow, IndexPart, NO_TABLE};
 use crate::reads::Flavor;
 use culprit_model::Counter;
 use culprit_model::catalog::CatalogEvidence;
@@ -27,6 +27,8 @@ fn optional_flag(row: &Rec, name: &str, yes: &str, no: &str) -> Result<Option<bo
 /// What the rows of one index say, one for each of its columns.
 fn decode_index(kind: Kind, rows: &[Rec]) -> Result<CatalogRow> {
     let first = rows.first().ok_or_else(invalid)?;
+    // If MySQL 8 couldn't open the table, the numbers of the other columns are 0.
+    let has_estimates = first.unsigned("cardinality")? != Some(NO_TABLE);
     let columns = rows.iter().map(|row| {
         for of_index in ["table_name", "index_name", "non_unique", "index_type", "visible"] {
             if row.native_text(of_index)? != first.native_text(of_index)? {
@@ -39,7 +41,7 @@ fn decode_index(kind: Kind, rows: &[Rec]) -> Result<CatalogRow> {
             descending: optional_flag(row, "collation", "D", "A")?,
             prefix_length: count(row, "sub_part")?,
         };
-        Ok((part, count(row, "cardinality")?))
+        Ok((part, count(row, "cardinality")?.filter(|_| has_estimates)))
     });
     let index = CatalogRow::Index {
         table: super::text(first, "table_name")?,
@@ -135,6 +137,35 @@ pub fn decode_declared(kind: Kind, row: &Rec) -> Result<CatalogRow> {
     decoded.valid_for(kind).then_some(decoded).ok_or_else(invalid)
 }
 
+/// The table that a row of the server is about. Next to the next number of a column, its schema stands in front of it.
+pub(crate) fn table_of(kind: Kind, row: &Rec, database: &str) -> Result<String> {
+    let name = super::text(row, if kind == Kind::Tables { "name" } else { "table_name" })?;
+    if kind != Kind::Sequences {
+        return Ok(name);
+    }
+    let table = name.strip_prefix(database).and_then(|name| name.strip_prefix('.')).ok_or_else(invalid)?;
+    Ok(table.to_owned())
+}
+
+/// The table that this row only names, because the server couldn't open it.
+pub(crate) fn unopened(kind: Kind, row: &Rec, database: &str) -> Result<Option<String>> {
+    let has_no_numbers = || {
+        let says = |name, number| Ok::<_, Error>(row.unsigned(name)? == Some(number));
+        Ok::<_, Error>(says("row_estimate", NO_TABLE)? && says("data_bytes", 0)?)
+    };
+    match kind {
+        Kind::Tables if row.native_text("engine")?.is_none() || has_no_numbers()? => super::text(row, "name").map(Some),
+        Kind::Partitions if has_no_numbers()? => super::text(row, "table_name").map(Some),
+        Kind::Sequences => match (row.native_text("unopened")?, row.native_text("next_value")?) {
+            (None, Some(_)) => Ok(None),
+            (Some(table), _) => Ok(Some(table)),
+            // Each table of the list has a next number, so MySQL didn't open one without.
+            (None, None) => table_of(kind, row, database).map(Some),
+        },
+        _ => Ok(None),
+    }
+}
+
 /// `rows` are all that the server has about one object.
 pub fn retained(kind: Kind, rows: &[Rec], database: &str) -> Result<CatalogEvidence> {
     let (declared, row) = match rows {
@@ -145,10 +176,9 @@ pub fn retained(kind: Kind, rows: &[Rec], database: &str) -> Result<CatalogEvide
     kind.retained_row(database, &declared, |column| row.native_text(column))
 }
 
-pub use crate::catalog::{AUTO_INCREMENT_QUERY, columns_query, foreign_keys_query, tables_query};
-pub fn indexes_query(flavor: Flavor, version: &str, expressions: bool) -> String {
-    crate::catalog::indexes_query(flavor, version, expressions)
-}
+pub use crate::catalog::{
+    HeldTables, auto_increment_query, columns_query, foreign_keys_query, index_definitions_query, tables_query,
+};
 pub fn histogram_query(flavor: Flavor) -> String {
     crate::catalog::histogram_query(flavor)
 }
@@ -182,6 +212,27 @@ mod tests {
         assert_eq!(counters.len(), 2);
         assert_eq!(counters[0].value, MeasurementValue::count(9_007_199_254_740_993));
         assert_eq!(counters[1].value, MeasurementValue::count(0));
+    }
+
+    /// MySQL 8 gives a table that it couldn't open the largest number of rows and no bytes. A full table with an estimate like
+    /// that, or an empty one, isn't such a table.
+    #[test]
+    fn only_a_table_with_the_largest_number_of_rows_and_no_bytes_was_not_opened() {
+        for (rows, bytes, was_opened) in
+            [(NO_TABLE, 0_u64, false), (NO_TABLE, 16_384, true), (0, 0, true), (12, 16_384, true)]
+        {
+            let row = Rec::from_values(vec![
+                ("name", "orders".into()),
+                ("table_name", "orders".into()),
+                ("engine", "InnoDB".into()),
+                ("row_estimate", rows.into()),
+                ("data_bytes", bytes.into()),
+            ]);
+            for kind in [Kind::Tables, Kind::Partitions] {
+                let named = unopened(kind, &row, "shop").unwrap();
+                assert_eq!(named.is_none(), was_opened, "{kind:?} with {rows} rows and {bytes} bytes: {named:?}");
+            }
+        }
     }
 
     #[test]

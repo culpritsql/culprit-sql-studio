@@ -34,6 +34,7 @@ pub(crate) fn first() -> DiagnosticRevision {
         measurement_scope: culprit_model::MeasurementScope::Database,
         native_epoch: Some("native-process".into()),
         only_writer: false,
+        hidden_start: None,
     };
     let reference = DiagnosticEvidenceRef {
         origin: Default::default(),

@@ -1,7 +1,7 @@
 //! Verify the original backup history through the installed SQL Server registration.
 
 use culprit_core::telemetry::NativeDataset;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use super::{Captured, OwnedCaptures};
 use crate::mssql::telemetry::*;

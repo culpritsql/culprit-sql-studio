@@ -37,10 +37,10 @@ pub struct CacheEntryFrame {
 impl CacheEntryFrame {
     /// Selected cache objects never attest the whole plan cache population.
     pub fn observed_coverage(records: u32) -> culprit_model::StateSourceCoverage {
-        culprit_model::StateSourceCoverage::observed(
+        culprit_model::StateSourceCoverage::partial(
             crate::read_sources::query_store::CACHE_ENTRY_MEMORY.id.into(),
             records,
-            false,
+            culprit_model::coverage::WhyPartial::OnlyAsked,
         )
     }
 }
@@ -54,11 +54,6 @@ pub struct CacheEntryMemoryFocus {
 }
 
 impl CacheEntryMemoryFocus {
-    /// Cache entry memory investigations always apply to a writable connected database.
-    pub const fn investigation_database_writable(&self) -> Option<bool> {
-        Some(true)
-    }
-
     pub fn is_valid(&self) -> bool {
         let mut statements = BTreeSet::new();
         let mut entries = BTreeMap::new();

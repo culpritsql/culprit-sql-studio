@@ -36,6 +36,7 @@ mod normal_reads;
 mod owned_fixture;
 mod replication;
 mod retained_activity;
+mod scripted_rows;
 mod short_blocker;
 mod standby_errors;
 mod subscription;

@@ -7,7 +7,7 @@ use super::{
 use crate::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef,
     activity::{ActivitySession, CodeContent, NativeSessionDetails, PreviousRequest, RequestCode, RequestPoint},
-    derived_diagnosis::validation::{has_its_definition, valid_receipts},
+    derived_diagnosis::validation::{has_its_definition, is_measured, valid_receipts},
 };
 use culprit_model::{
     NativeIdentity, NativePlanIdentity, NativeQueryIdentity, Result,
@@ -18,7 +18,10 @@ use culprit_model::{
     locate_error,
     plan::{DefinitionPayload, sanitize_deadlock_identifier},
     redact::{REDACTED_PLACEHOLDER, public},
-    workload::family::{StatementFamily, StatementId},
+    workload::{
+        family::{StatementFamily, StatementId},
+        share::StorageUse,
+    },
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -369,8 +372,10 @@ impl DerivedStatement {
                     Some(DerivedHistoryMatch::Exact { query: found, evidence, .. }),
                 ) => query == found && has_its_definition(&self.sql, evidence),
                 (Some(DerivedStatementIdentity::Recorded(id)), history) => match history {
-                    Some(DerivedHistoryMatch::Recorded { family, evidence }) => {
-                        *id == family.id && has_its_definition(&self.sql, evidence)
+                    Some(DerivedHistoryMatch::Recorded { family, evidence, has_its_text }) => {
+                        let is_told =
+                            if *has_its_text { is_measured(evidence) } else { has_its_definition(&self.sql, evidence) };
+                        *id == family.id && is_told
                     }
                     _ => false,
                 },
@@ -446,6 +451,10 @@ pub enum DerivedHistoryMatch {
     Recorded {
         family: Box<StatementFamily>,
         evidence: Vec<DiagnosticEvidenceRef>,
+        /// The source writes the text next to the numbers, as a log of finished queries does. So no other row defines it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(as = "Option<bool>", optional)]
+        has_its_text: bool,
     },
 }
 
@@ -537,6 +546,8 @@ pub enum DerivedStatementSupport {
     OwnPlan,
     /// Most of the measured work has its hash. Whether all of it is this one statement isn't known.
     MeasuredWork,
+    /// It's one of the statements that needed the most of a storage that answered slowly.
+    UsedStorage { used: StorageUse },
     /// A check found the problem in this statement.
     FoundByCheck,
 }
@@ -556,6 +567,7 @@ impl DerivedStatementSupport {
             | Self::FoundByCheck => {}
             Self::InLastRequest { basis } => public(basis),
             Self::SeenOnObject { observed_at, evidence } => public((observed_at, evidence)),
+            Self::UsedStorage { used } => public(used),
         }
     }
 
@@ -573,6 +585,7 @@ impl DerivedStatementSupport {
             | Self::MeasuredWork
             | Self::FoundByCheck => true,
             Self::SeenOnObject { observed_at, evidence } => super::utc(observed_at) && cited(evidence),
+            Self::UsedStorage { used } => used.is_valid(),
         }
     }
 }
@@ -591,12 +604,20 @@ pub enum DerivedStatementProof {
     StatementReservation,
     /// The server opened the transaction for this one statement, nothing else ran in it, and it has what the others wait for.
     StatementTransaction { basis: DerivedLockBasis },
+    /// The transaction began with this statement, which still ran. So whatever the transaction keeps, it keeps for it.
+    WholeTransaction,
+    /// The server's log shows that it asked for exactly this, and that nothing has taken it back.
+    AskedForIt,
 }
 
 impl DerivedStatementProof {
     fn redact(&mut self) {
         match self {
-            Self::MeasuredWork | Self::RunningTask | Self::StatementReservation => {}
+            Self::MeasuredWork
+            | Self::RunningTask
+            | Self::StatementReservation
+            | Self::WholeTransaction
+            | Self::AskedForIt => {}
             Self::StatementTransaction { basis } => public(basis),
         }
     }
@@ -609,7 +630,7 @@ impl DerivedStatementProof {
 
     /// Only a statement that ran has a request, a task, a reservation or a transaction.
     fn fits_identity(&self, identity: &DerivedStatementIdentity) -> bool {
-        matches!(self, Self::MeasuredWork) || matches!(identity, DerivedStatementIdentity::Native(_))
+        matches!(self, Self::MeasuredWork | Self::AskedForIt) || matches!(identity, DerivedStatementIdentity::Native(_))
     }
 }
 
@@ -753,7 +774,7 @@ impl DerivedUnproven {
     pub(crate) fn is_valid(&self) -> bool {
         match self {
             Self::UntestedLock { native_kind } | Self::UntestedSituation { native_kind } => bounded(native_kind),
-            Self::Refused { refusal: SourceRefusal::MissingRight { rights } } => {
+            Self::Refused { refusal: SourceRefusal::MissingRight { rights, .. } } => {
                 !rights.is_empty() && rights.iter().all(|right| bounded(right))
             }
             Self::Refused { refusal: refusal @ SourceRefusal::SwitchedOff { setting, .. } } => {

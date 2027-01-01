@@ -1,4 +1,6 @@
 //! Scripted native session used by the declaration and transport tests.
+pub mod server;
+
 use super::session::{QueryRead, Rec, Value};
 use crate::{
     activity::waits_for_metadata,

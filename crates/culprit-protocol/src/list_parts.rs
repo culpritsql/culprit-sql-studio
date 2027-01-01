@@ -37,6 +37,19 @@ const MAY_CHANGE: usize = 10;
 /// At the end the read asks whether it is still the same server.
 const CLOSING: Duration = Duration::from_secs(1);
 
+/// How many rows each list of an answer may have, if there is room for so many in all. If there isn't enough for the most
+/// of each, all give up the same share, so a long list never takes the places of another one. What is left over by rounding
+/// goes to the first.
+pub fn places_of_each<const LISTS: usize>(room: u32, most: [u32; LISTS]) -> [u32; LISTS] {
+    let wanted: u64 = most.iter().copied().map(u64::from).sum();
+    let mut places = most.map(|most| most.min((u64::from(room) * u64::from(most) / wanted.max(1)) as u32));
+    let taken: u32 = places.iter().sum();
+    if let (Some(first), Some(&most)) = (places.first_mut(), most.first()) {
+        *first = most.min(*first + (room - taken));
+    }
+    places
+}
+
 /// What the read asks the server for next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ask<'a, Table> {
@@ -190,6 +203,16 @@ impl<Table: Clone + Ord + ToString> ListInParts<Table> {
             Step::New => Ask::New(self.next_new()),
             Step::Done(_) => return None,
         })
+    }
+
+    /// The tables that the open statement is about.
+    pub fn asked_for(&self) -> &[Table] {
+        match self.step {
+            Step::Every => &self.tables,
+            Step::Part(end) => &self.tables[self.read..end],
+            Step::New => self.next_new(),
+            Step::Tables | Step::TablesAgain | Step::Done(_) => &[],
+        }
     }
 
     /// How long the server rests before the next question.
@@ -403,6 +426,22 @@ impl<Table: Clone + Ord + ToString> ListInParts<Table> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_list_has_places_of_its_own() {
+        const MOST: [u32; 3] = [128, 256, 256];
+        assert_eq!(places_of_each(640, MOST), MOST);
+        assert_eq!(places_of_each(100_000, MOST), MOST, "no list gets more than it may have");
+        assert_eq!(places_of_each(320, MOST), [64, 128, 128]);
+        // What is left over goes to the first.
+        assert_eq!(places_of_each(9, MOST), [3, 3, 3]);
+        for room in 0..=700 {
+            let places = places_of_each(room, MOST);
+            assert!(places.iter().sum::<u32>() <= room, "{room}: {places:?}");
+            assert!(room < 5 || !places.contains(&0), "{room}: {places:?}");
+        }
+        assert_eq!(places_of_each(5, [0, 0]), [0, 0]);
+    }
 
     const MS: fn(u64) -> Duration = Duration::from_millis;
     const LIMITS: ListLimits = ListLimits {

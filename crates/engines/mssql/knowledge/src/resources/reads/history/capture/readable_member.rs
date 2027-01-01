@@ -3,39 +3,17 @@
 //! https://learn.microsoft.com/azure/azure-sql/database/read-scale-out#monitor-and-troubleshoot-read-only-replicas
 //! https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-db-resource-stats-azure-sql-database
 use super::*;
-use crate::activity::reads::IdentityDetail;
+use crate::database_identity::GovernanceProjection;
 use crate::local_source;
 use crate::resources::readable_history::MssqlReadableResourceHistory;
 use culprit_model::time::ObservationBounds;
 
-pub(super) async fn identity(reader: &mut impl SqlServerSession, host: &str, port: u16) -> Result<DatabaseContext> {
-    let observed = crate::database_identity::read_azure(reader).await?;
-    let database = observed.identity(host, port);
-    let physical = observed.physical_incarnation().ok_or_else(invalid_data)?;
-    match observed.writable {
-        Some(true) => Ok(DatabaseContext::Primary { database, physical: physical.into() }),
-        Some(false) => {
-            let generation = connection(reader)?;
-            let (context, _) = local_source::read_initial(
-                reader,
-                host,
-                port,
-                IdentityDetail::AzureDatabase,
-                local_source::Detail::Authority,
-            )
-            .await?;
-            if connection(reader)? != generation
-                || context.activity.database != database
-                || context.physical_database.as_deref() != Some(physical)
-                || context.activity.writable != Some(false)
-            {
-                return Err(CollectionStop::SourceChanged.error());
-            }
-            context.readable_resource_history_reader()?;
-            Ok(DatabaseContext::Readable(Box::new(context)))
-        }
-        None => Err(CollectionStop::SourceUnavailable.error()),
+pub(super) async fn identity(reader: &mut impl SqlServerSession, host: &str, port: u16) -> Result<AzureDatabase> {
+    let (owner, _) = AzureDatabase::observe(reader, host, port, GovernanceProjection::Identity).await?;
+    if let AzureDatabase::Copy(context) = &owner {
+        context.readable_resource_history_reader()?;
     }
+    Ok(owner)
 }
 fn connection(reader: &impl SqlServerSession) -> Result<u64> {
     reader
@@ -65,10 +43,10 @@ pub(super) async fn recheck(
     after.readable_resource_history_reader()?;
     Ok(after)
 }
-pub(super) fn observation(context: &DatabaseContext, inventory: &Inventory) -> Result<ResourceHistoryInventory> {
+pub(super) fn observation(context: &AzureDatabase, inventory: &Inventory) -> Result<ResourceHistoryInventory> {
     match context {
-        DatabaseContext::Primary { .. } => Ok(ResourceHistoryInventory::Database(inventory.history.clone())),
-        DatabaseContext::Readable(context) => {
+        AzureDatabase::Primary { .. } => Ok(ResourceHistoryInventory::Database(inventory.history.clone())),
+        AzureDatabase::Copy(context) => {
             let history = MssqlReadableResourceHistory {
                 history: inventory.history.clone(),
                 current_reader: Box::new(context.readable_resource_history_reader()?),
@@ -81,19 +59,13 @@ pub(super) fn observation(context: &DatabaseContext, inventory: &Inventory) -> R
         }
     }
 }
-pub(super) fn validate_inventory(context: &DatabaseContext, inventory: &Inventory) -> Result<()> {
+pub(super) fn validate_inventory(context: &AzureDatabase, inventory: &Inventory) -> Result<()> {
     let valid = match context {
-        DatabaseContext::Primary { .. } => inventory.replica_role.is_none_or(|role| role == 0),
-        DatabaseContext::Readable(_) => inventory.replica_role.is_none_or(|role| {
-            matches!(
-                MssqlResourceReplicaRole::from_native_code(role),
-                Some(
-                    MssqlResourceReplicaRole::HighAvailabilitySecondary
-                        | MssqlResourceReplicaRole::GeoReplicationForwarder
-                        | MssqlResourceReplicaRole::NamedReplica
-                )
-            )
-        }),
+        AzureDatabase::Primary { .. } => inventory.replica_role.is_none_or(|role| role == 0),
+        // A primary can only be read either if somebody set its database to read-only.
+        AzureDatabase::Copy(_) => {
+            inventory.replica_role.is_none_or(|role| MssqlResourceReplicaRole::from_native_code(role).is_some())
+        }
     };
     if !valid {
         return Err(CollectionStop::SourceChanged.error());
@@ -101,11 +73,11 @@ pub(super) fn validate_inventory(context: &DatabaseContext, inventory: &Inventor
     Ok(())
 }
 pub(super) fn validate_page(
-    context: &DatabaseContext,
+    context: &AzureDatabase,
     inventory: &Inventory,
     rows: &[ResourceHistorySample],
 ) -> Result<()> {
-    if matches!(context, DatabaseContext::Readable(_))
+    if matches!(context, AzureDatabase::Copy(_))
         && rows.iter().any(|sample| match sample {
             ResourceHistorySample::Database(sample) => {
                 sample.replica_role != inventory.replica_role.and_then(MssqlResourceReplicaRole::from_native_code)
@@ -133,7 +105,7 @@ pub(super) async fn page(
     let rows = samples
         .into_iter()
         .map(|sample| {
-            if sample.replica_role.is_none_or(|role| role == MssqlResourceReplicaRole::Primary) {
+            if sample.replica_role.is_none() {
                 return Err(CollectionStop::SourceChanged.error());
             }
             Ok(ResourceHistorySample::Database(sample))

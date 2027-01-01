@@ -64,6 +64,7 @@ pub(crate) fn family(id: &str, text: &str) -> ClickHouseObservation {
         until: AT.into(),
         population: serde_json::from_value(serde_json::json!({ "executions": 2, "elapsed_ms": 0, "families": 2 }))
             .unwrap(),
+        parts: vec![],
         first_seen: AN_HOUR_BEFORE.into(),
         last_seen: AN_HOUR_BEFORE.into(),
         sample: DefinitionPayload::sql_with_grammar(text, culprit_clickhouse_portable::PROFILE.grammar()),
@@ -98,6 +99,55 @@ pub(crate) fn full_disk() -> ClickHouseObservation {
         available_bytes: 5,
         total_bytes: 100,
     })
+}
+
+/// A statement that wrote so much, and one of its runs, whose user has the same name.
+pub(crate) fn writer(id: &str, table: &str, bytes: u64) -> ClickHouseObservation {
+    let mut family = serde_json::to_value(family(id, "INSERT INTO events SELECT 1")).unwrap();
+    family["observation"]["resources"]["bytes_written"] = bytes.into();
+    family["observation"]["resources"]["examples"] = serde_json::json!([{
+        "focus": { "node": "node", "database": "demo", "query_id": id, "started_us": 1, "ended_us": 2 },
+        "family": id, "outcome": "QueryFinish", "exception_code": 0, "query_duration_ms": 0, "read_rows": 0,
+        "read_bytes": 0, "written_rows": 1, "written_bytes": bytes, "memory_usage": 0, "profile": {},
+        "tables": [table], "client": { "user": id },
+    }]);
+    serde_json::from_value(family).unwrap()
+}
+
+/// A task in the queue of replica r1 of `demo.events`, with the replica that it comes from.
+pub(crate) fn task_of(created_seconds: u64, source: Option<&str>) -> ClickHouseObservation {
+    serde_json::from_value(serde_json::json!({ "kind": "replication-task", "observation": {
+        "node": "node", "database": "demo", "table": "events", "replica_name": "r1", "node_name": "queue-0000000001",
+        "type": "GET_PART", "source_replica": source, "num_tries": 0, "num_postponed": 0,
+        "created_seconds": created_seconds, "attempted_seconds": 0, "has_exception": 0,
+    } }))
+    .unwrap()
+}
+
+/// A statement that had so many milliseconds of a node's threads and made so many parts, of what all statements had. With
+/// 100 and more it's one that still runs.
+pub(crate) fn node_statement(number: u64, user: &str, had: [u64; 2], of_all: [u64; 2]) -> ClickHouseObservation {
+    let work =
+        |[threads_ms, new_parts]: [u64; 2]| serde_json::json!({ "threads_ms": threads_ms, "new_parts": new_parts });
+    let kind = if number < 100 { "node-statement" } else { "running-statement" };
+    serde_json::from_value(serde_json::json!({ "kind": kind, "observation": {
+        "node": "node", "database": "demo", "family": (number % 100).to_string(), "client": { "user": user },
+        "from_us": 1_000_000 + number, "until_us": 9_000_000 + number, "runs": 1, "work": work(had),
+        "of_all": work(of_all),
+        "sample": DefinitionPayload::sql_with_grammar("SELECT 1", culprit_clickhouse_portable::PROFILE.grammar()),
+    } }))
+    .unwrap()
+}
+
+/// Who stopped this table from sending its rows. The run has the name of its user.
+pub(crate) fn sending_stop(table: &str, user: &str) -> ClickHouseObservation {
+    let grammar = culprit_clickhouse_portable::PROFILE.grammar();
+    serde_json::from_value(serde_json::json!({ "kind": "sending-stop", "observation": {
+        "node": "node", "database": "demo", "table": table, "query_id": user, "started_us": 1, "ended_us": 2,
+        "family": "7", "client": { "user": user },
+        "sample": DefinitionPayload::sql_with_grammar("SYSTEM STOP DISTRIBUTED SENDS", grammar),
+    } }))
+    .unwrap()
 }
 
 pub(crate) fn saved(rows: &[Row]) -> SavedRead<Infallible> {

@@ -1,26 +1,30 @@
 //! The selected native rows and coverage before the host binds a retained snapshot.
 
 use crate::{
+    conflict_losers::ConflictLosers,
     galera::{MariadbGaleraMetadata, MariadbGaleraPoint},
     group_replication::{MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint},
     jobs::EventAcquisition,
     member_log::GroupMemberLog,
     native_failures::error_log::MysqlErrorLogSnapshot,
+    replica_writers::ReplicaWriters,
     request_work::MysqlCurrentRequestRead,
     session_memory::SessionMemorySnapshot,
-    thread_pool::MariadbThreadGroup,
+    thread_pool::{MariadbThreadGroup, sessions::ThreadGroupSession},
 };
 use culprit_model::{
     DatabaseIdentity, SharedResourceIdentity, StateSourceCoverage, workload::StatementRuntimeDistribution,
 };
 
 use crate::activity::MysqlActivityPoint;
-use culprit_protocol::{DeadlockEvent, EventHistoryDescription, activity::ActivityFrame};
+use culprit_protocol::{DeadlockEvent, EventHistoryDescription, NativeReadContext, activity::ActivityFrame};
 
 pub enum FrozenCapture {
     Blocking(Box<crate::blocking_capture::BlockingCapture>),
     ErrorLog {
         snapshot: MysqlErrorLogSnapshot,
+        /// The run of the server that answered. An entry can be older.
+        process_epoch: String,
         complete_scope: bool,
     },
     SessionMemory {
@@ -43,10 +47,22 @@ pub enum FrozenCapture {
         owner: InstanceCapture,
         groups: Vec<MariadbThreadGroup>,
         coverage: StateSourceCoverage,
+        /// Who runs a statement in the groups that stand still. `None` if none does.
+        running: Option<Box<GroupSessionsRead>>,
     },
     MemberLog {
         owner: InstanceCapture,
         log: Box<GroupMemberLog>,
+        coverage: StateSourceCoverage,
+    },
+    ConflictLosers {
+        owner: InstanceCapture,
+        found: Box<ConflictLosers>,
+        coverage: StateSourceCoverage,
+    },
+    ReplicaWriters {
+        execution: NativeReadContext,
+        found: Box<ReplicaWriters>,
         coverage: StateSourceCoverage,
     },
     ScheduledEvents(Box<EventAcquisition>),
@@ -64,6 +80,11 @@ pub enum FrozenCapture {
         history: EventHistoryDescription,
         events: Vec<DeadlockEvent>,
     },
+}
+
+pub struct GroupSessionsRead {
+    pub sessions: Vec<ThreadGroupSession>,
+    pub coverage: StateSourceCoverage,
 }
 
 /// The member and process whose original observation produced these rows.

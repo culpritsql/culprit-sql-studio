@@ -6,7 +6,7 @@ use culprit_model::{
     locate_error,
 };
 use culprit_protocol::{CollectionTarget, DeadlockEvent, EventHistoryDescription};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::time::Duration;
 
 pub struct History<'a> {
@@ -31,11 +31,12 @@ impl<'a> History<'a> {
         Ok(Self { source, scope: target.measurement_scope(), description, duration, owner })
     }
 
-    pub fn graph(&self, event: &DeadlockEvent) -> Result<Deadlock> {
+    /// The deadlocks of one report.
+    pub fn deadlocks(&self, event: &DeadlockEvent) -> Result<Vec<Deadlock>> {
         if self.description.unavailable_error.is_some() || !self.description.accepts(&event.at) {
             return Err(locate_error!(invalid()));
         }
-        event.graph(self.source, self.scope, self.owner)
+        event.deadlocks(self.source, self.scope, self.owner)
     }
 
     /// A missing event body qualifies the read, independently of native retention.
@@ -70,13 +71,16 @@ impl<'a> History<'a> {
         if delivered.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(locate_error!(invalid()));
         }
-        let mut deadlocks = delivered.iter().map(|&(_, _, event)| self.graph(event)).collect::<Result<Vec<_>>>()?;
+        let reports = delivered.iter().map(|&(_, position, event)| Ok((position, self.deadlocks(event)?)));
+        let reports = reports.collect::<Result<Vec<_>>>()?;
         if self.description.unavailable_error.is_some() {
             return Ok(None);
         }
-        for ((_, position, _), graph) in delivered.into_iter().zip(&deadlocks) {
-            evidence.record_graph(graph.group(), position);
+        for (position, deadlocks) in &reports {
+            let groups: BTreeSet<_> = deadlocks.iter().map(Deadlock::group).collect();
+            groups.into_iter().for_each(|group| evidence.record_graph(group, *position));
         }
+        let mut deadlocks: Vec<_> = reports.into_iter().flat_map(|(_, deadlocks)| deadlocks).collect();
         Deadlock::sort_newest_first(&mut deadlocks);
         let recent_only = !self.description.history_complete || !read_complete;
         Ok(Some(DeadlockReport {

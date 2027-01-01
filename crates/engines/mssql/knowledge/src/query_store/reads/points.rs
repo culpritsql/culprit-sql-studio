@@ -16,7 +16,10 @@ use crate::{
         observation::{DatabaseObservation, DatabasePoint, ObservedDatabase, PointCapture},
     },
 };
-use culprit_model::{Result, StateSourceCoverage};
+use culprit_model::{
+    Result, SourceFailure, StateSourceCoverage, catalog_key,
+    coverage::{SourcePart, WhyPartial},
+};
 use culprit_protocol::CollectionStop;
 pub struct QueryPlanRead {
     point: QueryPlanPoint,
@@ -25,9 +28,9 @@ pub struct QueryPlanRead {
 
 impl FrozenRequest for QueryPlanPoint {
     type Capture = PointCapture<QueryPlanRead>;
-    fn capture(self, Opening { budget, host, port, .. }: Opening) -> Result<Self::Capture> {
+    fn capture(self, Opening { subject, budget, host, port, .. }: Opening) -> Result<Self::Capture> {
         let read = QueryPlanRead { point: self, max_rows: budget.max_snapshot_rows as usize };
-        Ok(PointCapture::new(read, host, port))
+        Ok(PointCapture::new(read, subject, host, port))
     }
 }
 
@@ -71,12 +74,10 @@ impl QueryPlanRead {
         let source = kind.source().name.to_owned();
         let layout = match layout {
             Ok(layout) => layout,
-            Err(error) => return source_failure(source, error.clone(), rights::OPEN),
+            Err(error) => return source_failure(source, error.clone(), rights::OPEN.named),
         };
-        match layout.available(kind) {
-            Ok(false) => return Ok(StateSourceCoverage::not_applicable(source)),
-            Err(error) => return source_failure(source, error, rights::DEFINITION),
-            Ok(true) => {}
+        if !layout.available(kind) {
+            return Ok(StateSourceCoverage::not_applicable(source));
         }
         let remaining = self.admit(io, owner, rows.len()).await?;
         match read_kind(io, kind, layout, remaining).await {
@@ -84,14 +85,17 @@ impl QueryPlanRead {
                 if batch.rows.len() > remaining {
                     return Err(CollectionStop::RowLimit.error());
                 }
-                let complete = kind.has_complete_attribution(&layout.plan_scope(), &batch.rows);
-                let coverage = StateSourceCoverage::observed(source, batch.rows.len() as u32, complete)
-                    .with_unread_counts(batch.unread_counts);
+                let part = (!kind.has_complete_attribution(&batch.rows))
+                    .then_some(SourcePart::Because(WhyPartial::UnknownCopies));
+                let coverage = StateSourceCoverage::collected(source, batch.rows.len() as u32)
+                    .with_unread_counts(batch.unread_counts)
+                    .with_part(part)
+                    .with_failure(batch.unread_replicas.map(|error| SourceFailure::of(&error, rights::STATE.named)));
                 rows.extend(batch.rows);
                 Ok(coverage)
             }
             Ok(None) => Ok(StateSourceCoverage::not_applicable(source)),
-            Err(error) => source_failure(source, error, rights::STATE),
+            Err(error) => source_failure(source, error, rights::STATE.named),
         }
     }
 
@@ -106,7 +110,7 @@ impl QueryPlanRead {
         let source = PLAN_CACHE_USE.id.to_owned();
         let (coverage, summary) = match result {
             Ok(summary) => (StateSourceCoverage::collected(source, COUNTERS as u32), Some(summary)),
-            Err(error) => (source_failure(source, error, rights::AZURE_SERVER_STATE)?, None),
+            Err(error) => (source_failure(source, error, rights::AZURE_SERVER_STATE.named)?, None),
         };
         Ok((vec![coverage], QueryPlanRows::CacheSummary(summary)))
     }
@@ -119,7 +123,9 @@ impl DatabasePoint for QueryPlanRead {
     fn authority(&self) -> DatabaseAuthority {
         match self.point {
             QueryPlanPoint::Tuning => DatabaseAuthority::LocalDatabase,
-            QueryPlanPoint::CacheSummary => DatabaseAuthority::AzureOnly,
+            QueryPlanPoint::CacheSummary => {
+                DatabaseAuthority::AzureOnly(catalog_key!("provider.mssql.not_offered.plan_cache"))
+            }
         }
     }
     async fn read<S: SqlServerSession>(&self, io: &mut S, started: &DatabaseObservation) -> Result<Self::Rows> {
@@ -129,11 +135,12 @@ impl DatabasePoint for QueryPlanRead {
         }
     }
     fn frame(&self, observed: &ObservedDatabase, (sources, rows): Self::Rows) -> Result<Self::Frame> {
+        let hidden = observed.owner.unplaced();
         Ok(QueryPlanFrame {
             target: observed.owner.target(),
             partition: observed.owner.partition()?,
             window: observed.window.clone(),
-            sources,
+            sources: sources.into_iter().map(|source| source.of_unknown_run(hidden.as_ref())).collect(),
             rows,
         })
     }

@@ -1,8 +1,8 @@
 use culprit_clickhouse_knowledge::own_conditions::{ClickhouseCondition, ClickhouseConditionFamily};
 use culprit_clickhouse_knowledge::{
     evidence::{
-        ClickHouseIncident, ClickHouseInvestigation, ClickHouseObservation, ClickHousePressureEvent,
-        ClickHouseQueryResources, ClickHouseRequestIdentity, ClickhouseFact,
+        CLICKHOUSE_PLAN_COMPARISON_SOURCE, ClickHouseIncident, ClickHouseInvestigation, ClickHouseObservation,
+        ClickHousePressureEvent, ClickHouseQueryResources, ClickHouseRequestIdentity, ClickhouseFact,
     },
     health::original::ClickHouseOriginalCondition,
 };
@@ -16,7 +16,7 @@ use culprit_model::{
 use culprit_portable_roster::{AnyNativePlan, BuiltinPlan as Plan};
 use culprit_protocol::{CollectionSubject, SourceShutdown, TelemetryStream, connection::ConnectionSpec};
 use culprit_protocol::{own_rows::Lends, recipes::recipe_catalog_is_valid};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, env};
 
 use super::*;
 use crate::ScanSource;
@@ -25,6 +25,10 @@ use crate::{ProviderReads, QuerySession, TelemetryProvider};
 use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_model::{Capability, SharedResourceIdentity, SharedResourceKind, WorkloadKind};
 use culprit_portable_roster::engine_ids;
+
+mod running;
+mod saved_texts;
+mod searched;
 
 /// What ClickHouse measured about the runs of the statement at this place.
 fn own_costs(checked: &culprit_core::Snapshot, position: usize) -> &ClickHouseQueryResources {
@@ -101,7 +105,13 @@ fn every_declared_recipe_opens_its_own_read_without_native_work() {
                     started_us: 1735732800000000,
                     ended_us: 1735732802000000,
                 };
-                selection_of(Box::new(ClickHouseInvestigation { target, request, earlier_request: None, table: None }))
+                selection_of(Box::new(ClickHouseInvestigation {
+                    target,
+                    request,
+                    mentioned: None,
+                    earlier_request: None,
+                    table: None,
+                }))
             }
             RecipeKind::CurrentRequestWork => saved.diagnostic_focus().unwrap().activity_selection().unwrap(),
         };
@@ -125,12 +135,8 @@ fn every_declared_recipe_opens_its_own_read_without_native_work() {
     }
 }
 
-#[tokio::test]
-#[ignore = "dev/smoke-clickhouse-source.py supplies a disposable HTTP endpoint"]
-async fn disposable_http_source() {
-    let roster = culprit_portable_roster::builtin_roster();
-    use std::env;
-    let spec = ConnectionSpec {
+fn disposable_server() -> ConnectionSpec {
+    ConnectionSpec {
         engine: Some(engine_ids::CLICKHOUSE),
         host: "127.0.0.1".into(),
         port: Some(env::var("CULPRIT_TEST_CLICKHOUSE_PORT").unwrap().parse().unwrap()),
@@ -140,7 +146,14 @@ async fn disposable_http_source() {
         auth: culprit_model::AuthKind::PASSWORD,
         options: [("sslmode".into(), "disable".into())].into(),
         ..Default::default()
-    };
+    }
+}
+
+#[tokio::test]
+#[ignore = "dev/smoke-clickhouse-source.py supplies a disposable HTTP endpoint"]
+async fn disposable_http_source() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let spec = disposable_server();
     // Losing workload visibility still leaves independently authorized catalog evidence.
     let restricted_spec = ConnectionSpec { user: Some("catalog_reader".into()), ..spec.copy_with_credentials() };
     let restricted = open(&restricted_spec).unwrap();
@@ -272,6 +285,7 @@ async fn disposable_http_source() {
     let mut failures = 0;
     let mut saw_redacted_sample = false;
     let mut spill_request = None;
+    let mut saved = Vec::new();
     loop {
         match source.read_page(TelemetryStream::OperationalSamples, cursor.as_deref()).await.unwrap() {
             CollectionRead::Page { records, next_cursor } => {
@@ -318,6 +332,7 @@ async fn disposable_http_source() {
                     {
                         failures += 1;
                     }
+                    saved.push(record);
                 }
                 cursor = next_cursor;
                 if cursor.is_none() {
@@ -331,9 +346,11 @@ async fn disposable_http_source() {
     assert!(saw_redacted_sample);
     assert!(matches!(source.finish().await.unwrap(), SourceCompletion::Verified | SourceCompletion::Snapshot { .. }));
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    saved_texts::verify_saved_texts(&provider, &snapshot, &request, &saved).await;
     let pressure_focus = ClickHouseInvestigation {
         target: snapshot.identity.clone().unwrap(),
         request: spill_request.expect("scheduled baseline must retain the spill execution"),
+        mentioned: None,
         earlier_request: None,
         table: None,
     };
@@ -365,24 +382,35 @@ async fn disposable_http_source() {
     let resources = own_costs(&checked, position);
     assert_eq!(resources.latency_samples, 2);
     let sample = &resources.examples[0];
+    // As if the query had got slower since an earlier run. The log has no such run, so it has no plan of it either.
+    let [started_us, ended_us] = [2_000, 1_000].map(|us| sample.focus.started_us - us);
+    let earlier = ClickHouseRequestIdentity { started_us, ended_us, ..sample.focus.clone() };
     let selection = selection_of(Box::new(ClickHouseInvestigation {
         target: snapshot.identity.clone().unwrap(),
         request: sample.focus.clone(),
-        earlier_request: None,
+        mentioned: None,
+        earlier_request: Some(earlier),
         table: None,
     }));
     let mut reader = provider
         .telemetry_source(TelemetryRequest::Ordinary(&CollectionRequest { selection, ..request.clone() }))
         .unwrap();
-    reader.describe().await.unwrap();
+    let described = reader.describe().await.unwrap();
+    // A server whose log has no column for plans refuses the statement, and that's no failure.
+    let sources = &described.observation.snapshot().unwrap().sources;
+    let plans = sources.iter().find(|source| source.source == CLICKHOUSE_PLAN_COMPARISON_SOURCE).unwrap();
+    assert_eq!((plans.state, &plans.error_code), (culprit_model::coverage::SourceState::Partial, &None));
     let CollectionRead::Page { records, .. } =
         reader.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
     else {
         panic!()
     };
-    assert!(
-        matches!(records.as_slice(),[TelemetryRecord::Operational(row)] if matches!(&row.body,culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(culprit_clickhouse_knowledge::evidence::ClickhouseFact::Observation(point))) if matches!(point.as_ref(), ClickHouseObservation::Execution(e) if e == sample)))
-    );
+    let seen: Vec<_> = records.iter().map(observed).collect();
+    let [Some(ClickHouseObservation::Execution(run))] = seen[..] else { panic!("{records:?}") };
+    // Both say who ran it, and only the question about this one run has its text.
+    let mut asked = run.clone();
+    assert!(asked.client.is_some() && asked.statement.take().is_some());
+    assert_eq!(asked, *sample);
     reader.finish().await.unwrap();
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let failure = crate::clickhouse::snapshot::observations(&snapshot)
@@ -394,6 +422,7 @@ async fn disposable_http_source() {
     let focus = ClickHouseInvestigation {
         target: snapshot.identity.clone().unwrap(),
         request: failure.request(),
+        mentioned: None,
         earlier_request: None,
         table: Some("events".into()),
     };

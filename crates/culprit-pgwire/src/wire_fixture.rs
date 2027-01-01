@@ -43,13 +43,18 @@ pub enum Send {
     Prepare,
 }
 
-pub async fn capture_sql(suffix: Option<&'static str>, operation: Send, sql: &str) -> String {
+pub async fn capture_sql(
+    before: Option<&'static str>,
+    suffix: Option<&'static str>,
+    operation: Send,
+    sql: &str,
+) -> String {
     let (raw, driver, mut socket) = connected_peer().await;
-    let client = WireClient { raw, suffix };
+    let client = WireClient { raw, suffix, owed: Default::default() };
     let request = async {
         match operation {
             Send::Monitoring => drop(client.send(&crate::rows::monitoring(sql)).await),
-            Send::OwnedRead => drop(crate::send_read(&client.raw, sql, suffix, None).await),
+            Send::OwnedRead => drop(crate::send_read(&client.raw, before, sql, suffix, None).await),
             Send::Batch => drop(client.batch_execute(sql).await),
             Send::Prepare => drop(client.prepare(sql).await),
         }
@@ -95,13 +100,17 @@ mod tests {
         let sql = "SELECT 1";
         let suffix = "/* fixture route */";
         let expected = monitoring(sql);
-        assert_eq!(capture_sql(None, Send::OwnedRead, sql).await, format!("{expected}\n{TAG}"));
-        assert_eq!(capture_sql(Some(suffix), Send::OwnedRead, sql).await, format!("{expected}\n{suffix} {TAG}"));
+        assert_eq!(capture_sql(None, None, Send::OwnedRead, sql).await, format!("{expected}\n{TAG}"));
+        let suffixed = format!("{expected}\n{suffix} {TAG}");
+        assert_eq!(capture_sql(None, Some(suffix), Send::OwnedRead, sql).await, suffixed);
+        // Each statement of the message is ours, because a server keeps them apart in its statistics.
+        let both = capture_sql(Some("SET a = b"), Some(suffix), Send::OwnedRead, sql).await;
+        assert_eq!(both, format!("SET a = b\n{suffix} {TAG}; {suffixed}"));
     }
 
     #[tokio::test]
     async fn prepare_preserves_the_parameter_marker_without_an_owner_policy() {
         let sql = "SELECT $1::integer";
-        assert_eq!(capture_sql(None, Send::Prepare, sql).await, format!("{sql}\n{TAG}"));
+        assert_eq!(capture_sql(None, None, Send::Prepare, sql).await, format!("{sql}\n{TAG}"));
     }
 }

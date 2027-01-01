@@ -20,12 +20,12 @@ use culprit_model::{
     runtime_measurement::MeasurementValue,
     t,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::focused_recipe;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mysql_knowledge::facts::MysqlFact;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
-    AnalyzedHour, CollectionTarget, SampleHistoryDescription, SourcePartition,
+    AnalyzedHour, CollectionTarget, IncidentDatabaseSelector, SampleHistoryDescription, SourcePartition,
     saved_scan::{CaptureSubject, OnlyLive, RowUse, RowsBySource, SavedSource, ScanUse},
 };
 use culprit_yugabyte_knowledge::evidence::{
@@ -70,15 +70,15 @@ fn server(engine: EngineId, kind: SharedResourceKind) -> SharedResourceIdentity 
 }
 
 /// What a recipe collects, and the engine's answer for it. A recipe that takes a database or a server has one for each.
-struct Answer {
-    recipe: String,
-    source: SavedSource<NativeDataset>,
+pub(super) struct Answer {
+    pub(super) recipe: String,
+    pub(super) source: SavedSource<NativeDataset>,
     subject: CaptureSubject,
-    of_the_engine: ScanUse<()>,
-    rows: RowsBySource,
+    pub(super) of_the_engine: ScanUse<()>,
+    pub(super) rows: RowsBySource,
 }
 
-fn answers(engine: Engine) -> Vec<Answer> {
+pub(super) fn answers(engine: Engine) -> Vec<Answer> {
     let recipes = crate::registry::registration(engine.id()).unwrap().telemetry_recipes().to_vec();
     assert!(!recipes.is_empty(), "{} has no recipes", engine.id());
     let captures = captures_of(&engine.id());
@@ -304,11 +304,12 @@ async fn saved_damaged_pages_are_reported_until_somebody_repairs_them() {
                     page_id: *page_id,
                     damage: *damage,
                     last_reported_time_without_offset: "2019-12-30T15:00:00.123".into(),
+                    minutes_ago: Some(2_340),
                 })
                 .collect();
             let saved = suspect_pages::sample(pages, saved.observed_at.clone()).unwrap();
             let (source, key) = (saved.source.as_str().to_owned(), saved.key.clone());
-            let fact = crate::capture_fixtures::MssqlFact::MssqlSuspectPages(Box::new(saved));
+            let fact = crate::capture_fixtures::MssqlFact::from(saved);
             *row = TelemetryRecord::Operational(culprit_core::Observation::engine_sample(source, key, fact.into()));
         }
         judged_after("damaged-pages", None, (source, rows)).await
@@ -762,7 +763,8 @@ async fn a_postgres_server_is_judged_once_and_by_name() {
         assert_eq!(status, CheckStatus::Findings);
         let [row] = found.as_slice() else { panic!("{version}: {}", found.len()) };
         assert_eq!(row.finding.check, "checkpoint-pressure");
-        assert_eq!(row.database, None);
+        let server = culprit_postgres_knowledge::instance::endpoint("10.0.0.5", "5432", "7").unwrap();
+        assert_eq!(row.database, Some(IncidentDatabaseSelector::of_shared(&server).unwrap()));
         let summary = &row.finding.summary;
         assert!(summary.ends_with("This concerns every database on the server 10.0.0.5."), "{summary}");
     }

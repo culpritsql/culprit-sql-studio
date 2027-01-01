@@ -3,7 +3,7 @@ use crate::{
     blocking::made_up_engine::ANYBODY,
     case::{
         JudgedCase, Role, Status,
-        tests::{FIRST, LATER, edge, seen},
+        tests::{FIRST, LATER, edge, saved, seen},
     },
 };
 use culprit_model::derived_diagnosis::PreparedTransaction;
@@ -111,7 +111,7 @@ fn several_that_have_the_lock_together_are_all_named_and_one_that_nobody_can_nam
 #[test]
 fn an_answer_that_lists_a_transaction_with_and_without_a_name_says_that_they_can_be_the_same() {
     let reasons = |judged: &JudgedCase| {
-        let reasons = judged.verdict.confidence.reasons.iter().map(ToString::to_string);
+        let reasons = judged.verdict.confidence.reasons.iter().filter_map(|said| said.source()).map(saved);
         reasons.filter(|reason| reason.contains("only showed that a prepared transaction")).collect::<Vec<_>>()
     };
     let unnamed: &[(&str, PreparedTransaction)] = &[("0", PreparedTransaction::NotTold)];

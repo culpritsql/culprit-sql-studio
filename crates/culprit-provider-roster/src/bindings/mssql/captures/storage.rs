@@ -29,7 +29,7 @@ mod tests {
         use culprit_mssql::sources::SEQUENCE_CAPACITY;
 
         let files = || OperationalRows::Files { spaces: Vec::new(), files: Vec::new(), unread_counts: Vec::new() };
-        let sequences = || OperationalRows::Sequences(Vec::new());
+        let sequences = || OperationalRows::Sequences { rows: Vec::new(), all: 0 };
         let rows =
             |rows: OperationalRows, source| rows.into_samples(source, |row| super::bind_storage_row(source, row));
         assert!(rows(files(), FILE_CAPACITY.name).unwrap().is_empty());

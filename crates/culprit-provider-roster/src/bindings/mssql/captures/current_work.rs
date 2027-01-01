@@ -33,8 +33,11 @@ impl CaptureBinding for NativeRequestOrigin {
     const ENVELOPE_BYTES: Option<usize> = None;
 
     fn admit(request: &CollectionRequest) -> Result<Self> {
-        request.subject.require_database()?;
-        current_work_origin(current_work_focus(request)?)
+        let focus = current_work_focus(request)?;
+        if !focus.was_seen_in(&request.subject) {
+            return Err(invalid());
+        }
+        current_work_origin(focus)
     }
 
     fn bind(read: NativeCurrentWorkRead, request: &CollectionRequest) -> Result<FrozenObservation> {

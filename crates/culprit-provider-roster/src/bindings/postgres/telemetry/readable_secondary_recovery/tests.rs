@@ -78,7 +78,7 @@ async fn request() -> CollectionRequest {
         target: original.target.clone(),
         question: SourceReadQuestion::ReadableSecondaryRecovery,
         prerequisite: SourceReadPrerequisite::ObservedReadableSecondaryReader(
-            culprit_protocol::secondary_recovery::SecondaryReader { request: Box::new(original) },
+            culprit_protocol::secondary_recovery::SecondaryReader { request: Box::new(original), seen: None },
         ),
     };
     let execution = SourceReadExecutionScope::from_context(focus.question, &context).unwrap();
@@ -234,7 +234,7 @@ async fn supported_native_profile_role_member_and_visibility_remain_mandatory_be
         let mut io = scripted(&request, true);
         match defect {
             "version" => {
-                io.native.replies[0] = Ok(vec![fixture::metadata_on_version(170000, "t", "2026-11-14T00:00:00Z")])
+                io.native.replies[0] = Ok(vec![fixture::metadata_on_version(140000, "t", "2026-11-14T00:00:00Z")])
             }
             "primary" => io.native.replies[0] = Ok(vec![fixture::metadata_with("f", "2026-11-14T00:00:00Z")]),
             "permission" => {

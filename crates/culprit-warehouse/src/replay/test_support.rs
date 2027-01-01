@@ -38,7 +38,7 @@ impl<D: ArchiveDomain> EvidenceService<D> {
         cancellation: &CancellationToken,
     ) -> Result<WindowNativeClock> {
         let session = self.session(budget, cancellation)?;
-        let selected = super::incidents::window::select(self, request, budget, session).await?;
+        let selected = super::incidents::window::select(self, request, Default::default(), budget, session).await?;
         selected.published().first().map(|analysis| analysis.native_clock().clone()).ok_or_else(invalid)
     }
 }

@@ -1,3 +1,4 @@
+import type { NameLookup } from "../gen/NameLookup";
 import type { RequestCode } from "../gen/RequestCode";
 import { t } from "./i18n";
 
@@ -8,9 +9,14 @@ export function requestCodeNote({ content, phase }: RequestCode): string {
   if (content.kind === "module" && content.name) words.push(t("view.request_code.module", { module: content.name }));
   if (content.kind === "module" && !content.name) {
     words.push(t("view.request_code.unnamed_module", { object: content.object.id }));
-    if (content.lookup) words.push(t("view.request_code.lookup", { ...content.lookup }));
+    if (content.lookup) words.push(howToFindTheName(content.lookup));
   }
   return words.join(" ");
+}
+
+/** Follows a sentence that says whose name is missing. */
+export function howToFindTheName(lookup: NameLookup): string {
+  return t("view.request_code.lookup", { ...lookup });
 }
 
 /** The server named the statement, and the code is only the procedure around it. */

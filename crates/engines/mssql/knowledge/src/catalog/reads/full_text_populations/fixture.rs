@@ -1,4 +1,4 @@
-use crate::catalog::reads::full_text_populations::RUNTIME_FIELDS;
+use super::RUNTIME_FIELDS;
 use crate::operations::full_text_populations::MssqlFullTextPopulationTarget;
 use crate::row::{NativeRow, Val, replace};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
@@ -54,4 +54,9 @@ pub fn empty_row() -> NativeRow {
     let mut fields = RUNTIME_FIELDS.iter().map(|name| (*name, Val::Null)).collect::<Vec<_>>();
     fields.push(("population_present", Val::Int(0)));
     replace(&row(), &fields)
+}
+
+/// What the server says about the index to a login that may not see the populations.
+pub fn refused_row() -> NativeRow {
+    replace(&empty_row(), &[("can_read_state", Val::Int(0))])
 }

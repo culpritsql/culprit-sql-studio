@@ -6,6 +6,7 @@
 //! same as another one says it in both directions and over any number of steps.
 use super::{
     DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome, EpisodeHistory, EpisodeRevision, FocusIntent,
+    HiddenRun,
 };
 use crate::{
     SourceWorkState,
@@ -154,6 +155,7 @@ where
             whole_hour,
             answers,
             earlier_texts,
+            recorded_run,
             has_every_text,
             can_be_named_later,
             goes_on_in,
@@ -161,6 +163,7 @@ where
             not_followed,
             unseen_end,
             earlier,
+            hidden_run,
             query_history,
             // It only names the event, and `said_by` reads the event itself.
             investigation_event: _,
@@ -172,7 +175,10 @@ where
         };
         // The rest of it only recognizes the queue in the next poll.
         let known_head = |queue: &Option<SeenQueue>| queue.as_ref().and_then(|queue| queue.head.clone());
+        // Without a gap, each poll proved that the server had run through, and that's what everybody takes for granted.
+        let run_gap = |run: &Option<Box<HiddenRun>>| run.as_ref().and_then(|run| run.gap.clone());
         general_question
+            && run_gap(hidden_run) == run_gap(&next.hidden_run)
             && known_head(queue) == known_head(&next.queue)
             && source_reads.say_the_same(&next.source_reads)
             && (id, scope, signal, lifecycle, report)
@@ -182,6 +188,7 @@ where
             && (recovery, recurrence, whole_hour, moments)
                 == (&next.recovery, &next.recurrence, &next.whole_hour, &next.moments)
             && (answers, earlier_texts, query_history) == (&next.answers, &next.earlier_texts, &next.query_history)
+            && recorded_run == &next.recorded_run
             && (has_every_text, can_be_named_later) == (&next.has_every_text, &next.can_be_named_later)
             && (goes_on_in, not_followed, unseen_end, earlier)
                 == (&next.goes_on_in, &next.not_followed, &next.unseen_end, &next.earlier)

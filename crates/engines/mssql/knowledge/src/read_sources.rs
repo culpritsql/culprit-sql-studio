@@ -32,7 +32,7 @@ impl SourceDeclaration {
 
 macro_rules! source {
     ($id:expr, $message:expr, $needs:ident) => {
-        super::SourceDeclaration { id: $id, reads: $message, needs: crate::rights::$needs }
+        super::SourceDeclaration { id: $id, reads: $message, needs: crate::rights::$needs.named }
     };
 }
 
@@ -205,7 +205,7 @@ pub mod activity {
     pub const OPEN_TRANSACTIONS: super::SourceDeclaration = source!(
         culprit_model::coverage::sources::OPEN_TRANSACTIONS,
         culprit_model::catalog_key!("provider.mssql.source.open_transactions"),
-        STATE
+        SERVER_STATE
     );
     pub const WAIT_TOTALS: super::SourceDeclaration =
         source!("wait totals", culprit_model::catalog_key!("provider.mssql.source.wait_totals"), STATE);
@@ -248,7 +248,7 @@ pub mod resources {
     pub const PERSISTENT_VERSION_STORE: super::SourceDeclaration = source!(
         "persistent version store",
         culprit_model::catalog_key!("provider.mssql.source.persistent_version_store"),
-        STATE
+        PERSISTENT_VERSIONS
     );
     pub const TEMPDB_METADATA_MEMORY: super::SourceDeclaration = source!(
         "tempdb metadata memory",

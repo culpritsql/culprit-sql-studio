@@ -10,11 +10,17 @@ use crate::{
 };
 #[cfg(engine_owns = "conditions")]
 use culprit_check_kit::own_conditions::{OwnCondition, OwnConditions};
-use culprit_check_kit::{incident_limit::LoggedFailure, own_conditions::RecordedMeaning};
+use culprit_check_kit::{
+    incident_limit::LoggedFailure,
+    own_conditions::{LoggedStatement, RecordedMeaning, RecordedRun},
+};
 use culprit_model::{EngineId, MeasurementScope, Result};
 #[cfg(engine_owns = "conditions")]
 use culprit_protocol::own_rows::{Lends, RowView};
-use culprit_protocol::{CollectionTarget, DiagnosticInputIneligibility, diagnostic_revision::Moment};
+use culprit_protocol::{
+    CollectionTarget, DiagnosticInputIneligibility, collector_fleet::MissingIdentity,
+    derived_diagnosis::responsibility::Named, diagnostic_revision::Moment,
+};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::LazyLock};
 use ts_rs::TS;
@@ -66,8 +72,10 @@ trait ConditionRules: Send + Sync {
     ) -> Option<&'a str>;
     fn is_over(&self, family: EngineConditionSource, source: &CollectionDescription, row: &Observation) -> bool;
     fn failure(&self, failed: LoggedFailure) -> Option<EngineCondition>;
+    fn names(&self, condition: &EngineCondition, row: &Observation) -> Vec<Named>;
     fn moment(&self, condition: &EngineCondition, row: &Observation) -> Option<Moment>;
     fn logged_at(&self, row: &Observation) -> Option<Moment>;
+    fn logged_statement(&self, row: &Observation) -> Option<LoggedStatement>;
     fn execution_lookup(
         &self,
         condition: &EngineCondition,
@@ -75,6 +83,12 @@ trait ConditionRules: Send + Sync {
         row: &Observation,
     ) -> Option<EngineFact>;
     fn selects_execution(&self, selected: &EngineFact, target: &CollectionTarget) -> bool;
+    fn recorded_run(
+        &self,
+        condition: &EngineCondition,
+        source: &CollectionDescription,
+        records: &[&TelemetryRecord],
+    ) -> Option<RecordedRun>;
 }
 
 /// The engines whose records show a trouble. The generated list names them.
@@ -176,12 +190,21 @@ where
         Own::failure(failed).map(EngineCondition::from)
     }
 
+    fn names(&self, condition: &EngineCondition, row: &Observation) -> Vec<Named> {
+        let condition = Option::<&Own::Condition>::from(condition);
+        condition.map(|condition| Own::names(condition, &view_of(row))).unwrap_or_default()
+    }
+
     fn moment(&self, condition: &EngineCondition, row: &Observation) -> Option<Moment> {
         Own::moment(Option::<&Own::Condition>::from(condition)?, &view_of(row))
     }
 
     fn logged_at(&self, row: &Observation) -> Option<Moment> {
         Own::logged_at(&view_of(row))
+    }
+
+    fn logged_statement(&self, row: &Observation) -> Option<LoggedStatement> {
+        Own::logged_statement(&view_of(row))
     }
 
     fn execution_lookup(
@@ -196,6 +219,15 @@ where
 
     fn selects_execution(&self, selected: &EngineFact, target: &CollectionTarget) -> bool {
         selected.lend().is_some_and(|own: &Own| own.selects_execution(target))
+    }
+
+    fn recorded_run(
+        &self,
+        condition: &EngineCondition,
+        source: &CollectionDescription,
+        records: &[&TelemetryRecord],
+    ) -> Option<RecordedRun> {
+        Own::recorded_run(Option::<&Own::Condition>::from(condition)?, &read_of(source)?, &views_of(records))
     }
 }
 
@@ -213,8 +245,20 @@ pub(super) fn qualify(
     source: &CollectionDescription,
 ) -> Option<Result<(EngineConditionSource, MeasurementScope), DiagnosticInputIneligibility>> {
     let family = rules_of(&source.target.engine())?.family(source)?;
-    let measured = family.qualify(&source.target, &source.partition, &source.source);
+    let measured = family.qualify(&source.target, &source.partition, &source.source).and_then(|measured| {
+        let misses_its_start = source.partition.hidden_part() == Some(MissingIdentity::Epoch);
+        if misses_its_start && !says_why_its_start_is_missing(source) {
+            return Err(DiagnosticInputIneligibility::NativeEpochUnavailable);
+        }
+        Ok(measured)
+    });
     Some(measured.map(|measured| (family, measured)))
+}
+
+/// An incident without the start of its server tells the person why it's missing. A capture that doesn't say it is broken.
+fn says_why_its_start_is_missing(source: &CollectionDescription) -> bool {
+    let snapshot = source.observation.snapshot();
+    snapshot.is_some_and(|snapshot| snapshot.sources.iter().any(|read| read.hidden_start.is_some()))
 }
 
 /// What the engine of this capture says about the trouble in one of its rows. `None` if the words are the host's.
@@ -231,6 +275,11 @@ pub(crate) fn logged_failure(engine: &EngineId, failed: LoggedFailure) -> Option
     rules_of(engine)?.failure(failed)
 }
 
+/// The jobs, limits, settings and maintenance that the row names as responsible for the condition.
+pub(super) fn names(condition: &EngineCondition, source: &CollectionDescription, row: &Observation) -> Vec<Named> {
+    rules_of(&source.target.engine()).map(|rules| rules.names(condition, row)).unwrap_or_default()
+}
+
 /// When the row says that the condition happened. `None` for everything that lasts.
 pub(super) fn moment(condition: &EngineCondition, source: &CollectionDescription, row: &Observation) -> Option<Moment> {
     rules_of(&source.target.engine())?.moment(condition, row)
@@ -239,6 +288,11 @@ pub(super) fn moment(condition: &EngineCondition, source: &CollectionDescription
 /// When the server wrote this entry of its log.
 pub(super) fn logged_at(source: &CollectionDescription, row: &Observation) -> Option<Moment> {
     rules_of(&source.target.engine())?.logged_at(row)
+}
+
+/// The statement whose runs this row of a report counts.
+pub(crate) fn logged_statement(engine: &EngineId, row: &Observation) -> Option<LoggedStatement> {
+    rules_of(engine)?.logged_statement(row)
 }
 
 /// Whether this selects the record of an execution in this database.
@@ -255,6 +309,15 @@ impl EngineCondition {
     /// What a request selects to read that record. `None` if the row names no execution.
     pub(crate) fn execution_lookup(&self, source: &CollectionDescription, row: &Observation) -> Option<EngineFact> {
         rules_of(&source.target.engine())?.execution_lookup(self, source, row)
+    }
+
+    /// The record that such a request has read. `None` if this capture doesn't have it.
+    pub(crate) fn recorded_run(
+        &self,
+        source: &CollectionDescription,
+        records: &[&TelemetryRecord],
+    ) -> Option<RecordedRun> {
+        rules_of(&source.target.engine())?.recorded_run(self, source, records)
     }
 }
 
@@ -285,5 +348,52 @@ impl EngineConditionSource {
         records: &[&'a TelemetryRecord],
     ) -> Option<&'a str> {
         rules_of(&source.target.engine())?.cleared(self, source, records)
+    }
+}
+
+#[cfg(all(test, engine_owns = "conditions"))]
+mod tests {
+    use super::qualify;
+    use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation};
+    use culprit_model::{
+        NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
+        coverage::{HiddenStart, UnplacedAnswer},
+    };
+    use culprit_portable_roster::engine_ids::MSSQL;
+    use culprit_protocol::{CollectionTarget, DiagnosticInputIneligibility, SourcePartition, StateSnapshotDescription};
+
+    /// The worker queues of an elastic pool.
+    fn capture(epoch: Option<&str>, says_why: bool) -> CollectionDescription {
+        let pool = SharedResourceIdentity {
+            engine: MSSQL,
+            kind: SharedResourceKind::Pool,
+            namespace: NativeIdentity::new("server"),
+            native: NativeIdentity::new("pool"),
+        };
+        let answer = UnplacedAnswer::new("sqlserver_start_time", None).needs("##MS_ServerStateReader##");
+        let hidden = says_why.then_some(HiddenStart { answer, ran_since: None });
+        let schedulers = StateSourceCoverage::observed("schedulers".into(), 0, false).with_hidden_start(hidden);
+        CollectionDescription {
+            target: CollectionTarget::Shared(pool.clone()),
+            partition: SourcePartition::InstanceLocal { member: Some(pool), epoch: epoch.map(str::to_owned) },
+            source: "schedulers".into(),
+            continuity: SourceContinuity::Unverified,
+            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+                dataset: SnapshotDataset::Operational,
+                observed_from: "2020-01-01T00:00:00Z".into(),
+                observed_until: "2020-01-01T00:00:01Z".into(),
+                records: 0,
+                sources: vec![StateSourceCoverage::observed("files".into(), 0, true), schedulers],
+            }),
+        }
+    }
+
+    /// The person who opens the incident reads why nobody knows since when the server runs.
+    #[test]
+    fn an_incident_without_the_start_of_its_server_needs_the_reason_for_that() {
+        let ineligible = |source: &CollectionDescription| qualify(source).expect("it can show workers").err();
+        assert_eq!(ineligible(&capture(Some("started"), false)), None);
+        assert_eq!(ineligible(&capture(None, true)), None);
+        assert_eq!(ineligible(&capture(None, false)), Some(DiagnosticInputIneligibility::NativeEpochUnavailable));
     }
 }

@@ -2,6 +2,7 @@
 //! found. An engine declares the same for its own.
 use culprit_model::{
     derived_diagnosis::{DerivedPartKind, DerivedParticipantRole as Role},
+    i18n::Message,
     message,
 };
 use culprit_protocol::derived_diagnosis::responsibility::{PartEvidence, Responsibility, StatementEvidence, Suspect};
@@ -91,12 +92,17 @@ pub const MEASURED_STATEMENT: Responsibility = Responsibility::OneOf {
     unknown: || message!("view.case.who.measured_statement"),
 };
 
+/// A statement got slower. Its counters show whether its own work grew or the time that it waited for locks.
+pub const SLOWER_STATEMENT: Responsibility = Responsibility::OneOf {
+    who: &or_had_the_lock::<1, 7>([Suspect::Statement(StatementEvidence::MeasuredWork)]),
+    unknown: || message!("view.case.who.slower_statement"),
+};
+
 /// The history of a statement says that its runs were stopped or failed. It has no error, so it can name a session that held
 /// the statement up in that time, and nothing confirms that this is why the runs failed. The work of the statement itself
 /// doesn't explain it either.
 pub const STOPPED_STATEMENT: Responsibility = Responsibility::OneOf {
     who: &[
-        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::EngineReported),
         Suspect::Session(Role::HeadBlocker),
         Suspect::Session(Role::LastKnownBlocker),
         Suspect::Session(Role::Holder),
@@ -118,9 +124,8 @@ pub const SAMPLED_STATEMENT: Responsibility = Responsibility::OneOf {
 
 /// A statement failed. If its error says that it didn't get a lock, whoever held the lock is responsible.
 pub const FAILED_STATEMENT: Responsibility = Responsibility::OneOf {
-    who: &or_had_the_lock::<3, 9>([
+    who: &or_had_the_lock::<2, 8>([
         Suspect::Statement(StatementEvidence::MeasuredWork),
-        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::EngineReported),
         Suspect::Session(Role::Contributor),
     ]),
     unknown: || message!("view.case.who.failed_statement"),
@@ -128,39 +133,29 @@ pub const FAILED_STATEMENT: Responsibility = Responsibility::OneOf {
 
 /// Somebody opens connections all the time.
 pub const CONNECTIONS: Responsibility = Responsibility::OneOf {
-    who: &[Suspect::Session(Role::Contributor), Suspect::Part(DerivedPartKind::Setting, PartEvidence::FoundByCheck)],
+    who: &[Suspect::Session(Role::Contributor)],
     unknown: || message!("view.case.who.connections"),
 };
 
 /// An old transaction keeps the server from removing old rows.
 pub const CLEANUP: Responsibility = Responsibility::OneOf {
-    who: &[
-        Suspect::Session(Role::Holder),
-        Suspect::Statement(StatementEvidence::StatementTransaction),
-        Suspect::Part(DerivedPartKind::Maintenance, PartEvidence::EngineReported),
-    ],
+    who: &[Suspect::Session(Role::Holder), Suspect::Statement(StatementEvidence::StatementTransaction)],
     unknown: || message!("view.case.who.cleanup"),
 };
 
 /// A replica is behind.
 pub const REPLICA: Responsibility = Responsibility::OneOf {
-    who: &[
-        Suspect::Statement(StatementEvidence::MeasuredWork),
-        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::ReachedLimit),
-        Suspect::Session(Role::Contributor),
-        Suspect::Part(DerivedPartKind::Maintenance, PartEvidence::EngineReported),
-    ],
-    unknown: || message!("view.case.who.replica"),
+    who: &[Suspect::Statement(StatementEvidence::MeasuredWork), Suspect::Session(Role::Contributor)],
+    unknown: unnamed_writer,
 };
 
-/// The storage answers slowly.
-pub const STORAGE: Responsibility = Responsibility::OneOf {
-    who: &[
-        Suspect::Statement(StatementEvidence::MeasuredWork),
-        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::ReachedLimit),
-    ],
-    unknown: || message!("view.case.who.storage"),
-};
+/// A replica is behind, and the reading that shows it names nobody.
+pub fn unnamed_writer() -> Message {
+    message!("view.case.who.replica")
+}
+
+/// The storage answers slowly. Statements ask for too much, or the storage gives too little.
+pub const STORAGE: Responsibility = Responsibility::Contributors { open: || message!("view.case.who.storage") };
 
 /// There are no workers left.
 pub const WORKERS: Responsibility = Responsibility::OneOf {
@@ -168,8 +163,17 @@ pub const WORKERS: Responsibility = Responsibility::OneOf {
         Suspect::Statement(StatementEvidence::StatementReservation),
         Suspect::Session(Role::Holder),
         Suspect::Session(Role::Contributor),
+    ],
+    unknown: || message!("view.case.who.workers"),
+};
+
+/// The same, seen by a check that also reads the setting for their number.
+pub const WORKER_SETTING: Responsibility = Responsibility::OneOf {
+    who: &[
+        Suspect::Statement(StatementEvidence::StatementReservation),
+        Suspect::Session(Role::Holder),
+        Suspect::Session(Role::Contributor),
         Suspect::Part(DerivedPartKind::Setting, PartEvidence::FoundByCheck),
-        Suspect::Part(DerivedPartKind::ServiceLimit, PartEvidence::ReachedLimit),
     ],
     unknown: || message!("view.case.who.workers"),
 };

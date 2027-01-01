@@ -5,12 +5,13 @@ use crate::{
     SourceReadMetrics,
     activity::{ActivityReader, IdentityDetail},
     conn::Pool,
-    read::invalid_data,
+    read::{Parameter, invalid_data},
     test_support::{owned_case::until_cancelled, save_cost_receipt},
 };
 use culprit_model::{NativeActivityIdentity, Result, StateSourceCoverage};
 use culprit_mssql_knowledge::{
-    request_work::memory::NativeExecutionGrant,
+    activity::reads::census_scope::CensusScope,
+    request_work::{memory::NativeExecutionGrant, participant::Place},
     resources::session_read::{NativeReadOwnerBinding, NativeReadWorkState, SessionReadSource},
 };
 use culprit_protocol::{CollectionStop, NativeReadContext, SourceShutdown};
@@ -20,7 +21,7 @@ use tokio_util::sync::CancellationToken;
 
 pub(super) struct MetadataProbe {
     pub observation: String,
-    pub selectors: String,
+    pub texts: (String, Vec<Parameter>),
 }
 
 pub(super) struct NativePoint {
@@ -45,8 +46,8 @@ impl NativePoint {
         if rows.next().is_some() {
             return Err(invalid_data());
         }
-        let database = &self.context.target.database().ok_or_else(invalid_data)?.database;
-        Ok(row.is_admission_participant(database).then_some(row))
+        let place = Place::of(&self.context.target).ok_or_else(invalid_data)?;
+        Ok(row.is_admission_participant(place).then_some(row))
     }
 
     pub fn snapshot(&self) -> serde_json::Value {
@@ -122,7 +123,7 @@ pub(super) async fn capture(
     };
     let mut reader = ActivityReader::new(io, options(), "127.0.0.1".into(), port);
     let outcome = AssertUnwindSafe(until_cancelled(cancellation, async {
-        let mut frame = reader.observe_memory().await?;
+        let mut frame = reader.observe_memory(CensusScope::Database).await?;
         let layout = super::super::fields::observed_layout(
             &frame.grants().first().map(|row| row.available_columns.clone()).unwrap_or_default(),
         );
@@ -141,10 +142,10 @@ pub(super) async fn capture(
                 frame.context.request_page_server_read_capability,
                 super::super::sql::Described::Everybody,
             ),
-            selectors: frame.activity().text_selectors(&targets, 16 * 1024)?,
+            texts: frame.activity().asks_for_texts(&targets, 16 * 1024)?,
         };
         reader.enrich_memory(&mut frame).await?;
-        let context = reader.verify_memory_context(&frame.owner).await?;
+        let context = reader.verify_memory_context(&frame.owner, &frame.scope).await?;
         let complete_scope = frame.complete_scope;
         let edition = frame.context.edition;
         let major = frame.context.major;

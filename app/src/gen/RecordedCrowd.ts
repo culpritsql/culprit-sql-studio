@@ -2,7 +2,8 @@
 import type { WaitCrowd } from "./WaitCrowd";
 
 /**
- * A crowd that a recorded read showed and no poll. Only the next read of the same scope can show that it goes on.
+ * What a recorded read showed and no poll: a crowd, or a failure that the server still tries again by itself. Only the
+ * next read of the same scope can show that it goes on.
  */
 export type RecordedCrowd = { 
 /**
@@ -10,6 +11,6 @@ export type RecordedCrowd = {
  */
 scope: string, 
 /**
- * Where the server lists those who wait.
+ * Where the server lists it.
  */
 source: string, crowd: WaitCrowd, };

@@ -1,12 +1,13 @@
 //! A compact prior read retains exact compilation counters, never SQL, plans or memory allocations.
 use super::MssqlQueryCompilation;
+use crate::dataset::is_about_the_database;
 use culprit_model::{
     Comparison, Counter, DatabaseIdentity, NativeQueryIdentity, ResetMarker, Result, ScanReference, SourceState,
     ids::valid_evidence_key as valid_key,
     serialization::{JsonSizeError, json_size},
     time::{canonical_time, valid_reset},
 };
-use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition, database_resource_id};
+use culprit_protocol::{CollectionStop, NativeReadContext, QueryIdGeneration, database_resource_id};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -21,6 +22,7 @@ pub struct CompilationBaseline {
     pub source: String,
     pub context: Option<NativeReadContext>,
     pub source_state: Option<SourceState>,
+    pub query_ids: QueryIdGeneration,
     pub points: Vec<CompilationCounterPoint>,
 }
 
@@ -67,10 +69,12 @@ impl CompilationBaseline {
         source: &str,
         context: Option<NativeReadContext>,
         source_state: Option<SourceState>,
+        query_ids: QueryIdGeneration,
         points: impl IntoIterator<Item = Result<CompilationCounterPoint>>,
         reference: Option<ScanReference>,
     ) -> Result<Self> {
-        let mut baseline = Self { reference, source: source.into(), context, source_state, points: Vec::new() };
+        let mut baseline =
+            Self { reference, source: source.into(), context, source_state, query_ids, points: Vec::new() };
         let mut retained = bounded_size(&baseline, MAX_COMPILATION_BASELINE_BYTES)?;
         for point in points {
             if baseline.points.len() == MAX_QUERY_COMPILATION_OBSERVATIONS {
@@ -96,6 +100,7 @@ impl CompilationBaseline {
     pub fn is_valid(&self) -> bool {
         let mut keys = BTreeSet::new();
         valid_key(&self.source)
+            && self.query_ids.is_valid()
             && self.context.as_ref().is_none_or(compilation_context_is_valid)
             && self.reference.as_ref().is_none_or(|reference| canonical_time(&reference.taken_at).is_ok())
             && self
@@ -125,8 +130,8 @@ fn bounded_size(value: &impl Serialize, limit: usize) -> Result<usize> {
 
 pub fn compilation_context_is_valid(context: &NativeReadContext) -> bool {
     context.is_valid()
-        && context.target.database().is_some_and(|database| database.engine == crate::ID)
-        && context.partition == SourcePartition::Target
+        && context.target.database().is_some()
+        && is_about_the_database(&context.target, &context.partition)
 }
 
 pub fn native_context_fits_database(context: &NativeReadContext, database: &DatabaseIdentity) -> bool {
@@ -170,7 +175,8 @@ mod tests {
     #[test]
     fn an_earlier_read_is_kept_with_each_of_its_statements_once() {
         let kept = |points: Vec<Result<CompilationCounterPoint>>| {
-            CompilationBaseline::from_points("query compilation", None, Some(SourceState::Partial), points, None)
+            let (state, query_ids) = (Some(SourceState::Partial), QueryIdGeneration::InTarget);
+            CompilationBaseline::from_points("query compilation", None, state, query_ids, points, None)
         };
         let baseline = kept(vec![Ok(point("42")), Ok(point("43"))]).unwrap();
         assert_eq!(baseline.points, [point("42"), point("43")]);

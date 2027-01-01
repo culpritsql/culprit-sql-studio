@@ -15,14 +15,16 @@ pub(super) fn objects_in<'a, Row: RetainedRecord + CatalogRow>(
     original.records().iter().enumerate().filter_map(|(at, row)| Some((at, row.row().record.saved_object()?)))
 }
 
-/// The rows about tables that were gone when the read of the list ended. `None` if the engine can't tell which these are.
+/// The rows about tables that were gone when the read of the list ended, or that the server couldn't open. `None` if the
+/// engine can't tell which these are.
 pub(super) fn rows_of_gone_tables<'a>(
     sources: &[StateSourceCoverage],
     objects: impl Iterator<Item = (usize, SavedObject<'a>)>,
     table: ListedTable,
 ) -> Option<BTreeSet<usize>> {
     let lists = sources.iter().filter_map(|source| source.tables.as_ref());
-    let gone: BTreeSet<&str> = lists.flat_map(ListedTables::gone).map(String::as_str).collect();
+    let unopened = sources.iter().filter_map(|source| source.unopened_tables.as_ref()).flat_map(|tables| &tables.names);
+    let gone: BTreeSet<&str> = lists.flat_map(ListedTables::gone).chain(unopened).map(String::as_str).collect();
     if gone.is_empty() {
         return Some(BTreeSet::new());
     }
@@ -105,7 +107,7 @@ impl<'a> Subjects<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::coverage::SourcePart;
+    use culprit_model::coverage::{SourcePart, UnopenedTables};
 
     fn of(database: Option<&'static str>, name: &'static str, number: &'static str) -> SavedNumbers<'static> {
         let table = Some(TableNumber { schema: "sales", name, number });
@@ -136,6 +138,11 @@ mod tests {
         assert_eq!(gone(&["orders_new"], ListedTable::Never), None);
         assert_eq!(gone(&[], ListedTable::Never), Some(BTreeSet::new()));
         assert_eq!(gone(&["orders_new"], ListedTable::InOwnFacts), Some(BTreeSet::new()), "it finds them itself");
+        let tables = UnopenedTables::new(1, ["lines".to_owned()]);
+        let part = SourcePart::WithoutUnopened { tables, rest: None };
+        let unopened = [StateSourceCoverage::collected("tables".into(), 3).with_part(Some(part))];
+        let left_out = rows_of_gone_tables(&unopened, rows(), ListedTable::Of(|row| Some(row.id)));
+        assert_eq!(left_out, Some([2].into()), "the server said nothing about it");
     }
 
     #[test]

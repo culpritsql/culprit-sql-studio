@@ -1,7 +1,9 @@
 name: culprit-yugabyte-cluster
 
+# Another release needs its image here. One before 2026.1 also needs YUGABYTE_GLOBAL_VIEW_FLAGS empty: it has no views of the
+# whole cluster, and doesn't start with a flag that it doesn't know.
 x-node: &node
-  image: yugabytedb/yugabyte@sha256:b6dba322c7340e1a87affd9b4715fa938354b6ab81b0b0833b07f6b5d085e274
+  image: ${YUGABYTE_IMAGE:-yugabytedb/yugabyte@sha256:b6dba322c7340e1a87affd9b4715fa938354b6ab81b0b0833b07f6b5d085e274}
   cpus: 2
   mem_limit: 2g
   labels:
@@ -33,11 +35,29 @@ x-node: &node
     timeout: 5s
     retries: 60
 
+# A joining yugabyted asks the first node once whether it is there, and ends if a busy machine lets it wait too long for the
+# answer. Only that is tried again. Every other end is the end of the container. The shell is its first process, so it passes
+# on the signal that stops it.
+x-join: &join |
+  trap 'kill -TERM "$$node"; wait "$$node"; exit' TERM
+  for attempt in 1 2 3 4 5; do
+    bin/yugabyted start --join=culprit-yb-cluster-1 "$$@" > /tmp/said 2>&1 &
+    node=$$!
+    tail --pid="$$node" --lines=+1 --follow /tmp/said &
+    wait "$$node"
+    code=$$?
+    grep -q "is not reachable" /tmp/said || exit "$$code"
+    echo "Attempt $$attempt to join the cluster has failed."
+    sleep 3
+  done
+  exit 1
+
 services:
   yb1:
     <<: *node
     hostname: culprit-yb-cluster-1
-    ports: ["127.0.0.1:55436:5433"]
+    # A test starts another server beside the one on 5433.
+    ports: ["127.0.0.1:55436:5433", "127.0.0.1:55440:5435"]
     command:
       - bin/yugabyted
       - start
@@ -46,7 +66,7 @@ services:
       - --callhome=false
       - --ui=false
       - --ysql_port=5433
-      - --tserver_flags=memory_limit_hard_bytes=1073741824,remote_pg_query_execution_rpc_timeout_ms=1000
+      - --tserver_flags=memory_limit_hard_bytes=1073741824${YUGABYTE_GLOBAL_VIEW_FLAGS-,remote_pg_query_execution_rpc_timeout_ms=1000}
       - --master_flags=memory_limit_hard_bytes=268435456
   yb2:
     <<: *node
@@ -55,15 +75,16 @@ services:
     depends_on:
       yb1: {condition: service_healthy}
     command:
-      - bin/yugabyted
-      - start
+      - bash
+      - -c
+      - *join
+      - join
       - --advertise_address=culprit-yb-cluster-2
-      - --join=culprit-yb-cluster-1
       - --background=false
       - --callhome=false
       - --ui=false
       - --ysql_port=5433
-      - --tserver_flags=memory_limit_hard_bytes=1073741824,remote_pg_query_execution_rpc_timeout_ms=1000
+      - --tserver_flags=memory_limit_hard_bytes=1073741824${YUGABYTE_GLOBAL_VIEW_FLAGS-,remote_pg_query_execution_rpc_timeout_ms=1000}
       - --master_flags=memory_limit_hard_bytes=268435456
   yb3:
     <<: *node
@@ -72,13 +93,14 @@ services:
     depends_on:
       yb2: {condition: service_healthy}
     command:
-      - bin/yugabyted
-      - start
+      - bash
+      - -c
+      - *join
+      - join
       - --advertise_address=culprit-yb-cluster-3
-      - --join=culprit-yb-cluster-1
       - --background=false
       - --callhome=false
       - --ui=false
       - --ysql_port=5433
-      - --tserver_flags=memory_limit_hard_bytes=1073741824,remote_pg_query_execution_rpc_timeout_ms=1000,enable_ysql_conn_mgr=true,ysql_conn_mgr_port=5434
+      - --tserver_flags=memory_limit_hard_bytes=1073741824${YUGABYTE_GLOBAL_VIEW_FLAGS-,remote_pg_query_execution_rpc_timeout_ms=1000},enable_ysql_conn_mgr=true,ysql_conn_mgr_port=5434
       - --master_flags=memory_limit_hard_bytes=268435456

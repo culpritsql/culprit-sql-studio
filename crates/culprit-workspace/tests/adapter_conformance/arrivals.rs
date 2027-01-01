@@ -20,6 +20,8 @@ struct Delivery {
     is_whole: bool,
     shows: Shows,
     copies: Copies,
+    /// The incident that follows this one from here on: the case `a` of that database.
+    goes_on_at: Option<&'static str>,
 }
 /// Whether the views can show what was written.
 #[derive(Clone, Copy, PartialEq)]
@@ -65,6 +67,7 @@ const FOUND: Delivery = Delivery {
     is_whole: true,
     shows: Shows::Both,
     copies: Copies::Good,
+    goes_on_at: None,
 };
 /// Older than what an alert still tells about a finding, or about something that was over in a moment.
 const TOO_OLD: u32 = NEWS_HOURS * 60 + 60;
@@ -99,6 +102,9 @@ fn cases() -> Vec<Case> {
         shows: Shows::Incident,
         ..FOUND
     };
+    let incident = |read_ended| Delivery { read_ended, shows: Shows::Incident, ..FOUND };
+    let goes_on =
+        |read_ended, at| Delivery { revision: 2, state: State::Over, goes_on_at: Some(at), ..incident(read_ended) };
     let many = MANY.iter().zip(1..).map(|(case, place)| hour(*case, 60 + place, 100 - place));
     vec![
         Case { database: "an hour that ended long ago", steps: [vec![FOUND], vec![]], told: [ONE, NOTHING] },
@@ -218,12 +224,42 @@ fn cases() -> Vec<Case> {
             ],
             told: [NOTHING, INCIDENT],
         },
+        // A database sees that its server is short of something, and then the server has an incident of its own. If both
+        // arrive together, only the server's is told.
+        Case { database: SHORT, steps: [vec![incident(80)], vec![]], told: [INCIDENT, NOTHING] },
+        Case {
+            database: "a database that is over before anybody was told",
+            steps: [vec![incident(90), goes_on(70, SHORT)], vec![]],
+            told: [NOTHING, NOTHING],
+        },
+        Case { database: SHORT_LATER, steps: [vec![], vec![incident(80)]], told: [NOTHING, INCIDENT] },
+        Case {
+            database: TOLD_FIRST,
+            steps: [vec![incident(90)], vec![goes_on(70, SHORT_LATER)]],
+            told: [INCIDENT, NOTHING],
+        },
         Case {
             database: "many at once",
             steps: [vec![], many.collect()],
             told: [NOTHING, Told { incidents: &MANY, findings: &MANY, cases: 12 }],
         },
     ]
+}
+
+const SHORT: &str = "a server that is short of memory";
+const SHORT_LATER: &str = "a server that sees it after its database";
+const TOLD_FIRST: &str = "a database whose alert is out";
+
+/// Where the cases say that they go on: the two databases and the connections of their servers.
+pub fn assert_goes_on(mut told: Vec<(String, String)>) {
+    told.sort();
+    let mut expected: Vec<_> = cases()
+        .iter()
+        .flat_map(|case| case.steps.iter().flatten().map(|delivery| (case.database, delivery.goes_on_at)))
+        .filter_map(|(database, at)| Some((database.to_owned(), at?.to_owned())))
+        .collect();
+    expected.sort();
+    assert_eq!(told, expected);
 }
 
 const REANALYZED: &str = "judged again by other rules";
@@ -271,6 +307,8 @@ pub struct Row {
     pub check: &'static str,
     pub revision: u32,
     pub lifecycle: &'static str,
+    /// The `EpisodeId` of the incident in which this one goes on.
+    pub goes_on_in: String,
     /// Since when and until when the incident went on, in minutes before the cases begin.
     pub seen: [u32; 2],
     pub rules: Rules,
@@ -319,6 +357,7 @@ pub fn arriving(step: usize) -> Vec<Row> {
                     State::Over => "resolved",
                     State::Happened(..) => "happened",
                 },
+                goes_on_in: delivery.goes_on_at.map(|at| key(&["case", at, FOUND.case])).unwrap_or_default(),
                 seen: match delivery.state {
                     State::GoesOn | State::Over => [BEGAN, delivery.read_ended],
                     State::Happened(first, last) => [first, last],
@@ -364,9 +403,11 @@ pub fn assert_told(database: &str, step: usize, alert: Alert, answers: &[(String
 }
 
 /// What the dashboard's alarm says about all incidents of the cases and `others`: how many have an alarm of their own, and
-/// how many the last one counts.
+/// how many the last one counts. It asks once for both steps, and by then some go on in the incident of their server.
 pub fn alarms(others: usize) -> (usize, usize) {
-    let new = cases().iter().flat_map(|case| case.told).map(|told| told.incidents.len()).sum::<usize>() + others;
+    let goes_on = |case: &Case| case.steps.iter().flatten().any(|delivery| delivery.goes_on_at.is_some());
+    let told = cases().into_iter().filter(|case| !goes_on(case)).flat_map(|case| case.told);
+    let new = told.map(|told| told.incidents.len()).sum::<usize>() + others;
     (MOST_NEW_CASES, new - MOST_NEW_CASES)
 }
 

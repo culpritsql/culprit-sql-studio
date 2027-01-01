@@ -1,7 +1,9 @@
 use super::progress::focus_from_frame;
 use crate::mysql::captures::{
     bind_mysql_frozen,
+    conflict_losers_tests::{conflict_losers_capture, conflict_losers_question},
     member_log_tests::{member_log_capture, member_log_question},
+    replica_writers_tests::{replica_writers_capture, replica_writers_question},
 };
 use culprit_core::{
     blocking::{NativeLockResource, metadata_queue},
@@ -12,6 +14,7 @@ use culprit_model::blocking::{MetadataQueueIssue, MetadataQueueStatus};
 use culprit_mysql_knowledge::{
     facts::MysqlFact,
     frozen_capture::FrozenCapture,
+    reads::Flavor,
     source_question::{MysqlPrerequisite, MysqlQuestion},
 };
 use culprit_mysql_provider::native_test_support::acquire_blocking_fixture;
@@ -55,13 +58,18 @@ async fn case_of(question: MysqlQuestion, version: &str) -> (FrozenCapture, Coll
     match question {
         MysqlQuestion::MetadataLockContext => held_blocking(version, None).await,
         MysqlQuestion::GroupMemberLog => (member_log_capture("start"), member_log_question()),
+        MysqlQuestion::ReplicaWriters => (replica_writers_capture("start"), replica_writers_question()),
+        MysqlQuestion::ConflictLosers => {
+            let flavor = Flavor::of_version(version);
+            (conflict_losers_capture(flavor, "start"), conflict_losers_question(flavor))
+        }
     }
 }
 
 fn servers_with(question: MysqlQuestion) -> &'static [&'static str] {
     match question {
-        MysqlQuestion::MetadataLockContext => &["8.4.6", "11.8.9-MariaDB-ubu2404"],
-        MysqlQuestion::GroupMemberLog => &["8.4.6"],
+        MysqlQuestion::MetadataLockContext | MysqlQuestion::ConflictLosers => &["8.4.6", "11.8.9-MariaDB-ubu2404"],
+        MysqlQuestion::GroupMemberLog | MysqlQuestion::ReplicaWriters => &["8.4.6"],
     }
 }
 

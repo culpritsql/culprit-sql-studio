@@ -94,6 +94,48 @@ async fn exact_native_population_is_retained_even_when_both_periods_are_empty() 
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
+/// SQL Server 2022 lists no group for a database without a secondary, and 2025 lists one for every role. Nobody has to choose
+/// one of them as long as only one wrote in these two periods.
+#[tokio::test]
+async fn two_periods_belong_to_the_only_group_that_wrote_in_them() {
+    let wrote = |group: i64, recent: i64| {
+        let total = [("recent", recent), ("executions", 2), ("total_ms", 10 * group)];
+        let row = total.map(|(name, value)| (name, Val::Int(value)));
+        NativeRow::of(&[&[("replica_group_id", Val::Int(group))], row.as_slice()].concat())
+    };
+    let four = || (1..=4).map(|id| replica(id, id, None)).collect::<Vec<_>>();
+    let compared = async |listed: Vec<NativeRow>, totals: Vec<NativeRow>, asked: Option<&str>| {
+        let mut script = vec![vec![layout()], listed.clone(), totals, vec![coverage(3600, None)], vec![]];
+        // A listed group is verified with the list alone.
+        script.extend(listed.is_empty().then(|| vec![layout()]));
+        script.push(listed);
+        let mut reader = Reader::new(FakeRead::new(script.into_iter().map(Ok).collect()));
+        reader.select_population(asked.map(NativeIdentity::new).as_ref()).unwrap();
+        let (baseline, recent) = periods();
+        let result = collect(&mut reader, &baseline, &recent).await;
+        let of_all = !reader.session().calls[2].sql.contains("rs.replica_group_id=");
+        let later = reader.session().calls.get(3).map(|call| call.sql.contains("rs.replica_group_id=1"));
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+        (result.map(Option::unwrap), of_all, later)
+    };
+    for listed in [vec![], four()] {
+        let (result, of_all, later) = compared(listed.clone(), vec![wrote(1, 0), wrote(1, 1)], None).await;
+        let result = result.unwrap();
+        assert_eq!(result.population, Some(NativeIdentity::new("1")));
+        assert_eq!((result.baseline_total.total_ms, result.recent_total.total_ms), (Some(10.0), Some(10.0)));
+        assert_eq!((of_all, later), (true, Some(true)), "the totals say it, and the rest is read for this group");
+        let (result, ..) = compared(listed.clone(), vec![wrote(1, 0), wrote(2, 1)], None).await;
+        assert_eq!(result.unwrap_err().code, culprit_model::ErrorCode::Unsupported, "nobody adds two groups up");
+        let (result, of_all, _) = compared(listed.clone(), vec![wrote(1, 0), wrote(1, 1)], Some("1")).await;
+        assert_eq!(result.unwrap().population, Some(NativeIdentity::new("1")));
+        assert_eq!(of_all, listed.is_empty(), "a listed group that somebody names needs no other rows");
+    }
+    let (result, ..) = compared(four(), vec![], None).await;
+    assert_eq!(result.unwrap().population, Some(NativeIdentity::new("1")), "two idle periods are the primary's");
+    let (result, ..) = compared(four(), vec![wrote(5, 0)], None).await;
+    assert_eq!(CollectionStop::from_error(&result.unwrap_err()), CollectionStop::SourceChanged);
+}
+
 #[tokio::test]
 async fn both_period_readers_reject_an_unknown_side_and_route_zero_to_the_baseline() {
     for per_plan in [false, true] {

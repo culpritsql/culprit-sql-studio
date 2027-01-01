@@ -16,12 +16,19 @@ pub mod table_memory;
 pub mod task_incidents;
 pub mod transactions;
 
-fn qualified_local_database(context: &NativeReadContext) -> bool {
-    context.has_qualified_local_owner()
-        && context.database_writable.is_some()
+/// Whether one read of one database recorded this, as [`crate::local_source::Context::database_read`] writes it.
+pub(crate) fn is_of_one_database(context: &NativeReadContext) -> bool {
+    context.names_its_database()
         && matches!(&context.target, CollectionTarget::Database(database) if database.engine == crate::ID)
-        && matches!(&context.partition, SourcePartition::InstanceLocal { member: Some(member), .. }
-            if matches!(member.kind, SharedResourceKind::Instance | SharedResourceKind::Node))
+        && match &context.partition {
+            SourcePartition::Target => context.database_writable == Some(true),
+            SourcePartition::InstanceLocal { member, .. } => {
+                context.database_writable.is_some()
+                    && member.as_ref().is_some_and(|member| {
+                        matches!(member.kind, SharedResourceKind::Instance | SharedResourceKind::Node)
+                    })
+            }
+        }
 }
 
 fn same_time(first: &str, second: &str) -> bool {

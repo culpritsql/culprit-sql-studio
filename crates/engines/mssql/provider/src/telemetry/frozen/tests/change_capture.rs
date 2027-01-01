@@ -48,6 +48,7 @@ impl SqlServerSession for Reader {
                     Parameter::Text(value) => value.clone(),
                     Parameter::Integer(value) => value.to_string(),
                     Parameter::Binary8(value) => crate::value::hex(value),
+                    Parameter::NullInteger | Parameter::NullText => "NULL".into(),
                 })
                 .collect(),
         ));

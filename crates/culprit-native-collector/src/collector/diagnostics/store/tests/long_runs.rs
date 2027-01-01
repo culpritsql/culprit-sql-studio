@@ -91,7 +91,9 @@ async fn a_run_that_ended_is_what_the_next_one_is_compared_with_after_a_restart(
     assert_eq!(incident.long_runs().unwrap().usual, None);
 
     let second = after(&path, vec![(3, vec![call("43", 25)]), (4, vec![call("43", 39)])]).await;
-    let [seen] = &second.watch.as_ref().unwrap().long[..] else { panic!("one request runs for long") };
+    let [seen] = &second.watches.of(&culprit_protocol::SourcePartition::Target).unwrap().long[..] else {
+        panic!("one request runs for long")
+    };
     let usual = seen.usual.as_ref().unwrap();
     assert_eq!((usual.longest_ms.get(), usual.extent), (20 * MINUTE_MS, WorkExtent::AtLeast));
     let runs = |checkpoint: &DiagnosticCheckpoint| {

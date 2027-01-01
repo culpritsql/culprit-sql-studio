@@ -1,6 +1,7 @@
 //! Current execution reservations identify participants, never the statement that acquired them or a causal owner.
 use culprit_model::i18n::ReportText;
 use culprit_model::{
+    error::SourceRefusal,
     i18n::{Message, MessageValue},
     message,
 };
@@ -534,7 +535,13 @@ fn explain_workload_group_tempdb<Request>(participant: &Participant<'_, Request>
         |at| message!("view.request_memory.tempdb.statistics", at = MessageValue::Timestamp(at.clone())),
     ));
     match &group.stored_limits {
-        None => words.push(message!("view.request_memory.tempdb.limits_unavailable")),
+        None => {
+            words.push(message!("view.request_memory.tempdb.limits_unavailable"));
+            let refusal = |right: &String| {
+                SourceRefusal::MissingRight { rights: vec![right.clone()], every_read_asks: None }.message()
+            };
+            words.extend(group.limits_need.as_ref().map(refusal));
+        }
         Some(limits) => {
             if let Some(value) = &limits.fixed_mebibytes {
                 words.push(message!("view.request_memory.tempdb.fixed", value = MessageValue::Digits(value.clone())));

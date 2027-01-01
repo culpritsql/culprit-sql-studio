@@ -25,11 +25,16 @@ pub const PERMISSION_GRANT_HINT: &str =
 pub const HISTORY_ERROR_TABLES: [&str; 2] = ["events_statements_history", "events_statements_history_long"];
 
 /// Bind `(database, digest_0, ..., digest_{n-1})`.
+///
+/// Don't take `USE INDEX ()` away. The unique index of MySQL 8 has the schema and the digest, and compares [names](crate::names) like
+/// words. A statement that gives both gets one row for each digest: the one of `Shop`, if that database ran the statement
+/// before `shop` did. Then `shop` has no row at all, although it has run it. With 10,000 statements the whole list takes 22 to
+/// 30 ms and the index up to 7 ms.
 pub fn digest_errors_sql(digest_count: usize) -> String {
     let marks = vec!["?"; digest_count].join(", ");
     format!(
         "SELECT DIGEST AS digest, SUM_ERRORS AS errors, SUM_WARNINGS AS warnings
-           FROM {SUMMARY}
+           FROM {SUMMARY} USE INDEX ()
           WHERE {EXECUTED_DIGEST} AND DIGEST IN ({marks})"
     )
 }
@@ -40,7 +45,7 @@ pub fn history_errors_sql(table: &str, digest_count: usize) -> String {
     let marks = vec!["?"; digest_count].join(", ");
     format!(
         "SELECT DIGEST AS digest, MYSQL_ERRNO AS code, COUNT(*) AS n FROM performance_schema.{table}
-          WHERE CURRENT_SCHEMA = ? AND MYSQL_ERRNO <> 0 AND DIGEST IN ({marks}) GROUP BY DIGEST, MYSQL_ERRNO"
+          WHERE CURRENT_SCHEMA = CAST(? AS BINARY) AND MYSQL_ERRNO <> 0 AND DIGEST IN ({marks}) GROUP BY DIGEST, MYSQL_ERRNO"
     )
 }
 
@@ -59,28 +64,33 @@ pub fn file_io_sql(limit: usize) -> String {
 pub const SERVER_VARIABLE_NAMES: &[&str] = &["read_only", "thread_cache_size"];
 
 /// Bind `(database,)`.
-pub const UNENCRYPTED_TCP_SESSIONS_SQL: &str = "SELECT COUNT(*) AS unencrypted_sessions \
+pub fn unencrypted_tcp_sessions_sql(flavor: Flavor) -> String {
+    format!(
+        "SELECT COUNT(*) AS unencrypted_sessions \
        FROM performance_schema.threads AS t \
        JOIN performance_schema.status_by_thread AS s \
          ON s.THREAD_ID = t.THREAD_ID AND s.VARIABLE_NAME = 'Ssl_cipher' \
       WHERE t.TYPE = 'FOREGROUND' \
-        AND t.PROCESSLIST_DB = ? \
+        AND {} = CAST(? AS BINARY) \
         AND t.PROCESSLIST_ID <> CONNECTION_ID() \
         AND t.CONNECTION_TYPE = 'TCP/IP' \
-        AND (s.VARIABLE_VALUE IS NULL OR s.VARIABLE_VALUE = '')";
+        AND (s.VARIABLE_VALUE IS NULL OR s.VARIABLE_VALUE = '')",
+        crate::names::typed(flavor, "t.PROCESSLIST_DB")
+    )
+}
 
 /// Bind `(database,)`.
 pub const TABLE_TRIGGERS_SQL: &str =
     "SELECT EVENT_OBJECT_TABLE AS table_name, TRIGGER_NAME AS trigger_name, EVENT_MANIPULATION AS event_name
        FROM information_schema.TRIGGERS
-      WHERE EVENT_OBJECT_SCHEMA = ?
+      WHERE EVENT_OBJECT_SCHEMA = CAST(? AS BINARY)
       ORDER BY EVENT_OBJECT_TABLE, TRIGGER_NAME";
 
 /// Bind `(database,)`.
 pub const TABLE_PARTITIONS_SQL: &str = "SELECT TABLE_NAME AS table_name, PARTITION_NAME AS partition_name,
             PARTITION_METHOD AS method, PARTITION_DESCRIPTION AS bound
        FROM information_schema.PARTITIONS
-      WHERE TABLE_SCHEMA = ? AND PARTITION_NAME IS NOT NULL
+      WHERE TABLE_SCHEMA = CAST(? AS BINARY) AND PARTITION_NAME IS NOT NULL
       ORDER BY TABLE_NAME, PARTITION_ORDINAL_POSITION";
 
 /// The kind of file an instrument reads and writes.

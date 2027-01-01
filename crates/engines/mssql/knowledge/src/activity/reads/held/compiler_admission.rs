@@ -1,4 +1,5 @@
 //! Reuse the original native owner, request decoder and SQL guard before reading independent gateway context.
+use super::census_scope::CensusScope;
 use super::participants::{Check, RequestState};
 use super::{ActivityReader, RequestLocator, database_context, invalid_data};
 use crate::request_work::compiler::{
@@ -11,8 +12,10 @@ use culprit_model::{Error, ErrorCode, Result, SharedResourceIdentity};
 use culprit_protocol::activity::ActivityWaitClass;
 use culprit_protocol::{CollectionStop, CollectionTarget, SourcePartition};
 
+mod declared;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
+pub use declared::{CompilerAdmission, SharedCompilerAdmission};
 
 impl<R: SqlServerSession> ActivityReader<R> {
     pub async fn capture_focused_compiler_admission(
@@ -23,24 +26,19 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if RequestLocator::of(origin.work()).is_none() {
             return Err(invalid_data());
         }
-        if origin.database_writable.is_none() {
+        if !origin.is_placed() {
             return Err(CollectionStop::SourceUnavailable.error());
         }
+        let scope = CensusScope::of_request(&origin)?;
         let owner = database_context::initial(self).await?;
-        owner.require_server()?;
-        if !owner.is_qualified() {
-            return Err(CollectionStop::SourceUnavailable.error());
-        }
-        if !crate::request_work::compiler::gateways_available(
-            Some(owner.activity.major),
-            owner.activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE,
-        ) {
+        owner.require_run()?;
+        if !owner.activity.version()?.supports_optimizer_gateways() {
             return Err(Error::new(
                 ErrorCode::Unsupported,
                 culprit_model::t!("provider.mssql.compiler_gateways.unavailable_version"),
             ));
         }
-        super::participants::matches_owner(origin, &lookup.epoch, &owner)?;
+        super::participants::matches_owner(origin, lookup.epoch.as_deref(), &owner)?;
         let shared = lookup.shared.as_ref().map(|(resource, partition)| (resource, partition));
         let target = shared_target(&owner, shared)?;
         let mut waiter = None;
@@ -55,7 +53,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
                         self.options.identity,
                         self.request_page_server_read_capability,
                     ),
-                    vec![SqlParameter::Integer(1), SqlParameter::Integer(session), SqlParameter::Integer(request)],
+                    [1, session, request, scope.native_parameter()].map(SqlParameter::Integer).to_vec(),
                 )
                 .await?;
             if !owner.matches_frame(&frame.context) || frame.records.len() > 1 {
@@ -105,7 +103,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if !owner.same_source(&after) {
             return Err(CollectionStop::SourceChanged.error());
         }
-        super::participants::matches_owner(origin, &lookup.epoch, &after)?;
+        super::participants::matches_owner(origin, lookup.epoch.as_deref(), &after)?;
         let mut context = owner.completed(&after)?;
         context.target = target;
         if let Some((_, partition)) = shared {

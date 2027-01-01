@@ -5,7 +5,8 @@ use culprit_model::native_counters::{NativeCounterSample, NativeCounterSet};
 use culprit_model::waits::{WaitClass, WaitMechanism};
 
 pub struct WaitRules {
-    pub client_output: Option<&'static str>,
+    /// Each name that the server gives to the wait of a request for its client to take the rows.
+    pub client_output: &'static [&'static str],
     pub mechanism_for: fn(&str) -> Option<WaitMechanism>,
     pub class_for: fn(&str) -> Option<WaitClass>,
     pub commit_stage_for: fn(&str) -> Option<CommitPipelineStage>,
@@ -14,7 +15,7 @@ pub struct WaitRules {
 
 impl WaitRules {
     pub const NONE: Self = Self {
-        client_output: None,
+        client_output: &[],
         mechanism_for: |_| None,
         class_for: |_| None,
         commit_stage_for: |_| None,
@@ -22,7 +23,7 @@ impl WaitRules {
     };
 
     pub fn mechanism(&self, native: &str) -> Option<WaitMechanism> {
-        if self.client_output == Some(native) {
+        if self.client_output.contains(&native) {
             Some(WaitMechanism::ClientResultOutput)
         } else {
             (self.mechanism_for)(native)

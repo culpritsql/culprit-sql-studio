@@ -103,7 +103,7 @@ async fn two_recorded_reads_open_the_incident_of_an_instance_that_nobody_polls()
     let path = root.path().join("outbox");
     let first = after(&path, 0, Read::All(&[2, 0, 3])).await;
     assert!(first.episodes.is_empty(), "one read can't show that it goes on");
-    assert!(first.watch.is_none(), "nobody polls it");
+    assert!(first.watches.is_empty(), "nobody polls it");
 
     let second = after(&path, 5, Read::All(&[0, 1, 4])).await;
     let [incident] = &second.episodes[..] else { panic!("five tasks still wait: {:?}", second.recorded) };

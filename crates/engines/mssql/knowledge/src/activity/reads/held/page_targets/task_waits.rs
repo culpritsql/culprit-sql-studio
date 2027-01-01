@@ -1,10 +1,16 @@
 //! One native waiting-task projection/decoder. Original request facts are never rewritten from task waits.
 //! Permissions and native fields: https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-os-waiting-tasks-transact-sql
 use super::*;
-use crate::activity::reads::held::{ActivityRecord, NativeStatement};
+use crate::activity::reads::held::ActivityRecord;
+use crate::activity::reads::held::participants::withhold_conflicting_locators;
+use crate::activity::reads::roster::SessionNumber;
+use crate::diagnostic_signal::PAGE_TASK_WAIT;
+use crate::numbers_in_a_text::names;
+use crate::request_work::works_there;
 use crate::row::{NativeRow, Val};
 use crate::row::{RowError, optional_count, optional_text};
-use culprit_model::ActivityKey;
+use culprit_check_kit::incident_limit::IncidentLimit;
+use culprit_model::{ActivityKey, SourceFailure};
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -47,22 +53,26 @@ pub struct Population {
     pub unread: Option<UnreadTasks>,
     /// What SQL Server said when it didn't show any task.
     pub refusal: Option<Error>,
+    /// Why those who have waited for long may be missing from a cut list.
+    pub long_waits_failure: Option<SourceFailure>,
 }
 
 impl Population {
     /// The source keeps its original broad-read limit/visibility facts. Unrelated or changed actors cannot
     /// consume a page slot, SQL payload or index lookup justified by a different original capture.
-    pub fn retain_requests(&mut self, requests: &[ActivityRequestSelector], database_id: u32) {
+    ///
+    /// `database` is the only one that these requests may have worked in. A server has more than one.
+    pub fn retain_requests(&mut self, requests: &[ActivityRequestSelector], database: Option<u32>) {
         let selectors =
             requests.iter().map(|request| (&request.key, &request.statement_identity)).collect::<BTreeMap<_, _>>();
         let records = std::mem::take(&mut self.frame.records);
         let tasks = std::mem::take(&mut self.tasks);
         for (record, task) in records.into_iter().zip(tasks) {
-            if record.facts.scope != ActivityScopeBasis::RequestDatabase
+            if !works_there(record.facts.scope)
                 || selectors.get(&record.facts.key).is_none_or(|identity| {
                     record.facts.statement_identity.as_ref() != Some(*identity)
                         || record.current_locator.as_ref().is_none_or(|locator| {
-                            u32::try_from(locator.database).ok() != Some(database_id)
+                            database.is_some_and(|asked| u32::try_from(locator.database).ok() != Some(asked))
                                 || locator.statement().as_ref() != Some(*identity)
                         })
                 })
@@ -83,7 +93,8 @@ pub fn decode(row: &NativeRow, at: &str) -> Result<Option<MssqlPageTaskWait>, Ro
         return Ok(None);
     };
     let wait_type = crate::row::text(row, "task_wait_type")?;
-    let native_resource = crate::row::text(row, "task_resource_description")?;
+    // SQL Server can list a task for a page and name no page. Then nobody can say what it waits for.
+    let Some(native_resource) = optional_text(row, "task_resource_description")? else { return Ok(None) };
     let resource = resource(&wait_type, &native_resource).ok_or_else(invalid_data)?;
     let number = |name| crate::row::code::<u32>(row, name);
     let signed = |name| crate::row::optional_number_id::<i32>(row, name);
@@ -119,45 +130,92 @@ pub fn resource(wait_type: &str, description: &str) -> Option<ObservedWaitResour
 }
 
 impl<R: SqlServerSession> ActivityReader<R> {
-    async fn page_rows(&mut self, wanted: TaskRows, limit: usize) -> Result<Vec<NativeRow>> {
-        let sql = sql::observation(self.options.identity, self.request_page_server_read_capability, wanted);
-        self.io
-            .query(&sql, vec![SqlParameter::Integer(limit as i64 + 1)], limit + 1)
-            .await
-            .map_err(ReadError::into_error)
+    async fn page_rows(
+        &mut self,
+        wanted: TaskRows,
+        asked: Option<&BTreeSet<SessionNumber>>,
+        limit: usize,
+        shortest_wait_ms: i64,
+    ) -> Result<Vec<NativeRow>> {
+        let (identity, reads) = (self.options.identity, self.request_page_server_read_capability);
+        let sql = sql::observation(identity, reads, wanted);
+        let sessions = asked.map(|sessions| names(sessions.iter()));
+        let parameters = vec![
+            SqlParameter::Integer(limit as i64 + 1),
+            sessions.unwrap_or(SqlParameter::NullText),
+            SqlParameter::Integer(shortest_wait_ms),
+            SqlParameter::Integer(self.census_scope.native_parameter()),
+        ];
+        self.io.query(&sql, parameters, limit + 1).await.map_err(ReadError::into_error)
     }
 
-    pub async fn page_population(&mut self, wanted: TaskRows) -> Result<Population> {
+    /// The waits of these requests, or of everybody.
+    pub async fn page_population(
+        &mut self,
+        wanted: TaskRows,
+        requests: Option<&[ActivityRequestSelector]>,
+    ) -> Result<Population> {
         if self.observed {
             return Err(invalid_data());
         }
         self.observed = true;
         let limit = self.options.budget.max_snapshot_rows.min(MAX_PAGE_WAIT_OBSERVATIONS as u32) as usize;
         let connection = self.connection_generation();
-        let (rows, refusal) = match self.page_rows(wanted, limit).await {
+        let asked = requests.map(sessions_of).transpose()?;
+        let (mut wanted, mut refusal) = (wanted, None);
+        let rows = match self.page_rows(wanted, asked.as_ref(), limit, 0).await {
             Err(error) if wanted == TaskRows::Asked && self.only_refused(connection, &error) => {
-                (self.page_rows(TaskRows::Refused, limit).await?, Some(error))
+                (wanted, refusal) = (TaskRows::Refused, Some(error));
+                self.page_rows(wanted, asked.as_ref(), limit, 0).await?
             }
-            rows => (rows?, None),
+            rows => rows?,
         };
         if rows.len() > limit + 1 {
             return Err(invalid_data());
         }
+        let all = self.page_list(&rows)?;
+        let unread = if refusal.is_some() || !all.documented {
+            Some(UnreadTasks::RightMissing)
+        } else {
+            (!all.listed).then_some(UnreadTasks::ManyLockWaits)
+        };
+        let context = all.context.clone();
+        let limited = rows.len() > limit;
+        let (mut lists, mut long_waits_failure) = (vec![all], None);
+        // A cut list can have left out those who have waited for long, and they are what matters. If only this question
+        // fails, the first list is still true. It says that it was cut.
+        if limited {
+            match self.page_rows(wanted, asked.as_ref(), limit, long_wait_ms()).await {
+                Ok(rows) => {
+                    let long = self.page_list(&rows)?;
+                    if !context.same_source(&long.context) || !chronological(&[&context.at, &long.context.at]) {
+                        return Err(CollectionStop::SourceChanged.error());
+                    }
+                    lists.insert(0, long);
+                }
+                Err(error) if stops_remaining_reads(&error) => return Err(error),
+                Err(error) => long_waits_failure = Some(SourceFailure::of(&error, crate::rights::SERVER_STATE.named)),
+            }
+        }
+        let mut identities = BTreeSet::new();
+        let found = lists.into_iter().flat_map(|list| list.waits);
+        let (mut records, tasks): (Vec<_>, Vec<_>) =
+            found.filter(|(record, task)| identities.insert(identity(record, task.as_ref()))).take(limit).unzip();
+        withhold_conflicting_locators(&mut records);
+        let frame = ActivityFrame { context, records };
+        Ok(Population { frame, tasks, limited, unread, refusal, long_waits_failure })
+    }
+
+    /// One answer. All of its rows are from the same moment and the same place, and it names nobody twice.
+    fn page_list(&self, rows: &[NativeRow]) -> Result<PageList> {
         let first = rows.first().ok_or_else(invalid_data)?;
         let context = ActivityContext::decode(first, &self.host, self.port, self.options.identity)?;
         let documented = crate::row::boolean(first, "task_visibility")?;
         let listed = crate::row::boolean(first, "waits_listed")?;
-        let unread = if refusal.is_some() || !documented {
-            Some(UnreadTasks::RightMissing)
-        } else {
-            (!listed).then_some(UnreadTasks::ManyLockWaits)
-        };
-        let mut records = Vec::new();
-        let mut tasks = Vec::new();
-        let mut limited = false;
+        let mut waits = Vec::new();
         let mut identities = BTreeSet::new();
         let engine = self.io.engine();
-        for row in &rows {
+        for row in rows {
             let checked = ActivityContext::decode(row, &self.host, self.port, self.options.identity)?;
             if context != checked
                 || crate::row::boolean(row, "task_visibility")? != documented
@@ -167,8 +225,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
             }
             let read = super::super::rows::request_with(row, engine, |row| decode(row, &context.at))?;
             let Some((record, task)) = read else { continue };
-            if records.len() == limit {
-                limited = true;
+            // A request that waits for a page itself has a row of its own, so this task is all that is left out.
+            if task.is_none() && optional_text(row, "task_address")?.is_some() {
                 continue;
             }
             if task.is_some() && !listed {
@@ -181,18 +239,15 @@ impl<R: SqlServerSession> ActivityReader<R> {
             }) {
                 return Err(invalid_data());
             }
-            let identity = (
-                record.facts.key.clone(),
-                task.as_ref().map(|task| (task.task_address.clone(), task.execution_context_id)),
-            );
-            if !identities.insert(identity) {
+            if !identities.insert(identity(&record, task.as_ref())) {
                 return Err(invalid_data());
             }
-            records.push(record);
-            tasks.push(task);
+            waits.push((record, task));
         }
-        withhold_conflicting_locators(&mut records);
-        Ok(Population { frame: ActivityFrame { context, records }, tasks, limited, unread, refusal })
+        if !self.census_scope.is_database() {
+            self.census_scope.validate_rows(waits.iter().map(|(record, _)| &record.facts.scope))?;
+        }
+        Ok(PageList { context, documented, listed, waits })
     }
 
     pub async fn enrich_page_participants(
@@ -205,7 +260,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             unique.entry(record.facts.key.clone()).or_insert_with(|| record.clone());
         }
         let mut selected = ActivityFrame { context: frame.context.clone(), records: unique.into_values().collect() };
-        self.enrich(&mut selected, keys, false, MAX_SQL_BYTES).await?;
+        self.enrich(&mut selected, keys, MAX_SQL_BYTES).await?;
         for record in &mut frame.records {
             if let Some(enriched) = selected.records.iter().find(|selected| selected.facts.key == record.facts.key) {
                 record.current_sql = enriched.current_sql.clone();
@@ -216,25 +271,29 @@ impl<R: SqlServerSession> ActivityReader<R> {
     }
 }
 
-pub fn withhold_conflicting_locators(records: &mut [ActivityRecord]) {
-    let mut locators = BTreeMap::new();
-    let mut conflicting = BTreeSet::new();
-    for record in records.iter() {
-        let locator = record.current_locator.as_ref().map(|locator| (locator.statement(), locator.code()));
-        if let Some(previous) = locators.insert(record.facts.key.clone(), locator.clone())
-            && previous != locator
-        {
-            conflicting.insert(record.facts.key.clone());
-        }
-    }
-    for record in records {
-        if conflicting.contains(&record.facts.key) {
-            record.current_locator = None;
-            record.facts.statement_identity = None;
-            record.facts.code = None;
-            record.current_sql = NativeStatement::Unavailable(PayloadUnavailable::Missing);
-        }
-    }
+struct PageList {
+    context: ActivityContext,
+    documented: bool,
+    listed: bool,
+    waits: Vec<(ActivityRecord, Option<MssqlPageTaskWait>)>,
+}
+
+/// A request, or one of its tasks.
+fn identity(record: &ActivityRecord, task: Option<&MssqlPageTaskWait>) -> (ActivityKey, Option<(String, u32)>) {
+    let task = task.map(|task| (task.task_address.clone(), task.execution_context_id));
+    (record.facts.key.clone(), task)
+}
+
+/// A task that has waited for so long is worth an incident, so no list may leave it out.
+fn long_wait_ms() -> i64 {
+    let IncidentLimit::Wait(limit) = PAGE_TASK_WAIT.limit else {
+        unreachable!("the wait for a page is judged by its time")
+    };
+    limit.lasts_ms as i64
+}
+
+fn sessions_of(requests: &[ActivityRequestSelector]) -> Result<BTreeSet<SessionNumber>> {
+    requests.iter().map(|request| request.key.session.id.parse().map_err(|_| invalid_data())).collect()
 }
 
 #[cfg(any(test, feature = "native-test-support"))]

@@ -1,13 +1,13 @@
 use super::fixture::{
     CHECK_AFTER, FINAL_CONTEXT, HEADER_AFTER, HEADER_BEFORE, SQL_TEXT, boxed_context, context, header,
-    healthy_resources, page_wait, participant, reader, reader_with_identity, successful_replies,
+    healthy_resources, page_wait, participant, reader, reader_with_identity, successful_replies, without_object,
 };
 use super::*;
 use crate::activity::reads::held::IdentityDetail;
 use crate::activity::reads::held::fixture::details;
-use crate::activity::reads::held::page_targets::{fields, sql};
+use crate::activity::reads::held::page_targets::{fields, sql, sql::PagesOf};
 use crate::request_work::page_waits::PageTargetIdentityBasis;
-use crate::row::{Val, replace};
+use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadError;
 use crate::session::scripted::refusal;
 use culprit_model::SourceState;
@@ -15,6 +15,21 @@ use culprit_protocol::SourceShutdown;
 
 mod index_operations;
 mod paired;
+mod whole_server;
+
+#[test]
+fn a_login_without_the_right_to_see_tasks_misses_the_rows_of_tasks_and_no_other() {
+    use crate::reads::{DeclaredRecipe, Hidden};
+    let parts = declared::PageWaitTargets::RECIPE.parts.iter().filter(|part| part.rights == crate::rights::TASKS);
+    let hides: Vec<_> = parts
+        .flat_map(|part| part.hides)
+        .filter_map(|hidden| if let Hidden::Rows(hides) = hidden { Some(hides) } else { None })
+        .collect();
+    let [hides] = hides.as_slice() else { panic!("one rule about rows") };
+    let request = page_wait(42, "PAGELATCH_EX", "7:1:4144");
+    assert!(!hides(&request) && !hides(&NativeRow::of(&[("session_id", Val::Int(42))])));
+    assert!(hides(&replace(&request, &[("task_address", Val::Text("0000000000000042".into()))])));
+}
 
 #[tokio::test]
 async fn boxed_native_recovery_and_file_context_qualify_local_mapping_without_a_guessed_incarnation() {
@@ -35,6 +50,7 @@ async fn boxed_native_recovery_and_file_context_qualify_local_mapping_without_a_
         Ok(vec![details(0, "SELECT 1")]),
         Ok(vec![native_header]),
         Ok(vec![participant]),
+        // The last proof is one call.
         Ok(vec![native_instance]),
         Ok(vec![native_epoch]),
         Ok(vec![selected]),
@@ -56,7 +72,7 @@ async fn boxed_native_recovery_and_file_context_qualify_local_mapping_without_a_
     assert!(capture.context.database.incarnation.is_none());
     assert_eq!(target.database.qualifiers["database_guid"], "native-database-guid");
     assert_eq!(target.database.qualifiers["recovery_fork_guid"], "native-recovery-fork");
-    assert_eq!(reader.query_count(), 12);
+    assert_eq!(reader.query_count(), 10);
 }
 
 #[tokio::test]
@@ -373,8 +389,8 @@ async fn distinct_page_and_participant_limits_are_partial_without_querying_overf
     assert_eq!(capture.snapshot.observations.len(), 9);
     assert_eq!(capture.snapshot.observations[8].resolution, PageWaitResolution::Limit);
     assert_eq!(reader.session().calls[HEADER_BEFORE].limit, 8);
-    let SqlParameter::Text(xml) = &reader.session().calls[HEADER_BEFORE].parameters[0] else { panic!() };
-    assert!(!xml.contains("page=\"4152\""));
+    let SqlParameter::Text(pages) = &reader.session().calls[HEADER_BEFORE].parameters[0] else { panic!() };
+    assert!(pages.contains("4151") && !pages.contains("4152"), "{pages}");
 
     let rows = (0..65).map(|index| page_wait(42 + index, "PAGELATCH_EX", "7:1:4144")).collect::<Vec<_>>();
     let mut replies = successful_replies(rows.clone());
@@ -382,11 +398,20 @@ async fn distinct_page_and_participant_limits_are_partial_without_querying_overf
     replies[2] = Ok(admitted.clone());
     replies[CHECK_AFTER] = Ok(admitted);
     replies[SQL_TEXT] = Ok(vec![details(0, "SELECT 1")]);
+    // Nobody among those that a cut list left out has waited for long.
+    replies.insert(2, Ok(vec![context()]));
     let mut reader = crate::activity::reads::held::page_targets::fixture::reader(replies);
     let (snapshot, coverage) = crate::scan::areas::page_waits::collect_from(&mut reader, false).await;
     assert_eq!(snapshot.unwrap().observations.len(), 64);
     assert_eq!(coverage.outcomes()[0].state, SourceState::Partial);
-    assert!(matches!(&reader.session().calls[1].parameters[0], SqlParameter::Integer(65)));
+    let asked = &reader.session().calls[1].parameters[..];
+    assert!(
+        matches!(
+            asked,
+            [SqlParameter::Integer(65), SqlParameter::NullText, SqlParameter::Integer(0), SqlParameter::Integer(1)]
+        ),
+        "nobody asked about single sessions"
+    );
     assert_eq!(reader.session().closed, 1);
 }
 
@@ -405,17 +430,7 @@ async fn no_plan_or_catalog_visibility_preserves_native_header_without_inventing
     let row = page_wait(42, "PAGELATCH_EX", "7:1:4144");
     let checked =
         replace(&participant(0, &row), &[("checked_plan_handle", Val::Null), ("checked_plan_hash", Val::Null)]);
-    let missing = replace(
-        &header(0, 4144),
-        &[
-            ("catalog_object_id", Val::Null),
-            ("catalog_index_id", Val::Null),
-            ("catalog_partition_id", Val::Null),
-            ("index_type", Val::Null),
-            ("schema_name", Val::Null),
-            ("object_name", Val::Null),
-        ],
-    );
+    let missing = without_object(&header(0, 4144));
     let mut replies = successful_replies(vec![row]);
     replies[2] = Ok(vec![checked.clone()]);
     replies[CHECK_AFTER] = Ok(vec![checked]);
@@ -428,6 +443,19 @@ async fn no_plan_or_catalog_visibility_preserves_native_header_without_inventing
     assert_eq!(row.target.as_ref().unwrap().kind, PageWaitTargetKind::Unclassified);
     assert!(row.plan_identity.is_none());
     assert_eq!(row.target.as_ref().unwrap().header.object_id.as_deref(), Some("9007199"));
+    let lookup = row.target.as_ref().unwrap().object_lookup.as_ref().unwrap();
+    assert_eq!((&*lookup.command, &*lookup.permission), ("SELECT OBJECT_NAME(9007199, 7)", "VIEW DEFINITION"));
+}
+
+#[test]
+fn only_an_object_that_the_login_cannot_see_has_to_be_looked_up() {
+    let lookup = |row: NativeRow| object_lookup(&HeaderRecord::decode(&row).unwrap());
+    assert_eq!(lookup(header(0, 4144)), None);
+    let hidden = without_object(&header(0, 4144));
+    assert!(lookup(hidden.clone()).is_some());
+    for no_object in [Val::Null, Val::Int(0), Val::Int(99)] {
+        assert_eq!(lookup(replace(&hidden, &[("object_id", no_object)])), None);
+    }
 }
 
 #[tokio::test]
@@ -614,6 +642,23 @@ async fn changed_database_epoch_and_regressed_native_clock_cannot_qualify_metada
     }
 }
 
+/// A read that finds no page to look up ends earlier, and it needs the same proof.
+#[tokio::test]
+async fn a_clock_that_goes_back_ends_a_read_without_a_page_too() {
+    for (last, is_proved) in [("2020-01-01T06:00:00Z", true), ("2020-01-01T05:59:59Z", false)] {
+        let ends = replace(&context(), &[("observed_at", Val::Text(last.into()))]);
+        let mut reader = reader(vec![
+            Ok(vec![context()]),
+            Ok(vec![page_wait(42, "PAGELATCH_EX", "7:bad:4")]),
+            Ok(vec![details(0, "SELECT 1")]),
+            Ok(vec![ends]),
+        ]);
+        let stopped = reader.capture_page_wait_targets().await.err().map(|error| CollectionStop::from_error(&error));
+        assert_eq!(stopped, (!is_proved).then_some(CollectionStop::SourceChanged), "{last}");
+        assert_eq!(reader.query_count(), 4);
+    }
+}
+
 #[test]
 fn address_and_native_field_decoding_preserve_signed_ids_and_reject_overflow_or_partial_headers() {
     for native in ["0:1:1", "7:0:1", "32768:1:1", "7:1:2147483648", "7:1:1:2", "7:1:-1", "7: 1:2"] {
@@ -628,17 +673,20 @@ fn address_and_native_field_decoding_preserve_signed_ids_and_reject_overflow_or_
     assert!(HeaderRecord::decode(&replace(&negative, &[("page_id", Val::Int(i64::MAX))])).is_err());
     let partial = HeaderRecord::decode(&replace(&header(0, 0), &[("file_id", Val::Null)])).unwrap();
     assert!(address.matches(&partial.header).is_err());
-    let projection = sql::headers();
+    let projection = sql::headers(PagesOf::RequestDatabase);
     for field in fields::NATIVE_FIELDS {
         assert!(projection.contains(&format!("p.{field}")), "{field}");
     }
 }
 
+/// Each statement about pages, and in how many databases it looks for them.
+fn every_header() -> impl Iterator<Item = (String, usize)> {
+    PagesOf::ALL.into_iter().map(|of| (sql::headers(of), if of == PagesOf::Both { 2 } else { 1 }))
+}
+
 #[test]
 fn a_page_has_one_header_so_the_statement_needs_no_memory_grant() {
-    for (statement, pages) in
-        [(sql::headers(), 1), (sql::shared_tempdb_headers(), 1), (sql::headers_with_shared_tempdb(), 2)]
-    {
+    for (statement, pages) in every_header() {
         assert_eq!(statement.matches("sys.dm_db_page_info(").count(), pages);
         // Without the TOP SQL Server reserves up to 17 MB, and in a memory incident the read never gets them.
         assert_eq!(statement.matches("SELECT TOP (1) i.* FROM sys.dm_db_page_info(").count(), pages, "{statement}");
@@ -647,18 +695,34 @@ fn a_page_has_one_header_so_the_statement_needs_no_memory_grant() {
 
 #[test]
 fn a_page_that_is_not_there_does_not_take_the_headers_of_the_others_with_it() {
-    for (statement, pages) in
-        [(sql::headers(), 1), (sql::shared_tempdb_headers(), 1), (sql::headers_with_shared_tempdb(), 2)]
-    {
+    for (statement, pages) in every_header() {
         let calls: Vec<_> = statement.split("sys.dm_db_page_info(").skip(1).collect();
         assert_eq!(calls.len(), pages);
         for call in calls {
             let call = call.split(") p\n").next().unwrap();
-            let present = "f.type=0 AND f.state=0 AND a.page_id<f.size";
+            // The statement about any database has no catalog there, and knows from its counters how long the file is.
+            let present = if statement.contains("sys.dm_io_virtual_file_stats") {
+                "a.page_id<f.pages"
+            } else {
+                "f.type=0 AND f.state=0 AND a.page_id<f.size"
+            };
             // SQL Server may call the function before it filters, so its arguments must be a page that always exists.
             assert!(call.contains(&format!("CASE WHEN {present} THEN a.file_id ELSE 1 END")), "{call}");
             assert!(call.contains(&format!("CASE WHEN {present} THEN a.page_id ELSE 0 END")), "{call}");
             assert!(call.ends_with(&format!("WHERE {present}")), "{call}");
         }
     }
+}
+
+/// The function reads a page of whatever database it is asked for, and each page costs a read.
+#[tokio::test]
+async fn a_page_of_another_database_or_one_too_many_is_never_looked_at() {
+    let mut reader = reader(vec![Ok(vec![context()])]);
+    let initial = context::initial(&mut reader).await.unwrap();
+    let page = |database, page| PageAddress { database, file: 1, page };
+    let too_many = (0..=MAX_PAGES as u32).map(|at| page(7, 4144 + at)).collect();
+    for asked in [BTreeSet::from([page(7, 4144), page(8, 4144)]), too_many] {
+        assert!(reader.page_headers(&asked, &initial).await.is_err());
+    }
+    assert_eq!(reader.query_count(), 1);
 }

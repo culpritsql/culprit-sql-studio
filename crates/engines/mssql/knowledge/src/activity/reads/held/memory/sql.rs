@@ -4,19 +4,20 @@ use super::*;
 /// login could seem to be earlier than it was.
 const GRANT_OBSERVED: &str = "CONVERT(varchar(40),CAST(CAST(@native_now AS datetime) AS datetime2),126)";
 
-/// The requests of this database that have or await memory. Both statements have to mean the same ones.
+/// The requests that have or await memory. Both statements have to mean the same ones.
 const REQUESTS: &str = r#" FROM sys.dm_exec_query_memory_grants mg
  LEFT JOIN sys.dm_exec_requests r ON r.session_id=mg.session_id AND r.request_id=mg.request_id
  LEFT JOIN sys.dm_exec_sessions s ON s.session_id=mg.session_id"#;
-const OF_THIS_DATABASE: &str = r#"
+/// The second parameter says whether the question is about this database or about the whole server.
+const ASKED_ABOUT: &str = r#"
  WHERE mg.session_id>0 AND mg.session_id<>@@SPID
   AND (s.is_user_process=1 OR s.session_id IS NULL)
-  AND (r.database_id=DB_ID() OR NULLIF(r.database_id,0) IS NULL)"#;
+  AND (@P2=0 OR r.database_id=DB_ID() OR NULLIF(r.database_id,0) IS NULL)"#;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Described {
     Everybody,
-    /// Those whom the second parameter names.
+    /// Those whom the third parameter names.
     Chosen,
 }
 
@@ -25,7 +26,7 @@ pub fn reservations() -> String {
     format!(
         r#"SELECT TOP (@P1) /* culprit */ mg.session_id,mg.request_id,mg.pool_id,r.group_id AS request_group_id,mg.resource_semaphore_id AS semaphore_id,
   mg.granted_memory_kb,mg.is_next_candidate
-{REQUESTS}{OF_THIS_DATABASE} {hints}"#,
+{REQUESTS}{ASKED_ABOUT} {hints}"#,
         hints = super::super::sql::LOOP_JOINS_ONLY
     )
 }
@@ -40,13 +41,13 @@ pub fn observation(
         Described::Everybody => "",
         // Without the binary collation, SQL Server compares by the rules of a language, which took four times the CPU.
         Described::Chosen => {
-            "\n  AND CHARINDEX(CONCAT(',',mg.session_id,':',mg.request_id,',') COLLATE Latin1_General_100_BIN2,@P2)>0"
+            "\n  AND CHARINDEX(CONCAT(',',mg.session_id,':',mg.request_id,',') COLLATE Latin1_General_100_BIN2,@P3)>0"
         }
     };
     let rows = format!(
         r#"SELECT {request},
   CASE WHEN r.request_id IS NULL THEN 1 ELSE 0 END AS no_current_request,
-  CASE WHEN r.database_id=DB_ID() THEN 1 ELSE 5 END AS scope_basis,
+  {scope_basis},
   mg.session_id AS grant_session_id,mg.request_id AS grant_request_id,
   CONVERT(varchar(40),CAST(mg.request_time AS datetime2),126) AS grant_requested_without_offset,
   CONVERT(varchar(40),CAST(mg.grant_time AS datetime2),126) AS grant_granted_without_offset,
@@ -59,8 +60,9 @@ pub fn observation(
   {counters}
 {REQUESTS}
  LEFT JOIN sys.dm_exec_sessions b ON b.session_id=r.blocking_session_id
- {resource_join}{OF_THIS_DATABASE}{chosen}"#,
+ {resource_join}{ASKED_ABOUT}{chosen}"#,
         request = super::super::sql::request_columns(availability),
+        scope_basis = super::super::sql::scope_of_request("@P2=0"),
         counters = layout.projection(),
         resource_join = layout.resource_join(),
     );

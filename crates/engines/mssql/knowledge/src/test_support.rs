@@ -6,6 +6,7 @@ pub mod counter_ratios;
 pub mod cpu_pools;
 #[cfg(test)]
 pub mod database_followup;
+pub mod elastic_pool;
 #[cfg(test)]
 pub mod host;
 pub mod indexed_views;
@@ -16,7 +17,10 @@ pub mod memory_failures;
 #[cfg(test)]
 pub mod origin;
 pub mod page_waits;
+#[cfg(test)]
+pub mod played;
 pub mod process_cpu;
+pub mod recorded;
 pub mod request_memory;
 #[cfg(test)]
 pub mod saved;

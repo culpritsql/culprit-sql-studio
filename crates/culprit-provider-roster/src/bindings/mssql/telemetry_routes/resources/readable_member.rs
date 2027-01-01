@@ -89,7 +89,8 @@ async fn page(source: &mut TelemetrySource) -> culprit_model::Result<Vec<Telemet
 
 #[tokio::test]
 async fn each_native_readonly_role_retains_history_without_rebinding_its_samples_to_the_current_member() {
-    for role in [1, 2, 3] {
+    // 0 is a primary whose database somebody set to read-only.
+    for role in [0, 1, 2, 3] {
         let (mut source, trace) = source(replies(role), &request(), Some(1));
         let description = source.describe().await.unwrap();
         assert_eq!(description.source, MSSQL_READABLE_RESOURCE_HISTORY_SOURCE);

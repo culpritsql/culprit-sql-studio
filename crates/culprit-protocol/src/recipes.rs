@@ -14,10 +14,12 @@ mod scope;
 #[cfg(test)]
 mod tests;
 pub use approval::BuiltinRecipeSafety;
-pub use asked::{Asks, OwnTrigger, Questions, RegisteredRead, SharedTrigger, Trigger};
+pub use asked::{
+    Asks, CaseReads, First, Opener, OwnCase, OwnTrigger, Questions, RegisteredRead, SentByRead, SharedTrigger, Trigger,
+};
 pub use cost::RecipeCostReceipt;
 pub use execution::RecipeExecutionAdmission;
-pub use read_use::ReadUse;
+pub use read_use::{ReadUse, WhenBusy};
 pub use scope::{RecipeCostScope, RecipeDiagnostic};
 
 /// What an engine declares about its reads. A host registers it with the provider.
@@ -74,7 +76,10 @@ pub fn recipe_catalog_is_valid<S: RecipeSelection>(recipes: &[RecipeDescriptor<S
                 && ids.insert(&recipe.id)
                 && recipes[..index].iter().all(|before| {
                     before.selector != recipe.selector
-                        || before.subjects.iter().all(|subject| !recipe.subjects.contains(subject))
+                        || before
+                            .subjects
+                            .iter()
+                            .all(|one| !recipe.subjects.iter().any(|other| one.is_the_same_as(*other)))
                 })
         })
 }
@@ -83,13 +88,24 @@ pub fn recipe_catalog_is_valid<S: RecipeSelection>(recipes: &[RecipeDescriptor<S
 #[serde(tag = "kind", content = "resource", rename_all = "kebab-case")]
 pub enum RecipeSubject {
     Database,
+    /// A question may ask a database for it. The schedule doesn't, because the whole server has it once or not at all.
+    DatabaseWhenAsked,
     Shared(SharedResourceKind),
 }
 
 impl RecipeSubject {
+    /// Whether both are about the same kind of target, however it's asked.
+    pub fn is_the_same_as(self, other: Self) -> bool {
+        self == other || self.is_database() && other.is_database()
+    }
+
+    pub const fn is_database(self) -> bool {
+        matches!(self, Self::Database | Self::DatabaseWhenAsked)
+    }
+
     pub fn accepts(&self, subject: &CollectionSubject) -> bool {
         match (self, subject) {
-            (Self::Database, CollectionSubject::Database) => true,
+            (Self::Database | Self::DatabaseWhenAsked, CollectionSubject::Database) => true,
             (Self::Shared(expected), CollectionSubject::Shared { resource }) => *expected == resource.kind,
             _ => false,
         }
@@ -156,7 +172,11 @@ impl<S: RecipeSelection> RecipeDescriptor<S, S::Scope, S::Work> {
             && self.selector.valid_selector()
             && !self.subjects.is_empty()
             && self.subjects.len() <= MAX_SUBJECTS_PER_RECIPE
-            && self.subjects.iter().enumerate().all(|(index, subject)| !self.subjects[..index].contains(subject))
+            && self
+                .subjects
+                .iter()
+                .enumerate()
+                .all(|(index, one)| !self.subjects[..index].iter().any(|other| one.is_the_same_as(*other)))
             && self.budget.validate().is_ok()
             && match &self.admission {
                 RecipeAdmission::Unqualified => true,
@@ -184,6 +204,18 @@ impl<S: RecipeSelection> RecipeDescriptor<S, S::Scope, S::Work> {
                 .selector
                 .selected_subject(request)
                 .is_some_and(|requested| self.subjects.iter().any(|subject| subject.accepts(requested)))
+    }
+
+    /// Whether the standard schedule reads this from such a target.
+    pub fn is_scheduled_for(&self, target: &CollectionSubject) -> bool {
+        let is_scheduled = |subject: &&RecipeSubject| **subject != RecipeSubject::DatabaseWhenAsked;
+        self.purpose.serves(RecipePurpose::Baseline)
+            && self.subjects.iter().filter(is_scheduled).any(|subject| subject.accepts(target))
+    }
+
+    /// Whether a schedule sends this with the approval of its build. Its reader checks the source against that first.
+    pub fn is_approved_baseline(&self) -> bool {
+        self.purpose.serves(RecipePurpose::Baseline) && matches!(self.admission, RecipeAdmission::BuiltinSafety(_))
     }
 }
 

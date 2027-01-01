@@ -2,19 +2,20 @@
 import type { ActivityKey } from "./ActivityKey";
 import type { CodeIdentity } from "./CodeIdentity";
 import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
+import type { LogWriteLimit } from "./LogWriteLimit";
 import type { MssqlPageTaskWait } from "./MssqlPageTaskWait";
 import type { NativeIdentity } from "./NativeIdentity";
 import type { ObservedWaitResource } from "./ObservedWaitResource";
 
-export type MssqlDiagnosticSignal = { "kind": "request-memory", key: ActivityKey, statement_identity: NativeIdentity | null, 
+export type MssqlDiagnosticSignal = { "kind": "request-memory" } & { key: ActivityKey, statement_identity: NativeIdentity | null, 
 /**
  * The text of a request that had no current statement.
  */
-code?: CodeIdentity | null, } | { "kind": "compilation-admission", key: ActivityKey, statement_identity: NativeIdentity | null, 
+code?: CodeIdentity | null, } | { "kind": "compilation-admission" } & { key: ActivityKey, statement_identity: NativeIdentity | null, 
 /**
  * The text of a request that had no current statement.
  */
-code?: CodeIdentity | null, } | { "kind": "worker-starvation", key: ActivityKey, statement_identity: NativeIdentity | null, 
+code?: CodeIdentity | null, } | { "kind": "worker-starvation" } & { key: ActivityKey, statement_identity: NativeIdentity | null, 
 /**
  * The text of a request that had no current statement.
  */
@@ -22,8 +23,12 @@ code?: CodeIdentity | null, } | { "kind": "log-rate-governance", key: ActivityKe
 /**
  * The text of a request that had no current statement.
  */
-code?: CodeIdentity | null, } | { "kind": "page-wait", key: ActivityKey, statement_identity: NativeIdentity | null, 
+code?: CodeIdentity | null, limit: LogWriteLimit, } | { "kind": "page-wait", key: ActivityKey, statement_identity: NativeIdentity | null, 
 /**
  * The text of a request that had no current statement.
  */
-code?: CodeIdentity | null, resource: ObservedWaitResource, } | { "kind": "page-task-wait", key: ActivityKey, statement_identity: NativeIdentity, parent: DiagnosticEvidenceRef, page: DiagnosticEvidenceRef, task: MssqlPageTaskWait, database_writable: boolean, };
+code?: CodeIdentity | null, resource: ObservedWaitResource, } | { "kind": "page-task-wait", key: ActivityKey, statement_identity: NativeIdentity, parent: DiagnosticEvidenceRef, page: DiagnosticEvidenceRef, task: MssqlPageTaskWait, 
+/**
+ * `None` for a wait that a poll of a whole server saw.
+ */
+database_writable?: boolean, };

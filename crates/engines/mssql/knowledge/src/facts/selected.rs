@@ -5,12 +5,11 @@ use super::MssqlFact;
 use crate::{
     authority::invalid,
     backup_history::BackupHistoryRead,
-    columnstore_rowgroups::ColumnstoreRowgroupRead,
     dataset::MssqlDataset,
     facts::snapshot::{FactIn, OwnSource},
-    operations::{full_text_populations::FullTextPopulationRead, table_memory::TableMemoryRead},
+    reads::selected::AnyOriginal,
 };
-use culprit_model::{Result, SourceContinuity};
+use culprit_model::{Result, SourceContinuity, StateSourceCoverage};
 use culprit_protocol::{
     CollectionStop, DatasetFields, NativeReadContext, StateSnapshotDescription,
     activity::{ActivityLock, RequestPoint, RequestSession},
@@ -20,10 +19,9 @@ use culprit_protocol::{
 };
 
 pub enum SelectedRead<'a> {
-    BackupHistory(BackupHistoryRead<'a>),
-    ColumnstoreRowgroups(ColumnstoreRowgroupRead<'a>),
-    FullTextPopulations(FullTextPopulationRead<'a>),
-    TableMemory(TableMemoryRead<'a>),
+    BackupHistory(Box<BackupHistoryRead<'a>>),
+    /// Of a selected read in the table.
+    About(AnyOriginal<'a>),
 }
 
 impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, L>, Source, Row> {
@@ -44,41 +42,52 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
         source: &str,
         continuity: &SourceContinuity,
     ) -> Result<SelectedRead<'a>> {
-        let [coverage] = snapshot.sources.as_slice() else { return invalid() };
-        if coverage.source != source
-            || *continuity != SourceContinuity::Unverified
-            || !self.snapshot_scope_covers_request(snapshot)
-        {
-            return invalid();
+        let coverage = source_coverage(self, snapshot, source, continuity)?;
+        if let Some(scope) = self.read_scope() {
+            return scope.original(context, coverage).map(SelectedRead::About);
         }
         match self {
             Self::BackupHistoryScope { scope, .. } => {
-                BackupHistoryRead::from_original(context, scope, coverage).map(SelectedRead::BackupHistory)
-            }
-            Self::ColumnstoreRowgroupsScope { target, index_type, .. } => {
-                ColumnstoreRowgroupRead::from_original(context, target, *index_type, coverage)
-                    .map(SelectedRead::ColumnstoreRowgroups)
-            }
-            Self::FullTextPopulationsScope { target, metadata, .. } => {
-                FullTextPopulationRead::from_original(context, target, metadata, coverage)
-                    .map(SelectedRead::FullTextPopulations)
-            }
-            Self::TableMemoryScope { target, metadata, .. } => {
-                TableMemoryRead::from_original(context, target, metadata, coverage, snapshot.records)
-                    .map(SelectedRead::TableMemory)
+                let read = BackupHistoryRead::from_original(context, scope, coverage)?;
+                Ok(SelectedRead::BackupHistory(Box::new(read)))
             }
             _ => invalid(),
         }
     }
 }
 
+/// What the only source of the capture says, if the scope can have come with it.
+pub(crate) fn source_coverage<
+    'a,
+    N: RequestSession,
+    L: ActivityLock,
+    Source,
+    Row,
+    D: From<MssqlDataset> + PartialEq,
+>(
+    scope: &MssqlFact<RequestPoint<N, L>, Source, Row>,
+    snapshot: &'a StateSnapshotDescription<DatasetFields<D>>,
+    source: &str,
+    continuity: &SourceContinuity,
+) -> Result<&'a StateSourceCoverage> {
+    let [coverage] = snapshot.sources.as_slice() else { return invalid() };
+    if coverage.source != source
+        || *continuity != SourceContinuity::Unverified
+        || !scope.snapshot_scope_covers_request(snapshot)
+    {
+        return invalid();
+    }
+    Ok(coverage)
+}
+
 impl SelectedRead<'_> {
-    pub fn contains<Request, Source, Row>(&self, point: &MssqlFact<Request, Source, Row>) -> bool {
+    pub fn contains<Session: RequestSession, Lock: ActivityLock, Source, Row>(
+        &self,
+        point: &MssqlFact<RequestPoint<Session, Lock>, Source, Row>,
+    ) -> bool {
         match (self, point) {
             (Self::BackupHistory(read), MssqlFact::MssqlBackupHistory(point)) => read.contains(point),
-            (Self::ColumnstoreRowgroups(read), MssqlFact::MssqlColumnstoreRowgroup(point)) => read.contains(point),
-            (Self::FullTextPopulations(read), MssqlFact::MssqlFullTextPopulation(point)) => read.contains(point),
-            (Self::TableMemory(read), MssqlFact::MssqlTableMemory(point)) => read.contains(point),
+            (Self::About(read), point) => point.read_row().is_some_and(|row| read.holds(row.as_any())),
             _ => false,
         }
     }

@@ -1,8 +1,9 @@
 //! Candidate lookup shares native projection and limits with ordinary authenticated reads.
 use super::{ClickHouseReadStore, nanos};
-use crate::{client::QueryRequest, schema::quote};
+use crate::{client::QueryRequest, query_assets::literal, schema::quote};
 use culprit_evidence::analytical::{
     evidence::{IncidentCandidateSelection, IncidentDiscoveryRequest},
+    query_helpers::ended_lifecycles,
     read_store::AnalyticalReadPage,
 };
 use culprit_evidence::delivery::contract::Contract;
@@ -21,20 +22,42 @@ pub(super) async fn read(
     let mut parameters = BTreeMap::from([
         ("contract".into(), contract.id()?),
         ("schema".into(), contract.schema_digest().into()),
-        ("database".into(), request.selection.database().key().into()),
         ("recorded_before".into(), nanos(&request.recorded_before)?),
     ]);
-    let selected = match &request.selection {
+    let targets = match &request.selection {
+        IncidentCandidateSelection::Around { database, .. } | IncidentCandidateSelection::Episode { database, .. } => {
+            parameters.insert("database".into(), database.key().into());
+            "DatabaseSelector={database:String}".into()
+        }
+        IncidentCandidateSelection::Open { targets, any_server, .. } => {
+            let targets = targets.iter().map(|target| literal(target.key())).collect::<Vec<_>>().join(",");
+            let any_server = if *any_server { "ResourceKind!='database' OR " } else { "" };
+            format!("isNotNull(DatabaseSelector) AND ({any_server}DatabaseSelector IN ({targets}))")
+        }
+    };
+    let published = format!(
+        "{} WHERE ContractId={{contract:String}} AND SchemaDigest={{schema:String}} AND {targets} AND RecordedAt<=fromUnixTimestamp64Nano({{recorded_before:Int64}})",
+        quote(schema.table())
+    );
+    let selected: String = match &request.selection {
         IncidentCandidateSelection::Around { from, until, .. } => {
             parameters.extend([("from".into(), nanos(from)?), ("until".into(), nanos(until)?)]);
-            "((OriginalObservedFrom < fromUnixTimestamp64Nano({until:Int64}) AND OriginalObservedUntil >= fromUnixTimestamp64Nano({from:Int64})) OR (RecordedAt >= fromUnixTimestamp64Nano({from:Int64}) AND RecordedAt < fromUnixTimestamp64Nano({until:Int64})) OR (OriginalIntervalFrom < fromUnixTimestamp64Nano({until:Int64}) AND OriginalIntervalUntil >= fromUnixTimestamp64Nano({from:Int64})))"
+            "((OriginalObservedFrom < fromUnixTimestamp64Nano({until:Int64}) AND OriginalObservedUntil >= fromUnixTimestamp64Nano({from:Int64})) OR (RecordedAt >= fromUnixTimestamp64Nano({from:Int64}) AND RecordedAt < fromUnixTimestamp64Nano({until:Int64})) OR (OriginalIntervalFrom < fromUnixTimestamp64Nano({until:Int64}) AND OriginalIntervalUntil >= fromUnixTimestamp64Nano({from:Int64})))".into()
         }
         IncidentCandidateSelection::Episode { episode_id, controller_version, .. } => {
             parameters.extend([
                 ("episode".into(), episode_id.clone()),
                 ("controller".into(), controller_version.to_string()),
             ]);
-            "EpisodeId={episode:String} AND ControllerVersion={controller:Int64}"
+            "EpisodeId={episode:String} AND ControllerVersion={controller:Int64}".into()
+        }
+        IncidentCandidateSelection::Open { from, .. } => {
+            parameters.insert("from".into(), nanos(from)?);
+            // An analysis can have several revisions of one incident.
+            format!(
+                "(EpisodeId,ControllerVersion,Revision,RangeId) IN (SELECT EpisodeId,ControllerVersion,tupleElement(newest,1),tupleElement(newest,2) FROM (SELECT EpisodeId,ControllerVersion,argMax((Revision,RangeId,Lifecycle),(Revision,CollectedUntil,RangeId)) AS newest FROM {published} AND CollectedUntil>=fromUnixTimestamp64Nano({{from:Int64}}) GROUP BY EpisodeId,ControllerVersion) WHERE tupleElement(newest,3) NOT IN ({}))",
+                ended_lifecycles(|name| Ok(literal(name)))?
+            )
         }
     };
     let after = if let Some(cursor) = &request.after {
@@ -53,9 +76,8 @@ pub(super) async fn read(
         ""
     };
     let text = format!(
-        "SELECT DISTINCT {} FROM {} WHERE ContractId={{contract:String}} AND SchemaDigest={{schema:String}} AND DatabaseSelector={{database:String}} AND RecordedAt<=fromUnixTimestamp64Nano({{recorded_before:Int64}}) AND ({selected}){after} ORDER BY EpisodeId,ControllerVersion,length(toString(Revision)),toString(Revision),RangeId,BatchId,RowOrdinal LIMIT {}",
+        "SELECT DISTINCT {} FROM {published} AND ({selected}){after} ORDER BY EpisodeId,ControllerVersion,length(toString(Revision)),toString(Revision),RangeId,BatchId,RowOrdinal LIMIT {}",
         schema.verification_projection(),
-        quote(schema.table()),
         request.page_rows + 1,
     );
     let table = store

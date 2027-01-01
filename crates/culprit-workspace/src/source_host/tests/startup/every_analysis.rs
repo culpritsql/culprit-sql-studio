@@ -52,6 +52,9 @@ impl<Log: Accepted> Accepted for WrittenDown<'_, Log> {
     fn accepted(&self, database: &str) -> usize {
         self.log.accepted(database)
     }
+    fn incomplete(&self) -> Vec<String> {
+        self.log.incomplete()
+    }
 }
 
 /// Every event but the analysis of a sample, a read and a delivery.
@@ -97,7 +100,7 @@ macro_rules! written_down {
 impl ServiceReporter for EveryAnalysis<'_> {
     fn synthesis(&self, turn: &SynthesisTurn) -> Result<()> {
         match turn {
-            SynthesisTurn::Failed { rule, .. } => panic!("the analysis of a sample failed at {rule}"),
+            SynthesisTurn::Failed { rule, code, .. } => panic!("the analysis of a sample failed at {rule}: {code:?}"),
             SynthesisTurn::Committed { refused, refused_captures, .. } => {
                 assert!(refused.is_empty(), "incidents go without their evidence: {refused:?}");
                 assert!(refused_captures.is_empty(), "captures can't be used: {refused_captures:?}");

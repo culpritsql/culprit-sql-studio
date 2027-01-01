@@ -3,12 +3,13 @@ use crate::instance::test_support::{epoch, metadata};
 use crate::local_source::Context;
 use crate::read::ReadSession;
 use crate::resources::test_support::FakeRead;
-use crate::value::Val;
 use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
-use culprit_mssql_knowledge::activity::reads::held::readable_secondary_recovery_fixture::{ag, redo_row, replies};
+use culprit_mssql_knowledge::activity::reads::held::readable_secondary_recovery_fixture::replies;
 use culprit_mssql_knowledge::activity::reads::held::telemetry::recovery::RecoveryRequest;
+use culprit_mssql_knowledge::replication::recovery::RecoveryAnswer;
 use culprit_protocol::{
     CollectionStop, LocalResourceReadScope, MAX_BLOCKING_PARTICIPANTS, request_work::NativeRequestOrigin,
+    source_read::SourceReadExecutionScope,
 };
 use std::sync::atomic::Ordering;
 
@@ -18,7 +19,7 @@ fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     bounded("mssql.readable-secondary-recovery", requested)
 }
 
-async fn origin_and_scope() -> (NativeRequestOrigin, LocalResourceReadScope) {
+async fn origin_and_scope() -> (NativeRequestOrigin, SourceReadExecutionScope) {
     let mut reader = culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(vec![
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
@@ -32,14 +33,14 @@ async fn origin_and_scope() -> (NativeRequestOrigin, LocalResourceReadScope) {
 }
 
 /// The request that reads on the secondary, and the database that it reads.
-fn selection_on(owner: &Context) -> (NativeRequestOrigin, LocalResourceReadScope) {
+fn selection_on(owner: &Context) -> (NativeRequestOrigin, SourceReadExecutionScope) {
     let scope = LocalResourceReadScope::from_context(&owner.completed(owner).unwrap()).unwrap();
-    (culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::origin_on(owner, None), scope)
+    (culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::origin_on(owner, None), scope.into())
 }
 
 fn with_io<R: NativeRead + 'static>(
     io: R,
-    selection: (NativeRequestOrigin, LocalResourceReadScope),
+    selection: (NativeRequestOrigin, SourceReadExecutionScope),
     budget: CollectionBudget,
     host: String,
     port: u16,
@@ -54,7 +55,7 @@ async fn frozen_redo_reader_observes_and_verifies_the_exact_original_native_cont
     let io = culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(replies());
     let trace = io.trace.clone();
     let mut source = with_io(io, selection, CollectionBudget::default(), "fixture.invalid".into(), 1433);
-    let read = source.observe().await.unwrap().read;
+    let RecoveryAnswer::Secondary(read) = source.observe().await.unwrap().answer else { panic!("a secondary") };
     assert!(read.context.target.database().unwrap().incarnation.is_none());
     assert_eq!(read.binding, FocusedRequestBinding::Matched);
     assert_eq!(read.membership, FocusedRequestMembership::Observed);
@@ -109,26 +110,4 @@ async fn bounded_budget_clamps_recovery_read_limits_and_setup_only_refuses_open(
     };
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
     assert_eq!(pool.source_shutdown(), SourceShutdown::Quiescent);
-}
-
-pub(super) async fn script(read: &CaptureRead) -> Captured {
-    const AT: &str = "2020-01-01T06:00:00Z";
-    // The row admits an endpoint, and the read itself only a secondary.
-    let server = Server::ReadableSecondary(16);
-    let selection = selection_on(&owner(server).await);
-    let session = server.answering(vec![
-        (&["hadr_enabled"], vec![culprit_mssql_knowledge::replication::reads::fixture::layout(Val::Int(1), 1)]),
-        (&["recovery_observed_at"], vec![ag(AT)]),
-        (&["redo_session_id"], vec![redo_row(AT)]),
-        (
-            &["@targets xml"],
-            vec![
-                server
-                    .reports(&culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::point(AT)),
-            ],
-        ),
-    ]);
-    // The frame names no source. The capture that is made of it does.
-    let source = culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE;
-    capture(read, RecoveryRequest { selection, profile: None }, session, |_| vec![source.into()]).await
 }

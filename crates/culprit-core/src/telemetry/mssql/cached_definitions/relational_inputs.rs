@@ -13,6 +13,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     workload::StatementOrigin,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::plan_cache::definitions::scope::{
     bind_cached_relational_inputs, bind_retained_relational_inputs, cached_plan_proofs_match,
     cached_relational_inputs_match, retained_relational_inputs_match, source_supports_parameter_context,
@@ -25,7 +26,6 @@ use culprit_mssql::plan_cache::definitions::{
 use culprit_mssql::plan_cache::definitions::{MssqlCachedDefinition, MssqlRetainedPlanDefinition};
 use culprit_mssql::plan_cache::definitions::{MssqlCachedPayload, MssqlModuleParameters};
 use culprit_mssql::plan_cache::runtime::CachedStatementContext;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlCurrentTypeSchema;
 use culprit_mssql_portable::plan::MssqlCurrentTypeSchemaStatus;
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
@@ -287,9 +287,10 @@ fn every_native_and_redacted_payload_header_and_original_module_is_bound_without
         assert!(!encoded.contains(private), "{private}");
     }
     let before = original.clone();
-    original.redact();
-    assert_eq!(original, before);
-    assert!(original.is_valid());
+    let mut masked = crate::facts::MssqlFact::MssqlCachedDefinition(Box::new(original));
+    masked.redact_definition(culprit_mssql_portable::PROFILE.grammar()).unwrap();
+    assert_eq!(masked, crate::facts::MssqlFact::MssqlCachedDefinition(Box::new(before)));
+    assert!(masked.is_valid_definition());
 }
 
 #[test]

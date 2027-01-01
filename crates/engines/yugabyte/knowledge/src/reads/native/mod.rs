@@ -1,5 +1,7 @@
 //! YSQL/DocDB source facts. Wire ownership and SQL catalog grammar are shared; storage and sampling semantics are native.
+pub mod long_waits;
 pub mod metadata;
+pub mod node_work;
 pub mod operational;
 pub mod plans;
 pub mod schema;

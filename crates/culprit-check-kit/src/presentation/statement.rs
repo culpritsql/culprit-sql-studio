@@ -41,6 +41,7 @@ pub fn why_missing(reason: PayloadUnavailable) -> Message {
         PayloadUnavailable::BeingChanged => message!("evidence.cli.page_holders.sql_being_changed"),
         PayloadUnavailable::SeveralStatements => message!("evidence.cli.page_holders.sql_several_statements"),
         PayloadUnavailable::SessionMovedOn => message!("evidence.cli.page_holders.sql_session_moved_on"),
+        PayloadUnavailable::NotUnderstood => message!("evidence.cli.page_holders.sql_not_understood"),
     }
 }
 

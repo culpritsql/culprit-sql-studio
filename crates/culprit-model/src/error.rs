@@ -5,6 +5,7 @@ mod pressure;
 mod refusal;
 mod refused_answer;
 mod stopped_read;
+mod unplaced_answer;
 
 use crate::i18n::Message;
 pub use classification::{DatabaseCode, DatabaseFailure, FailureClass, HttpFailure, IoFailure, StorageCode};
@@ -18,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 pub use stopped_read::{ReadInterval, ReadStep, StepTime, StoppedRead, StoppedStatement, TimeLimit};
 use ts_rs::TS;
+pub use unplaced_answer::UnplacedAnswer;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -89,6 +91,11 @@ pub struct ErrorDiagnostic {
 }
 
 impl ErrorDiagnostic {
+    /// The server answered that it doesn't have what the read asks for, as long as it is what it is now.
+    pub fn is_not_offered(&self) -> bool {
+        matches!(self.refusal, Some(SourceRefusal::NotOffered { .. } | SourceRefusal::OnlyOnPrimary { .. }))
+    }
+
     /// Only a stable, code-owned locator can originate a saved quarantine rule.
     pub fn code_rule(&self) -> Option<NamedRule> {
         self.locator.as_ref().and_then(RuleLocator::code_rule)
@@ -346,6 +353,14 @@ impl Error {
             None => crate::message!("common.error.database.without_code", class = class),
         };
         Self::new(code, message).with_class(FailureClass::Database { kind, code: native_code })
+    }
+
+    /// The same answer of the database in another class, for whoever knows more than its code says.
+    pub fn as_database_failure(self, kind: DatabaseFailure) -> Self {
+        let code = self.diagnostic().and_then(ErrorDiagnostic::native_code);
+        let class = Self::database(self.code, kind, code);
+        let words = class.message_source();
+        self.with_class(FailureClass::Database { kind, code }).with_message(words)
     }
 
     /// Retain a database driver's text for an authorized, immediate operation response.

@@ -10,6 +10,7 @@ import type { DiagnosticScope } from "./DiagnosticScope";
 import type { EarlierIncident } from "./EarlierIncident";
 import type { EpisodeRevision } from "./EpisodeRevision";
 import type { HeavyWork } from "./HeavyWork";
+import type { HiddenRun } from "./HiddenRun";
 import type { KeptAnswer } from "./KeptAnswer";
 import type { Moments } from "./Moments";
 import type { NotFollowed } from "./NotFollowed";
@@ -60,6 +61,10 @@ answers?: Array<KeptAnswer>,
  */
 earlier_texts?: DiagnosticCaptureRef, 
 /**
+ * The server's record of the one run that this happened to. It says who ran it, and with which text.
+ */
+recorded_run?: DiagnosticCaptureRef, 
+/**
  * That read was moments before, and it has the text of everybody whom a question would name. A question that would
  * bring only the texts doesn't ask for them again.
  */
@@ -95,6 +100,10 @@ unseen_end?: UnseenEnd,
  * opens.
  */
 earlier?: EarlierIncident, 
+/**
+ * Set when polls of this incident didn't say when their server was started.
+ */
+hidden_run?: HiddenRun, 
 /**
  * The read of the query history that says most about the statements of this incident. It can come long after the
  * incident is over.

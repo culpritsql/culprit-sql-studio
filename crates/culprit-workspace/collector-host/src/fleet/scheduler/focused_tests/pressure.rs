@@ -25,7 +25,11 @@ struct Turn {
     pool: String,
     target: String,
     schedule: String,
+    /// It looked at the load, and that was too high. `refused` says whether it went away then.
+    is_busy: bool,
     refused: bool,
+    /// Late enough to go whatever the load is.
+    goes_anyway: bool,
 }
 
 /// Which databases a load concerns, and what the refusal says about it.
@@ -66,16 +70,32 @@ fn replay(busy: Busy, restarts: &[u64]) -> Vec<Turn> {
             continue;
         }
         let measures = !matches!(job.schedule.collection, ScheduledCollection::Activity { .. });
-        let refused = measures && BUSY.contains(&now) && busy.targets.contains(&&*job.target);
-        turns.push(Turn { at: now, pool: job.resource, target: job.target, schedule: job.schedule.id, refused });
+        let is_busy = measures && BUSY.contains(&now) && busy.targets.contains(&&*job.target);
+        let goes_anyway = scheduler.when_busy() == WhenBusy::GoesAnyway;
+        let refused = is_busy && !goes_anyway;
+        turns.push(Turn {
+            at: now,
+            pool: job.resource,
+            target: job.target,
+            schedule: job.schedule.id,
+            is_busy,
+            refused,
+            goes_anyway,
+        });
         let (elapsed, outcome, load) = match refused {
             true => (1, Outcome::Pressure, refused_by(busy.says)),
+            false if is_busy => (3, Outcome::Complete, still_too_high(busy.says)),
             false if measures => (3, Outcome::Complete, with_room(&[Database, Server])),
             false => (2, Outcome::Complete, LoadCheck::default()),
         };
         now += elapsed;
         settle(&mut scheduler, &mut state, now, outcome, &load);
     }
+}
+
+/// What a read reports that went although this load was too high. If nobody knew the load, it has nothing to report.
+fn still_too_high(says: Option<Scope>) -> LoadCheck {
+    LoadCheck { high: says.map(|scope| shortage(scope, Cpu, 0)).into_iter().collect(), ..LoadCheck::default() }
 }
 
 fn starts(turns: &[Turn], is: impl Fn(&Turn) -> bool) -> Vec<u64> {
@@ -86,6 +106,9 @@ fn gaps(times: &[u64]) -> impl Iterator<Item = u64> {
 }
 fn is_poll(turn: &Turn) -> bool {
     ["live", "deadlocks"].contains(&&*turn.schedule)
+}
+fn is_a_poll(schedule: &FleetSchedule) -> bool {
+    ScheduleClass::for_schedule(schedule) == ScheduleClass::Incident
 }
 
 #[test]
@@ -121,10 +144,18 @@ fn a_busy_server_is_asked_once_a_minute_and_its_pool_catches_up_as_soon_as_it_ha
         let after = turns.iter().filter(|turn| turn.pool == "west" && turn.at >= BUSY.end).collect::<Vec<_>>();
         let back = |target| after.iter().find(|turn| turn.schedule == "deadlocks" && turn.target == target).unwrap().at;
         let (first, second) = (back("0").min(back("1")), back("0").max(back("1")));
-        assert!(first < BUSY.end + 60 + 15, "{case}: {first}");
+        // A restart can interrupt a read of this pool. Then it waits until that has ended for sure, and the poll comes first.
+        let waited = restarts.last().is_some_and(|at| after[0].at == first && first <= at + 200);
+        assert!(first < BUSY.end + 60 + 15 || waited, "{case}: {first}");
         assert!(second <= first + 15, "{case}: {second} after {first}");
         let others = after.iter().filter(|turn| !is_poll(turn)).collect::<Vec<_>>();
-        assert!(others[0].at > second, "{case}: {:?} before {second}", others[0]);
+        // One that is three periods late doesn't wait until a poll has found room.
+        let next = others.iter().find(|turn| !turn.goes_anyway).unwrap();
+        // A poll that went past the load itself less than a minute ago isn't due yet.
+        let went = |turn: &&Turn| turn.schedule == "deadlocks" && !turn.refused && turn.at < second;
+        let later = if back("0") == second { "0" } else { "1" };
+        let before = turns.iter().filter(went).rfind(|turn| turn.target == later).unwrap().at;
+        assert!(next.at > second || next.at < before + 60, "{case}: {next:?} before {second}, and {before}");
         // No burst: a read of the pool ends, the pool rests, and then comes the next one.
         assert!(after.windows(2).all(|pair| pair[1].at - pair[0].at >= 4), "{case}: {after:?}");
         for target in ["0", "1"] {
@@ -140,8 +171,14 @@ fn a_busy_server_is_asked_once_a_minute_and_its_pool_catches_up_as_soon_as_it_ha
 #[test]
 fn a_busy_database_is_asked_once_a_minute_and_its_neighbour_does_not_wait() {
     let turns = replay(Busy { targets: &["0"], says: Some(Database) }, &[]);
-    let tries = starts(&turns, |turn| turn.refused);
-    assert!(gaps(&tries).all(|gap| (60..=LONGEST_GAP).contains(&gap)), "{tries:?}");
+    let refused = starts(&turns, |turn| turn.refused);
+    assert!(gaps(&refused).all(|gap| gap >= 60), "{refused:?}");
+    // When the poll has waited for three periods itself, it goes on although the load is too high. Then it has looked, too.
+    let looked = starts(&turns, |turn| turn.is_busy && (turn.refused || turn.schedule == "deadlocks"));
+    assert!(gaps(&looked).all(|gap| gap <= LONGEST_GAP), "{looked:?}");
+    // The others go anyway after three periods, and never sooner after the last time.
+    let history = starts(&turns, |turn| turn.is_busy && !turn.refused && turn.schedule == "history");
+    assert!(history.len() >= 2 && gaps(&history).all(|gap| gap >= 3 * 120), "{history:?}");
     let calm = replay(Busy { targets: &[], says: None }, &[]);
     let neighbours = |turns: &[Turn]| starts(turns, |turn| turn.target == "1" && BUSY.contains(&turn.at)).len();
     // One of its polls less, because the tries of the other one also take their time.
@@ -207,11 +244,15 @@ fn a_good_activity_poll_ends_no_rest_and_a_measured_load_ends_only_its_own() {
     while now < 1_000 {
         now = next_start(&scheduler, now);
         let Work::Scheduled(job) = reserve(&mut scheduler, &mut state, now) else { panic!("nothing was enqueued") };
-        assert_ne!((&*job.schedule.id, now > 300), ("history", true), "a background read at {now}");
+        // Nothing has room again. A read can only be three periods late.
+        let goes = scheduler.when_busy() == WhenBusy::GoesAnyway;
+        assert!(goes || now <= 300 || job.schedule.id != "history", "a background read at {now}");
         now += 1;
         if job.schedule.id == "live" {
             activity += 1;
             settle(&mut scheduler, &mut state, now, Outcome::Complete, &LoadCheck::default());
+        } else if goes {
+            settle(&mut scheduler, &mut state, now, Outcome::Complete, &still_too_high(Some(Server)));
         } else {
             settle(&mut scheduler, &mut state, now, Outcome::Pressure, &refused_by(Some(Server)));
         }
@@ -265,7 +306,8 @@ fn every_load_rests_longer_after_each_refusal_and_a_failed_try_is_repeated_in_a_
     let poll = |pool: &ResourceAdmission, has_load_check| {
         let fleet = FleetInventory { targets: vec![pools::pool_member(0, "west")] };
         let mut poll = Scheduler::new(&fleet, "one").unwrap().jobs.remove(1);
-        poll.has_load_check = has_load_check;
+        // Not late, so it doesn't go past the load.
+        (poll.has_load_check, poll.due) = (has_load_check, seconds(100_000));
         poll.load_allows_at(&pool.pressure)
     };
     // A poll that failed shows nothing. One that asks for no load has nothing to do with it, and neither has a read that
@@ -359,8 +401,12 @@ fn a_restart_neither_shortens_nor_lengthens_nor_forgets_a_rest() {
     }
     let rests = |scheduler: &Scheduler, since: u64| {
         let pool = &scheduler.resources["west"].pressure;
-        let of =
-            |job: &ScheduledJob<_>| (job.has_load_check, scheduler.load_allows_at(job).saturating_sub(seconds(since)));
+        // Without what a read may do because it is late. That needs a refusal by the new process first.
+        let of = |job: &ScheduledJob<_>| {
+            let read = job.asked();
+            let until = if read.is_poll { pool.next_poll(read) } else { pool.rests_until(read) };
+            (job.has_load_check, until.saturating_sub(seconds(since)))
+        };
         (pool.state(seconds(since)).unwrap(), scheduler.jobs.iter().map(of).collect::<Vec<_>>())
     };
     let before = rests(&scheduler, now + 25);
@@ -698,6 +744,9 @@ fn wait_for_room(
                 let measured = if read.target == "1" { all_but(Pool, None) } else { with_room(&[Database, Server]) };
                 (Outcome::Complete, measured)
             }
+            Work::Scheduled(_) if SHORT.contains(&now) && scheduler.when_busy() == WhenBusy::GoesAnyway => {
+                (Outcome::Complete, still_too_high(full.map(|_| scope)))
+            }
             Work::Scheduled(_) if SHORT.contains(&now) => {
                 looked.push(now);
                 (Outcome::Pressure, refused_for(scope, full))
@@ -910,4 +959,313 @@ fn a_live_question_cannot_reserve_a_reader_until_the_shortage_has_expired() {
         Outcome::FocusedRetry { reason: FocusRetry::Pressure, attempt: None, source_work: SourceWorkState::Quiescent };
     settle(&mut scheduler, &mut state, 109, after_check, &refused_for(Pool, Some(DataReads)));
     assert_eq!(refusals(&state, &question.resource), [1]);
+}
+
+/// Every read of the pool "west", whose server never has room again.
+#[test]
+fn a_server_that_is_always_busy_still_gets_each_scheduled_read_once_that_is_three_periods_late() {
+    // With what the check says each time, and a collector that starts again in between.
+    for (says, restarts_at) in [(refused_for(Server, Some(Cpu)), None), (refused_for(Server, None), Some(3_000))] {
+        let fleet = pools::busy_shard();
+        let (mut scheduler, mut state) = initialize(&fleet);
+        let (mut now, mut sent, mut restarts_at) = (0, BTreeMap::<_, Vec<u64>>::new(), restarts_at);
+        while now < 4 * 3_600 {
+            now = next_start(&scheduler, now);
+            if restarts_at.take_if(|at| *at <= now).is_some() {
+                scheduler = Scheduler::new(&fleet, "one").unwrap();
+                scheduler.restore(state.clone(), seconds(now), wall(now as i64)).unwrap();
+                now = next_start(&scheduler, now);
+            }
+            let Work::Scheduled(job) = reserve(&mut scheduler, &mut state, now) else { panic!("nothing was enqueued") };
+            let index = scheduler.static_index(&job.key).unwrap();
+            let read = &scheduler.jobs[index];
+            let late = Moment::ago(read.late_by, read.due).age(seconds(now));
+            let period = u64::from(job.schedule.every_seconds);
+            let measures = !matches!(job.schedule.collection, ScheduledCollection::Activity { .. });
+            let goes = scheduler.when_busy() == WhenBusy::GoesAnyway;
+            now += 1;
+            let (outcome, load) = match (measures && job.resource == "west", goes) {
+                (true, false) => (Outcome::Pressure, says.clone()),
+                (true, true) => {
+                    assert!(late >= seconds(3 * period), "{} went after {late:?}", job.key);
+                    sent.entry((job.target, job.schedule.id, period)).or_default().push(now);
+                    // The check of the second case had no number, so the read has nothing to report.
+                    let scope = says.refused_by.unwrap();
+                    (Outcome::Complete, still_too_high(scope.resource.map(|_| scope.scope)))
+                }
+                (false, _) if measures => (Outcome::Complete, with_room(&[Database, Server])),
+                (false, _) => (Outcome::Complete, LoadCheck::default()),
+            };
+            settle(&mut scheduler, &mut state, now, outcome, &load);
+            assert_eq!(scheduler.jobs[index].has_load_check, measures, "a read that went anyway still has its check");
+        }
+        for target in &fleet.targets[..2] {
+            for schedule in target.schedules.iter().filter(|schedule| {
+                !matches!(schedule.collection, ScheduledCollection::Activity { .. }) && schedule.every_seconds <= 480
+            }) {
+                let period = u64::from(schedule.every_seconds);
+                let Some(went) = sent.get(&(target.id.clone(), schedule.id.clone(), period)) else {
+                    panic!("{} of {} never went. Only these did: {:?}", schedule.id, target.id, sent.keys())
+                };
+                let longest = gaps(went).max().unwrap();
+                assert!(went[0] <= 4 * period + 900 && longest <= 5 * period + 900, "{} {went:?}", schedule.id);
+            }
+        }
+    }
+}
+
+/// One server with one database, and elastic pools with several. Each is busy for hours, so in the end every read is late
+/// enough to go anyway.
+#[test]
+fn after_an_hour_of_load_one_read_at_a_time_goes_past_it_the_latest_first_and_the_server_rests_after_each() {
+    for (members, scope) in [(1, Server), (3, Pool), (20, Pool)] {
+        let busy_from = 600..600 + 2 * 3_600;
+        let mut fleet =
+            FleetInventory { targets: (0..members).map(|index| pools::pool_member(index, "busy")).collect() };
+        // One collector follows the incidents of so many databases if it polls each of them every five minutes.
+        if members == 20 {
+            let schedules = fleet.targets.iter_mut().flat_map(|target| &mut target.schedules);
+            schedules.filter(|poll| poll.every_seconds == 60).for_each(|poll| poll.every_seconds = 300);
+        }
+        let (mut scheduler, mut state) = initialize(&fleet);
+        let (mut now, mut rested, mut went) = (0, 0, BTreeMap::<_, Vec<u64>>::new());
+        let (mut together, mut longest) = (0, BTreeMap::<_, f64>::new());
+        loop {
+            now = next_start(&scheduler, now);
+            if now >= busy_from.end {
+                break;
+            }
+            // How many of its periods each read is late that waits to go past the load, and which of them could start now.
+            let (mut late, mut starts) = (BTreeMap::new(), Vec::new());
+            let deadlines = scheduler.deadlines(seconds(now), &|_: &FocusedJob| true);
+            for read in &scheduler.jobs {
+                let pool = &scheduler.resources[&read.job.resource].pressure;
+                if read.goes_anyway_at(pool).is_some_and(|at| at <= seconds(now)) {
+                    let period = read.job.schedule.every_seconds;
+                    let periods = (now - read.due.as_secs()) as f64 / f64::from(period);
+                    late.insert(read.job.key.clone(), periods);
+                    let longest = longest.entry(period).or_default();
+                    *longest = periods.max(*longest);
+                }
+                let goes = scheduler.when_busy_at(read, seconds(now), &deadlines.past_load) == WhenBusy::GoesAnyway;
+                if goes && scheduler.periodic_admission_at(read, seconds(now), &deadlines) == Some(seconds(now)) {
+                    starts.push(read.job.key.clone());
+                }
+            }
+            // The questions and the late reads of every pool wait for a poll that is due. One that leaves another read its
+            // turn could not start itself, so it holds nobody up.
+            let holds_up = scheduler.next_poll_without_turn(&deadlines.past_load).is_some_and(|at| at <= seconds(now));
+            let mut polls = scheduler.jobs.iter().filter(|read| is_a_poll(&read.job.schedule));
+            assert!(
+                !holds_up || polls.any(|poll| scheduler.ready_in_turn_at(poll, &deadlines.past_load) <= seconds(now)),
+                "at {now} a poll holds up the others and can't start"
+            );
+            let Work::Scheduled(job) = reserve(&mut scheduler, &mut state, now) else { panic!("nothing was enqueued") };
+            let measures = !matches!(job.schedule.collection, ScheduledCollection::Activity { .. });
+            let goes_past = scheduler.when_busy() == WhenBusy::GoesAnyway;
+            let (elapsed, cpu_ms, outcome, load) = match (measures && busy_from.contains(&now), goes_past) {
+                (true, true) => {
+                    assert!(rested <= now, "{} went at {now}, and the last one needs a rest until {rested}", job.key);
+                    let latest = starts.iter().map(|key| late[key]).fold(0.0, f64::max);
+                    assert!(late[&job.key] >= latest, "{} went at {now} before a later one: {late:?}", job.key);
+                    together = together.max(late.len());
+                    went.entry((job.target, job.schedule.id)).or_default().push(now);
+                    // Ends after a second, and then fifty times its processor time.
+                    rested = now + 1 + 5;
+                    (1, 100, Outcome::Complete, still_too_high(Some(scope)))
+                }
+                (true, false) => (1, 5, Outcome::Pressure, busy(scope)),
+                (false, _) if measures => (1, 100, Outcome::Complete, with_room(&[Database, Pool, Server])),
+                (false, _) => (1, 5, Outcome::Complete, LoadCheck::default()),
+            };
+            now += elapsed;
+            let cost = ReadCost { cpu_ms: Some(cpu_ms), ..ReadCost::default() };
+            scheduler.settle(seconds(now), outcome, cost, &load).unwrap();
+            save(&mut scheduler, &mut state, now);
+        }
+        assert!(members == 1 || together > 2, "several reads must have waited for the same turn, not {together}");
+        // It goes after three periods, and the others that wait for the same turn cost it less than three more.
+        assert!(longest.values().all(|periods| *periods <= 6.0), "{members}: {longest:.1?}");
+        for target in &fleet.targets {
+            for schedule in target.schedules.iter().filter(|schedule| {
+                !matches!(schedule.collection, ScheduledCollection::Activity { .. }) && schedule.every_seconds <= 900
+            }) {
+                assert!(went.contains_key(&(target.id.clone(), schedule.id.clone())), "{} never went", schedule.id);
+            }
+        }
+    }
+}
+
+/// When each read of "west" went past the load, in a run in which its server refuses every read but the activity polls.
+/// The first rest after such a refusal ends so many seconds later than it would.
+fn refused_past_the_load(fleet: &FleetInventory, until: u64, mut shift: u64) -> BTreeMap<(String, String), Vec<u64>> {
+    let (mut scheduler, mut state) = initialize(fleet);
+    let (mut now, mut went) = (0, BTreeMap::<_, Vec<u64>>::new());
+    loop {
+        now = next_start(&scheduler, now);
+        if now >= until {
+            return went;
+        }
+        let Work::Scheduled(job) = reserve(&mut scheduler, &mut state, now) else { panic!("nothing was enqueued") };
+        let measures = !matches!(job.schedule.collection, ScheduledCollection::Activity { .. });
+        let is_refused = measures && job.resource == "west";
+        let goes_past = is_refused && scheduler.when_busy() == WhenBusy::GoesAnyway;
+        if goes_past {
+            went.entry((job.target, job.schedule.id)).or_default().push(now);
+        }
+        now += 1;
+        let (outcome, load) = match (is_refused, measures) {
+            (true, _) => (Outcome::Pressure, refused_for(Server, Some(Cpu))),
+            (false, true) => (Outcome::Complete, with_room(&[Database, Server])),
+            (false, false) => (Outcome::Complete, LoadCheck::default()),
+        };
+        settle(&mut scheduler, &mut state, now, outcome, &load);
+        if goes_past && shift > 0 {
+            let rested = seconds(now + 60 + std::mem::take(&mut shift));
+            scheduler.resources.get_mut("west").unwrap().pressure.went_past(rested);
+        }
+    }
+}
+
+/// A limit of the server can refuse a read that doesn't ask for the load. The next one would find the same.
+#[test]
+fn a_server_that_refuses_even_the_reads_that_go_past_its_load_gets_one_a_minute_and_each_has_its_turn() {
+    let fleet = pools::busy_shard();
+    let went = refused_past_the_load(&fleet, 2 * 3_600, 0);
+    let mut all = went.values().flatten().copied().collect::<Vec<_>>();
+    all.sort_unstable();
+    assert!(all.len() > 60 && gaps(&all).all(|gap| gap >= 60), "{all:?}");
+    for target in &fleet.targets[..2] {
+        for schedule in target.schedules.iter().filter(|schedule| {
+            !matches!(schedule.collection, ScheduledCollection::Activity { .. }) && schedule.every_seconds <= 480
+        }) {
+            assert!(went.contains_key(&(target.id.clone(), schedule.id.clone())), "{} never had a turn", schedule.id);
+        }
+    }
+}
+
+/// The rest of a pool can end at any moment between two polls, and after each refusal at the same one again. A query
+/// history needs a place of 15 seconds, and it has its turn all the same.
+#[test]
+fn a_long_read_has_its_turn_wherever_the_rest_of_its_pool_ends_between_two_polls() {
+    let fleet = pools::busy_shard();
+    let [mut history, mut deadlocks] = [0; 2];
+    for shift in 0..60 {
+        let went = refused_past_the_load(&fleet, 3_600, shift);
+        let longest = |schedule: &str| {
+            let waits = fleet.targets[..2].iter().map(|target| {
+                let turns = went.get(&(target.id.clone(), schedule.to_owned())).cloned().unwrap_or_default();
+                gaps(&[&[0], &*turns, &[3_600]].concat()).max().unwrap()
+            });
+            waits.max().unwrap()
+        };
+        (history, deadlocks) = (history.max(longest("history")), deadlocks.max(longest("deadlocks")));
+    }
+    // Two databases have 22 reads in this line, and one goes a minute.
+    assert!(history <= 1_000, "a query history waited {history} seconds");
+    // This poll runs every minute, and here it waited 509 seconds at most. The server overwrites what it reads in the end.
+    assert!(deadlocks <= 600, "a deadlock poll waited {deadlocks} seconds");
+}
+
+/// Otherwise it would have the next turn as well, and all others would wait for a minute each time. No poll asks for the load
+/// here, so all others rest up to 15 minutes without a new refusal. That doesn't hold them up any longer either.
+#[test]
+fn a_read_that_found_no_place_in_its_turn_lets_the_others_go_first() {
+    let of_pool = |(index, pool)| pools::pool_member(index, pool);
+    let mut fleet =
+        FleetInventory { targets: [(0, "west"), (1, "west"), (2, "north"), (3, "north")].map(of_pool).into() };
+    // Only the polls that wait for no load. The load puts off any other one, and then the time between them changes.
+    for target in &mut fleet.targets {
+        let is_busy = target.admission_group == "west";
+        let is_poll = |read: &FleetSchedule| matches!(read.collection, ScheduledCollection::Activity { .. });
+        target.schedules.retain(|read| is_poll(read) || is_busy && read.id != "deadlocks");
+        for snapshot in target.schedules.iter_mut().filter(|read| read.id.starts_with("snapshot")) {
+            snapshot.every_seconds = 300;
+        }
+    }
+    // These polls leave half a minute twice, and this one needs more than that at once.
+    let long = fleet.targets[0].schedules.iter_mut().find(|read| read.id.starts_with("snapshot")).unwrap();
+    long.budget.total_timeout_ms = 31_000;
+    let long = long.id.clone();
+    let (mut scheduler, mut state) = initialize(&fleet);
+    for poll in scheduler.jobs.iter_mut().filter(|read| read.job.resource == "north") {
+        poll.due += seconds(30);
+    }
+    let mut now = 0;
+    while now < 2 * 3_600 {
+        now = next_start(&scheduler, now);
+        let Work::Scheduled(job) = reserve(&mut scheduler, &mut state, now) else { panic!("nothing was enqueued") };
+        assert!((&*job.target, &job.schedule.id) != ("0", &long), "it found a place at {now}, so this shows nothing");
+        let read = &scheduler.jobs[scheduler.static_index(&job.key).unwrap()];
+        let late = Moment::ago(read.late_by, read.due).age(seconds(now));
+        let late = late.as_secs_f64() / f64::from(job.schedule.every_seconds);
+        // After three periods it waits for its turn: at most a round of 60 seconds for the long read, and 3 seconds for each
+        // of the 23 others and of the 12 polls in between. That is 1.4 periods of a query history, which has the shortest.
+        assert!(late <= 4.4, "{} was {late:.1} of its periods late at {now}", job.schedule.id);
+        now += 1;
+        let (outcome, load) = match (&job.schedule.collection, scheduler.when_busy()) {
+            (ScheduledCollection::Activity { .. }, _) => (Outcome::Complete, LoadCheck::default()),
+            (_, WhenBusy::GoesAnyway) => (Outcome::Complete, still_too_high(Some(Pool))),
+            (_, WhenBusy::WaitsForRoom) => (Outcome::Pressure, busy(Pool)),
+        };
+        settle(&mut scheduler, &mut state, now, outcome, &load);
+    }
+}
+
+#[test]
+fn a_read_goes_past_a_busy_server_only_if_a_load_put_it_off_and_never_past_a_refusal_of_the_server_itself() {
+    let fleet = FleetInventory { targets: vec![pools::pool_member(0, "west")] };
+    let mut read = Scheduler::new(&fleet, "one").unwrap().jobs.remove(0);
+    (read.job.schedule, read.has_load_check) = (pools::history(), true);
+    let mut pool = ResourceAdmission::default();
+    pool.learn(OutcomeKind::Pressure, &busy(Server), background("1"), seconds(1_000));
+    let rest = pool.pressure.rests_until(background("0"));
+    // It was late for a day when the collector stopped, and the new one began at 1,000. Perhaps there is room by now, so
+    // the check comes first. If nobody makes it, the read has its three periods from now on, and the day doesn't count.
+    (read.due, read.late_by) = (seconds(1_000), seconds(86_400));
+    let after_three = Some(seconds(1_000 + 3 * 120));
+    assert_eq!((read.goes_anyway_at(&pool.pressure), read.load_allows_at(&pool.pressure)), (after_three, rest));
+    // The last run of the collector was refused, and nobody was in this one.
+    let saved = pool.pressure.state(seconds(1_000)).unwrap();
+    let before =
+        Pressure::restore(&saved, seconds(1_000), |ms, _| Ok(seconds(1_000) + Duration::from_millis(ms))).unwrap();
+    assert_eq!((read.goes_anyway_at(&before), read.load_allows_at(&before)), (None, rest));
+    // Another read of the same server was refused since then. This one had no try, because the polls keep the rest going.
+    pool.learn(OutcomeKind::Pressure, &busy(Server), background("1"), seconds(1_010));
+    assert!(read.goes_anyway_at(&pool.pressure).unwrap() <= seconds(1_010));
+    // Refused itself, so it has asked, and it may be the one that goes.
+    read.refused_at = seconds(1_020);
+    assert!(read.load_allows_at(&pool.pressure) <= seconds(1_020));
+    // It was late for one period, or not at all.
+    read.late_by = seconds(120);
+    assert_eq!(read.goes_anyway_at(&pool.pressure), Some(seconds(1_000 + 2 * 120)));
+    read.late_by = Duration::ZERO;
+    assert_eq!(read.goes_anyway_at(&pool.pressure), Some(seconds(1_000 + 3 * 120)));
+    // Nobody was refused since this one was due, because all of them still rest.
+    (read.due, read.late_by, read.refused_at) = (seconds(1_100), seconds(86_400), Duration::ZERO);
+    assert!(pool.pressure.rests_until(background("0")) > read.due);
+    assert_eq!(read.goes_anyway_at(&pool.pressure), Some(seconds(1_100 + 3 * 120)));
+    // The rest is over. This one can't look at the load itself, and perhaps no other one does.
+    read.due = pool.pressure.rests_until(background("0"));
+    assert_eq!(read.goes_anyway_at(&pool.pressure), None);
+    read.has_load_check = false;
+    assert_eq!(read.goes_anyway_at(&pool.pressure), Some(read.due + seconds(3 * 120)));
+    (read.due, read.late_by) = (seconds(1_000), Duration::ZERO);
+    (read.refused_at, read.has_load_check) = (seconds(1_010), true);
+    // A read that adds nothing to the load that is known doesn't wait for it at all.
+    read.uses = ReadUse { may_run_at_high_cpu: true, ..ReadUse::EVERYTHING };
+    assert_eq!(read.load_allows_at(&pool.pressure), Duration::ZERO);
+    read.uses = ReadUse::EVERYTHING;
+    // Nobody has to try again sooner what the server itself refuses.
+    pool.learn(OutcomeKind::Pressure, &refused_by(None), background("0"), seconds(1_400));
+    let rest = pool.pressure.rests_until(background("0"));
+    assert_eq!(rest, seconds(1_460));
+    assert_eq!(read.goes_anyway_at(&pool.pressure), Some(rest));
+    // Another one went past the load, so the pool rests first.
+    pool.pressure.went_past(seconds(1_505));
+    assert_eq!(read.goes_anyway_at(&pool.pressure), Some(seconds(1_505)));
+    // Without a check that found a load too high there is nothing to go past.
+    let mut full = ResourceAdmission::default();
+    full.learn(OutcomeKind::Pressure, &refused_by(None), background("1"), seconds(1_010));
+    assert_eq!(read.goes_anyway_at(&full.pressure), None);
 }

@@ -1,10 +1,12 @@
 //! A separately admitted shared target. The affected request stays in its application database; native DB2,
 //! file and process facts qualify only the observed tempdb page. This profile remains cost-unqualified.
-use super::{MAX_PAGES, PageAddress};
-use crate::local_source;
+use super::{ActivityReader, MAX_PAGES, PageAddress};
+use crate::activity::reads::sql::NO_SPOOLS;
+use crate::local_source::{self, Detail, instance_batch};
+use crate::numbers_in_a_text::NumbersInAText;
 use crate::request_work::page_waits::{MSSQL_SHARED_TEMPDB_DATABASE_KIND, PageWaitResolution};
-use crate::row::{boolean, integer, invalid_data, optional_text, text};
-use crate::session::{SqlServerSession, stops_remaining_reads};
+use crate::row::{NativeRow, boolean, integer, invalid_data, optional_text, text};
+use crate::session::SqlServerSession;
 use crate::sql_parameter::SqlParameter;
 use culprit_model::time::canonical_time;
 use culprit_model::{Error, ErrorCode, NativeIdentity, ObservationBounds, Result, SharedResourceIdentity};
@@ -68,50 +70,62 @@ impl Context {
             observed_from: authority.activity.at.clone(),
             observed_until: authority.activity.at.clone(),
         };
-        context.read(reader, authority).await?;
+        let sql = metadata_sql("@P1");
+        let rows = match reader.query(&sql, vec![context.asked_files()?], context.most_rows()).await {
+            Ok(rows) => rows,
+            Err(error) => {
+                let error = error.into_error();
+                context.unavailable = Some(match error.code {
+                    ErrorCode::PermissionDenied => PageWaitResolution::PermissionDenied,
+                    ErrorCode::Unsupported => PageWaitResolution::Unsupported,
+                    _ => return Err(error),
+                });
+                return Ok(context);
+            }
+        };
+        context.take(&rows, authority)?;
         Ok(context)
     }
 
+    /// The server and tempdb again, in one call. Nobody uses facts that weren't available, so they aren't asked for again.
     pub async fn recheck<R: SqlServerSession>(
         &self,
-        reader: &mut R,
-        authority: &local_source::Context,
-    ) -> Result<Self> {
+        reader: &mut ActivityReader<R>,
+    ) -> Result<((local_source::Context, NativeRow), Self)> {
+        let (host, port) = (&reader.host, reader.port);
+        let (proof, rows) = if self.unavailable.is_some() {
+            (instance_batch::recheck(&mut reader.io, host, port, Detail::PageLookup).await?, None)
+        } else {
+            let files = self.asked_files()?;
+            let (proof, rows) =
+                instance_batch::recheck_and_ask(&mut reader.io, host, port, &proof_sql(), files, self.most_rows())
+                    .await?;
+            (proof, Some(rows))
+        };
+        let authority = &proof.0;
+        authority.require_server()?;
         let instance = authority.instance.as_ref().ok_or_else(|| CollectionStop::SourceChanged.error())?;
         if instance.identity != self.resource || instance.capture_epoch()? != self.epoch {
             return Err(CollectionStop::SourceChanged.error());
         }
         let mut checked = self.clone();
-        checked.read(reader, authority).await?;
-        Ok(checked)
+        match rows {
+            Some(rows) => checked.take(&rows, authority)?,
+            None => checked.observed_until = authority.activity.at.clone(),
+        }
+        Ok((proof, checked))
     }
 
-    async fn read<R: SqlServerSession>(&mut self, reader: &mut R, authority: &local_source::Context) -> Result<()> {
-        let mut files = String::from("<files>");
-        for file in self.files.keys() {
-            files.push_str(&format!("<file id=\"{file}\"/>"));
-        }
-        files.push_str("</files>");
-        let rows = match reader.query(&metadata_sql(), vec![SqlParameter::Text(files)], self.files.len().max(1)).await {
-            Ok(rows) => rows,
-            Err(error) => {
-                let error = error.into_error();
-                if stops_remaining_reads(&error) || error.detail.is_some() {
-                    return Err(error);
-                }
-                let reason = match error.code {
-                    ErrorCode::PermissionDenied => PageWaitResolution::PermissionDenied,
-                    ErrorCode::Unsupported => PageWaitResolution::Unsupported,
-                    _ => return Err(error),
-                };
-                self.database = None;
-                self.permission = false;
-                self.unavailable = Some(reason);
-                self.observed_until = authority.activity.at.clone();
-                return Ok(());
-            }
-        };
-        if rows.len() != self.files.len().max(1) {
+    fn asked_files(&self) -> Result<SqlParameter> {
+        FILES.parameter(self.files.keys().map(|&file| [i64::from(file)]))
+    }
+
+    fn most_rows(&self) -> usize {
+        self.files.len().max(1)
+    }
+
+    fn take(&mut self, rows: &[NativeRow], authority: &local_source::Context) -> Result<()> {
+        if rows.len() != self.most_rows() {
             return Err(invalid_data());
         }
         let first = rows.first().ok_or_else(invalid_data)?;
@@ -121,7 +135,7 @@ impl Context {
             return Err(CollectionStop::SourceChanged.error());
         }
         let permission = boolean(first, "tempdb_page_permission")?;
-        let decode_database = |row: &crate::row::NativeRow| -> Result<Option<Database>> {
+        let decode_database = |row: &NativeRow| -> Result<Option<Database>> {
             if integer(row, "tempdb_database_id")? != i64::from(TEMPDB_DATABASE_ID)
                 || text(row, "tempdb_name")? != "tempdb"
             {
@@ -140,7 +154,7 @@ impl Context {
         };
         let database = decode_database(first)?;
         let mut files = BTreeMap::new();
-        for row in &rows {
+        for row in rows {
             if canonical_time(&text(row, "observed_at")?)? != observed_at
                 || decode_database(row)? != database
                 || boolean(row, "tempdb_page_permission")? != permission
@@ -238,14 +252,25 @@ impl Context {
     }
 }
 
-pub(crate) fn metadata_sql() -> String {
+/// The files of the pages that the read found, in one text parameter.
+const FILES: NumbersInAText<1> = NumbersInAText::new(MAX_PAGES, [("file_id", 5)]);
+
+/// The proof of the server and the same facts about tempdb behind it.
+pub(crate) fn proof_sql() -> String {
+    instance_batch::with_a_question(Detail::PageLookup, &facts("@P2"))
+}
+
+pub(crate) fn metadata_sql(files: &str) -> String {
+    format!("DECLARE /* culprit */ @at datetime2=SYSUTCDATETIME();\n{}", facts(files))
+}
+
+fn facts(files: &str) -> String {
     // Exact known tempdb row and only files selected from observed mapped pages; no file/page enumeration.
     // SQL Server 2022 asks for VIEW SERVER PERFORMANCE STATE, whatever Microsoft's page says. That right includes the one
     // on tempdb that is checked here, and the activity context has already checked it on the server.
     // https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-db-page-info-transact-sql
-    String::from(
-        r#"DECLARE /* culprit */ @files xml=CAST(@P1 AS xml),@at datetime2=SYSUTCDATETIME();
-SELECT /* culprit */ CONVERT(varchar(40),@at,126)+'Z' AS observed_at,
+    format!(
+        r#"SELECT /* culprit */ CONVERT(varchar(40),@at,126)+'Z' AS observed_at,
  d.database_id AS tempdb_database_id,d.name AS tempdb_name,
  CONVERT(varchar(40),CAST(d.create_date AS datetime2),126) AS tempdb_created_without_offset,
  CONVERT(varchar(36),rs.database_guid) AS tempdb_database_guid,
@@ -257,10 +282,11 @@ SELECT /* culprit */ CONVERT(varchar(40),@at,126)+'Z' AS observed_at,
  CONVERT(varchar(30),f.create_lsn) AS file_create_lsn,f.type AS file_type,f.state AS file_state
 FROM sys.databases d
 LEFT JOIN sys.database_recovery_status rs ON rs.database_id=d.database_id
-OUTER APPLY(SELECT n.value('@id[1]','int') AS file_id FROM @files.nodes('/files/file') chosen(n)) selected
+OUTER APPLY(SELECT chosen.file_id FROM {files} chosen) selected
 LEFT JOIN tempdb.sys.database_files f ON f.file_id=selected.file_id
 WHERE d.database_id=DB_ID(N'tempdb') AND d.database_id=2 AND d.name=N'tempdb'
-OPTION(MAXDOP 1,LOOP JOIN)"#,
+{NO_SPOOLS}"#,
+        files = FILES.relation(files),
     )
 }
 

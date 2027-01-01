@@ -68,6 +68,38 @@ pub trait RequestSession: NativeSessionDetails {
     /// Whether a request can still wait after its last statement has ended. A follow-up may then name the request
     /// alone. Any other engine must name the statement it asks about.
     fn waits_between_statements(engine: &EngineId) -> bool;
+    /// Whether the read that finds who waits for whom also brings the statement of a request that waits for nobody.
+    fn reads_one_as_a_chain(engine: &EngineId) -> bool;
+}
+
+/// Whom a question about a request is about. The poll that saw the request decides it, so nothing has to store it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RequestSubject {
+    /// The request, or at least its session, was in the database that the poll looked at.
+    Database,
+    /// The poll looked at everybody on a server that names itself and when it started. The database of the request is
+    /// only shown there. It proves nothing.
+    Server,
+}
+
+impl RequestSubject {
+    pub fn of(target: &CollectionTarget, partition: &SourcePartition, scope: ActivityScopeBasis) -> Option<Self> {
+        match target {
+            CollectionTarget::Database(_) => {
+                matches!(scope, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::SessionDatabase)
+                    .then_some(Self::Database)
+            }
+            CollectionTarget::Shared(server) => (scope == ActivityScopeBasis::InstanceMember
+                && partition.epoch_for_member(server).is_some())
+            .then_some(Self::Server),
+            CollectionTarget::ConfiguredConnection(_) => None,
+        }
+    }
+
+    /// The same if the request itself has to work there. That its session came from a database isn't enough then.
+    pub fn of_work(target: &CollectionTarget, partition: &SourcePartition, scope: ActivityScopeBasis) -> Option<Self> {
+        Self::of(target, partition, scope).filter(|_| scope != ActivityScopeBasis::SessionDatabase)
+    }
 }
 
 /// An original snapshot with the scope derived from its capture.
@@ -96,7 +128,11 @@ pub struct ActivityRequestFocus<Row> {
     #[ts(optional)]
     pub database_writable: Option<bool>,
     pub source: String,
-    pub epoch: String,
+    /// The run of the server that was read. `None` only if the poll said that its server hides it, see
+    /// [`HiddenStart`](culprit_model::coverage::HiddenStart).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub epoch: Option<String>,
     /// The original native observation clock, distinct from a later lookup's bounds.
     pub original_observed_at: String,
     /// Original SQL availability, counters and client context remain owned by this exact parent row.
@@ -129,12 +165,30 @@ impl<N: NativeSessionDetails, L> RequestPoint<N, L> {
 }
 
 impl<N: NativeSessionDetails, L> ActivityRequestFocus<RequestPoint<N, L>> {
-    /// A native wait may be attributed to named work only on its own database and server epoch.
+    pub fn subject(&self) -> Option<RequestSubject> {
+        RequestSubject::of(&self.target, &self.partition, self.original.scope)
+    }
+
+    /// Whether the request itself works in what the question is about, and not only its session.
+    pub fn works_in_its_subject(&self) -> bool {
+        RequestSubject::of_work(&self.target, &self.partition, self.original.scope).is_some()
+    }
+
+    /// Whether a later row of this request is still about the same subject.
+    pub fn keeps_its_subject(&self, row: &RequestPoint<N, L>) -> bool {
+        match RequestSubject::of(&self.target, &self.partition, row.scope) {
+            Some(RequestSubject::Database) => {
+                self.target.database().is_some_and(|target| row.database.as_deref() == Some(target.database.as_str()))
+            }
+            Some(RequestSubject::Server) => true,
+            None => false,
+        }
+    }
+
+    /// A native wait may be attributed to named work only on its own database or server.
     fn named_local_wait_type(&self) -> Option<&str> {
-        self.partition.native_epoch()?;
-        if self.original.work() == super::RequestWork::Unnamed
-            || self.original.scope != ActivityScopeBasis::RequestDatabase
-        {
+        self.partition.member()?;
+        if self.original.work() == super::RequestWork::Unnamed || !self.works_in_its_subject() {
             return None;
         }
         self.original.wait.as_ref()?.native_type.as_deref().filter(|wait| !wait.is_empty())
@@ -176,16 +230,20 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
         if !native.is_valid() || parent.scope_id != reference.source_scope_id {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
-        let Some(epoch) = &native.epoch else { return Ok(Err(MissingIdentity::Epoch)) };
-        if !partition.is_qualified() {
-            return Ok(Err(partition.missing_part().unwrap_or(MissingIdentity::Member)));
+        if native.coverage.hidden_start.is_none() {
+            if native.epoch.is_none() {
+                return Ok(Err(MissingIdentity::Epoch));
+            }
+            if !partition.is_qualified() {
+                return Ok(Err(partition.missing_part().unwrap_or(MissingIdentity::Member)));
+            }
         }
         if !N::profile_for_engine(&target.engine())
             .is_some_and(|profile| original.has_session_generation_authority_for_profile(profile))
         {
             return Ok(Err(MissingIdentity::Session));
         }
-        if !matches!(original.scope, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::SessionDatabase) {
+        if RequestSubject::of(target, partition, original.scope).is_none() {
             return Ok(Err(MissingIdentity::Database));
         }
         let between_statements = original.key.request.is_some() && N::waits_between_statements(&target.engine());
@@ -198,7 +256,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
             partition: partition.clone(),
             database_writable: native.database_writable,
             source: parent.source.to_owned(),
-            epoch: epoch.clone(),
+            epoch: native.epoch.clone(),
             original_observed_at: native.at.clone(),
             original: original.clone().with_a_short_text(),
             statement_identity: original.statement_identity.clone(),
@@ -221,9 +279,10 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
         }
     }
 
-    /// The current read's native owner cannot fill a missing original member.
+    /// The current read's native owner cannot fill a missing original member. If the poll and this read hide when the
+    /// server was started, the session names the server.
     pub fn matches_original_scope(&self, context: &NativeReadContext) -> bool {
-        self.is_valid() && self.request_origin().matches_scope(context)
+        self.is_valid() && self.request_origin().follows_scope(context)
     }
 
     /// Unlike a later execution, a saved basis must identify the exact original
@@ -244,6 +303,11 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
                 CollectionSubject::ConfiguredConnection { .. } => false,
                 CollectionSubject::Shared { resource } => self.partition.epoch_for_member(resource).is_some(),
             }
+    }
+
+    /// Whether a read of this subject looks where the request was seen: in the same database, or on the same server.
+    pub fn was_seen_in(&self, subject: &CollectionSubject) -> bool {
+        subject.is_where(&self.target)
     }
 
     /// A shared follow-up needs a qualified partition on the requested member.
@@ -272,6 +336,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
         match target {
             CollectionTarget::Database(_) => self.target == *target && self.partition == *partition,
             CollectionTarget::ConfiguredConnection(_) => false,
+            CollectionTarget::Shared(_) if self.target == *target => self.partition == *partition,
             CollectionTarget::Shared(resource) => {
                 self.partition.epoch_for_member(resource).is_some() && partition.epoch_for_member(resource).is_some()
             }
@@ -320,7 +385,8 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
                 self.source == parent.source
                     && self.parent.source_scope_id == parent.scope_id
                     && snapshot.is_valid()
-                    && snapshot.epoch.as_deref() == Some(self.epoch.as_str())
+                    && snapshot.epoch == self.epoch
+                    && self.partition.names_a_run(self.epoch.as_deref(), snapshot.coverage.hidden_start.as_deref())
                     && snapshot.database_writable == self.database_writable
                     && snapshot.at == self.original_observed_at
             })
@@ -336,7 +402,12 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
         self.is_blocking_focus() || self.is_valid() && class.is_some_and(ActivityWaitClass::is_shortage)
     }
 
-    /// Retained non-empty native wait token for an active database-scoped request on a qualified local partition.
+    /// Whether the read that finds who waits for whom can start from it.
+    pub fn starts_a_chain(&self) -> bool {
+        self.has_others_to_ask_about() || self.is_valid() && N::reads_one_as_a_chain(&self.target.engine())
+    }
+
+    /// Retained non-empty native wait token of a request that works in its subject, on a qualified local partition.
     pub fn local_request_wait_type(&self) -> Option<&str> {
         if !self.is_valid() {
             return None;
@@ -348,14 +419,16 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
         self.parent.is_valid()
             && self.parent.stream == TelemetryStream::ActivityObservations
             && matches!(&self.parent.native_key, NativeRecordIdentity::Activity(key) if *key == self.original.key)
-            && self.partition.is_qualified_for(&self.target)
-            && match &self.partition {
-                SourcePartition::Target => true,
-                SourcePartition::InstanceLocal { epoch, .. } => epoch.as_deref() == Some(self.epoch.as_str()),
+            && self.partition.is_valid_for(&self.target)
+            && match (&self.partition, &self.epoch) {
+                (SourcePartition::Target, epoch) => epoch.is_some(),
+                (partition, Some(epoch)) => {
+                    partition.is_qualified() && partition.native_epoch() == Some(epoch.as_str())
+                }
+                (partition, None) => partition.hidden_part() == Some(MissingIdentity::Epoch),
             }
-            && self.target.database().is_some()
             && valid_key(&self.source)
-            && valid_key(&self.epoch)
+            && self.epoch.as_deref().is_none_or(valid_key)
             && self.original_observed_at.len() <= 64
             && canonical_time(&self.original_observed_at).is_ok()
             && self.original.is_valid()
@@ -364,11 +437,15 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
                     && (self.statement_identity.is_some() || N::waits_between_statements(&self.target.engine()))
             })
             && self.original.key.request.is_some()
-            && matches!(self.original.scope, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::SessionDatabase)
-            && self
-                .target
-                .database()
-                .is_some_and(|database| self.original.database_context_is_consistent(&database.database))
+            && match self.subject() {
+                Some(RequestSubject::Database) => self
+                    .target
+                    .database()
+                    .is_some_and(|database| self.original.database_context_is_consistent(&database.database)),
+                // Only a database is writable or not.
+                Some(RequestSubject::Server) => self.database_writable.is_none(),
+                None => false,
+            }
             && self.statement_identity.as_ref().is_none_or(NativeIdentity::is_valid)
             && self.original.statement_identity == self.statement_identity
     }
@@ -402,7 +479,7 @@ impl<Row> ActivityWaitFocus<Row> {
 impl<N: RequestSession, L: ActivityLock> ActivityWaitFocus<RequestPoint<N, L>> {
     pub fn is_valid(&self) -> bool {
         self.participant.is_valid()
-            && self.participant.original.scope == ActivityScopeBasis::RequestDatabase
+            && self.participant.works_in_its_subject()
             && self.resource.is_valid()
             && matches!(self.resource.kind, WaitResourceKind::MemoryPage | WaitResourceKind::PageIo)
             && self
@@ -446,7 +523,8 @@ impl<Row: StatementPayload> StatementPayload for ActivityRequestFocus<Row> {
 impl<N: RequestSession, L: ActivityLock> RecoveryFocus for ActivityRequestFocus<RequestPoint<N, L>> {
     fn original_recovery_request(&self, context: &NativeReadContext) -> Option<RecoveryRequest<'_>> {
         let statement = self.statement_identity.as_ref()?;
-        self.matches_original_scope(context).then_some(RecoveryRequest {
+        let is_same_run = self.is_valid() && self.request_origin().matches_scope(context);
+        is_same_run.then_some(RecoveryRequest {
             parent: &self.parent,
             key: &self.original.key,
             statement,
@@ -464,4 +542,4 @@ fn focus_key(focus: &impl Serialize, valid: bool) -> Result<String> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -3,8 +3,8 @@
 use super::*;
 use crate::adapter_conformance::{
     arrivals::{
-        Alert, DeadlockRow, OVER, Row, Rules, STEPS, alarms, arriving, assert_both_times, assert_heads_at,
-        assert_new_deadlocks, assert_told, databases, deadlocks_arriving, held_back,
+        Alert, DeadlockRow, OVER, Row, Rules, STEPS, alarms, arriving, assert_both_times, assert_goes_on,
+        assert_heads_at, assert_new_deadlocks, assert_told, databases, deadlocks_arriving, held_back,
     },
     open_incidents::{self, Counts, IncidentView},
     several_analyses,
@@ -89,7 +89,7 @@ impl<'a> Copies<'a> {
 
     /// Lets the copies arrive now. `began` is the time at which the cases begin.
     fn deliver(&self, began: &str, rows: &[Row]) {
-        let names = "NRange:string,NResource:string,NAlias:string,NSource:string,NEnded:long,NCase:string,NRevision:long,NLifecycle:string,NScore:real,NRules:string,NTables:string,NSeverity:string,NWhole:bool,NPlace:long,NCases:long,NAnalysis:string,NRecorded:long,NCheck:string,NJudged:string,NFirst:long,NLast:long";
+        let names = "NRange:string,NResource:string,NAlias:string,NSource:string,NEnded:long,NCase:string,NRevision:long,NLifecycle:string,NScore:real,NRules:string,NTables:string,NSeverity:string,NWhole:bool,NPlace:long,NCases:long,NAnalysis:string,NRecorded:long,NCheck:string,NJudged:string,NFirst:long,NLast:long,NGoesOn:string";
         let written = |row: &Row| {
             let (rules, tables) = match row.rules {
                 Rules::Current => ("", ""),
@@ -97,7 +97,7 @@ impl<'a> Copies<'a> {
                 Rules::ForeignArchive => ("rules of another version", "0000"),
             };
             format!(
-                "\"{}\",\"{}\",\"{}\",\"{}\",{},\"{}\",{},\"{}\",{}.0,\"{rules}\",\"{tables}\",\"{}\",{},{},{},\"{}\",{},\"{}\",{},{},{}",
+                "\"{}\",\"{}\",\"{}\",\"{}\",{},\"{}\",{},\"{}\",{}.0,\"{rules}\",\"{tables}\",\"{}\",{},{},{},\"{}\",{},\"{}\",{},{},{},\"{}\"",
                 row.range_id,
                 row.resource_id,
                 row.alias,
@@ -116,7 +116,8 @@ impl<'a> Copies<'a> {
                 row.check,
                 text(&json!(row.conclusive_checks).to_string()),
                 row.seen[0],
-                row.seen[1]
+                row.seen[1],
+                row.goes_on_in
             )
         };
         let ended = format!("datetime({began})-NEnded*1m");
@@ -130,7 +131,7 @@ impl<'a> Copies<'a> {
         let own = [
             r#"PublicationId=NRange,HasJudgedSourceId=true,JudgedSourceId=NSource,ConclusiveChecks=NJudged,Batches=replace_string(Batches,'"rows":1,',strcat('"rows":',tostring(NCases),','))"#.to_owned(),
             format!(
-                "{analysis},OriginalObservedFrom={ended},EpisodeId=NCase,Revision=todecimal(NRevision),RevisionId=strcat(NCase,tostring(NRevision)),Lifecycle=NLifecycle,OriginalRecordedAt={ended},NativeFirstSeenAt={},NativeLastSeenAt={}",
+                "{analysis},OriginalObservedFrom={ended},EpisodeId=NCase,Revision=todecimal(NRevision),RevisionId=strcat(NCase,tostring(NRevision)),Lifecycle=NLifecycle,GoesOnIn=NGoesOn,HasGoesOnIn=isnotempty(NGoesOn),OriginalRecordedAt={ended},NativeFirstSeenAt={},NativeLastSeenAt={}",
                 at(&format!("datetime({began})-NFirst*1m")),
                 at(&format!("datetime({began})-NLast*1m"))
             ),
@@ -253,6 +254,12 @@ async fn assert_timeline(copies: &Copies<'_>, steps: &[String]) {
         assert_new_deadlocks(step, deadlocks.into_iter().flatten().collect());
     }
 
+    let goes_on = format!(
+        "{name}IncidentWindow(datetime({began})-1d,now(),now()) | where isnotempty(GoesOnIn) | project ConnectionAlias,GoesOnAt"
+    );
+    let goes_on = copies.strings(goes_on, &["ConnectionAlias", "GoesOnAt"]).await;
+    assert_goes_on(goes_on.into_iter().map(|row| <[String; 2]>::try_from(row).unwrap().into()).collect());
+
     let (database, first_seen, last_seen) = OVER;
     let over = format!(
         "{name}RecordedIncidentAlertsDuring({},datetime({began}),now()) | project Open=tolower(tostring(IsOpen)),First=tostring(datetime_diff(\"minute\",datetime({began}),SeenFrom)),Last=tostring(datetime_diff(\"minute\",datetime({began}),SeenUntil))",
@@ -364,7 +371,7 @@ pub(super) async fn assert_counting(
 
 /// Which incidents the status and the fleet count as open, and how the newest state of each one is shown.
 pub(super) async fn assert_open_incidents(
-    emulator: &Emulator,
+    emulator: &Arc<Emulator>,
     template: &CommittedRange,
     description: &DerivedDiagnosisDescription,
 ) {
@@ -401,6 +408,15 @@ pub(super) async fn assert_open_incidents(
     let heads = copies.strings(heads, &["EpisodeId", "Lifecycle"]).await;
     let heads = heads.into_iter().map(|row| <[String; 2]>::try_from(row).unwrap().into());
     open_incidents::assert_stand(&heads.collect::<Vec<_>>());
+    copies.append(
+        "CulpritIncidentsV1",
+        "NCase:string,NServer:string",
+        &format!("\"{}\",\"{}\"", open_incidents::at_the_server(), "5".repeat(64)),
+        "RangeId=NServer,EpisodeId=NCase,Revision=todecimal(1),Lifecycle=\"active\",ResourceKind=\"instance\",ResourceId=NServer,HasDatabaseSelector=true,DatabaseSelector=NServer,RecordedAt=now(),CollectedUntil=now()",
+    );
+    let store = culprit_store_adx::evidence::AdxReadStore::new(emulator.clone()).unwrap();
+    let manifest = template.manifest();
+    open_incidents::assert_asked_for(&store, &manifest.contract, &manifest.source.target).await;
 }
 
 /// The shared cases about late sources, the state of a database and the alarm.

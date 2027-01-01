@@ -2,8 +2,8 @@
 
 use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::activity::reads::held::fixture::with_session;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::request_work::page_waits::writers::PageWaitWriterRequest;
-use culprit_mssql_portable::capture::MssqlDataset;
 
 use crate::mssql::MssqlBinding;
 use crate::mssql::{EngineFact, MssqlFact, telemetry::*};
@@ -136,7 +136,7 @@ pub(super) fn wait_focus_from(description: &CollectionDescription, page: &PageWa
             },
             target: description.target.clone(),
             source: culprit_core::source_id::SESSIONS.into(),
-            epoch: epoch.clone(),
+            epoch: Some(epoch.clone()),
             original_observed_at: page.observed_from.clone(),
             statement_identity: original.statement_identity.clone(),
             original,
@@ -186,7 +186,7 @@ pub(crate) async fn holder_focus() -> PageTaskHolderFocus {
         page: reference,
         address: page.observed_address.unwrap(),
         task: page.task_wait.clone().unwrap(),
-        target: page.target.clone().unwrap(),
+        target: page.target.clone(),
         original_observed_until: page.observed_until.clone(),
     };
     assert!(focus.is_valid());

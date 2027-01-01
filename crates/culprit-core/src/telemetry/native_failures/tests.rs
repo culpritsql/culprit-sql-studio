@@ -150,6 +150,35 @@ fn an_original_incident_must_belong_to_the_declared_native_failure_population() 
     assert!(classify(&source, original).is_none());
 }
 
+/// In SQL Server, a node can be the copy of one database.
+#[test]
+fn an_empty_read_and_an_incident_need_the_kind_of_server_that_writes_the_log() {
+    use crate::facts::NativeFailureRead;
+    use crate::telemetry::diagnostic_original_input_qualification;
+    use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, POSTGRES, YUGABYTE};
+    let accepted = |engine: &culprit_model::EngineId, kind| {
+        let server = SharedResourceIdentity { engine: engine.clone(), kind, ..resource() };
+        let mut source = collection();
+        source.source = crate::source_id::NATIVE_FAILURES.into();
+        source.target = CollectionTarget::Shared(server.clone());
+        source.partition = culprit_protocol::SourcePartition::InstanceLocal {
+            member: Some(server),
+            epoch: Some("2026-11-13T10:00:00Z".into()),
+        };
+        let is_qualified = matches!(
+            diagnostic_original_input_qualification(Some(&source)),
+            culprit_protocol::DiagnosticInputQualification::Qualified { .. }
+        );
+        (NativeFailureRead::bind(&source).is_some(), is_qualified)
+    };
+    use SharedResourceKind::{Cluster, Instance, Node, Pool};
+    for (engine, own) in [(MSSQL, Instance), (MYSQL, Instance), (POSTGRES, Instance), (YUGABYTE, Node)] {
+        for kind in [Instance, Node, Pool, Cluster] {
+            assert_eq!(accepted(&engine, kind), (kind == own, kind == own), "{engine} {kind:?}");
+        }
+    }
+}
+
 #[test]
 fn a_native_failure_read_rejects_an_extra_event_even_with_a_distinct_native_position() {
     use crate::facts::NativeFailureRead;
@@ -242,7 +271,7 @@ fn every_failure_log_restores_its_own_events_and_masks_them_when_nobody_owns_the
     use culprit_mssql_portable::plan::{MssqlExtendedEventKind, MssqlExtendedEventObservation};
     use culprit_portable_roster::engine_ids;
     use culprit_postgres_knowledge::facts::PostgresFact;
-    use culprit_postgres_knowledge::native_failures::log::PostgresLogFailureObservation;
+    use culprit_postgres_knowledge::native_failures::PostgresLogFailureObservation;
 
     let roster = culprit_portable_roster::builtin_roster();
     let statement = |engine| {
@@ -259,7 +288,7 @@ fn every_failure_log_restores_its_own_events_and_masks_them_when_nobody_owns_the
     let postgres = PostgresLogFailureObservation {
         position: 0,
         timestamp: "2026-11-13 12:00:00 UTC".into(),
-        timestamp_utc: PostgresLogFailureObservation::qualified_timestamp("2026-11-13 12:00:00 UTC"),
+        timestamp_utc: Some("2026-11-13T12:00:00.000000000Z".into()),
         sql_state: "53200".into(),
         severity: Some("ERROR".into()),
         database: Some("shop".into()),
@@ -279,9 +308,10 @@ fn every_failure_log_restores_its_own_events_and_masks_them_when_nobody_owns_the
     let mssql = MssqlExtendedEventObservation {
         position: 0,
         kind: MssqlExtendedEventKind::Attention { native_duration: Some("30000000".into()) },
-        timestamp: Some("2026-11-13T12:00:00Z".into()),
+        timestamp: Some("2026-11-13T12:00:00.000000000Z".into()),
         timestamp_utc: MssqlExtendedEventObservation::qualified_timestamp("2026-11-13T12:00:00Z"),
         event_sequence: None,
+        is_told_elsewhere: false,
         session_id: None,
         request_id: None,
         transaction_id: None,
@@ -292,7 +322,7 @@ fn every_failure_log_restores_its_own_events_and_masks_them_when_nobody_owns_the
     };
     let events = [
         (engine_ids::POSTGRES, postgres.key().unwrap(), PostgresFact::PostgresLog(Box::new(postgres)).into()),
-        (engine_ids::MSSQL, mssql.key().unwrap(), MssqlFact::MssqlExtendedEvent(Box::new(mssql)).into()),
+        (engine_ids::MSSQL, mssql.key().unwrap(), MssqlFact::MssqlExtendedEvent(Box::new(mssql.into())).into()),
     ];
     for (engine, key, fact) in events {
         let fact: EngineFact = fact;

@@ -4,7 +4,7 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-use crate::{Error, ErrorCode, Result, format};
+use crate::{Error, ErrorCode, Result, error_detail::CollectionStop, format};
 
 pub fn timeout_error() -> Error {
     Error::new(ErrorCode::Timeout, crate::message!("model.limits.timeout"))
@@ -39,7 +39,13 @@ impl OperationHandle {
     }
 
     pub fn check(&self) -> Result<()> {
-        if self.stopped() { Err(timeout_error()) } else { Ok(()) }
+        if self.is_cancelled() {
+            Err(CollectionStop::Cancelled.error())
+        } else if self.stopped() {
+            Err(timeout_error())
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -171,7 +177,7 @@ mod tests {
     fn limits_messages_come_from_catalog_and_preserve_english_wording() {
         let timeout = timeout_error();
         assert_eq!(timeout.code, ErrorCode::Timeout);
-        assert_eq!(timeout.message, "The database operation was cancelled or reached its execution deadline");
+        assert_eq!(timeout.message, "This took longer than its time limit, so Culprit stopped it.");
         assert_eq!(
             timeout.hint.as_deref(),
             Some(
@@ -204,8 +210,9 @@ mod tests {
         let handle = guard.handle();
         assert!(!handle.stopped());
         drop(guard);
-        assert_eq!(handle.check().unwrap_err().code, ErrorCode::Timeout);
-        assert!(OperationGuard::new(Duration::ZERO).unwrap().handle().stopped());
+        assert_eq!(CollectionStop::from_error(&handle.check().unwrap_err()), CollectionStop::Cancelled);
+        let late = OperationGuard::new(Duration::ZERO).unwrap();
+        assert_eq!(CollectionStop::from_error(&late.handle().check().unwrap_err()), CollectionStop::TimedOut);
         assert!(OperationGuard::new(Duration::MAX).is_err());
     }
 

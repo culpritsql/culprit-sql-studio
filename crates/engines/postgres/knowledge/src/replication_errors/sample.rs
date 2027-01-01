@@ -8,7 +8,8 @@ pub struct ReplicationErrorSample<'a> {
     pub member: &'a str,
     pub subject: &'a str,
     pub at: &'a str,
-    pub reset_at: &'a str,
+    /// `None` if nobody ever reset the counter. The server has no time for it then, and most have never been reset.
+    pub reset_at: Option<&'a str>,
     pub value: Counter,
     pub subscription_conflicts: BTreeMap<PostgresSubscriptionConflict, Counter>,
 }
@@ -76,7 +77,7 @@ fn subject<'a>(
     }
 }
 
-fn native_count<'a>(set: &'a NativeCounterSet, name: &str) -> Option<(&'a str, Counter)> {
+fn native_count<'a>(set: &'a NativeCounterSet, name: &str) -> Option<(Option<&'a str>, Counter)> {
     let sample = set.counters.iter().find(|sample| {
         sample.key == name
             && sample.native_name == name
@@ -87,8 +88,11 @@ fn native_count<'a>(set: &'a NativeCounterSet, name: &str) -> Option<(&'a str, C
             && sample.unit == CounterUnit::Count
             && sample.nature == CounterNature::Cumulative
     })?;
-    match (&sample.reset, &sample.value) {
-        (ResetMarker::At(reset), MeasurementValue::Integer(value)) => Some((reset, *value)),
-        _ => None,
-    }
+    let MeasurementValue::Integer(value) = &sample.value else { return None };
+    let reset = match &sample.reset {
+        ResetMarker::At(reset) => Some(reset.as_str()),
+        ResetMarker::Unknown => None,
+        ResetMarker::Generation(_) => return None,
+    };
+    Some((reset, *value))
 }

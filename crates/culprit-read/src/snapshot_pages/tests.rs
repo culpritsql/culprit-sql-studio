@@ -1,7 +1,7 @@
 use super::*;
 use culprit_model::{
-    SourceState,
-    coverage::{HiddenRows, UnreadAnswer},
+    SourceState, UnplacedAnswer,
+    coverage::{HiddenRows, UnmatchedTables, UnopenedTables, UnreadAnswer},
     error_detail::CollectionStop,
 };
 
@@ -99,7 +99,6 @@ fn a_source_without_some_of_its_rows_is_partial_and_says_which_column_cost_them(
         let unread = culprit_model::coverage::UnreadCount { column: "executions".into(), rows: 1, rows_left_out };
         let scope = SnapshotScope::Available {
             source: "fixture".into(),
-            complete: true,
             failure: None,
             unread_counts: vec![unread.clone()],
             part: None,
@@ -107,6 +106,9 @@ fn a_source_without_some_of_its_rows_is_partial_and_says_which_column_cost_them(
             unread_use: None,
             other_members: None,
             unproven_right: None,
+            unplaced: None,
+            hidden_start: None,
+            server_started_at: None,
         };
         let snapshot = pages.completion(&declaration(), "2026-10-01T10:01:00Z".into(), vec![scope]).unwrap();
         assert!(snapshot.is_valid());
@@ -123,7 +125,6 @@ fn a_source_whose_statements_have_no_sql_is_complete_and_says_why() {
     let unread_texts = Some(UnreadAnswer::Stopped(CollectionStop::StorageFailed));
     let scope = SnapshotScope::Available {
         source: "fixture".into(),
-        complete: true,
         failure: None,
         unread_counts: vec![],
         part: None,
@@ -131,10 +132,27 @@ fn a_source_whose_statements_have_no_sql_is_complete_and_says_why() {
         unread_use: None,
         other_members: None,
         unproven_right: None,
+        unplaced: None,
+        hidden_start: None,
+        server_started_at: None,
     };
     let snapshot = pages.completion(&declaration(), "2026-10-01T10:01:00Z".into(), vec![scope]).unwrap();
     assert!(snapshot.is_valid() && snapshot.sources[0].fully_observed());
     assert_eq!(snapshot.sources[0].unread_texts, unread_texts);
+}
+
+#[test]
+fn a_source_that_says_when_its_server_was_started_is_complete() {
+    let mut pages = SnapshotPages::new(&CollectionBudget::default(), &declaration().sources).unwrap();
+    pages.admit(batch(1, true), decode).unwrap();
+    pages.next_page().unwrap();
+    let mut scope = SnapshotScope::complete("fixture");
+    let started = culprit_model::UtcInstant::parse("2026-10-01T03:00:00Z").unwrap();
+    let SnapshotScope::Available { server_started_at, .. } = &mut scope else { panic!() };
+    *server_started_at = Some(Box::new(started.clone()));
+    let snapshot = pages.completion(&declaration(), "2026-10-01T10:01:00Z".into(), vec![scope]).unwrap();
+    assert!(snapshot.is_valid() && snapshot.sources[0].fully_observed());
+    assert_eq!(snapshot.server_started_at(), Some(&started));
 }
 
 #[test]
@@ -147,6 +165,21 @@ fn a_source_that_may_lack_rows_names_the_right_that_nobody_could_ask_about() {
     let [source] = snapshot.sources.as_slice() else { panic!("one source") };
     assert!(snapshot.is_valid() && !source.fully_observed());
     assert_eq!((source.state, source.unproven_right.as_deref()), (SourceState::Partial, Some("SEE ALL")));
+}
+
+#[test]
+fn a_source_whose_server_nobody_knows_keeps_its_rows_and_names_the_right_that_shows_it() {
+    let mut pages = SnapshotPages::new(&CollectionBudget::default(), &declaration().sources).unwrap();
+    pages.admit(batch(1, true), decode).unwrap();
+    pages.next_page().unwrap();
+    let missing = UnplacedAnswer::new("start", None).needs("SEE STATE");
+    let mut scope = SnapshotScope::complete("fixture");
+    let SnapshotScope::Available { unplaced, .. } = &mut scope else { panic!() };
+    *unplaced = Some(Box::new(missing.clone()));
+    let snapshot = pages.completion(&declaration(), "2026-10-01T10:01:00Z".into(), vec![scope]).unwrap();
+    let [source] = snapshot.sources.as_slice() else { panic!("one source") };
+    assert!(snapshot.is_valid() && !source.fully_observed());
+    assert_eq!((source.state, source.records, source.unplaced.as_ref()), (SourceState::Partial, 1, Some(&missing)));
 }
 
 #[test]
@@ -187,27 +220,43 @@ fn a_list_that_fills_every_page_of_its_capture_needs_no_other_one_to_end() {
 /// The rows of a table that is gone are too many, and a capture without place for all rows has too few.
 #[test]
 fn a_list_that_was_cut_doesnt_claim_to_be_whole_apart_from_its_gone_tables() {
-    let read = |max_snapshot_rows| {
+    let gone = || SourcePart::Tables(ListedTables::Without { gone: vec!["orders".into()] });
+    let read = |max_snapshot_rows, part| {
         let budget = CollectionBudget { max_snapshot_rows, ..Default::default() };
         let mut pages = SnapshotPages::new(&budget, &declaration().sources).unwrap();
         pages.admit(ReadBatch { rows: vec!["orders".to_owned(), "users".into()], complete: true }, decode).unwrap();
         pages.next_page().unwrap();
         let scope = SnapshotScope::Available {
             source: "fixture".into(),
-            complete: true,
             failure: None,
             unread_counts: vec![],
-            part: Some(SourcePart::Tables(ListedTables::Without { gone: vec!["orders".into()] })),
+            part: Some(part),
             unread_texts: None,
             unread_use: None,
             other_members: None,
             unproven_right: None,
+            unplaced: None,
+            hidden_start: None,
+            server_started_at: None,
         };
         let snapshot = pages.completion(&declaration(), "2026-10-01T10:01:00Z".into(), vec![scope]).unwrap();
-        (snapshot.sources[0].state, snapshot.sources[0].stopped)
+        assert!(snapshot.is_valid());
+        let source = &snapshot.sources[0];
+        (source.state, source.stopped, source.unopened_tables.clone())
     };
-    assert_eq!(read(2), (SourceState::Collected, None));
-    assert_eq!(read(1), (SourceState::Partial, Some(CollectionStop::RowLimit)));
+    assert_eq!(read(2, gone()), (SourceState::Collected, None, None));
+    assert_eq!(read(1, gone()), (SourceState::Partial, Some(CollectionStop::RowLimit), None));
+    let tables = UnopenedTables::new(1, ["lines".to_owned()]);
+    let unopened = || SourcePart::WithoutUnopened { tables: tables.clone(), rest: Some(Box::new(gone())) };
+    assert_eq!(read(2, unopened()), (SourceState::Partial, None, Some(tables.clone())));
+    let both = (SourceState::Partial, Some(CollectionStop::RowLimit), Some(tables.clone()));
+    assert_eq!(read(1, unopened()), both);
+    let unmatched = || {
+        let tables = Box::new(UnmatchedTables::of(["lines".to_owned()], None).unwrap());
+        SourcePart::WithoutUnmatched { tables, rest: Some(Box::new(gone())) }
+    };
+    assert_eq!(read(2, unmatched()), (SourceState::Partial, None, None));
+    assert_eq!(read(1, unmatched()), (SourceState::Partial, Some(CollectionStop::RowLimit), None));
 }
 
 type Read = Vec<(u32, SourceState, Option<CollectionStop>)>;
@@ -299,7 +348,6 @@ fn of_the_sources_of_a_cut_statement_only_the_one_that_lost_a_row_surely_has_mor
     while pages.next_page().is_ok() {}
     let scopes = sources.map(|source| SnapshotScope::Available {
         source,
-        complete: false,
         failure: None,
         unread_counts: Vec::new(),
         part: Some(SourcePart::UnknownRest),
@@ -307,6 +355,9 @@ fn of_the_sources_of_a_cut_statement_only_the_one_that_lost_a_row_surely_has_mor
         unread_use: None,
         other_members: None,
         unproven_right: None,
+        unplaced: None,
+        hidden_start: None,
+        server_started_at: None,
     });
     let snapshot = pages.completion(&declared, "2026-10-01T10:01:00Z".into(), scopes.into()).unwrap();
     let told = snapshot.sources.iter().map(|source| (source.records, source.stopped, source.unknown_rest));

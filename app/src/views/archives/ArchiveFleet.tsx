@@ -194,6 +194,7 @@ export function ArchiveFleet({
                       <span className={`archive-pill ${freshnessTone}`}>{freshnessLabel(row.freshness)}</span>
                     </div>
                     {row.shared_group && <div className="muted">{text(row.shared_group.label)}</div>}
+                    {row.at_the_server && <div>{text(row.at_the_server)}</div>}
                     <div className="archive-fleet-metrics">
                       {row.active_incidents > 0 && (
                         <span className="archive-pill bad">

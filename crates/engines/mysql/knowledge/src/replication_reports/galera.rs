@@ -155,6 +155,7 @@ fn entry(row: &MemberRow<'_, MariadbGaleraPoint>, point: &MariadbGaleraPoint) ->
                         key!("view.galera.paused_ns"),
                         point.paused_nanoseconds,
                     ),
+                    quantity(point, "wsrep_flow_control_sent", key!("view.galera.pauses_sent"), point.pauses_sent),
                     quantity(
                         point,
                         "wsrep_flow_control_paused",
@@ -262,6 +263,7 @@ impl GaleraReport {
                 "wsrep_local_replays",
                 "wsrep_local_commits",
                 "wsrep_flow_control_paused_ns",
+                "wsrep_flow_control_sent",
                 "wsrep_flow_control_paused",
             ],
         }

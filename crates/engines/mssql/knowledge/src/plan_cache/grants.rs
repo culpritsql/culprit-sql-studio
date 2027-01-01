@@ -5,17 +5,21 @@ use super::runtime::{
     read::{valid_cache_capture, valid_cache_target},
 };
 use crate::read_sources::activity::STATEMENT_GRANTS;
+use crate::reads::{MaskedText, ReadRow, Shared, Texts};
 use culprit_model::{
-    CaptureIdentity, Counter, OriginalDigest, Result, StateSourceCoverage,
+    CaptureIdentity, Counter, MeasurementScope, OriginalDigest, Result, StateSourceCoverage,
     ids::valid_evidence_key as valid_key,
     plan::{DefinitionPayload, digest},
     time::{valid_local_time, valid_reset},
 };
 use culprit_mssql_portable::reports::statements::RowName;
+use culprit_protocol::DefinitionContentKind;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub(crate) mod snapshot;
+#[cfg(test)]
+mod tests;
 
 /// Independent original reads are retained separately, including source coverage and native observation bounds.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
@@ -45,7 +49,12 @@ impl StatementGrantRead {
         let coverage = match &rows {
             // Hash-selected entries can never exhaust the entire plan cache.
             Some(rows) => {
-                culprit_model::StateSourceCoverage::observed(source, crate::row::narrow::<u32>(rows.len())?, false)
+                let count = crate::row::narrow::<u32>(rows.len())?;
+                culprit_model::StateSourceCoverage::partial(
+                    source,
+                    count,
+                    culprit_model::coverage::WhyPartial::OnlyAsked,
+                )
             }
             None => culprit_model::StateSourceCoverage::not_applicable(source),
         };
@@ -160,8 +169,23 @@ impl StatementGrantStatistics {
     pub fn is_complete_scope(&self) -> bool {
         self.context.identity.has_plan_handle()
     }
+}
 
-    pub fn is_valid(&self) -> bool {
+impl ReadRow for StatementGrantStatistics {
+    const TEXTS: Texts<Self> = Texts::Masked(&[MaskedText {
+        kind: DefinitionContentKind::Sql,
+        at: "statement",
+        text: |grants| Some(&grants.statement),
+        mask: |grants, grammar| grants.statement.redact_for_grammar(grammar),
+    }]);
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
+
+    fn key(&self) -> Result<String> {
+        self.context.identity.row_name().map(RowName::into_text)
+    }
+
+    fn is_valid(&self) -> bool {
         let mut columns = std::collections::BTreeSet::new();
         let counters = [
             self.total_grant_kibibytes,

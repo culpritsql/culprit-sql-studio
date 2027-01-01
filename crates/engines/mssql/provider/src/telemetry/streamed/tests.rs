@@ -11,12 +11,3 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
-
-fn identity() -> Rec {
-    Rec::of(&[
-        ("database_name", Val::Text("sample".into())),
-        ("incarnation", Val::Text("logical-guid".into())),
-        ("physical_incarnation", Val::Text("physical-guid".into())),
-        ("updateability", Val::Text("READ_WRITE".into())),
-    ])
-}

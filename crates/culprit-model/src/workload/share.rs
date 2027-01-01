@@ -29,6 +29,32 @@ pub enum WorkMeasure {
     Wait { class: WaitClass },
 }
 
+/// The ways in which a source measures for each statement how much of the storage it needed.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = crate)]
+pub enum StorageWork {
+    PagesRead,
+    LogBytes,
+}
+
+/// How much one statement needed of the storage. `listed` is what all listed statements needed together. That's a part of
+/// what the storage did, because nobody lists every statement.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct StorageUse {
+    pub work: StorageWork,
+    pub own: f64,
+    pub listed: f64,
+}
+
+impl StorageUse {
+    pub fn is_valid(&self) -> bool {
+        self.own > 0.0 && self.own <= self.listed && self.listed.is_finite()
+    }
+}
+
 impl WorkMeasure {
     pub const WITHOUT_WAITS: [Self; 10] = [
         Self::Elapsed,
@@ -373,6 +399,18 @@ pub struct RecognizedStatements {
     /// Which statement each query is, in the order in which the interval lists them, also for those that aren't ranked.
     /// `None` for a query that nobody can tell from the others.
     pub ids: Vec<Option<StatementId>>,
+    /// `None` if nobody ranked them yet.
+    pub without_text: Option<StatementsWithoutText>,
+}
+
+/// The statements with much of the work of which nobody knows the text. Nobody knows either whether they are the
+/// application's, so a report has them only in its sums. But their hash says that they aren't one of the others, and a
+/// later hour needs that: otherwise each statement could have done their work too.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StatementsWithoutText {
+    pub statements: Vec<(StatementId, RecordedWork)>,
+    /// What [`RankedStatements::omitted`] is without them.
+    pub others: Option<OmittedStatements>,
 }
 
 /// The statements that aren't listed.
@@ -427,6 +465,16 @@ impl OmittedStatements {
         if !identified {
             self.unidentified_nested.add(work);
         }
+    }
+
+    /// One more statement, which can't be a part of a listed one. The source counted apart what it did for others.
+    pub fn add_both(&mut self, own: &RecordedWork, nested: &RecordedWork) {
+        self.statements = self.statements.saturating_add(1);
+        self.work.add(own);
+        self.nested.add(nested);
+        let mut both = own.clone();
+        both.add(nested);
+        self.highest.raise_to(&both);
     }
 
     /// The same statements in another interval, or others. Their number isn't known then.

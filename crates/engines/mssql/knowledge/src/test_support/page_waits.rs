@@ -8,8 +8,8 @@ use crate::{
         page_waits::{
             MSSQL_SHARED_TEMPDB_DATABASE_KIND, MSSQL_TEMPDB_PRIMARY_FILE_KIND, MappedPageIdentity, MappedPageTarget,
             MssqlPageTaskWait, NativePageWait, NativePageWaitSnapshot, PageHeaderFacts, PageIndexOperationRelation,
-            PageIndexOperations, PageScopeAdmission, PageTargetIdentityBasis, PageTargetScope, PageWaitAddress,
-            PageWaitObject, PageWaitObservation, PageWaitRecheck, PageWaitRelation, PageWaitRequest,
+            PageIndexOperations, PageReadOnce, PageScopeAdmission, PageTargetIdentityBasis, PageTargetScope,
+            PageWaitAddress, PageWaitObject, PageWaitObservation, PageWaitRecheck, PageWaitRelation, PageWaitRequest,
             PageWaitRequestState, PageWaitResolution, PageWaitTargetKind,
             focus::{holders::PageTaskHolderFocus, writers::PageWaitWriterFocus},
             holders::{
@@ -89,7 +89,8 @@ pub fn reference(key: NativeRecordIdentity, ordinal: u32) -> DiagnosticEvidenceR
     let (frame, sequence) = match stream {
         TelemetryStream::ActivityObservations => ("original-roster", "1"),
         TelemetryStream::OperationalSamples => ("measured-page", "2"),
-        _ => panic!("a page investigation only joins a page with its original activity roster"),
+        TelemetryStream::QueryRuntime => ("finished-hour", "3"),
+        _ => panic!("no question of SQL Server joins rows of this stream"),
     };
     DiagnosticEvidenceRef {
         origin: Default::default(),
@@ -149,6 +150,7 @@ pub fn target() -> MappedPageTarget {
             name: "orders".into(),
             index_name: Some("orders_id".into()),
         }),
+        object_lookup: None,
     }
 }
 
@@ -244,13 +246,14 @@ pub fn shared_observation() -> NativePageWait {
     row
 }
 
-/// A wait on one of the allocation maps at the start of tempdb's first file.
+/// A wait on a page of tempdb's first file: one of the allocation maps at its start, or a page of a table's index.
 pub fn primary_file_observation(kind: PageWaitTargetKind) -> NativePageWait {
     let (page_id, page_type) = match kind {
         PageWaitTargetKind::Pfs => (1, 11),
         PageWaitTargetKind::Gam => (2, 8),
         PageWaitTargetKind::Sgam => (3, 9),
-        _ => panic!("a primary-file witness is limited to intrinsic allocation maps"),
+        PageWaitTargetKind::IndexLeaf => (42, 2),
+        _ => panic!("no test needs another kind"),
     };
     let mut row = shared_observation();
     row.resource.native.id = format!("2:1:{page_id}");
@@ -258,6 +261,10 @@ pub fn primary_file_observation(kind: PageWaitTargetKind) -> NativePageWait {
     row.observed_address.as_mut().unwrap().page_id = page_id;
     let target = row.target.as_mut().unwrap();
     target.identity_basis = PageTargetIdentityBasis::LocalTempdbPrimaryFileEpoch;
+    if kind == PageWaitTargetKind::IndexLeaf {
+        let MappedPageTarget { header, object, .. } = self::target();
+        (target.header, target.object) = (PageHeaderFacts { database_id: 2, ..header }, object);
+    }
     target.header.page_id = page_id;
     target.header.page_type = Some(page_type);
     target.header.header_version = None;
@@ -319,6 +326,10 @@ impl RequestSession for MssqlSessionContext {
     fn waits_between_statements(engine: &EngineId) -> bool {
         *engine == crate::ID
     }
+
+    fn reads_one_as_a_chain(_: &EngineId) -> bool {
+        false
+    }
 }
 
 /// Session 42, with the times and the statement that a reader needs to look it up again.
@@ -334,6 +345,16 @@ pub fn identified_request() -> ActivityRequestFocus<MssqlActivityPoint> {
 }
 
 /// Session 43 inserts into the index whose page session 42 waits for.
+/// The same page for a login that may not see its object. Only all of its numbers together tell it apart from others.
+pub fn hide_object(target: &mut MappedPageTarget) {
+    target.header.partition_id.get_or_insert_with(|| "72057594000000002".into());
+    target.header.allocation_unit_id.get_or_insert_with(|| "72057594000000001".into());
+    let id = target.header.object_id.clone().unwrap();
+    target.object = None;
+    target.object_lookup = Some(crate::request_work::object_lookup(id, target.header.database_id));
+    target.kind = PageWaitTargetKind::Unclassified;
+}
+
 pub fn writer() -> (PageWaitWriterFocus<MssqlActivityPoint>, NativeReadContext, NativeWriterObservation) {
     let mut page = observation();
     let target = page.target.as_mut().unwrap();
@@ -363,7 +384,7 @@ pub fn writer() -> (PageWaitWriterFocus<MssqlActivityPoint>, NativeReadContext, 
             partition: partition.clone(),
             database_writable: Some(true),
             source: ACTIVITY_SESSIONS_SOURCE.into(),
-            epoch: "native-epoch".into(),
+            epoch: Some("native-epoch".into()),
             original_observed_at: "2026-11-13T09:59:59Z".into(),
             original: page.request.clone(),
             statement_identity: page.statement_identity.clone(),
@@ -459,7 +480,7 @@ pub fn holder() -> (PageTaskHolderFocus<MssqlActivityPoint>, NativeReadContext, 
         page: reference,
         address: original_page.observed_address.unwrap(),
         task: task.clone(),
-        target: original_page.target.clone().unwrap(),
+        target: original_page.target.clone(),
         original_observed_until: original_page.observed_until.clone(),
     };
     context.observed_from = "2026-11-13T10:01:00Z".into();
@@ -508,6 +529,74 @@ pub fn holder() -> (PageTaskHolderFocus<MssqlActivityPoint>, NativeReadContext, 
     };
     assert!(focus.accepts_observation(&context, &observation));
     (focus, context, observation)
+}
+
+/// The same after a poll of a whole server. The connection has the catalog of one database only, so the page was read once, and
+/// nobody compares later what it belongs to.
+pub fn holder_of_a_server() -> (PageTaskHolderFocus<MssqlActivityPoint>, NativeReadContext, NativeHolderObservation) {
+    let (mut focus, mut context, mut row) = holder();
+    let server = SharedResourceIdentity {
+        engine: crate::ID,
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("native-machine"),
+        native: NativeIdentity::new("native-instance"),
+    };
+    let partition =
+        SourcePartition::InstanceLocal { member: Some(server.clone()), epoch: focus.participant.epoch.clone() };
+    let of_a_server = |request: &mut MssqlActivityPoint| request.scope = ActivityScopeBasis::InstanceMember;
+
+    let participant = &mut focus.participant;
+    participant.target = CollectionTarget::Shared(server.clone());
+    participant.partition = partition.clone();
+    participant.database_writable = None;
+    of_a_server(&mut participant.original);
+
+    of_a_server(&mut row.page.as_mut().unwrap().request);
+    look_once(&mut focus, &mut row);
+
+    (context.target, context.partition, context.database_writable) =
+        (CollectionTarget::Shared(server), partition, None);
+    for point in [&mut row.before, &mut row.after] {
+        point.database_writable = None;
+        of_a_server(point.holder.request.as_mut().unwrap());
+    }
+    row.focus_key = focus.key().unwrap();
+    assert!(focus.accepts_observation(&context, &row));
+    (focus, context, row)
+}
+
+/// The question belongs to one database, and the page is in tempdb, which everybody shares. So it was read once too.
+pub fn holder_in_tempdb() -> (PageTaskHolderFocus<MssqlActivityPoint>, NativeReadContext, NativeHolderObservation) {
+    let (mut focus, context, mut row) = holder();
+    let page = row.page.as_mut().unwrap();
+    let tasks = [&mut focus.task, page.task_wait.as_mut().unwrap(), row.after_task.as_mut().unwrap()];
+    for resource in tasks.map(|task| &mut task.resource).into_iter().chain([&mut page.resource]) {
+        resource.native.id = "2:1:42".into();
+    }
+    for address in [&mut focus.address, page.observed_address.as_mut().unwrap()] {
+        address.database_id = 2;
+    }
+    look_once(&mut focus, &mut row);
+    row.focus_key = focus.key().unwrap();
+    assert!(focus.accepts_observation(&context, &row));
+    (focus, context, row)
+}
+
+/// The page was read once, and nobody compares later what it belongs to.
+fn look_once(focus: &mut PageTaskHolderFocus<MssqlActivityPoint>, row: &mut NativeHolderObservation) {
+    let table = focus.target.take().and_then(|target| target.object);
+    assert!(table.is_some());
+    let page = row.page.as_mut().unwrap();
+    let read_at = page.after_check.as_ref().unwrap().observed_at.clone();
+    (page.target, page.resolution) = (None, PageWaitResolution::ReadOnce);
+    page.read_once = Some(PageReadOnce::new(focus.address, read_at.clone(), read_at, table));
+    let mut original = (**page).clone();
+    original.observed_from = focus.task.observed_at.clone();
+    original.observed_until = focus.original_observed_until.clone();
+    original.task_wait = Some(focus.task.clone());
+    focus.page.native_key =
+        NativeRecordIdentity::Operational { source: original.source.clone(), key: original.key().unwrap() };
+    (row.target_state, row.final_target) = (PageWriterTargetState::NotCompared, None);
 }
 
 /// The page wait together with the counters of the index that the page belongs to.
@@ -634,6 +723,7 @@ pub fn waiting<Request: PageWaitRequest + DeserializeOwned>(
                 name: "orders".into(),
                 index_name: Some("ix_orders".into()),
             }),
+            object_lookup: None,
         })),
     };
     assert!(row.is_valid());

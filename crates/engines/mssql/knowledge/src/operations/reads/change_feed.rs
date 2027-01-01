@@ -1,17 +1,89 @@
 //! Database-local change-feed progress and errors. No feature configuration or private error text is read.
+use crate::capture_recipes::{CaptureLimit, Reader, Selects};
+use crate::dataset::{MssqlDataset, PlainSubject, SAMPLES, Unscoped, UnscopedRead};
 use crate::local_source::Context;
+use crate::local_source::Detail;
 use crate::operations::change_feed::*;
-use crate::operations::reads::change_capture::{Changes, changes, local_time, native_id, native_lsn};
+use crate::operations::reads::change_capture::{Changes, bounded_budget, changes, local_time, native_id, native_lsn};
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::reads::Answers;
+use crate::reads::{
+    Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, OnStandby, OwnRead, ReadId, Recipe, Repeats,
+    WithoutRights,
+};
+use crate::rights;
 use crate::row::NativeRow;
 use crate::row::{
     RowError, invalid_data, optional_boolean, optional_count, optional_number_id, optional_signed_integer,
     optional_text, text,
 };
+use crate::safety::{Admission, DeclaredSql, snapshot::admitted};
 use crate::session::{ReadError, SqlServerSession};
 use culprit_model::Result;
+use culprit_model::derived_diagnosis::EvidenceUse;
 use culprit_model::time::canonical_time;
+use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 use culprit_protocol::{CollectionStop, NativeReadContext};
+use culprit_protocol::{DatasetFields, RecipePurpose, recipes::RecipeSubject, saved_scan::ScanUse};
 pub mod sql;
+
+/// How the change feed of a database goes on, with its newest errors.
+pub struct ChangeFeed;
+
+impl DeclaredRecipe for ChangeFeed {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.change-feed"),
+        version: 2,
+        purpose: RecipePurpose::Investigation,
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        rights: rights::STATE,
+        without_rights: WithoutRights::Refused,
+        parts: &[],
+        limit: CaptureLimit::Source(bounded_budget),
+        cost: Cost::Unmeasured("not measured yet"),
+        repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Authority),
+            statements: |_, _| Ok(admitted(vec![sql::availability(), sql::SCANS.to_owned(), sql::ERRORS.to_owned()])),
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        vec![vec![
+            (&["AS scan_layout"], vec![fixture::availability_row()]),
+            (&[sql::SCANS], vec![fixture::scan_row()]),
+            (&[sql::ERRORS], vec![fixture::error_row()]),
+        ]]
+    }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "empty_scans": "2", "latency_seconds": "3", "transactions": "9007199254740993" })
+    }
+}
+
+impl OwnRead for ChangeFeed {
+    const SELECTS: Selects = Selects::Dataset(DatasetFields::Native(MssqlDataset::ChangeFeed));
+    const SOURCES: &'static [&'static str] =
+        &[MSSQL_CHANGE_FEED_STATUS_SOURCE, MSSQL_CHANGE_FEED_SCANS_SOURCE, MSSQL_CHANGE_FEED_ERRORS_SOURCE];
+    const READER: Reader = Reader::ChangeCapture;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
+}
+
+impl FillsDataset for ChangeFeed {
+    const CAPTURES: Captures<Self> = Captures {
+        of: CapturesOf::THIS,
+        streams: SAMPLES,
+        plain_subject: PlainSubject::Any,
+        complete_without_scope: true,
+        unscoped: Unscoped::Always(UnscopedRead::ChangeCapture(MssqlChangeCaptureFamily::ChangeFeed)),
+        answered_by: None,
+        read_by: ScanUse::EvidenceOnly(EvidenceUse::Report),
+    };
+}
 
 pub type Point = crate::operations::reads::change_capture::TimedChange<MssqlChangeFeedData>;
 impl Point {

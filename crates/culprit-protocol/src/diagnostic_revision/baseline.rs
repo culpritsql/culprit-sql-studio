@@ -1,13 +1,14 @@
 //! Build one diagnostic checkpoint from immutable prior episodes and a batch of native observations.
 use super::{
     DiagnosticCommit, DiagnosticReport, DiagnosticRevision, EarlierIncident, EndedStatement, EpisodeHistory,
-    FailedWork, GroupReport, HistoryOf, Miss, NativeAnswer, OriginalGroups, Recorded, Recurrence, RevisionEpisode,
-    RevisionSignal, StatementRecurrence, history::episode_id, moments, recurrence, runs::Runs,
+    FailedWork, GroupReport, HistoryOf, Miss, MomentTime, NativeAnswer, Often, OriginalGroups, Recorded, Recurrence,
+    RevisionEpisode, RevisionSignal, Seldom, StatementRecurrence, history::episode_id, moments, recorded::Parted,
+    recurrence, runs::Runs,
 };
 use crate::{
     DiagnosisRefusal, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef,
     DiagnosticLifecycle, DiagnosticRecoveryProof, MAX_DIAGNOSTIC_EPISODES,
-    blocking::{CaseLink, EndedCase, PollWatch, RecordedCrowd, SampledWait, WaitCrowd},
+    blocking::{CaseLink, EndedCase, PollWatch, PollWatches, RecordedCrowd, SampledWait, WaitCrowd},
     collector_diagnostics::may_go,
     collector_fleet::DiagnosticAnalysisIssue,
     diagnostic_capture::fits_checkpoint,
@@ -39,14 +40,14 @@ pub struct ObservationBatch<'a, Episode: RevisionEpisode> {
     observed: BTreeSet<String>,
     /// So many incidents can't make room for others any more.
     staying: usize,
-    /// What the polls have covered so far. Other evidence leaves it as it was.
+    /// What the polls of each server left. Other evidence leaves it as it was.
+    watches: PollWatches,
+    /// What this observation leaves, if it is a poll.
     watch: Option<PollWatch>,
     /// The statements whose incident ended last, the newest at the end.
     ended: Vec<EndedStatement>,
-    /// What many waited for at once in the last complete read of each scope.
-    recorded: Vec<RecordedCrowd>,
-    /// The work that failed a short time ago.
-    failed: Vec<FailedWork>,
+    /// What the reads that only a schedule makes leave to the next ones.
+    recorded: Parted,
     revisions: Vec<DiagnosticRevision<Episode, Episode::Intent>>,
     /// One for each incident that didn't take its step.
     refusals: Vec<DiagnosisRefusal>,
@@ -100,7 +101,6 @@ where
             }
         }
         let recorded = previous.map(|checkpoint| checkpoint.recorded.clone()).unwrap_or_default();
-        let (recorded, failed) = Recorded::parted(recorded);
         Ok(Self {
             input,
             scope,
@@ -112,10 +112,10 @@ where
             happened,
             observed: BTreeSet::new(),
             staying: previous.map_or(0, |checkpoint| checkpoint.episodes.iter().filter(|one| !may_go(*one)).count()),
-            watch: previous.and_then(|checkpoint| checkpoint.watch.clone()),
+            watch: None,
+            watches: previous.map(|checkpoint| checkpoint.watches.clone()).unwrap_or_default(),
             ended: previous.map(|checkpoint| checkpoint.ended.clone()).unwrap_or_default(),
-            recorded,
-            failed,
+            recorded: Recorded::parted(recorded),
             revisions: Vec::new(),
             refusals: Vec::new(),
         })
@@ -125,6 +125,19 @@ where
     pub fn watched(mut self, watch: PollWatch) -> Self {
         self.watch = Some(watch);
         self
+    }
+
+    /// These don't go on, whatever this poll shows: it is of another run of the server, or it may be of one and they are
+    /// about something that the next run has as well.
+    pub fn without(mut self, has_ended: impl Fn(&Episode) -> bool) -> Self {
+        self.active.retain(|_, episode| !has_ended(episode));
+        self
+    }
+
+    fn found(&self, episode: &Episode) -> Episode {
+        let mut next = episode.clone();
+        next.history_mut().find_in(self.scope);
+        next
     }
 
     /// The incidents of this scope that haven't ended.
@@ -242,12 +255,18 @@ where
         self.follow(episode.history().id.clone(), &episode.history().signal, Ok(next));
     }
 
+    /// This input still shows the trouble. The server has an open incident about it by now, which speaks for both.
+    pub fn goes_on_at_the_server(&mut self, episode: &Episode, other: CaseLink) {
+        let (capture, observed_at) = (self.input.clone(), self.at.clone());
+        self.goes_on_in(episode, other, DiagnosticRecoveryProof::GoesOnAtTheServer { capture, observed_at });
+    }
+
     /// This input shows that an incident is about the same as another one, which speaks for both from now on.
     pub fn goes_on_in(&mut self, episode: &Episode, other: CaseLink, proof: DiagnosticRecoveryProof) {
-        let mut joined = episode.clone();
+        let mut joined = self.found(episode);
         joined.history_mut().goes_on_in = Some(other);
         joined.history_mut().stop_asking_in_general(&DiagnosticAnalysisIssue::AskedByAnother);
-        let next = self.absent(&joined, Absence { miss: Miss::Over(proof), issue: None }, |_, _| false);
+        let next = self.absent(joined, Absence { miss: Miss::Over(proof), issue: None }, |_, _| false);
         self.follow(episode.history().id.clone(), &episode.history().signal, next);
     }
 
@@ -258,7 +277,8 @@ where
         reference: &DiagnosticEvidenceRef,
     ) -> Result<Episode> {
         if let Some(before) = before {
-            let mut next = before.clone();
+            let mut next = self.found(before);
+            next.history_mut().goes_on_at(self.scope, self.at, reference);
             next.history_mut().observe(self.at, reference)?;
             return Ok(next);
         }
@@ -284,6 +304,7 @@ where
         let refused = self.clock_went_back();
         for episode in self.unobserved() {
             if let Some(Absence { miss, issue }) = assess(episode) {
+                let found = self.found(episode);
                 let (miss, issue) = match miss {
                     Miss::Over(proof) if !refused && episode.history().is_ended_by(&proof, self.at) => {
                         (Miss::Over(proof), issue)
@@ -295,7 +316,7 @@ where
                     miss => (miss, issue),
                 };
                 let history = episode.history();
-                let next = self.absent(episode, Absence { miss, issue }, &is_long);
+                let next = self.absent(found, Absence { miss, issue }, &is_long);
                 self.follow(history.id.clone(), &history.signal, next);
             }
         }
@@ -303,11 +324,10 @@ where
 
     fn absent(
         &self,
-        episode: &Episode,
+        mut next: Episode,
         Absence { miss, issue }: Absence,
         is_long: impl Fn(&UtcInstant, &UtcInstant) -> bool,
     ) -> Result<Episode> {
-        let mut next = episode.clone();
         next.history_mut().mark_absent(miss, self.at, is_long)?;
         if next.history().lifecycle == DiagnosticLifecycle::Resolved {
             next = next.settle_recovery()?;
@@ -325,7 +345,7 @@ where
 
     /// Reconcile fragments once per group. Only the exact original scope can settle a missing group.
     ///
-    /// `case_of` finds the case of the polls that already speaks for a wait. A second one for it would say less.
+    /// `case_of` finds the case of the polls that already speaks for all waits of a group. A second one for them would say less.
     /// `is_long` is the same as in [`Self::review_absences`].
     pub fn originals<Verdict: Copy + PartialEq, Native: NativeAnswer>(
         mut self,
@@ -333,7 +353,7 @@ where
         recovered: impl Fn(
             &crate::replication_pressure::ReplicationPressureTrigger<<Episode::Signal as RevisionSignal>::Gauge>,
         ) -> Option<crate::replication_pressure::ReplicationPressurePoint>,
-        case_of: impl Fn(&PollWatch, &SampledWait) -> Option<CaseLink>,
+        case_of: impl Fn(&PollWatch, &[Option<SampledWait>]) -> Option<CaseLink>,
         is_long: impl Fn(&UtcInstant, &UtcInstant) -> bool,
     ) -> Result<DiagnosticCommit<Episode, Episode::Intent>>
     where
@@ -344,15 +364,21 @@ where
         }
         groups.check_history(self.historical, self.scope)?;
         for group in groups.reports() {
-            let GroupReport { key, signal, opens_a_case, least_times, sampled, moments, report } = group;
+            let GroupReport { key, signal, opens_a_case, at_the_server, often, sampled, moments, read_back_to, report } =
+                group;
             if signal.is_moment() {
                 let went_well = groups.work(key).map_or(&[][..], |work| &work.went_well);
                 let runs = Runs { failed: moments, went_well };
-                self.happen(key, signal, (opens_a_case, least_times), runs, report)?;
+                self.happen(key, signal, (opens_a_case, often), (runs, read_back_to), report)?;
                 continue;
             }
             let before = self.active.get(key).copied();
-            let case = self.watch.as_ref().zip(sampled).and_then(|(watch, wait)| case_of(watch, wait));
+            if let Some((episode, other)) = before.zip(at_the_server) {
+                self.goes_on_at_the_server(episode, other.clone());
+                continue;
+            }
+            let watch = self.watch.as_ref().or_else(|| self.watches.of(self.scope));
+            let case = watch.and_then(|watch| case_of(watch, sampled));
             let opens = opens_its_own(opens_a_case, case.as_ref());
             if before.map_or(!opens, |episode| episode.history().was_seen_after(self.at)) {
                 continue;
@@ -378,17 +404,21 @@ where
         for (work, listed_in, failed) in groups.failed_work() {
             let (scope, work, listed_in) = (records.clone(), work.to_owned(), listed_in.to_owned());
             let (failed, read_at) = (failed.clone(), self.at.clone());
-            FailedWork::fail(&mut self.failed, FailedWork { scope, work, listed_in, failed, went_well: None, read_at });
+            FailedWork::fail(
+                &mut self.recorded.failed,
+                FailedWork { scope, work, listed_in, failed, went_well: None, read_at },
+            );
         }
         let has_all_of = |source: &str| groups.has_all_of(source);
-        FailedWork::follow(&mut self.failed, &records, self.at, has_all_of, |work| groups.work(work));
+        FailedWork::follow(&mut self.recorded.failed, &records, self.at, has_all_of, |work| groups.work(work));
+        Seldom::follow(&mut self.recorded.seldom, self.at);
         let (scope, at) = (scope.key()?, self.at);
         let crowds = groups.crowds().map(|(source, key)| RecordedCrowd {
             scope: scope.clone(),
             source: source.into(),
             crowd: WaitCrowd { trouble: key.into(), at: at.clone() },
         });
-        RecordedCrowd::remember(&mut self.recorded, &scope, |source| groups.has_all_of(source), crowds);
+        RecordedCrowd::remember(&mut self.recorded.crowds, &scope, |source| groups.has_all_of(source), crowds);
         self.finish()
     }
 
@@ -397,19 +427,26 @@ where
         &mut self,
         key: &str,
         signal: &Episode::Signal,
-        (opens_a_case, least_times): (bool, usize),
-        runs: Runs<'_>,
+        (opens_a_case, often): (bool, Option<Often>),
+        (runs, read_back_to): (Runs<'_>, Option<&MomentTime>),
         report: DiagnosticReport<Verdict, Native>,
     ) -> Result<()>
     where
         Episode: RevisionEpisode<Report = DiagnosticReport<Verdict, Native>>,
     {
+        // A read can bring only what is new in the log.
+        let records = self.scope.records_key()?;
+        let (failed, may_lack_some) = match often {
+            Some(_) => Seldom::joined(&self.recorded.seldom, &records, key, runs.failed),
+            None => (runs.failed.to_vec(), true),
+        };
+        let runs = Runs { failed: &failed, ..runs };
         let before = self.happened.get(key).copied();
         let known = before.and_then(|episode| episode.history().moments.as_ref());
         let later = known.map_or(runs.failed, |known| known.later(runs.failed));
         let after_success = match known {
             Some(known) if signal.failed_run().is_some() => {
-                let repaired = FailedWork::repaired(&self.failed, &self.scope.records_key()?, key, &known.last);
+                let repaired = FailedWork::repaired(&self.recorded.failed, &records, key, &known.last);
                 runs.fail_after_a_success(&known.last, repaired, later)
             }
             _ => Some(false),
@@ -418,9 +455,20 @@ where
             .filter(|episode| after_success != Some(true) && episode.history().can_happen_again(self.scope, self.at));
         let later = if same.is_some() { later } else { moments::news(later, signal.old_moment(), self.at) };
         // What an earlier incident has already counted opens no second one.
-        if later.is_empty() || same.is_none() && !(opens_a_case && later.len() >= least_times) {
+        if later.is_empty() || same.is_none() && !opens_a_case {
             return Ok(());
         }
+        if let Some(often) = often {
+            if same.is_none() && !often.is_reached_by(later) {
+                let (moments, read_at) = (later.to_vec(), self.at.clone());
+                let seldom = Seldom { scope: records, trouble: key.to_owned(), moments, read_at };
+                Seldom::remember(&mut self.recorded.seldom, often, seldom);
+                return Ok(());
+            }
+            Seldom::forget(&mut self.recorded.seldom, &records, key);
+        }
+        // A log that still shows one that was known, or one that is old, was read back far enough.
+        let missing_before = read_back_to.filter(|_| may_lack_some && later.len() == runs.failed.len());
         let id = self.incident_of(same, signal, report.evidence())?;
         let next = match same {
             Some(same) => {
@@ -436,7 +484,11 @@ where
             }
         };
         let next = next.map(|mut episode| {
-            episode.history_mut().report = Some(report);
+            let history = episode.history_mut();
+            history.report = Some(report);
+            if let Some(since) = missing_before {
+                history.may_have_happened_before(since);
+            }
             episode
         });
         self.follow(id, signal, next);
@@ -496,9 +548,8 @@ where
             if history.lifecycle != DiagnosticLifecycle::Resolved {
                 continue;
             }
-            if let Some(watch) = &mut self.watch
-                && let Some(seen) = history.seen_waits()
-            {
+            let watch = self.watch.as_mut().or_else(|| self.watches.of_mut(self.scope));
+            if let Some((watch, seen)) = watch.zip(history.seen_waits()) {
                 watch.remember(EndedCase {
                     id: history.id.clone(),
                     waited_for: seen.waited_for.clone(),
@@ -515,6 +566,9 @@ where
                 recurrence::remember(&mut self.ended, ended);
             }
         }
+        if self.watch.is_some_and(|watch| self.watches.keep(watch)) {
+            refusals.push(DiagnosisRefusal::ServerForgotten);
+        }
         let mut current = self.prior;
         for revision in &self.revisions {
             current.insert(revision.episode.history().id.as_str(), &revision.episode);
@@ -526,9 +580,9 @@ where
         let commit = DiagnosticCommit::publish(
             &self.scope.target,
             self.input,
-            self.watch,
+            self.watches,
             self.ended,
-            Recorded::joined(self.recorded, self.failed),
+            Recorded::joined(self.recorded),
             episodes,
             self.revisions,
         )?;
@@ -542,17 +596,20 @@ fn opens_its_own(reaches_its_limit: bool, followed_by: Option<&CaseLink>) -> boo
 }
 
 #[cfg(test)]
+mod logged;
+#[cfg(test)]
 mod places;
 #[cfg(test)]
 mod unseen_end;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::blocking::KnownBy;
 
     #[test]
     fn a_wait_opens_an_incident_if_it_is_long_enough_and_no_other_one_follows_it() {
         let first_seen_at = UtcInstant::parse("2026-12-26T07:00:00Z").unwrap();
-        let other = CaseLink { id: "a".repeat(64), first_seen_at, is_named: true };
+        let other = CaseLink { id: "a".repeat(64), first_seen_at, known_by: KnownBy::Name };
         assert!(opens_its_own(true, None));
         assert!(!opens_its_own(false, None) && !opens_its_own(true, Some(&other)));
         assert!(!opens_its_own(false, Some(&other)));

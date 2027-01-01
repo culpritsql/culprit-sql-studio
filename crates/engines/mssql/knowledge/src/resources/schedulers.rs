@@ -5,10 +5,18 @@ use super::{
     MSSQL_SCHEDULER_OBJECT,
     native_fields::{MssqlNativeField, MssqlNativeFieldKind, MssqlNativeFieldRoster, MssqlNativeFieldValue},
 };
-use culprit_check_kit::incident_limit::Extent;
+use crate::{
+    dataset::IncidentFamily,
+    recorded_troubles::{RecordedCase, RecordedKind, RecordedWords},
+};
+use culprit_check_kit::incident_limit::{Extent, IncidentLimit, WaitLimit};
 use culprit_model::{
-    Result,
+    Result, message,
     native_counters::{CounterNature, CounterUnit, NativeCounterSet},
+};
+use culprit_protocol::{
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
+    recipes::{Asks, First, Opener},
 };
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -92,6 +100,47 @@ impl<'a> MssqlSchedulerPoint<'a> {
     pub fn urgency(&self) -> Reverse<(Option<u64>, Option<u64>)> {
         let waiting = waiting_for_a_worker(self.sample()).and_then(|queue| queue.count);
         Reverse((waiting, self.0.counted("runnable_tasks_count")))
+    }
+}
+
+const EVERY_SCHEDULER: First =
+    First::All("It asks for every scheduler. If there is no room for all of them, the list is missing and says so.");
+
+/// Tasks wait because no worker is free. Nothing in it says whose work has the workers.
+pub struct WorkerQueue;
+
+impl RecordedCase for WorkerQueue {
+    /// How many wait, which the queues of a server and the counters of a scheduler show in different ways.
+    type Seen = Extent;
+    const KIND: RecordedKind<Self> = RecordedKind {
+        of: TroubleOf::Server,
+        opened_by: &[
+            Opener::Read("mssql.operational", First::All("The server counts everybody who waits, in one row.")),
+            Opener::Read("mssql.shared-operational", EVERY_SCHEDULER),
+            Opener::Read("mssql.pool-operational", EVERY_SCHEDULER),
+        ],
+        asks: Asks::Reads(&["mssql.worker-starvation"]),
+        limit: IncidentLimit::Wait(WaitLimit::WAIT),
+        responsible: culprit_check_kit::who::WORKERS,
+        names: &[],
+        // The queue ends with the process.
+        over: IncidentRecovery::CompleteScope(AfterRestart::Over),
+        shown_by: |waiting| (waiting.count? > 0).then(|| waiting.clone()),
+        words: RecordedWords::ItsReport { title: |_| message!("view.worker_starvation.question") },
+    };
+    const FAMILY: Option<IncidentFamily> = Some(IncidentFamily::WorkerQueues);
+
+    fn is_valid(&self) -> bool {
+        true
+    }
+
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        None
+    }
+
+    /// A scheduler has only a part of the server's queue.
+    fn group_namespace(&self) -> Option<&'static str> {
+        Some("mssql-worker-queue-v1")
     }
 }
 

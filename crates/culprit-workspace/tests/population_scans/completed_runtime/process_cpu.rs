@@ -4,7 +4,7 @@ use crate::capture_fixtures::mssql_instance_resources::process_cpu_profile::proc
 use crate::capture_fixtures::own_reports::mssql_instance_resources;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_protocol::SourceShutdown;
 use culprit_protocol::provider_observation::ProviderReadKind;
 

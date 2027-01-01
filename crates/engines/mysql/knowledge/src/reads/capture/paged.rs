@@ -1,17 +1,22 @@
 //! Every paged native source is selected and decoded from the same declaration.
 use super::{profile::CaptureHost, recipes::rights};
 use crate::{
+    catalog::HeldTables,
     digest_history::DigestList,
     paged_capture::{MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotKind, MysqlSnapshotRow},
     reads::{
         Flavor,
-        native::{self, metadata::Metadata},
+        native::{
+            self,
+            metadata::{ConnectionContext, Metadata},
+            operational::Way,
+        },
         session::{QUERIES_WITH_VALUES, QueryRead, Rec, SESSION_SETUP_QUERIES, Value, statement_limit},
         variables::VariableSet,
     },
 };
 use culprit_check_kit::statement_changes::listed_within;
-use culprit_model::{ErrorCode, Result, coverage::HiddenRows, error::DeclaredRight};
+use culprit_model::{ErrorCode, Result, SourceFailure, coverage::HiddenRows, error::DeclaredRight};
 use culprit_protocol::{
     CollectionBudget, SnapshotScope,
     list_parts::{ListLimits, SlowStatement},
@@ -19,13 +24,16 @@ use culprit_protocol::{
 use std::{sync::Arc, time::Duration};
 
 mod context;
+pub(super) mod digest_texts;
 mod digests;
+mod folded_tables;
 mod joined;
 use digests::DigestRead;
 pub use digests::EarlierDigests;
 pub(super) mod statements;
 mod streams;
 mod table_list;
+mod unopened;
 use streams::NativeStreams;
 
 #[cfg(test)]
@@ -85,14 +93,16 @@ impl MysqlPagedHeader {
         self.settings.as_ref()
     }
 
-    /// A guarded read of the settings or of a catalog names the server that answered, but it is
-    /// about the whole database. Digests and channels belong
-    /// to the exact observed member only when that owner was available.
+    /// Digests and channels are those of the server that answered, if it says which one it is. The others are of the whole
+    /// database, or name their server themselves.
     pub fn partition(&self) -> culprit_protocol::SourcePartition {
+        use MysqlSnapshotKind::{
+            Catalog, Cleanup, Operational, Replication, Settings, StatementCounters, StatementDefinitions,
+        };
         use culprit_protocol::SourcePartition;
         match (self.kind, self.execution()) {
-            (MysqlSnapshotKind::Settings | MysqlSnapshotKind::Catalog(_), _) | (_, None) => SourcePartition::Target,
-            (_, Some(execution)) => execution.partition.clone(),
+            (Replication | StatementCounters | StatementDefinitions, Some(execution)) => execution.partition.clone(),
+            (Settings | Catalog(_) | Operational | Cleanup, _) | (_, None) => SourcePartition::Target,
         }
     }
 
@@ -126,6 +136,9 @@ impl Recipe {
                 block.samples.iter().all(|sample| crate::digest_history::matches_schema(&sample.identity, database))
             }
             (Self::Statements, MysqlSnapshotRow::StatementPopulation(_)) => true,
+            (Self::Statements, MysqlSnapshotRow::ShownStatements(digests)) => {
+                digests.iter().all(|digest| crate::digest_history::matches_schema(&digest.identity, database))
+            }
             (Self::Definitions, MysqlSnapshotRow::StatementDefinition(definition)) => {
                 crate::digest_history::matches_schema(&definition.identity, database)
             }
@@ -148,13 +161,26 @@ impl Recipe {
     fn places(self, budget: &CollectionBudget) -> u32 {
         if self == Self::Statements { listed_within(budget) } else { budget.max_snapshot_rows }
     }
-    /// The most rows that the server sends for a list that doesn't choose its digests.
+    /// How many rows of a list that doesn't choose its digests are kept.
+    fn most_rows(self, budget: &CollectionBudget) -> usize {
+        let all = budget.max_snapshot_rows as usize;
+        if let Self::Operational(kind) = self { kind.most_rows().min(all) } else { all }
+    }
+    /// The most rows that the server sends for it. One more than is kept shows that there are more.
     fn row_limit(self, budget: &CollectionBudget) -> usize {
-        let saved = budget.max_snapshot_rows as usize + 1;
+        let saved = self.most_rows(budget) + 1;
         if let Self::Catalog(kind) = self { kind.native_rows(saved) } else { saved }
     }
-    fn list_in_parts(self) -> Option<native::catalog::Kind> {
-        if let Self::Catalog(kind) = self { kind.is_read_in_parts().then_some(kind) } else { None }
+    fn list_in_parts(self, flavor: Flavor) -> Option<native::catalog::Kind> {
+        if let Self::Catalog(kind) = self { kind.is_read_in_parts(flavor).then_some(kind) } else { None }
+    }
+    /// The ways in which a server like this can be asked for it.
+    fn ways(self, flavor: Flavor, version: &str) -> Vec<Way> {
+        if let Self::Operational(kind) = self { kind.ways(flavor, version) } else { vec![Way::Usual] }
+    }
+    /// A login that may not see who holds a table gets another statement.
+    fn leaves_out_held(self, flavor: Flavor, version: &str) -> bool {
+        matches!(self, Self::Catalog(kind) if kind.leaves_out_held(flavor, version))
     }
     fn reads_digests(self) -> bool {
         matches!(self, Self::Statements | Self::Definitions)
@@ -164,13 +190,15 @@ impl Recipe {
         flavor: Flavor,
         version: &str,
         digests: Option<(&native::statements::Layout, &DigestList, u32)>,
+        held: HeldTables,
+        way: Way,
         budget: &CollectionBudget,
     ) -> Result<String> {
         match self {
             Self::Settings => native::settings::query(flavor),
             Self::Replication => Ok(native::replication::query(flavor, version).into()),
-            Self::Catalog(kind) => Ok(kind.query(flavor, version, self.row_limit(budget))),
-            Self::Operational(kind) => Ok(kind.query(flavor, version, self.row_limit(budget))),
+            Self::Catalog(kind) => Ok(kind.query(flavor, version, self.row_limit(budget), held)),
+            Self::Operational(kind) => Ok(kind.query(flavor, version, self.row_limit(budget), way)),
             Self::Statements => {
                 let (layout, list, limit) = digests.ok_or_else(native::invalid)?;
                 layout.counters_query(list, limit)
@@ -194,9 +222,8 @@ impl Recipe {
             // An index has several rows, see `NativeStreams::objects`.
             Self::Catalog(_) => Err(native::invalid()),
             Self::Replication => native::replication::channel(row, flavor).map(MysqlSnapshotRow::Replication),
-            Self::Operational(kind) => {
-                kind.decode(row, database, flavor, meta.member.as_ref()).map(MysqlSnapshotRow::Operational)
-            }
+            // The answer depends on how it was asked, see `Source::operational`.
+            Self::Operational(_) => Err(native::invalid()),
             // These rows share a record, see `DigestRead::counters`.
             Self::Statements => Err(native::invalid()),
             Self::Definitions => native::statements::definition(row, database, budget.max_sql_bytes as usize, grammar)
@@ -237,6 +264,27 @@ impl Recipe {
             || culprit_model::version_at_least(version, [8, 0, 0])
     }
 
+    /// The database in the lists that this source reads.
+    fn database(self, connection: &ConnectionContext) -> Result<&str> {
+        use native::{catalog::Kind as Catalog, operational::Kind};
+        let names = connection.names();
+        match self {
+            Self::Statements | Self::Definitions => names.of_statements(),
+            Self::Operational(Kind::Tables) | Self::Catalog(Catalog::Histograms) => names.listed(),
+            Self::Catalog(Catalog::Objects) => names.of_programs(),
+            Self::Catalog(_) | Self::Operational(_) | Self::Settings | Self::Replication => Ok(names.database),
+        }
+    }
+
+    /// The column with the names of tables, if a server that ignores their case has them in lower case here.
+    fn column_of_folded_tables(self) -> Option<&'static str> {
+        match self {
+            Self::Operational(native::operational::Kind::Tables) => Some("name"),
+            Self::Catalog(native::catalog::Kind::Histograms) => Some("table_name"),
+            _ => None,
+        }
+    }
+
     fn scope(self, meta: &Metadata) -> SnapshotScope {
         let source = self.source().into();
         if !self.exists_on(meta.connection.flavor, &meta.connection.version) {
@@ -244,6 +292,8 @@ impl Recipe {
         } else if matches!(self, Self::Operational(kind) if kind.requires_instrumentation() && !meta.connection.performance_schema)
         {
             SnapshotScope::Unavailable { source, failure: ErrorCode::Unsupported.into() }
+        } else if let Err(unknown) = self.database(&meta.connection) {
+            SnapshotScope::Unavailable { source, failure: SourceFailure::of(&unknown, self.rights()) }
         } else {
             let platforms = meta.connection.flavor.platforms();
             let hidden = HiddenRows::of(self.rights(), platforms, |right| meta.grants.held(right));
@@ -278,7 +328,9 @@ pub struct PagedRead {
 /// The session's setup, and at both ends which server answers. A list that left too little for the last one would lose
 /// everything that it has read.
 const CONTEXT_QUERIES: u32 =
-    SESSION_SETUP_QUERIES + native::metadata::MOST_IDENTITY_QUERIES + native::metadata::CLOSING_IDENTITY_QUERIES;
+    SESSION_SETUP_QUERIES + native::metadata::IDENTITY_QUERIES + native::metadata::CLOSING_IDENTITY_QUERIES;
+/// A part of a list, and on MariaDB the question which of its tables the server couldn't open.
+const LIST_QUERIES: u32 = QUERIES_WITH_VALUES + 1;
 
 /// The tables or the indexes of a schema, in parts if there are many. A database with more than this keeps the first ones
 /// by name, and the capture says how many there are.
@@ -290,17 +342,21 @@ const CATALOG_LIMIT: CollectionBudget = CollectionBudget {
     page_rows: 250,
     page_bytes: 4 * 1024 * 1024,
     total_bytes: 128 * 1024 * 1024,
-    max_queries: CONTEXT_QUERIES + 110 * QUERIES_WITH_VALUES,
+    max_queries: CONTEXT_QUERIES + 110 * LIST_QUERIES,
     statement_timeout_ms: 1000,
     total_timeout_ms: 15_000,
     ..CollectionBudget::upper_limits()
 };
 
+/// For what is no long list: the counters of a server, its channels, and the statements that ran most.
+const ORDINARY_LIMIT: CollectionBudget =
+    CollectionBudget { statement_timeout_ms: 1000, total_timeout_ms: 5_000, ..CollectionBudget::ordinary_read() };
+
 fn list_limits(budget: &CollectionBudget) -> ListLimits {
     ListLimits {
         statement: statement_limit(budget),
         read: Duration::from_millis(budget.total_timeout_ms.into()),
-        statements: budget.max_queries.saturating_sub(CONTEXT_QUERIES) / QUERIES_WITH_VALUES,
+        statements: budget.max_queries.saturating_sub(CONTEXT_QUERIES) / LIST_QUERIES,
         rows: budget.max_snapshot_rows as usize,
         slow_statement: SlowStatement::EndsTheList,
     }
@@ -308,6 +364,15 @@ fn list_limits(budget: &CollectionBudget) -> ListLimits {
 
 pub(super) fn catalog_budget(requested: &CollectionBudget) -> CollectionBudget {
     requested.intersection(&CATALOG_LIMIT)
+}
+
+/// On MySQL, one statement answers for all columns, so it may run as long as the collector lets a statement run.
+pub(super) fn sequences_budget(requested: &CollectionBudget) -> CollectionBudget {
+    requested.intersection(&CollectionBudget { statement_timeout_ms: 1500, ..CATALOG_LIMIT })
+}
+
+pub(super) fn ordinary_budget(requested: &CollectionBudget) -> CollectionBudget {
+    requested.intersection(&ORDINARY_LIMIT)
 }
 
 impl PagedRead {
@@ -348,12 +413,13 @@ impl PagedRead {
         host.check_profile()?;
         let opening = reader.connection_generation();
         let profile = host.profile();
-        let meta = self.read_metadata(reader, host.target(), profile.is_some()).await?;
+        let meta = self.read_metadata(reader, host.target()).await?;
         if meta.connection.database.engine != crate::ID
             || meta.connection.database.database != meta.connection.database_name
         {
             return Err(native::invalid());
         }
+        self.require_a_known_name(&meta.connection)?;
         let execution = self.bind_owner(&meta, profile, opening, reader.connection_generation())?;
         if let Some(&recipe) = self.declared.iter().find(|recipe| recipe.reads_digests()) {
             meta.connection.require_performance_schema()?;
@@ -369,28 +435,44 @@ impl PagedRead {
             observed_from: meta.connection.at.clone(),
             recipes: self.declared.clone(),
             execution: execution.map(Box::new),
-            settings: self.settings_frame(profile, &meta),
+            settings: self.settings_frame(&meta),
         };
         self.metadata = Some(meta);
         Ok(header)
+    }
+
+    /// If nobody can tell which rows of a list are of this database, its source says so. If that's every source, the read
+    /// has nothing else to say.
+    fn require_a_known_name(&self, connection: &ConnectionContext) -> Result<()> {
+        let mut unknown = Ok(());
+        for recipe in self.declared.iter() {
+            match recipe.database(connection) {
+                Ok(_) => return Ok(()),
+                Err(error) => unknown = Err(error),
+            }
+        }
+        unknown
     }
 
     fn require_selected(&self, recipe: Recipe) -> Result<()> {
         self.declared.contains(&recipe).then_some(()).ok_or_else(native::invalid)
     }
 
-    fn statement(&self, recipe: Recipe) -> Result<Statement> {
+    fn statement(&self, recipe: Recipe, held: HeldTables, way: Way) -> Result<Statement> {
         self.require_selected(recipe)?;
         let meta = self.metadata()?;
         let digests = self.layout.as_ref().zip(self.digests.as_ref());
         let digests = digests.map(|(layout, read)| (layout, read.list(), read.row_limit()));
-        let schema = &meta.connection.database_name;
-        let sql = recipe.query(meta.connection.flavor, &meta.connection.version, digests, &self.budget)?;
+        let sql = recipe.query(meta.connection.flavor, &meta.connection.version, digests, held, way, &self.budget)?;
         Ok(Statement {
             parameters: match recipe {
-                Recipe::Catalog(_) => crate::catalog::schema_parameters(&sql, schema),
-                Recipe::Statements | Recipe::Definitions => native::statements::parameters(schema),
-                Recipe::Operational(kind) if kind.database_scoped() => native::statements::parameters(schema),
+                Recipe::Catalog(_) => crate::catalog::schema_parameters(&sql, recipe.database(&meta.connection)?),
+                Recipe::Statements | Recipe::Definitions => {
+                    native::statements::parameters(recipe.database(&meta.connection)?)
+                }
+                Recipe::Operational(kind) if kind.database_scoped() => {
+                    native::statements::parameters(recipe.database(&meta.connection)?)
+                }
                 Recipe::Operational(_) | Recipe::Settings | Recipe::Replication => vec![],
             },
             sql,

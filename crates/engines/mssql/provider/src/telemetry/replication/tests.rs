@@ -73,25 +73,6 @@ pub(in crate::telemetry) fn replies(edition: i64) -> Vec<ReadResult<Vec<Rec>>> {
     completed(edition, data)
 }
 
-/// A server from before the columns that only newer versions have.
-pub(in crate::telemetry) fn older_replies() -> Vec<ReadResult<Vec<Rec>>> {
-    let row = layout(Val::Int(1), 0);
-    let missing = row.columns().filter(|(name, _)| name.ends_with("_column")).map(|(name, _)| (name, Val::Int(0)));
-    completed(3, vec![Ok(vec![replace(&row, &missing.collect::<Vec<_>>())]), Ok(vec![primary(), availability()])])
-}
-
-/// A server whose load is looked at first, because its read is approved.
-pub(in crate::telemetry) async fn approved() -> FakeRead {
-    let mut server = FakeRead::new(authority(3, BEFORE)).with_generation(1);
-    let owner = culprit_mssql_knowledge::local_source::Context::read(&mut server, "fixture.invalid", 1433).await;
-    let context = owner.as_ref().unwrap().completed(owner.as_ref().unwrap()).unwrap();
-    let (target, partition) = (context.target, context.partition);
-    let approval = crate::telemetry::scripted_profile::builtin(target, partition, context.database_writable, || true);
-    let mut replies = replies(3);
-    replies.insert(3, Ok(vec![culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row()]));
-    FakeRead::new(replies).with_generation(1).with_binding(approval.guard().clone())
-}
-
 /// An Azure SQL database with its geo links, its own state and its topology.
 pub(in crate::telemetry) fn azure_replies() -> Vec<ReadResult<Vec<Rec>>> {
     use culprit_mssql_knowledge::replication::reads::authority::fixture::metadata;

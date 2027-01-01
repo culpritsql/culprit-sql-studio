@@ -3,7 +3,7 @@ use super::{
     DAYS_WITH_HOURS, HoursBefore, Ledger, first_open_hour,
     heavy_hour::{HeavyHour, quiet_after},
 };
-use crate::query_family::recorded::TEXT_RULES;
+use crate::{query_family::recorded::TEXT_RULES, work_share::incident::HourIncident};
 use culprit_model::{
     UtcInstant,
     ledger::UtcHour,
@@ -36,9 +36,9 @@ pub fn opening(heavy: &HeavyStatement, ledger: &Ledger) -> Option<HeavyStatement
     }
     let hour = UtcHour::containing(&heavy.hour);
     let later = UtcHour(hour.0 + 1)..UtcHour(hour.0 + 1 + i64::from(HOURS_AFTER));
-    let measures = work.iter().map(|work| work.measure);
-    let is_over = quiet_after(ledger, &heavy.statement, measures, later).is_some();
-    (!is_over).then(|| HeavyStatement { work, ..heavy.clone() })
+    let opened = HeavyStatement { work, ..heavy.clone() };
+    let is_over = quiet_after(ledger, &opened, later).is_some();
+    (!is_over).then_some(opened)
 }
 
 /// An incident that isn't over.
@@ -85,20 +85,19 @@ pub fn after_hour(incident: OpenIncident<'_>, read: &RecordedHour, ledger: &Ledg
         let is_known = now.so_far.is_some() && *last_seen_at > read.hour;
         return if is_known { AfterHour::Known } else { AfterHour::GoesOn };
     }
-    let measures = opened.work.iter().map(|work| work.measure);
     let since_then = UtcHour::starting_from(last_seen_at)..UtcHour(hour.0 + 1);
-    if let Some(quiet) = quiet_after(ledger, &opened.statement, measures, since_then.clone()) {
+    if let Some(quiet) = quiet_after(ledger, opened, since_then.clone()) {
         return AfterHour::Over { quiet };
     }
-    if hour.end().as_ref() == Some(&read.until) && reviewed_since(ledger, since_then) {
+    if hour.end().as_ref() == Some(&read.until) && reviewed_since(ledger, since_then, HourIncident::of(opened).limit) {
         return AfterHour::Inconclusive;
     }
     AfterHour::Undecided
 }
 
 /// A retry of a read, a gap or a second source for the same hour cannot advance the review.
-fn reviewed_since(ledger: &Ledger, hours: Range<UtcHour>) -> bool {
-    let required = HeavyHour::LIMIT.quiet_hours;
+fn reviewed_since(ledger: &Ledger, hours: Range<UtcHour>, limit: HeavyHour) -> bool {
+    let required = limit.quiet_hours;
     !hours.is_empty()
         && ledger.pages.values().any(|pages| {
             let closed =

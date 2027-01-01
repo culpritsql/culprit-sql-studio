@@ -258,7 +258,7 @@ where
     if report.entries.len() != observation.candidates.len() {
         return Err(locate_error!(super::invalid()));
     }
-    let mut advice = PageAdvice::new(&report.summary, &report.original_target);
+    let mut advice = PageAdvice::new(&report.summary, Some(mapped(&report.original_target)));
     let mut incident = IncidentExplanation::default();
     for (entry, native) in report.entries.into_iter().zip(&observation.candidates) {
         let writes = entry.relation == PageWriterRelation::TargetObjectWrite;
@@ -301,14 +301,19 @@ where
     PageTaskHolderFocus<RequestPoint<N, L>>: Serialize,
 {
     let report = holders::explain_task_holders(focus, context, Some(observation), Some(source))?;
-    let is_mapped = report.target_state == Some(PageWriterTargetState::CurrentMapped);
+    let is_this_page = report.target_state.is_some_and(PageWriterTargetState::is_still_the_page);
     let is_named = |entry: &holders::PageTaskHolderExplanation| {
         entry.request_state == PageWaitRequestState::SameStatement
             && entry.wait_state == PageWaitRelation::OriginalObserved
             && entry.relation == PageTaskHolderRelation::QualifiedRequest
     };
-    let is_settled = is_mapped && report.entries.iter().all(is_named) && names_one_statement(observation);
-    let mut advice = PageAdvice::new(&report.summary, &focus.target);
+    let is_settled = is_this_page && report.entries.iter().all(is_named) && names_one_statement(observation);
+    let page = match (&focus.target, &observation.page) {
+        (Some(target), _) => Some(mapped(target)),
+        (None, Some(page)) => super::read_once(page).map(Message::paragraph),
+        (None, None) => None,
+    };
+    let mut advice = PageAdvice::new(&report.summary, page);
     let mut incident = IncidentExplanation { victim_summary: waited(&focus.task), ..IncidentExplanation::default() };
     let origin = &focus.participant;
     let waits = [Role::Affected];
@@ -324,7 +329,7 @@ where
             }
             holders::PageTaskHolderBound::After => (&observation.after, observation.after_task.as_ref()),
         };
-        let holds = named && is_mapped;
+        let holds = named && is_this_page;
         let Some(request) = point.holder.request.as_deref() else {
             if holds {
                 return Err(locate_error!(super::invalid()));
@@ -343,7 +348,7 @@ where
         }
         let holder = incident.participants.add(seen)?;
         if let Some(task) = task.filter(|_| holds) {
-            incident.participants.connect(page_wait(&waiter, holder, task, &focus.target, receipt))?;
+            incident.participants.connect(page_wait(&waiter, holder, task, focus.target.as_deref(), receipt))?;
         }
     }
     // The other reads of this wait couldn't tell who had the page. This one can.
@@ -368,10 +373,10 @@ fn page_wait(
     waiter: &str,
     holder: String,
     task: &MssqlPageTaskWait,
-    target: &MappedPageTarget,
+    target: Option<&MappedPageTarget>,
     receipt: &DiagnosticEvidenceRef,
 ) -> DerivedWaitEdge {
-    let object = target.object.as_ref();
+    let object = target.and_then(|target| target.object.as_ref());
     DerivedWaitEdge {
         waiter: waiter.into(),
         blocker: DerivedWaitBlocker::Participant { id: holder },
@@ -399,15 +404,20 @@ struct PageAdvice {
     has_qualified: bool,
 }
 
+/// What the page belongs to.
+fn mapped(target: &MappedPageTarget) -> Message {
+    let kind = Message::catalog(kind_message(target.kind), &[]);
+    match &target.object {
+        Some(object) => Message::paragraph(vec![kind, object_detail(object)]),
+        None => kind,
+    }
+}
+
 impl PageAdvice {
-    fn new(summary: &ReportText, target: &MappedPageTarget) -> Self {
-        let kind = Message::catalog(kind_message(target.kind), &[]);
-        let detail = match &target.object {
-            Some(object) => Message::paragraph(vec![kind, object_detail(object)]),
-            None => kind,
-        };
+    fn new(summary: &ReportText, page: Option<Message>) -> Self {
+        let claims = [Some(summary.message()), page].into_iter().flatten();
         Self {
-            claims: [summary.message(), detail].map(|said| (DerivedClaimKind::Observed, said)).into(),
+            claims: claims.map(|said| (DerivedClaimKind::Observed, said)).collect(),
             actions: Vec::new(),
             verifications: Vec::new(),
             has_qualified: false,

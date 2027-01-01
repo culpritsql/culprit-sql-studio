@@ -132,6 +132,7 @@ fn compact_group_tempdb_keeps_shared_current_peak_reset_and_abort_history_withou
         peak_kibibytes: Some(Counter::new(9_007_199_254_740_993)),
         limit_violations: Some(Counter::new(3)),
         stored_limits: Some(MssqlStoredTempdbDataLimits { fixed_mebibytes: None, percent: None }),
+        limits_need: None,
     });
     assert!(grant.is_valid());
     let original = grant.clone();
@@ -162,6 +163,8 @@ fn compact_group_tempdb_keeps_shared_current_peak_reset_and_abort_history_withou
     for field in ["current_kibibytes", "limit_violations", "statistics_started_without_offset", "stored_limits"] {
         assert_eq!(unknown[field], Value::Null);
     }
+    grant.workload_group_tempdb.as_mut().unwrap().limits_need = Some("VIEW ANY DEFINITION".into());
+    assert_eq!(workload_group_tempdb(&grant)["limits_need"], "VIEW ANY DEFINITION");
 }
 
 fn report(entries: Vec<MemoryParticipantExplanation>) -> MemoryParticipantsReport {

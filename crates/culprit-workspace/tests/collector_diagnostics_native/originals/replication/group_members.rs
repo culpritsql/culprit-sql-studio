@@ -1,7 +1,7 @@
 //! A member of a MySQL group fails, and the group takes it off its list. Nobody can read of it any more that it's back.
 use super::*;
 use crate::capture_fixtures::group_replication::{group_members_evidence, group_read_at};
-use culprit_checks::following::open_end;
+use culprit_checks::following::left_open;
 use culprit_protocol::diagnostic_revision::ReadLacks;
 
 /// The list is read every five minutes.
@@ -38,7 +38,7 @@ fn a_member_that_the_group_took_out_is_not_back_and_the_incident_says_what_that_
         let gone = after(state, &[TWO]);
         assert_eq!(gone.lifecycle, DiagnosticLifecycle::Uncertain, "{state}");
         assert_eq!(gone.unseen_end.as_ref().map(|unseen| &unseen.why), Some(&ReadLacks::Row));
-        let said = open_end(&gone).iter().map(|said| said.render()).collect::<Vec<_>>();
+        let said = left_open(&gone).iter().map(|said| said.render()).collect::<Vec<_>>();
         assert!(
             said[0].starts_with("This server no longer lists c.example:3306 as a member of its group."),
             "{said:?}"
@@ -123,7 +123,7 @@ async fn a_member_that_two_lists_in_a_row_lack_opens_one_incident_that_ends_when
 
     let [still] = still.as_slice() else { panic!("the same incident, not {still:?}") };
     assert_eq!((&still.id, still.lifecycle), (&opened.id, DiagnosticLifecycle::Uncertain));
-    let said = open_end(still).iter().map(|said| said.render()).collect::<Vec<_>>();
+    let said = left_open(still).iter().map(|said| said.render()).collect::<Vec<_>>();
     assert!(said[0].starts_with("Its group still runs without c.example:3306."), "{said:?}");
 
     let [back] = back.as_slice() else { panic!("the same incident, not {back:?}") };

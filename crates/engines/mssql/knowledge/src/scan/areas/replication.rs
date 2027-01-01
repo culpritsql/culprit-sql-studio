@@ -5,7 +5,7 @@ use crate::session::SqlServerSession;
 
 use crate::replication::reads::*;
 use crate::replication::samples::OwnedSample;
-use culprit_model::catalog::Setting;
+use culprit_model::catalog::{REPLICA_SETTING, Setting};
 use culprit_model::resources::Replica;
 use culprit_model::{Coverage, Result};
 
@@ -20,14 +20,18 @@ pub fn record_application_result(coverage: &mut Coverage, result: Result<Vec<Own
     rows.iter().filter_map(OwnedSample::scan_summary).collect()
 }
 pub fn record_local_role(settings: &mut Vec<Setting>, facts: &[OwnedSample]) {
-    let secondary = facts.iter().any(OwnedSample::is_local_secondary);
-    if secondary && !settings.iter().any(|value| value.name == culprit_model::catalog::REPLICA_SETTING) {
-        settings.push(Setting {
-            name: culprit_model::catalog::REPLICA_SETTING.into(),
-            value: "readable-secondary".into(),
-            default_value: None,
-            scope: "database".into(),
-        });
+    if facts.iter().any(OwnedSample::is_local_secondary) {
+        record_replica(settings);
+    }
+}
+/// The replication views and the properties of the database can both say it.
+pub fn record_replica(settings: &mut Vec<Setting>) {
+    record_state(settings, REPLICA_SETTING, "readable-secondary");
+}
+pub fn record_state(settings: &mut Vec<Setting>, name: &str, value: &str) {
+    if settings.iter().all(|setting| setting.name != name) {
+        let scope = "database".into();
+        settings.push(Setting { name: name.into(), value: value.into(), default_value: None, scope });
     }
 }
 pub async fn collect(
@@ -103,9 +107,12 @@ pub async fn collect_from<R: SqlServerSession>(
                     .extend(record_application_result(&mut coverage, rows));
                 coverage.unread_counts(&crate::sources::REPLICATION, &source.unread_counts);
                 if !source.complete_scope && source.state != culprit_model::SourceState::Unavailable {
+                    let hidden = source.missing_right.as_ref().and_then(|_| source.missing_rows_message());
                     coverage.partial(
                         &crate::sources::REPLICATION,
-                        culprit_model::message!("provider.mssql.replication.visibility_partial"),
+                        hidden.unwrap_or_else(|| {
+                            culprit_model::message!("provider.mssql.replication.visibility_partial")
+                        }),
                     );
                 }
             }

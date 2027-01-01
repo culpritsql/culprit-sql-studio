@@ -6,9 +6,9 @@ use crate::yugabyte::{
     focus_fixture::{AT, BACKEND, NODE, REQUEST, Reader, actor, foreign_dataset, metadata, metadata_of, node, row},
 };
 use culprit_core::read_adapter::PageBinding as _;
-use culprit_model::{SharedResourceKind, error::SourceRefusal, plan::digest};
+use culprit_model::{SharedResourceKind, plan::digest};
 use culprit_pgwire::rows::Row;
-use culprit_protocol::SourcePartition;
+use culprit_protocol::{RecipePurpose, SourcePartition};
 use culprit_yugabyte_knowledge::{
     paged_capture::{PageRead, SchemaRead},
     reads::{
@@ -51,18 +51,17 @@ fn an_approval_is_that_of_its_own_read_and_of_no_changed_one() {
                     changed.selector = RecipeSelector::Collection(TelemetryCollection::Snapshot(foreign));
                 }
                 "version" => changed.version += 1,
-                _ => changed.recipe_id = "yugabyte.operational".into(),
+                _ => changed.recipe_id = "yugabyte.settings".into(),
             }
             assert!(!verify(&changed).unwrap() && approved_releases(&changed).is_err(), "{} {fault}", recipe.id);
         }
         approved.push(recipe.id.as_str());
     }
     assert_eq!(approved, guarded());
-    assert_eq!(
-        crate::yugabyte::recipes::profile_selectors().len(),
-        approved.len(),
-        "the schedule asks for each of them"
-    );
+    for recipe in recipes.iter().filter(|recipe| approved.contains(&recipe.id.as_str())) {
+        let is_scheduled = recipe.purpose == RecipePurpose::Baseline;
+        assert_eq!(recipe.is_approved_baseline(), is_scheduled, "only an incident asks a question: {}", recipe.id);
+    }
 }
 
 /// What the node says about itself and about our session there.
@@ -129,6 +128,17 @@ async fn an_approved_poll_names_its_node_and_says_that_nobody_knows_whether_it_m
     assert_eq!(poll.reader.calls.len(), 3);
 }
 
+/// Nobody has measured these releases yet. One is older than the measured one, the other is newer.
+#[tokio::test]
+async fn a_release_that_nobody_has_measured_is_polled_like_the_nearest_one() {
+    for release in ["2025.2.0.0-b0", "2027.1.0.0-b1"] {
+        let node_now = || server(release, NODE, STARTED);
+        let mut poll = poll(node_now(), node_now());
+        assert_eq!(poll.run().await.unwrap().frame.rows.len(), 1, "{release}");
+        assert_eq!(poll.reader.calls.len(), 3, "{release}");
+    }
+}
+
 /// Behind one address there may be another node, or another cluster, the next moment. Nothing of it is saved as this one.
 #[tokio::test]
 async fn nothing_is_kept_if_the_node_is_not_the_same_one_to_the_end() {
@@ -150,15 +160,8 @@ async fn a_node_that_cannot_be_told_from_another_one_is_not_asked_for_its_sessio
     let unnamed = || server("2026.1.2.0-b0", nobody, STARTED);
     let mut unnamed = poll(unnamed(), unnamed());
     let error = unnamed.run().await.err().expect("a node without a name");
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+    assert_eq!(error.diagnostic().unwrap().refusal, Some(culprit_yugabyte_knowledge::own_node::hidden()));
     assert_eq!(unnamed.reader.calls.len(), 1);
-
-    let old = || server("2025.2.0.0-b0", NODE, STARTED);
-    let mut old = poll(old(), old());
-    let error = old.run().await.err().expect("a release that nobody measured");
-    let expected = SourceRefusal::unapproved_release("YugabyteDB 2025.2", &["YugabyteDB 2026.1"]);
-    assert_eq!(error.diagnostic().unwrap().refusal, Some(expected));
-    assert_eq!(old.reader.calls.len(), 1);
 
     let named = || server("2026.1.2.0-b0", NODE, STARTED);
     let mut retired = poll(named(), named());

@@ -1,7 +1,11 @@
-use crate::activity::reads::held::fixture::{details, metadata};
-use crate::activity::reads::held::memory::fields;
+use super::{fields, workload_group};
+use crate::activity::reads::held::fixture::{details, metadata, of_procedure, procedure};
 use crate::activity::reads::held::{ActivityReader, IdentityDetail, ReadOptions};
-use crate::row::{NativeRow, Val};
+use crate::activity::reads::roster::fixture::poll;
+use crate::reads::{Answers, CUSTOMER_VALUE, on_version, recorded_version};
+use crate::request_work::memory::capture::fixture::listed;
+use crate::row::{NativeRow, Val, replace};
+use crate::scan::areas::request_memory::bounded_budget;
 use crate::session::ReadResult;
 use crate::session::scripted::FakeRead;
 use culprit_protocol::CollectionBudget;
@@ -64,6 +68,70 @@ pub fn row() -> NativeRow {
         values.push((name.into(), value));
     }
     NativeRow::of(&values.iter().map(|(key, value)| (key.as_str(), value.clone())).collect::<Vec<_>>())
+}
+
+/// Servers of every age, and logins that see less of them. Each shows one queue that the read describes as a whole, and one
+/// with more requests than that.
+pub fn recordings() -> Vec<Answers> {
+    let without = |columns: Vec<NativeRow>, part: &str| -> Vec<NativeRow> {
+        columns.into_iter().filter(|column| !column.string("name").contains(part)).collect()
+    };
+    let inventories = [
+        (None, columns()),
+        (Some(16), without(columns(), "resource.")),
+        (Some(14), without(columns(), "resource.")),
+        (Some(14), columns()),
+        (Some(17), workload_group::fixture::columns(false)),
+        (Some(17), workload_group::fixture::columns(true)),
+    ];
+    let described = bounded_budget(&CollectionBudget::default()).max_snapshot_rows as usize;
+    let mut recordings = Vec::new();
+    for (version, columns) in inventories {
+        for requests in [1, described + 1] {
+            recordings.push(version.map(on_version).into_iter().chain(queue_of(requests, &columns, false)).collect());
+        }
+    }
+    for version in [None, Some(14)] {
+        recordings.push(version.map(on_version).into_iter().chain(queue_of(1, &columns(), true)).collect());
+    }
+    recordings
+}
+
+/// The same after a poll that saw the request wait. Its query costs more, or nobody could tell the two reads apart.
+pub fn recordings_of_one_request() -> Vec<Answers> {
+    let mut recordings = recordings();
+    for answers in &mut recordings {
+        for (_, waits) in answers.iter_mut().filter(|(parts, _)| [QUEUE, OF_THIS_SESSION].contains(parts)) {
+            *waits = waits.iter().map(|row| replace(row, &[("grant_query_cost", Val::Float(2.5))])).collect();
+        }
+        let waits = answers.iter().find(|(parts, _)| *parts == QUEUE).unwrap().1[..1].to_vec();
+        let begins = usize::from(recorded_version(answers).is_some());
+        answers.splice(begins..begins, poll(waits));
+    }
+    recordings
+}
+
+const QUEUE: &[&str] = &["FROM sys.dm_exec_query_memory_grants"];
+const OF_THIS_SESSION: &[&str] = &["CHARINDEX(CONCAT(',',mg.session_id"];
+
+fn queue_of(requests: usize, columns: &[NativeRow], in_procedure: bool) -> Answers {
+    let sql = format!("SELECT * FROM dbo.orders WHERE customer='{CUSTOMER_VALUE}'");
+    let mut waits = replace(
+        &workload_group::fixture::row(),
+        &[("wait_type", Val::Text("RESOURCE_SEMAPHORE".into())), ("blocking_session_id", Val::Int(0))],
+    );
+    let mut text = details(0, &sql);
+    if in_procedure {
+        waits = replace(&waits, &["sql_handle", "grant_sql_handle"].map(|name| (name, procedure())));
+        text = of_procedure(0, &sql);
+    }
+    vec![
+        (&["sys.dm_exec_sql_text("], vec![text]),
+        (OF_THIS_SESSION, vec![waits.clone()]),
+        (&["mg.resource_semaphore_id AS semaphore_id"], vec![listed(42, None, true)]),
+        (QUEUE, vec![waits; requests]),
+        (&["sys.dm_exec_query_memory_grants"], columns.to_vec()),
+    ]
 }
 
 pub fn reader(replies: Vec<ReadResult<Vec<NativeRow>>>) -> ActivityReader<FakeRead> {

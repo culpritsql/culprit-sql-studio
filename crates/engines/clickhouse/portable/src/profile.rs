@@ -98,7 +98,7 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     maintenance: Some(&MaintenanceGrammar { classify_non_create: classify_maintenance, create_index: None }),
     #[cfg(not(feature = "native-profile"))]
     maintenance: None,
-    redact_template_leads: &["SELECT", "WITH", "INSERT", "DELETE", "UPDATE", "VALUES"],
+    redact_template_leads: &["SELECT", "WITH", "INSERT", "DELETE", "UPDATE", "VALUES", "SYSTEM"],
     redact_ddl_modifiers: &["OR REPLACE", "TEMPORARY", "LIVE", "WINDOW", "NAMED", "SETTINGS"],
     redact_definition_kinds: &["FUNCTION", "DATABASE", "DICTIONARY", "USER", "ROLE", "QUOTA", "COLLECTION", "PROFILE"],
     own_syntax: None,
@@ -128,7 +128,6 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
         &["EXISTS", "DICTIONARY"],
         &["EXISTS", "DATABASE"],
         &["EXISTS", "VIEW"],
-        &["SYSTEM"],
         &["OPTIMIZE"],
         &["KILL"],
         &["GRANT"],
@@ -699,6 +698,28 @@ mod tests {
             ("ALTER NAMED COLLECTION backup SET password = 'secret'", "ALTER NAMED COLLECTION backup …"),
             ("CREATE SETTINGS PROFILE small SETTINGS max_threads = 7", "CREATE SETTINGS PROFILE small …"),
             ("DROP DATABASE IF EXISTS shop SYNC", "DROP DATABASE IF EXISTS shop SYNC"),
+        ] {
+            let redacted = culprit_model::sql::redact_sql_for_grammar(sql, &GRAMMAR);
+            assert_eq!(redacted, shown);
+            assert_eq!(culprit_model::sql::redact_sql_for_grammar(&redacted, &GRAMMAR), shown);
+        }
+    }
+
+    /// It says which part of the server somebody stopped, and for which table.
+    #[test]
+    fn a_statement_to_the_server_shows_its_names_and_hides_every_value() {
+        for (sql, shown) in [
+            ("SYSTEM STOP DISTRIBUTED SENDS shop.orders", "SYSTEM STOP DISTRIBUTED SENDS shop.orders"),
+            ("system start merges `orders`;", "system start merges `orders`;"),
+            ("SYSTEM STOP DISTRIBUTED SENDS ON CLUSTER 'secret' orders", "SYSTEM STOP DISTRIBUTED SENDS …"),
+            ("SYSTEM STOP /* secret */ TTL MERGES orders -- secret", "SYSTEM STOP /* … */ TTL MERGES orders -- …"),
+            ("SYSTEM DROP REPLICA 'secret' FROM ZKPATH '/secret/7'", "SYSTEM DROP REPLICA '?' FROM ZKPATH '?'"),
+            ("SYSTEM UNFREEZE WITH NAME 'secret'", "SYSTEM UNFREEZE WITH NAME '?'"),
+            (
+                "SYSTEM SYNC REPLICA orders LIGHTWEIGHT FROM 'secret', 'secret'",
+                "SYSTEM SYNC REPLICA orders LIGHTWEIGHT FROM '?', '?'",
+            ),
+            ("SYSTEM FLUSH DISTRIBUTED orders SETTINGS password = 'secret'", "SYSTEM FLUSH DISTRIBUTED orders …"),
         ] {
             let redacted = culprit_model::sql::redact_sql_for_grammar(sql, &GRAMMAR);
             assert_eq!(redacted, shown);

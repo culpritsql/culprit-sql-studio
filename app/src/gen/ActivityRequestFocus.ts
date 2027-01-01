@@ -8,7 +8,12 @@ export type ActivityRequestFocus<Row> = { parent: DiagnosticEvidenceRef, target:
 /**
  * Observed database updateability at the parent point, not routing intent, permission or member identity.
  */
-database_writable?: boolean, source: string, epoch: string, 
+database_writable?: boolean, source: string, 
+/**
+ * The run of the server that was read. `None` only if the poll said that its server hides it, see
+ * [`HiddenStart`](culprit_model::coverage::HiddenStart).
+ */
+epoch?: string, 
 /**
  * The original native observation clock, distinct from a later lookup's bounds.
  */

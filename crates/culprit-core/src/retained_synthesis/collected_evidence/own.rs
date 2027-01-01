@@ -16,13 +16,14 @@ use culprit_checks::{
     ledger::{ReadInterval, SeenLimits, SeenSamples, levels_before, see_limits, see_samples},
     replica_lag::{Lasting, missing_confirmation},
     sampled_share::subject_key,
+    slow_storage::asks_for_statements,
 };
 use culprit_evidence::original_projection::{
     SelectedOriginals,
     changes::preceding_replication,
     coverage::RetainedCoverage,
     finding::OperationalEvidence,
-    query_history::{QueryDefinitionSelection, history_beside},
+    query_history::{QueryDefinitionSelection, history_before, history_beside},
     state::{CapturedRows, record_sources},
 };
 use culprit_model::{
@@ -35,15 +36,16 @@ use culprit_model::{
     ledger::{EarlierPages, HourPage},
     locate_error,
     native_counters::NativeCounterSet,
-    resources::{Replica, SequenceCapacity},
+    resources::{self, Replica, SequenceCapacity},
 };
 use culprit_protocol::{
     CollectionTarget, IntervalRecording, ObservedSample, ProjectedFindings, QueryIdGeneration, SourcePartition,
     TelemetryStream,
     saved_scan::{
-        ActiveSamples, CaptureSubject, CopyFact, DatabaseWaits, EarlierCapture, MeasuredRow, MeasuredWorkload,
-        NameShared, OnlyLive, OwnParts, ReadLimits, RowsBySource, SampledUse, SavedCapture, SavedIndexReads, SavedRow,
-        SavedScans, SavedSource, ScanAnswer, ScanCatalog, ScanParts, ScanRead, ScanSources, ScanUse,
+        ActiveSamples, CaptureSubject, CopyFact, DatabaseWaits, EarlierCapture, LoggedWork, MeasuredRow,
+        MeasuredWorkload, NameShared, OnlyLive, OwnParts, ReadLimits, RowsBySource, SampledUse, SavedCapture,
+        SavedIndexReads, SavedRow, SavedScans, SavedSource, ScanAnswer, ScanCatalog, ScanParts, ScanRead, ScanSources,
+        ScanUse,
     },
     synthesis_catalog::coverage::{canonical_sources, delivers as catalog_delivers},
     wait_semantics::{WaitCounterObservation, counters::WaitCounterRead},
@@ -113,6 +115,10 @@ pub struct Beside<'a> {
     before: Option<&'a NativeProjection<'a>>,
     /// The newest query history of the same database, for the texts of its statements.
     history: Option<&'a NativeProjection<'a>>,
+    /// The newest one whose statements had all run when the capture was read, for what they needed.
+    pub history_before: Option<&'a NativeProjection<'a>>,
+    /// All captures of the analysis, the judged one among them.
+    pub originals: &'a [&'a NativeProjection<'a>],
     /// What was read of the hours before, and of the same hour. `None` where nobody keeps it.
     pub earlier: Option<&'a EarlierPages>,
 }
@@ -122,8 +128,26 @@ impl<'a> Beside<'a> {
         selection: &SelectedOriginals<'a, TelemetryRecord>,
         earlier: Option<&'a EarlierPages>,
     ) -> Result<Self> {
-        Ok(Self { before: preceding_replication(selection)?, history: history_beside(selection)?, earlier })
+        Ok(Self {
+            before: preceding_replication(selection)?,
+            history: history_beside(selection)?,
+            history_before: history_before(selection)?,
+            originals: selection.all(),
+            earlier,
+        })
     }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn with_history(history: Option<&'a NativeProjection<'a>>) -> Self {
+        Self { history, history_before: history, ..Self::default() }
+    }
+}
+
+/// What a capture says about hours. The scan has no place for it.
+#[derive(Default)]
+pub struct WorkOfHours {
+    pub samples: Option<SeenSamples>,
+    pub logged: Option<LoggedWork>,
 }
 
 /// An engine's saved captures, without the type of its facts.
@@ -140,6 +164,8 @@ pub trait SavedCaptures: RowRules + MemberRules + CatalogRules {
     fn index_reads(&self) -> Option<SavedIndexReads>;
     /// Each source of a capture that the engine reads for a scan, and what the checks do with its rows.
     fn rows(&self, source: SavedSource<NativeDataset>, subject: CaptureSubject) -> RowsBySource;
+    /// How long the storage took, if this operational capture says it.
+    fn files(&self, original: &NativeProjection<'_>) -> Result<Option<resources::Pressure>>;
     /// How a resource history is read. `None` if no check judges this one.
     fn limits(&self, subject: CaptureSubject) -> Option<ReadLimits>;
     /// How a poll names what several sessions can wait for. `None` if no check judges this one.
@@ -152,7 +178,9 @@ pub trait SavedCaptures: RowRules + MemberRules + CatalogRules {
         beside: Beside<'_>,
         snapshot: &mut SnapshotDraft,
         measured: &mut OperationalEvidence,
-    ) -> Result<Option<SeenSamples>>;
+    ) -> Result<WorkOfHours>;
+    /// What each statement did, for a report that has it from a log. `None` for every other capture.
+    fn logged_work(&self, original: &NativeProjection<'_>) -> Result<Option<LoggedWork>>;
     /// The facts of a capture that a look back shows as they were recorded. `None` for one that the host sums up.
     fn shown_as_recorded(&self, capture: &EvidenceCapture) -> Result<Option<Vec<EngineFact>>>;
 }
@@ -260,6 +288,10 @@ impl SavedCaptures for SharedCaptures {
         RowsBySource::new()
     }
 
+    fn files(&self, _: &NativeProjection<'_>) -> Result<Option<resources::Pressure>> {
+        Ok(None)
+    }
+
     fn limits(&self, _: CaptureSubject) -> Option<ReadLimits> {
         None
     }
@@ -275,8 +307,12 @@ impl SavedCaptures for SharedCaptures {
         _beside: Beside<'_>,
         _snapshot: &mut SnapshotDraft,
         _measured: &mut OperationalEvidence,
-    ) -> Result<Option<SeenSamples>> {
+    ) -> Result<WorkOfHours> {
         Err(locate_error!(invalid()))
+    }
+
+    fn logged_work(&self, _: &NativeProjection<'_>) -> Result<Option<LoggedWork>> {
+        Ok(None)
     }
 
     fn shown_as_recorded(&self, _: &EvidenceCapture) -> Result<Option<Vec<EngineFact>>> {
@@ -348,11 +384,24 @@ pub(crate) fn use_in_scan(source: &CollectionDescription) -> Option<ScanUse<()>>
     Some(captures_of(&source.target.engine()).use_in_scan(saved, subject))
 }
 
-/// Whether the checks can judge this capture only with the texts from a query history of the same database.
-pub fn needs_statements(source: &CollectionDescription) -> bool {
+/// Whether the checks read a query history of the same database beside this capture: for the texts of the statements that
+/// it names, or for who used a storage that was slow.
+pub fn reads_a_history<'a>(
+    source: &CollectionDescription,
+    open: impl FnOnce() -> Result<NativeProjection<'a>>,
+) -> bool {
     let saved = SavedSource::of(source.observation.collection()).zip(CaptureSubject::of(&source.target));
     let captures = captures_of(&source.target.engine());
-    saved.is_some_and(|(saved, subject)| captures.needs_statements(saved, subject))
+    saved.is_some_and(|(saved, subject)| captures.needs_statements(saved, subject)) || has_slow_files(source, open)
+}
+
+/// Whether the storage in this capture was slow and the statements that were counted can say who used it. Only a capture of
+/// files is opened for this. If nobody can explain it, its own analysis says so.
+pub fn has_slow_files<'a>(source: &CollectionDescription, open: impl FnOnce() -> Result<NativeProjection<'a>>) -> bool {
+    let captures = captures_of(&source.target.engine());
+    let has_files = source.observation.snapshot().is_some_and(|header| header.dataset == SnapshotDataset::Operational);
+    let files = || captures.files(&open()?);
+    has_files && files().is_ok_and(|files| files.is_some_and(|files| asks_for_statements(&files)))
 }
 
 /// Whether the reports of this engine show its statements with the plans that the server kept. Elsewhere such a capture
@@ -409,6 +458,24 @@ where
         source.try_map_native(self.dataset).map_or_else(RowsBySource::new, |source| Own::rows(source, subject))
     }
 
+    fn files(&self, original: &NativeProjection<'_>) -> Result<Option<resources::Pressure>> {
+        let source = original.source();
+        let Some(subject) = CaptureSubject::of(&source.target) else { return Ok(None) };
+        let operational = SavedSource::Snapshot(SnapshotDataset::Operational);
+        let ScanUse::Read(ScanRead::Rows(explain)) = self.answer(operational, subject) else { return Ok(None) };
+        let capture = SavedCapture {
+            identity: &original.original().capture,
+            source,
+            scope: self.recorded_scope(source),
+            settings: &[],
+            statements: None,
+            before: None,
+            rows: CapturedRows::<Observation>::verified_points(original)?,
+            complete: original.is_read_complete(),
+        };
+        Ok(explain(&capture)?.pressure)
+    }
+
     fn limits(&self, subject: CaptureSubject) -> Option<ReadLimits> {
         match self.answer(SavedSource::ResourceHistory, subject) {
             ScanUse::Read(ScanRead::Limits(read)) => Some(read),
@@ -430,7 +497,7 @@ where
         beside: Beside<'_>,
         snapshot: &mut SnapshotDraft,
         measured: &mut OperationalEvidence,
-    ) -> Result<Option<SeenSamples>> {
+    ) -> Result<WorkOfHours> {
         let subject = CaptureSubject::of(&original.source().target).ok_or_else(|| locate_error!(invalid()))?;
         let ScanUse::Read(read) = self.answer(SavedSource::Snapshot(dataset), subject) else {
             return Err(locate_error!(invalid()));
@@ -461,10 +528,11 @@ where
                     complete,
                 };
                 let mut parts = explain(&capture)?;
-                let sampled = parts.sampled.take();
+                let (sampled, logged) = (parts.sampled.take(), parts.logged.take());
                 write_parts(parts, source, &capture.rows, complete, snapshot, measured)?;
                 snapshot.settings = settings;
-                sampled.map(|sampled| add_up_samples(original, beside, &sampled, measured)).transpose()
+                let samples = sampled.map(|sampled| add_up_samples(original, beside, &sampled, measured));
+                Ok(WorkOfHours { samples: samples.transpose()?, logged })
             }
             ScanRead::Facts(explain) => {
                 let source = original.source();
@@ -484,20 +552,38 @@ where
                 };
                 let parts = explain(&capture)?;
                 write_parts(parts, source, &[], complete, snapshot, measured)?;
-                Ok(None)
+                Ok(WorkOfHours::default())
             }
             ScanRead::Waits(explain) => {
                 write_waits(explain, original, snapshot, measured)?;
-                Ok(None)
+                Ok(WorkOfHours::default())
             }
             ScanRead::Copies(explain) => {
                 let copies = |original| copies(original, self.fact, explain);
                 write_copies(copies(original)?, beside.before.map(copies).transpose()?, original, snapshot, measured)?;
-                Ok(None)
+                Ok(WorkOfHours::default())
             }
             // Neither is a snapshot of something. See `write_limits` and `crowds::read`.
             ScanRead::Limits(_) | ScanRead::SharedWaits(_) => Err(locate_error!(invalid())),
         }
+    }
+
+    fn logged_work(&self, original: &NativeProjection<'_>) -> Result<Option<LoggedWork>> {
+        let source = original.source();
+        let kind = source.observation.snapshot().map(|header| SavedSource::Snapshot(header.dataset));
+        let Some((kind, subject)) = kind.zip(CaptureSubject::of(&source.target)) else { return Ok(None) };
+        let ScanUse::Read(ScanRead::Rows(explain)) = self.answer(kind, subject) else { return Ok(None) };
+        let capture = SavedCapture {
+            identity: &original.original().capture,
+            source,
+            scope: self.recorded_scope(source),
+            settings: &[],
+            statements: None,
+            before: None,
+            rows: CapturedRows::<Observation>::verified_points(original)?,
+            complete: original.is_read_complete(),
+        };
+        Ok(explain(&capture)?.logged)
     }
 
     fn shown_as_recorded(&self, capture: &EvidenceCapture) -> Result<Option<Vec<EngineFact>>> {
@@ -607,6 +693,7 @@ where
         about_the_server,
         about_a_check,
         sampled: _, // See `add_up_samples`.
+        logged: _,  // See `hour_of_log`.
     } = parts;
     let (as_read, explained) = match sources {
         ScanSources::AsRead => (true, Vec::new()),
@@ -811,6 +898,15 @@ pub fn server_of(source: &CollectionDescription) -> Result<Option<String>> {
     }
 }
 
+/// Under which name the numbers of a source go on from one read to the next. Only one copy of a database can be written
+/// to, and what fills up there goes on filling up when another server takes over. A readable copy has numbers of its own.
+pub fn series_of(source: &CollectionDescription) -> Result<String> {
+    let takes_the_writes = source.observation.local_resource_writable().is_some_and(|(_, writable)| writable);
+    let of_the_database = takes_the_writes && source.target.database().is_some();
+    let partition = if of_the_database { &SourcePartition::Target } else { &source.partition };
+    partition.logical_source_id(&source.target, &source.source)
+}
+
 /// How full the limits were that the same source read before.
 pub(super) fn earlier_levels(
     original: &NativeProjection<'_>,
@@ -827,8 +923,7 @@ pub(crate) fn read_of(original: &NativeProjection<'_>) -> Result<ReadInterval> {
         query_ids: QueryIdGeneration::InTarget,
         recording: IntervalRecording::Throughout,
         scope: source.target.telemetry_id()?,
-        // Each readable copy of a database has a history of its own.
-        source: source.partition.logical_source_id(&source.target, &source.source)?,
+        source: series_of(source)?,
         read_at: UtcInstant::parse(original.collected_until()).map_err(|_| locate_error!(invalid()))?,
         input: Digest::id(original.original()).map_err(|_| locate_error!(invalid()))?,
     })

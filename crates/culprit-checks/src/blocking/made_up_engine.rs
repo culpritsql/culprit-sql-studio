@@ -2,11 +2,11 @@
 
 use std::{borrow::Cow, collections::BTreeMap, convert::Infallible};
 
-use culprit_check_kit::incident_limit::{IncidentLimit, Trouble, WaitLimit};
+use culprit_check_kit::incident_limit::{DeclaredTrouble, IncidentLimit, Trouble, WaitLimit};
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, Counter, EngineId, MeasurementScope,
     NativeActivityIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage,
-    derived_diagnosis::DerivedUnseen,
+    derived_diagnosis::{DerivedPartKind, DerivedUnseen},
     identity::{
         BlockingRequestState, DatabaseIdentity, FocusedRequestBinding, FocusedRequestMembership, SessionLifecycle,
     },
@@ -25,7 +25,8 @@ use culprit_protocol::{
     },
     batch_id,
     blocking::{BlockingClassifier, Contended, HeadKind},
-    derived_diagnosis::responsibility::Responsibility,
+    derived_diagnosis::responsibility::PartName,
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
     recipes::{Asks, Trigger},
 };
 
@@ -103,15 +104,20 @@ impl BlockingClassifier for MadeUpEngine {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct WaitsFor(pub Option<Contended>, pub WaitLimit);
 
+/// Any wait that counts from this limit on.
+pub(crate) fn made_up_wait(limit: WaitLimit) -> DeclaredTrouble {
+    DeclaredTrouble {
+        of: TroubleOf::Server,
+        limit: IncidentLimit::Wait(limit),
+        responsible: culprit_check_kit::who::WORKERS,
+        trigger: Trigger::Own(("MadeUp", Asks::OwnReport)),
+        over: IncidentRecovery::CompleteScope(AfterRestart::Over),
+    }
+}
+
 impl Trouble for WaitsFor {
-    fn responsible(&self) -> Responsibility {
-        culprit_check_kit::who::WORKERS
-    }
-    fn trigger(&self) -> Trigger {
-        Trigger::Own(("MadeUp", Asks::OwnReport))
-    }
-    fn incident_limit(&self) -> Option<IncidentLimit> {
-        Some(IncidentLimit::Wait(self.1))
+    fn declared(&self) -> DeclaredTrouble {
+        made_up_wait(self.1)
     }
     fn shared_trouble(&self) -> Option<Cow<'_, str>> {
         None
@@ -132,6 +138,8 @@ pub(crate) struct Details {
     unnamed: Option<UnnamedWaiters>,
     unseen: BTreeMap<String, DerivedUnseen>,
     began_with_request: bool,
+    /// The job or the maintenance that the server started the session for.
+    works_for: Option<(DerivedPartKind, String)>,
 }
 
 impl NativeSessionDetails for Details {
@@ -186,6 +194,10 @@ impl NativeSessionDetails for Details {
 
     fn transaction_log(&self) -> Option<TransactionLog> {
         self.transaction_log
+    }
+    fn works_for(&self) -> Option<(DerivedPartKind, PartName)> {
+        let (kind, name) = self.works_for.as_ref()?;
+        Some((*kind, PartName::new(name)))
     }
     fn hide_for_sharing(&mut self) {}
 }
@@ -245,6 +257,12 @@ pub(crate) fn text_of(sql: &DefinitionPayload) -> Option<&str> {
         DefinitionPayload::Available { text, .. } => Some(text),
         DefinitionPayload::Unavailable { .. } => None,
     }
+}
+
+/// The server started the session for this.
+pub(crate) fn working_for<Lock>(point: Point<Lock>, kind: DerivedPartKind, name: &str) -> Point<Lock> {
+    let details = Details { works_for: Some((kind, name.into())), ..details_of(&point) };
+    with_details(point, details)
 }
 
 /// Nothing else ran in the transaction before what the session runs or ran last.
@@ -458,7 +476,7 @@ pub(crate) fn focus_on(waiter: &Point) -> ActivityBlockingFocusResult<Point> {
             partition: context.partition,
             database_writable: context.database_writable,
             source: "blocking".into(),
-            epoch: "started".into(),
+            epoch: Some("started".into()),
             original_observed_at: "2026-11-13T10:59:59Z".into(),
             original: waiter.clone(),
             statement_identity: waiter.statement_identity.clone(),
@@ -471,6 +489,7 @@ pub(crate) fn focus_on(waiter: &Point) -> ActivityBlockingFocusResult<Point> {
             max_lookups: 1,
             max_depth: 1,
             max_participants: 2,
+            missing: None,
         },
     }
 }

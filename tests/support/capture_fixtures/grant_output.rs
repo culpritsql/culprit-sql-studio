@@ -15,7 +15,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable},
     waits::WaitMechanism,
 };
-use culprit_mssql::request_work::memory::ExecutionGrantState;
+use culprit_mssql::request_work::{memory::ExecutionGrantState, participant::Place};
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_protocol::SourcePartition;
 
@@ -135,7 +135,7 @@ pub fn assert_grant_output_capture(
             assert_eq!(holder.granted_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
             assert_eq!(waiter.requested_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
             assert_eq!(waiter.granted_kibibytes, Some(Counter::new(0)));
-            assert!(holder.shares_admission_resource(waiter, "db"));
+            assert!(holder.shares_admission_resource(waiter, Place::Database("db")));
             assert_ne!(holder.identity, waiter.identity);
             for (grant, expected_wait) in [(holder, "ASYNC_NETWORK_IO"), (waiter, "RESOURCE_SEMAPHORE")] {
                 let request = grant.request.as_ref().unwrap();

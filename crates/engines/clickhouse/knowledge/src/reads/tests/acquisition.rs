@@ -9,10 +9,13 @@ use std::{
 use culprit_model::{
     coverage::{FailureKindsPart, SourcePart},
     error::DatabaseFailure,
+    identity::FocusedRequestMembership,
+    message,
     period::{Period, PeriodStats},
+    plan::ActivityClient,
     t,
 };
-use culprit_protocol::diagnostic_revision::ReadLacks;
+use culprit_protocol::{SourceShutdown, diagnostic_revision::ReadLacks};
 use serde::Serialize;
 
 use super::*;
@@ -32,6 +35,11 @@ impl ExpectedQuery {
     fn refused(self, code: u32) -> Self {
         Self { response: Err(refusal(code)), ..self }
     }
+
+    /// Culprit's own limit ended it.
+    fn stopped(self, reason: CollectionStop) -> Self {
+        Self { response: Err(reason.error()), ..self }
+    }
 }
 
 fn refusal(code: u32) -> Error {
@@ -42,7 +50,7 @@ fn refusal(code: u32) -> Error {
 struct Script {
     queries: Mutex<VecDeque<ExpectedQuery>>,
     version: Mutex<Option<String>>,
-    shutdown: culprit_protocol::SourceShutdown,
+    shutdown: SourceShutdown,
 }
 
 impl Script {
@@ -50,7 +58,7 @@ impl Script {
         Self {
             queries: Mutex::new(queries.into_iter().collect()),
             version: Mutex::default(),
-            shutdown: culprit_protocol::SourceShutdown::Quiescent,
+            shutdown: SourceShutdown::Quiescent,
         }
     }
 
@@ -69,7 +77,7 @@ impl Session for Script {
     fn remember_version(&self, version: &str) {
         *self.version.lock().unwrap() = Some(version.into());
     }
-    fn shutdown(&self) -> culprit_protocol::SourceShutdown {
+    fn shutdown(&self) -> SourceShutdown {
         self.shutdown
     }
 
@@ -116,6 +124,18 @@ struct Sent {
     /// What the server says about the rights that show every table and column. Without it the answer never comes.
     sees_tables: Option<u8>,
     sees_columns: Option<u8>,
+    replicas: Vec<ClickHouseReplica>,
+    /// Its jobs waited for a worker in each of the last five minutes.
+    has_busy_workers: bool,
+    /// One of the statements that still run is about to end.
+    one_is_about_to_end: bool,
+    /// The queues of these tables are stopped.
+    stopped: Vec<&'static str>,
+    /// Who stopped or started them.
+    stops: Vec<SendingStopRow>,
+    /// The server refuses these with this error.
+    refuses: Option<(&'static str, u32)>,
+    shutdown: SourceShutdown,
 }
 
 /// Before 24.12 nobody could ask the server for one right.
@@ -123,7 +143,19 @@ const VERSIONS: [&str; 2] = ["23.8.4.69", "26.8.36.3"];
 
 impl Sent {
     fn on(version: &'static str) -> Self {
-        Self { statements: Default::default(), version, sees_tables: Some(1), sees_columns: Some(1) }
+        Self {
+            statements: Default::default(),
+            version,
+            sees_tables: Some(1),
+            sees_columns: Some(1),
+            replicas: vec![],
+            has_busy_workers: false,
+            one_is_about_to_end: false,
+            stopped: vec![],
+            stops: vec![],
+            refuses: None,
+            shutdown: SourceShutdown::Quiescent,
+        }
     }
 }
 
@@ -135,12 +167,15 @@ impl Session for Sent {
         true
     }
     fn remember_version(&self, _: &str) {}
-    fn shutdown(&self) -> culprit_protocol::SourceShutdown {
-        culprit_protocol::SourceShutdown::Quiescent
+    fn shutdown(&self) -> SourceShutdown {
+        self.shutdown
     }
 
     async fn query(&self, statement: &'static str, _: Parameters, _: Reach) -> Result<Vec<u8>> {
         self.statements.lock().unwrap().insert(statement);
+        if let Some((_, code)) = self.refuses.filter(|(refused, _)| *refused == statement) {
+            return Err(refusal(code));
+        }
         let rows = if statement == IDENTITY_SQL {
             serde_json::json!([Identity { version: self.version.into(), ..fixture() }])
         } else if [shown::CHECK_TABLES_SQL, shown::CHECK_COLUMNS_SQL].contains(&statement) {
@@ -159,6 +194,12 @@ impl Session for Sent {
                 outcome: "ExceptionWhileProcessing".into(),
                 exception_code: 252,
                 exception_name: "TOO_MANY_PARTS".into(),
+                user: "shop".into(),
+                application: "checkout".into(),
+                host: "::ffff:10.0.0.7".into(),
+                statement: "INSERT INTO demo.events VALUES".into(),
+                statement_complete: 1,
+                statement_closed: 1,
                 query_duration_ms: 10,
                 read_rows: 0,
                 read_bytes: 0,
@@ -168,10 +209,87 @@ impl Session for Sent {
                 profile: Default::default(),
                 tables: vec!["demo.events".into()],
             }])
+        } else if statement == Replicas::READ.statements[0] {
+            serde_json::json!(self.replicas)
+        } else if statement == WorkerPool::READ.statements[0] && self.has_busy_workers {
+            let until = fixture().clock().unwrap().timestamp();
+            let minute = |back: i64| ClickHouseWorkerPoolMinute {
+                minute: until - back * 60,
+                wait_us: 60_000_000,
+                scheduled_jobs: 200,
+                intervals: 58,
+            };
+            serde_json::json!([5, 4, 3, 2, 1].map(minute))
+        } else if statement == DistributionQueue::READ.statements[0] {
+            let queue = |table: &&str| ClickHouseDistributedQueue {
+                node: "node".into(),
+                database: "demo".into(),
+                table: (*table).into(),
+                queue_id: "ab".repeat(32),
+                is_blocked: 1,
+                error_count: 0,
+                data_files: 4,
+                data_compressed_bytes: 1,
+                last_error_seconds: 0,
+            };
+            serde_json::json!(self.stopped.iter().map(queue).collect::<Vec<_>>())
+        } else if statement == SendingStops::READ.statements[0] {
+            serde_json::json!(self.stops)
+        } else if statement == NodeStatements::READ.statements[0] {
+            serde_json::json!([at_work(400), NodeStatementRow { family: "8".into(), ..at_work(600) }])
+        } else if statement == RunningStatements::READ.statements[0] {
+            let about_to_end = NodeStatementRow { family: "9".into(), used_database: String::new(), ..at_work(900) };
+            serde_json::json!(
+                [vec![at_work(1_000)], vec![about_to_end; usize::from(self.one_is_about_to_end)]].concat()
+            )
         } else {
             serde_json::json!([])
         };
         Ok(serde_json::to_vec(&serde_json::json!({ "data": rows })).unwrap())
+    }
+}
+
+/// The statement that stopped or started the sending of a table, so many seconds after the server started.
+fn sending(of_table: &str, is_stop: u8, at: i64) -> SendingStopRow {
+    let ended_us = fixture().clock().unwrap().timestamp_micros() - (i64::from(fixture().uptime_s) - at) * 1_000_000;
+    SendingStopRow {
+        node: "node".into(),
+        is_read: 1,
+        of_table: of_table.into(),
+        is_stop,
+        query_id: format!("run-{at}"),
+        family: "7".into(),
+        started_us: ended_us - 900,
+        ended_us,
+        by_user: "ops".into(),
+        application: "clickhouse-client".into(),
+        host: "::ffff:10.0.0.7".into(),
+        statement: "SYSTEM STOP DISTRIBUTED SENDS".into(),
+        statement_complete: 1,
+        statement_closed: 1,
+    }
+}
+
+/// A statement that had so many milliseconds of the 1,000 that all threads had.
+fn at_work(threads_ms: u64) -> NodeStatementRow {
+    let until_us = fixture().clock().unwrap().timestamp_micros();
+    NodeStatementRow {
+        node: "node".into(),
+        family: "7".into(),
+        by_user: "shop".into(),
+        application: "checkout".into(),
+        host: "::ffff:10.0.0.7".into(),
+        used_database: "demo".into(),
+        runs: 3,
+        threads_ms,
+        new_parts: 0,
+        from_us: until_us - 60_000_000,
+        until_us,
+        all_threads_ms: 1_000,
+        all_new_parts: 0,
+        statement: "SELECT * FROM events WHERE id IN (?..)".into(),
+        statement_complete: 1,
+        statement_closed: 1,
     }
 }
 
@@ -192,6 +310,7 @@ fn a_recipe_declares_exactly_the_statements_that_its_captures_send() {
         CaptureSelection::Operational(Some(Box::new(ClickHouseInvestigation {
             target: fixture().target("localhost", 8123),
             request: insert(1_767_322_900_000_000),
+            mentioned: None,
             table: table.map(Into::into),
             earlier_request,
         })))
@@ -210,7 +329,7 @@ fn a_recipe_declares_exactly_the_statements_that_its_captures_send() {
         for (version, selection) in
             VERSIONS.into_iter().flat_map(|version| selections().into_iter().map(move |one| (version, one)))
         {
-            let session = Sent::on(version);
+            let session = Sent { has_busy_workers: true, stopped: vec!["orders"], ..Sent::on(version) };
             let open = || Ok(session.clone());
             let mut reader = CaptureReader::new(open, "localhost".into(), 8123, selection, &recipe.budget).unwrap();
             complete(reader.observe()).unwrap();
@@ -225,6 +344,187 @@ fn a_recipe_declares_exactly_the_statements_that_its_captures_send() {
             if recipe.kind == RecipeKind::RecordedExecution { &[PLAN_AVAILABILITY_SQL][..] } else { &[] };
         assert_eq!(declared.difference(&sent).copied().collect::<Vec<_>>(), only_in_a_scan, "{}", recipe.id);
     }
+}
+
+/// The capture of a node, and which of the two reads about its statements it has sent.
+fn node_capture(session: Sent, budget: &CollectionBudget) -> (OperationalCapture, Vec<&'static str>) {
+    let selection = CaptureSelection::Node(fixture().node_identity());
+    let mut reader = CaptureReader::new(|| Ok(session.clone()), "localhost".into(), 8123, selection, budget).unwrap();
+    let Capture::Operational(read) = complete(reader.observe()).unwrap() else { panic!("operational capture") };
+    assert!(complete(reader.verify()).unwrap(), "both reads leave room for the last look at the server");
+    let sent = session.statements.lock().unwrap();
+    let of_work = [NodeStatements::READ, RunningStatements::READ];
+    let sent = of_work.iter().filter(|read| sent.contains(read.statements[0])).map(|read| read.source.name);
+    (read, sent.collect())
+}
+
+#[test]
+fn only_a_database_with_a_stopped_queue_is_asked_who_stopped_it() {
+    let budget = recipes().find(|recipe| recipe.kind == RecipeKind::Operational).unwrap().budget;
+    let capture = |stopped: &[&'static str], refuses, budget: &CollectionBudget| {
+        let stops = [("orders", 1, 40), ("events", 0, 20), ("others", 1, 10)];
+        let stops = stops.map(|(table, is_stop, at)| sending(table, is_stop, at)).to_vec();
+        let session = Sent { stopped: stopped.to_vec(), stops, refuses, ..Sent::on(VERSIONS[1]) };
+        let selection = CaptureSelection::Operational(None);
+        let mut reader =
+            CaptureReader::new(|| Ok(session.clone()), "localhost".into(), 8123, selection, budget).unwrap();
+        let Capture::Operational(read) = complete(reader.observe()).unwrap() else { panic!("operational capture") };
+        assert!(complete(reader.verify()).unwrap(), "it leaves room for the last look at the server");
+        let sent = session.statements.lock().unwrap().contains(SendingStops::READ.statements[0]);
+        let coverage = read.sources.iter().find(|source| source.source == source_id::CLICKHOUSE_SENDING_STOPS);
+        let stops = read.records.iter().filter_map(|row| match row.observation()? {
+            ClickHouseObservation::SendingStop(stop) => Some((stop.table.clone(), stop.query_id.clone()?)),
+            _ => None,
+        });
+        (sent, stops.collect::<Vec<_>>(), coverage.map(|source| source.stopped))
+    };
+    assert_eq!(capture(&[], None, &budget), (false, vec![], None));
+    // Somebody has started the sending of one of them again since, so another reason stops it.
+    let stops = vec![("orders".to_owned(), "run-40".to_owned())];
+    assert_eq!(capture(&["orders", "events", "rows"], None, &budget), (true, stops, Some(None)));
+    let refused = capture(&["orders"], Some((SendingStops::READ.statements[0], 158)), &budget);
+    assert_eq!(refused, (true, vec![], Some(Some(CollectionStop::RowLimit))));
+}
+
+/// Which stopped tables name somebody, with the name of the run. The other text says why a table can lack one.
+fn who_stopped(stops: Vec<SendingStopRow>) -> (Vec<(String, Option<String>)>, Option<String>) {
+    let budget = recipes().find(|recipe| recipe.kind == RecipeKind::Operational).unwrap().budget;
+    let session = Sent { stopped: vec!["events", "orders"], stops, ..Sent::on(VERSIONS[1]) };
+    let selection = CaptureSelection::Operational(None);
+    let mut reader = CaptureReader::new(|| Ok(session.clone()), "localhost".into(), 8123, selection, &budget).unwrap();
+    let Capture::Operational(read) = complete(reader.observe()).unwrap() else { panic!("operational capture") };
+    let named = read.records.iter().filter_map(|row| match row.observation()? {
+        ClickHouseObservation::SendingStop(stop) => {
+            assert!(stop.sample.whole_text().is_some() && stop.client.user.is_some() && stop.client.host.is_some());
+            Some((stop.table.clone(), stop.query_id.clone()))
+        }
+        _ => None,
+    });
+    let source = read.sources.iter().find(|source| source.source == source_id::CLICKHOUSE_SENDING_STOPS).unwrap();
+    (named.collect(), source.missing_rows_message().map(|why| why.render()))
+}
+
+/// The client chooses the name of its run, so one of them must not cost the others.
+#[test]
+fn a_stop_with_a_strange_name_of_its_run_still_says_who_it_was() {
+    let good = sending("events", 1, 40);
+    let named = ("events".to_owned(), Some("run-40".to_owned()));
+    for strange in [String::new(), "x".repeat(513), "a\nb".into()] {
+        let row = SendingStopRow { query_id: strange, ..sending("orders", 1, 20) };
+        assert_eq!(who_stopped(vec![good.clone(), row]), (vec![named.clone(), ("orders".into(), None)], None));
+    }
+    // A row that names nobody at all is left out alone, and the source says so.
+    let unusable = SendingStopRow { family: "no number".into(), ..sending("orders", 1, 20) };
+    let (stops, why) = who_stopped(vec![good, unusable]);
+    assert_eq!(stops, [named]);
+    assert!(why.unwrap().starts_with("Culprit couldn't read some entries"));
+}
+
+/// The newest one counts, whether it names the table or not.
+#[test]
+fn a_statement_about_every_table_says_who_stopped_each_of_them() {
+    let named = |table: &str, at: i64| (table.to_owned(), Some(format!("run-{at}")));
+    let stopped = |rows| {
+        let (stops, why) = who_stopped(rows);
+        assert_eq!(why, None);
+        stops
+    };
+    assert_eq!(stopped(vec![sending("", 1, 30)]), [named("events", 30), named("orders", 30)]);
+    let between = |is_stop| vec![sending("events", 1, 40), sending("", is_stop, 30), sending("orders", 1, 20)];
+    assert_eq!(stopped(between(1)), [named("events", 40), named("orders", 30)]);
+    assert_eq!(stopped(between(0)), [named("events", 40)], "somebody has started all of them since");
+    assert_eq!(stopped(vec![sending("events", 0, 40), sending("", 1, 30)]), [named("orders", 30)]);
+}
+
+/// It can be about any table. An older statement may no longer be the one that counts.
+#[test]
+fn a_stop_that_somebody_sent_to_another_node_names_no_person_and_no_host() {
+    // What a node logs for `ON CLUSTER` when its own worker runs the statement, as 26.3 and 26.8 wrote it.
+    let row = SendingStopRow {
+        by_user: String::new(),
+        application: String::new(),
+        host: "::ffff:0.0.0.0".into(),
+        ..sending("events", 1, 40)
+    };
+    let Some(ClickHouseObservation::SendingStop(stop)) = row.stop("demo", "events") else { panic!("{row:?}") };
+    assert_eq!(stop.client, ActivityClient::default());
+    assert_eq!(stop.sample.whole_text(), Some("SYSTEM STOP DISTRIBUTED SENDS"));
+}
+
+#[test]
+fn nobody_is_blamed_for_a_stop_that_a_later_statement_may_have_ended() {
+    let unread = |at| SendingStopRow { is_read: 0, ..sending("", 0, at) };
+    let rows = |not_understood| vec![sending("events", 1, 40), unread(not_understood), sending("orders", 1, 20)];
+    let named = |table: &str, at: i64| (table.to_owned(), Some(format!("run-{at}")));
+    let (stops, why) = who_stopped(rows(30));
+    assert_eq!(stops, [named("events", 40)], "that of this table is newer");
+    assert!(why.unwrap().starts_with("Culprit couldn't read some entries"));
+    assert!(who_stopped(rows(40)).0.is_empty(), "nobody knows which of the two was the last one");
+    assert_eq!(who_stopped(rows(10)), (vec![named("events", 40), named("orders", 20)], None));
+    let (stops, why) = who_stopped(vec![sending("events", 1, 40), unread(10)]);
+    assert_eq!(stops, [named("events", 40)]);
+    assert!(why.is_some(), "it can be the one about the other table");
+}
+
+#[test]
+fn only_a_node_in_trouble_is_asked_who_was_at_work() {
+    let budget = recipes().find(|recipe| recipe.kind == RecipeKind::NodeHealth).unwrap().budget;
+    let (quiet, sent) = node_capture(Sent::on(VERSIONS[1]), &budget);
+    assert!(sent.is_empty());
+    assert_eq!(quiet.sources.len(), 2);
+    let busy = || Sent { has_busy_workers: true, ..Sent::on(VERSIONS[1]) };
+    let of_work = [source_id::CLICKHOUSE_NODE_STATEMENTS, source_id::CLICKHOUSE_RUNNING_STATEMENTS];
+    let (read, sent) = node_capture(busy(), &budget);
+    assert_eq!(sent, of_work);
+    let rows = read.records.iter().filter_map(|row| row.observation()?.node_statement());
+    let rows = rows.map(|row| (row.family.as_str(), row.work.threads_ms, row.sample.whole_text().unwrap()));
+    let text = "SELECT * FROM events WHERE id IN (?)";
+    assert_eq!(rows.collect::<Vec<_>>(), [("7", 400, text), ("8", 600, text), ("7", 1_000, text)]);
+
+    // The trouble opens its incident all the same if the server refuses one of them, or if there is no room for it.
+    let stopped = |read: &OperationalCapture| {
+        let of_work = read.sources.iter().filter(|source| of_work.contains(&source.source.as_str()));
+        of_work.map(|source| (source.records, source.stopped)).collect::<Vec<_>>()
+    };
+    let refuses = Some((NodeStatements::READ.statements[0], 159));
+    let (read, _) = node_capture(Sent { refuses, ..busy() }, &budget);
+    assert_eq!(stopped(&read), [(0, Some(CollectionStop::TimedOut)), (1, None)]);
+    // The log has too much for every time that the read asks for, and the incident says so.
+    let refuses = Some((NodeStatements::READ.statements[0], 158));
+    let (read, _) = node_capture(Sent { refuses, ..busy() }, &budget);
+    assert_eq!(stopped(&read), [(0, Some(CollectionStop::RowLimit)), (1, None)]);
+    let trouble = read.records.iter().filter_map(|row| row.observation()).find(|row| row.asks_for_work().is_some());
+    let said = crate::health::original::unread_work(trouble.unwrap(), &[], &read.sources);
+    let said: Vec<_> = said.iter().map(culprit_model::i18n::Message::render).collect();
+    assert!(said.len() == 1 && said[0].starts_with("The log was too busy to name statements"), "{said:?}");
+    let (read, sent) = node_capture(busy(), &CollectionBudget { max_queries: IDENTITY_READS + 2, ..budget.clone() });
+    assert!(sent.is_empty());
+    assert_eq!(stopped(&read), [(0, Some(CollectionStop::QueryLimit)); 2]);
+    let (read, sent) = node_capture(busy(), &CollectionBudget { max_snapshot_rows: 1, ..budget });
+    assert!(sent.is_empty());
+    assert_eq!(stopped(&read), [(0, Some(CollectionStop::QueryLimit)); 2]);
+}
+
+#[test]
+fn a_node_in_trouble_names_the_others_when_one_statement_is_about_to_end() {
+    let budget = recipes().find(|recipe| recipe.kind == RecipeKind::NodeHealth).unwrap().budget;
+    let incident = |one_is_about_to_end| {
+        let session = Sent { has_busy_workers: true, one_is_about_to_end, ..Sent::on(VERSIONS[1]) };
+        let (read, _) = node_capture(session, &budget);
+        let points: Vec<_> = read.records.iter().filter_map(|row| row.observation()).collect();
+        let (place, trouble) = points.iter().enumerate().find(|(_, row)| row.asks_for_work().is_some()).unwrap();
+        let others = points.iter().enumerate().filter(|(other, _)| *other != place).map(|(other, row)| (other, *row));
+        let named = crate::health::original::recorded_meaning(trouble, others).unwrap().at_work;
+        let said = crate::health::original::unread_work(trouble, &named, &read.sources);
+        let named = named.into_iter().map(|run| run.measured.unwrap().render()).collect::<Vec<_>>();
+        (named, said.iter().map(culprit_model::i18n::Message::render).collect::<Vec<_>>())
+    };
+    let (all, said) = incident(false);
+    assert_eq!((all.len(), said.len()), (2, 0), "{all:?} {said:?}");
+    assert!(all[0].contains("70"), "the one that still runs counts as well: {all:?}");
+    let (others, said) = incident(true);
+    assert_eq!(others, all);
+    assert_eq!(said, ["Culprit couldn't read some entries of system.processes.node-statements. The others are right."]);
 }
 
 /// Without the right to see them, the server lists no part of a table and says nothing. That isn't a table without parts.
@@ -280,10 +580,28 @@ fn a_scan_names_the_right_that_shows_every_table_and_the_one_that_shows_every_co
 }
 
 #[test]
+fn a_scan_says_of_a_list_whether_it_has_every_row() {
+    let limit = Replicas::READ.row_limit as usize;
+    let listed = |replicas: usize| {
+        let session = Sent { replicas: vec![replica(0); replicas], ..Sent::on(VERSIONS[1]) };
+        let options = culprit_model::snapshot_options::SnapshotOptions::default();
+        let environment = culprit_model::Environment::Local;
+        let read = complete(super::scan::acquire(&session, "localhost", 8123, environment, "shop", &options)).unwrap();
+        let sources = &read.base().fields().sources;
+        let list = sources.iter().find(|source| source.source.as_str() == Replicas::READ.source.name).unwrap();
+        (list.state, list.reason.clone())
+    };
+    assert_eq!(listed(0), (SourceState::Empty, None));
+    assert_eq!(listed(limit), (SourceState::Collected, None));
+    assert_eq!(listed(limit + 1), (SourceState::Partial, Some(message!("provider.clickhouse.truncated").into())));
+}
+
+#[test]
 fn a_followup_that_reads_only_logs_does_not_spend_a_query_on_table_visibility() {
     let selection = CaptureSelection::Operational(Some(Box::new(ClickHouseInvestigation {
         target: fixture().target("localhost", 8123),
         request: insert(1_767_322_900_000_000),
+        mentioned: None,
         table: None,
         earlier_request: None,
     })));
@@ -295,6 +613,60 @@ fn a_followup_that_reads_only_logs_does_not_spend_a_query_on_table_visibility() 
     let sent = session.statements.lock().unwrap();
     assert!(sent.contains(RecordedExecution::READ.statements[0]));
     assert!(!sent.contains(shown::CHECK_TABLES_SQL));
+}
+
+/// What the question about a query that got slower brings home, if the server answers the statement for its two plans so.
+fn question_about_a_slower_query(refused_with: Option<u32>, shutdown: SourceShutdown) -> Result<OperationalCapture> {
+    let selection = CaptureSelection::Operational(Some(Box::new(ClickHouseInvestigation {
+        target: fixture().target("localhost", 8123),
+        request: insert(1_767_322_900_000_000),
+        mentioned: None,
+        table: None,
+        earlier_request: Some(insert(1_767_322_800_000_000)),
+    })));
+    let budget = recipes().find(|recipe| recipe.kind == RecipeKind::RecordedExecution).unwrap().budget;
+    let refuses = refused_with.map(|code| (PlanComparison::READ.statements[1], code));
+    let session = Sent { refuses, shutdown, ..Sent::on(VERSIONS[1]) };
+    let mut reader = CaptureReader::new(|| Ok(session.clone()), "localhost".into(), 8123, selection, &budget)?;
+    let captured = complete(reader.observe())?;
+    assert!(session.statements.lock().unwrap().contains(PlanComparison::READ.statements[1]));
+    let Capture::Operational(captured) = captured else { panic!("a question reads no activity") };
+    Ok(captured)
+}
+
+/// 26.8 has no column for plans, so it refuses the statement for them each time.
+#[test]
+fn a_server_that_records_no_plans_leaves_only_the_plans_out() {
+    let plans = PlanComparison::READ.source.name;
+    let of_plans = |captured: &OperationalCapture| {
+        captured.sources.iter().find(|source| source.source == plans).expect("the coverage has the plans").clone()
+    };
+    let others = |captured: &OperationalCapture| {
+        let others = captured.sources.iter().filter(|source| source.source != plans).cloned().collect::<Vec<_>>();
+        let rows = captured.records.iter().map(|fact| serde_json::to_value(fact.observation()).unwrap());
+        (rows.collect::<Vec<_>>(), others)
+    };
+    let asked = |code| question_about_a_slower_query(code, SourceShutdown::Quiescent).unwrap();
+    let (not_logged, no_column) = (asked(None), asked(Some(47)));
+    assert!(!no_column.records.is_empty(), "the run itself is in the answer");
+    assert_eq!(others(&no_column), others(&not_logged));
+    assert_eq!(of_plans(&no_column), of_plans(&not_logged));
+    assert_eq!((of_plans(&no_column).state, of_plans(&no_column).error_code), (SourceState::Partial, None));
+
+    // ClickHouse's UNKNOWN_TABLE and SYNTAX_ERROR.
+    for code in [60, 62] {
+        let failed = asked(Some(code));
+        assert_eq!(others(&failed), others(&not_logged));
+        let part = of_plans(&failed);
+        assert_eq!((part.state, part.error_code), (SourceState::Unavailable, Some(ErrorCode::QueryFailed)), "{code}");
+    }
+}
+
+#[test]
+fn a_missing_column_counts_as_a_failure_while_the_statement_may_still_run() {
+    let error = question_about_a_slower_query(Some(47), SourceShutdown::Unconfirmed).err().expect("it isn't settled");
+    let refused = culprit_model::error::DatabaseCode::Number(47);
+    assert_eq!(error.diagnostic().unwrap().native_code(), Some(refused));
 }
 
 #[test]
@@ -374,12 +746,12 @@ fn final_activity_verification_cannot_drop_the_observed_node_or_restart_witness(
         assert_eq!(fixture().target("localhost", 8123), final_owner.target("localhost", 8123));
         let script = Script::new([
             identity_reply(fixture()),
-            processes_reply(),
+            processes_reply(&[]),
             policy_reply(&[EVERYBODY]),
             identity_reply(fixture()),
             identity_reply(final_owner),
         ]);
-        let mut reader = poll_reader(script);
+        let mut reader = poll_reader(script, 1);
         let Capture::Activity(activity) = complete(reader.observe()).unwrap() else { panic!("activity") };
         assert!(activity.context().partition.is_qualified());
         assert_eq!(complete(reader.verify()).unwrap(), valid);
@@ -392,15 +764,16 @@ fn smallest_poll_budget() -> CollectionBudget {
     CollectionBudget { max_queries: IDENTITY_READS + 2, ..smallest_capture_budget() }
 }
 
-fn poll_reader(script: Script) -> CaptureReader<Script> {
+fn poll_reader(script: Script, most: u32) -> CaptureReader<Script> {
     let selection = CaptureSelection::Activity(None);
-    CaptureReader::new(|| Ok(script), "localhost".into(), 8123, selection, &smallest_poll_budget()).unwrap()
+    let budget = CollectionBudget { max_snapshot_rows: most, ..smallest_poll_budget() };
+    CaptureReader::new(|| Ok(script), "localhost".into(), 8123, selection, &budget).unwrap()
 }
 
-fn processes_reply() -> ExpectedQuery {
-    let parameters =
-        vec![("focused", "0".into()), ("owner", "".into()), ("request", "".into()), ("row_limit", "2".into())];
-    ExpectedQuery::new(Activity::READ.statements[0], parameters, Vec::<String>::new())
+fn processes_reply(running: &[ProcessRow]) -> ExpectedQuery {
+    let limit = (running.len().max(1) + 1).to_string();
+    let parameters = vec![("focused", "0".into()), ("owner", "".into()), ("request", "".into()), ("row_limit", limit)];
+    ExpectedQuery::new(Activity::READ.statements[0], parameters, running.to_vec())
 }
 
 fn policy_reply(plans: &[&str]) -> ExpectedQuery {
@@ -422,7 +795,36 @@ fn one_request() -> ActivityFocus {
         actor: request.actor.clone(),
         scope: ActivityScopeBasis::SessionDatabase,
         statement_identity: Some(request.statement_identity.clone()),
-        epoch,
+        epoch: Some(epoch),
+    }
+}
+
+#[test]
+fn a_question_about_one_request_counts_it_only_if_it_still_runs() {
+    let asked = one_request();
+    let answered = |processes: Vec<ProcessRow>| {
+        let request = asked.actor.request.as_ref().unwrap();
+        let parameters = vec![
+            ("focused", "1".into()),
+            ("owner", asked.actor.session.id.clone()),
+            ("request", request.id.clone()),
+            ("row_limit", "2".into()),
+        ];
+        let processes = ExpectedQuery::new(Activity::READ.statements[0], parameters, processes);
+        let session = Script::new([identity_reply(fixture()), processes, identity_reply(fixture())]);
+        let selection = CaptureSelection::Activity(Some(Box::new(one_request())));
+        let budget = smallest_capture_budget();
+        let mut reader = CaptureReader::new(|| Ok(session), "localhost".into(), 8123, selection, &budget).unwrap();
+        let Capture::Activity(frame) = complete(reader.observe()).unwrap() else { panic!("an answer about a request") };
+        frame.focused(&asked.actor, asked.statement_identity.as_ref().unwrap()).unwrap()
+    };
+    for (processes, records, membership) in
+        [(vec![process()], 1, FocusedRequestMembership::Observed), (vec![], 0, FocusedRequestMembership::NotObserved)]
+    {
+        let answer = answered(processes);
+        assert_eq!((answer.observations.len(), answer.outcome.membership), (records, membership));
+        let source = CURRENT_REQUEST_WORK.source().into();
+        assert_eq!(answer.coverage, StateSourceCoverage::collected(source, records as u32));
     }
 }
 
@@ -437,8 +839,8 @@ const ONLY_ITS_OWN: &str = r#"[{"Plan": {"Node Type": "Expression", "Plans": [{"
 fn a_poll_is_complete_unless_a_row_policy_can_hide_requests_from_the_login() {
     type Frame = culprit_protocol::activity::ActivityFrame<culprit_protocol::activity::RequestPoint<(), ()>>;
     let polled = |policy: ExpectedQuery| {
-        let replies = [identity_reply(fixture()), processes_reply(), policy, identity_reply(fixture())];
-        complete(poll_reader(Script::new(replies)).observe())
+        let replies = [identity_reply(fixture()), processes_reply(&[]), policy, identity_reply(fixture())];
+        complete(poll_reader(Script::new(replies), 1).observe())
     };
     let coverage = |policy: ExpectedQuery| {
         let Capture::Activity(poll) = polled(policy).unwrap() else { panic!("a poll") };
@@ -480,8 +882,8 @@ fn a_poll_in_the_first_seconds_of_a_server_is_valid_and_shows_no_end_of_a_reques
     for (uptime_s, knows_its_start) in [(5, false), (500, true)] {
         let server = Identity { uptime_s, observed_at: "2026-01-02 03:04:10.000000".into(), ..fixture() };
         let replies =
-            [identity_reply(server.clone()), processes_reply(), policy_reply(&[EVERYBODY]), identity_reply(server)];
-        let Capture::Activity(poll) = complete(poll_reader(Script::new(replies)).observe()).unwrap() else {
+            [identity_reply(server.clone()), processes_reply(&[]), policy_reply(&[EVERYBODY]), identity_reply(server)];
+        let Capture::Activity(poll) = complete(poll_reader(Script::new(replies), 1).observe()).unwrap() else {
             panic!("a poll")
         };
         let frame: Frame = poll.activity();
@@ -491,9 +893,43 @@ fn a_poll_in_the_first_seconds_of_a_server_is_valid_and_shows_no_end_of_a_reques
     }
 }
 
+/// A busy server always runs requests of the last seconds. No poll could find one of them again, so they aren't in the
+/// answer, and it still has every request that it can have. One that has run for an hour is missing if it has no name that
+/// a poll can use, and then nobody can say that a request has ended.
+#[test]
+fn a_poll_lacks_a_request_without_a_usable_name_and_not_one_that_has_just_begun() {
+    type Frame = culprit_protocol::activity::ActivityFrame<culprit_protocol::activity::RequestPoint<(), ()>>;
+    let server = Identity { uptime_s: 7_210, ..fixture() };
+    let young = ProcessRow { elapsed_us: 1_250_000, query_id: "young".into(), ..process() };
+    let long = ProcessRow { elapsed_us: 3_600_000_000, ..process() };
+    let unusable = ProcessRow { query_id: "q".repeat(129), ..long.clone() };
+    let older_than_the_server = ProcessRow { elapsed_us: 7_300_000_000, query_id: "older".into(), ..process() };
+    for (running, shown, lacks) in [
+        (vec![young.clone()], 0, 0),
+        (vec![long.clone()], 1, 0),
+        (vec![long.clone(), young.clone()], 1, 0),
+        (vec![unusable.clone()], 0, 1),
+        (vec![unusable.clone(), long.clone()], 1, 1),
+        (vec![older_than_the_server, unusable, long, young], 1, 2),
+    ] {
+        let replies = [
+            identity_reply(server.clone()),
+            processes_reply(&running),
+            policy_reply(&[EVERYBODY]),
+            identity_reply(server.clone()),
+        ];
+        let poll = complete(poll_reader(Script::new(replies), running.len() as u32).observe()).unwrap();
+        let Capture::Activity(poll) = poll else { panic!("a poll") };
+        let Frame { rows, snapshot, .. } = poll.activity();
+        assert!(snapshot.is_valid(), "{snapshot:?}");
+        assert_eq!((rows.len(), snapshot.native_rows), (shown, shown as u32 + lacks));
+        assert_eq!(snapshot.can_show_absence(), lacks == 0);
+        assert_eq!(snapshot.coverage.why_partial, (lacks > 0).then_some(WhyPartial::NotUnderstood));
+    }
+}
+
 #[test]
 fn a_malformed_optional_response_is_unavailable_only_after_settlement() {
-    use culprit_protocol::SourceShutdown;
     for shutdown in [SourceShutdown::Quiescent, SourceShutdown::Unconfirmed] {
         let mut queries = baseline_queries(fixture());
         queries[1].response = Ok(b"{}".to_vec());
@@ -536,7 +972,7 @@ fn scan_checks_every_row_before_dropping_the_truncation_sentinel() {
     let accepted = Script::new([reply(replica(1))]);
     let captured = complete(Replicas::READ.capture_health(&accepted, &owner, &window, 1, effort)).unwrap();
     assert_eq!(captured.rows, vec![ClickHouseObservation::Replica(baseline)]);
-    assert!(!captured.complete);
+    assert_eq!(captured.part, Some(SourcePart::FirstRows { of: None }));
     accepted.assert_drained();
 }
 
@@ -544,7 +980,8 @@ fn scan_checks_every_row_before_dropping_the_truncation_sentinel() {
 fn live_processes_keep_native_order_units_and_scope_through_the_limit() {
     let owner = fixture();
     let preview_bytes = 768_u32;
-    let rows = (0..=200)
+    const LAST: usize = MOST_SESSIONS as usize - 1;
+    let rows = (0..=MOST_SESSIONS)
         .map(|position| LiveProcessRow {
             node: owner.node.clone(),
             query_id: format!("request-{position}"),
@@ -562,7 +999,7 @@ fn live_processes_keep_native_order_units_and_scope_through_the_limit() {
     let reply = |rows| {
         ExpectedQuery::new(
             include_str!("../sql/live.sql"),
-            vec![("row_limit", "201".into()), ("text_bytes", preview_bytes.to_string())],
+            vec![("row_limit", (MOST_SESSIONS + 1).to_string()), ("text_bytes", preview_bytes.to_string())],
             rows,
         )
     };
@@ -570,8 +1007,8 @@ fn live_processes_keep_native_order_units_and_scope_through_the_limit() {
     let result = complete(LiveProcesses::capture(&accepted, &owner, preview_bytes)).unwrap();
     assert_eq!(result.taken_at, "2026-01-02T03:04:00.000000Z");
     assert_eq!(result.notes, [t!("provider.clickhouse.live"), t!("provider.clickhouse.truncated")]);
-    assert_eq!(result.processes.len(), 200);
-    assert_eq!(result.processes[199].id, "request-199");
+    assert_eq!(result.processes.len(), LAST + 1);
+    assert_eq!(result.processes[LAST].id, format!("request-{LAST}"));
     let process = &result.processes[0];
     assert_eq!(process.id, "request-0");
     assert_eq!(process.database, owner.database);
@@ -581,7 +1018,7 @@ fn live_processes_keep_native_order_units_and_scope_through_the_limit() {
     accepted.assert_drained();
 
     let mut foreign = rows;
-    foreign[200].current_database = "another".into();
+    foreign[LAST + 1].current_database = "another".into();
     let rejected = Script::new([reply(foreign)]);
     let error = complete(LiveProcesses::capture(&rejected, &owner, preview_bytes)).err().unwrap();
     assert_eq!(error.message_source(), invalid_response().message_source());
@@ -643,22 +1080,22 @@ fn declared_failure_read_binds_its_window_and_interprets_the_native_exception() 
     let mut effort = Effort::of(3);
     let mut read = || complete(Failures::READ.capture_health(&script, &owner, &window, 1, &mut effort)).unwrap();
     let captured = read();
-    assert!(captured.complete && captured.part.is_none());
+    assert_eq!(captured.part, None);
     assert_eq!(captured.rows, [ClickHouseObservation::Failure(failure)]);
     let point = &captured.rows[0];
     assert_eq!(point.incident(), Some(ClickHouseIncident::PartsLimit));
     let meaning = crate::health::original::recorded_meaning(point, []).unwrap();
-    let summary = meaning.mechanism.render();
+    let summary = meaning.mechanism.unwrap().render();
     assert!(summary.contains("TOO_MANY_PARTS"));
     assert!(summary.contains(&culprit_model::format::duration(2000.0)), "{summary}");
     for name in ["failed-insert", owner.node.as_str(), owner.database.as_str()] {
         assert!(summary.contains(name), "{summary}");
     }
     let more_of_the_same = read();
-    assert!(!more_of_the_same.complete && more_of_the_same.part.is_none(), "every kind has its row");
+    assert_eq!(more_of_the_same.part, Some(SourcePart::FirstRows { of: None }), "every kind has its row");
     let more_kinds = read();
     let part = FailureKindsPart { read: 1, of: 9, enough_left_out: 3 };
-    assert_eq!((more_kinds.complete, more_kinds.part), (false, Some(SourcePart::FailureKinds(part))));
+    assert_eq!(more_kinds.part, Some(SourcePart::FailureKinds(part)));
     script.assert_drained();
 }
 
@@ -680,6 +1117,8 @@ fn family() -> FamilyRow {
         population_executions: 2,
         population_elapsed_ms: 60,
         population_families: 1,
+        parts: vec![0; 8],
+        population_parts: vec![0; 10],
         max_memory_bytes: 4096,
         cpu_samples: 2,
         total_cpu_us: 3000,
@@ -687,8 +1126,15 @@ fn family() -> FamilyRow {
         p95_ms: Some(35.0),
         stddev_ms: 5.0,
         network_send_us: Some(21_500),
+        bytes_written: 0,
         examples: vec![],
     }
+}
+
+/// The number of the first five minutes that begin at this time or later.
+fn first_part(since: &str) -> String {
+    let since = parse_utc(since).unwrap().timestamp();
+    ((since + 299) / 300).to_string()
 }
 
 fn family_reply(since: &str, until: &str, limit: &str, rows: Vec<FamilyRow>) -> ExpectedQuery {
@@ -698,9 +1144,11 @@ fn family_reply(since: &str, until: &str, limit: &str, rows: Vec<FamilyRow>) -> 
             ("since", since.into()),
             ("until", until.into()),
             ("row_limit", limit.into()),
+            ("first_part", first_part(since)),
             profile_events(),
             ("endpoint_labels", "frontend".into()),
             ("text_bytes", "4096".into()),
+            ("cut_text", "[(](truncated|removed) [0-9]+ characters[)]$".into()),
         ],
         rows,
     )
@@ -742,7 +1190,7 @@ fn scan_and_retained_workload_share_the_read_with_distinct_sql_custody() {
     assert_eq!(scan.workload.queries[0].trend.as_ref().unwrap().executions, vec![Some(2.0)]);
 
     let retained = complete(QueryFamilies::capture(&script, &owner, &window, 1, effort)).unwrap();
-    assert!(!retained.complete);
+    assert_eq!(retained.part, Some(SourcePart::FirstRows { of: None }));
     let [ClickHouseObservation::QueryFamily(row)] = retained.rows.as_slice() else {
         panic!("one admitted retained family");
     };
@@ -755,7 +1203,7 @@ fn scan_and_retained_workload_share_the_read_with_distinct_sql_custody() {
     let DefinitionPayload::Available { text, .. } = &row.sample else { panic!("redacted sample") };
     assert!(!text.contains("private-one"));
     assert!(row.sample.is_valid());
-    let coverage = StateSourceCoverage::observed(QueryFamilies::READ.source.name.into(), 1, retained.complete);
+    let coverage = retained.coverage(&QueryFamilies::READ);
     let replay = saved(
         owner.target("db.example.test", 8443).into(),
         SourcePartition::Target,
@@ -852,7 +1300,7 @@ fn worker_pool_read_keeps_empty_windows_partial_and_admits_measured_zeroes() {
             panic!("native worker-pool window admitted");
         };
         let captured = complete(body.capture(&script)).unwrap();
-        assert_eq!(captured.complete, complete_window);
+        assert_eq!(captured.part.is_none(), complete_window);
         if complete_window {
             let [ClickHouseObservation::WorkerPoolWindow(window)] = captured.rows.as_slice() else {
                 panic!("one worker-pool window");
@@ -902,18 +1350,84 @@ fn a_busy_log_is_read_from_later_on_and_the_coverage_says_from_when() {
     script.assert_drained();
 }
 
+/// From 2:50 to 2:55 it ran once, and from 2:55 to 3:00 twice. The last four minutes aren't a full part yet.
+#[test]
+fn a_report_says_what_a_query_did_in_each_full_part_of_its_time() {
+    let numbers = vec![1, 2, 30, 50, 1_000, 2_000, 0, 1];
+    let of_all = [&numbers[..], &[1, 1]].concat();
+    let row = FamilyRow { parts: numbers, population_parts: of_all, ..family() };
+    let shorter = FamilyRow { parts: vec![1; 7], ..row.clone() };
+    let read = |row| {
+        let script = Script::new([family_reply(FIFTEEN_MINUTES, CLOCK, "129", vec![row])]);
+        list_of_statements(&script, &mut Effort::of(10)).map(|captured| captured.rows)
+    };
+    let rows = read(row).unwrap();
+    let [ClickHouseObservation::QueryFamily(row)] = &rows[..] else { panic!("one statement") };
+    let work = |executions, elapsed_ms, cpu_us, without_profile| ClickHouseLoggedWork {
+        executions,
+        elapsed_ms,
+        cpu_us,
+        without_profile,
+    };
+    let expected = [work(1, 30, 1_000, 0), work(2, 50, 2_000, 1)];
+    assert_eq!(row.parts, expected);
+    let all: Vec<_> = row.population.parts.iter().map(|part| (part.families, part.work)).collect();
+    assert_eq!(all, expected.map(|work| (1, work)));
+    assert!(read(shorter).is_err(), "a number is missing");
+}
+
+/// A query with a table function names an address and often a login or a key. The archive has none of them, however the query
+/// writes its texts.
+#[test]
+fn the_saved_text_of_a_load_has_no_address_login_or_key() {
+    let owner = fixture();
+    let window = Window::ending(owner.clock().unwrap(), HISTORY_MINUTES).unwrap();
+    for function in [
+        "s3('https://canary.example/a.csv?sig=canary','CANARY1','canary2','CSV')",
+        "s3(stored, secret_access_key = 'canary', url = 'https://canary/a')",
+        "url($$https://app:canary@host/a$$, CSV)",
+        "url($k$https://app:canary@host/a$k$, CSV)",
+        "remote('10.9.8.7:9000', shop.orders, 'canary', 'can\\'ary')",
+        "mysql('10.9.8.7:3306', 'shop', 'orders', 'canary', x'63616e617279')",
+    ] {
+        let sample_sql = format!("INSERT INTO orders SELECT * FROM {function}");
+        let family = FamilyRow { sample_sql, ..family() }.archive(&owner, &window).unwrap();
+        let saved = serde_json::to_string(&family).unwrap();
+        assert!(saved.contains("INSERT INTO orders SELECT * FROM"), "nobody recognizes the query: {saved}");
+        for hidden in ["canary", "CANARY", "10.9.8.7", "63616e617279", "ary'"] {
+            assert!(!saved.contains(hidden), "{hidden}: {saved}");
+        }
+    }
+}
+
 /// A slow server would let every further read wait for its whole time limit.
 #[test]
 fn after_a_read_that_took_too_long_the_next_ones_ask_for_the_shorter_time_at_once() {
-    let script = Script::new([
-        families_since(FIFTEEN_MINUTES).refused(159),
-        families_since(FIVE_MINUTES),
-        families_since(FIVE_MINUTES),
-    ]);
-    let mut effort = Effort::of(10);
-    let read = [(); 2].map(|()| list_of_statements(&script, &mut effort).unwrap());
-    assert_eq!(read[0].unread_log, read[1].unread_log);
-    assert!(read[1].unread_log.is_some(), "the second one also says that it isn't the whole time");
+    let whole = || families_since(FIFTEEN_MINUTES);
+    for too_long in [whole().refused(159), whole().stopped(CollectionStop::TimedOut)] {
+        let script = Script::new([too_long, families_since(FIVE_MINUTES), families_since(FIVE_MINUTES)]);
+        let mut effort = Effort::of(10);
+        let read = [(); 2].map(|()| list_of_statements(&script, &mut effort).unwrap());
+        assert_eq!(read[0].unread_log, read[1].unread_log);
+        assert!(read[1].unread_log.is_some(), "the second one also says that it isn't the whole time");
+        script.assert_drained();
+    }
+}
+
+#[test]
+fn a_read_whose_caller_has_gone_or_that_may_still_run_is_not_sent_again() {
+    for reason in [CollectionStop::Cancelled, CollectionStop::CancellationUnconfirmed, CollectionStop::NoConnection] {
+        let script = Script::new([families_since(FIFTEEN_MINUTES).stopped(reason)]);
+        let error = list_of_statements(&script, &mut Effort::of(10)).err().unwrap();
+        assert_eq!(CollectionStop::from_error(&error), reason);
+        assert!(Availability::settled_failure(script.shutdown, &error, &QueryFamilies::READ).is_none());
+        script.assert_drained();
+    }
+    // Nobody knows whether it has ended, whatever the error says.
+    let late = families_since(FIFTEEN_MINUTES).stopped(CollectionStop::TimedOut);
+    let script = Script { shutdown: SourceShutdown::Unconfirmed, ..Script::new([late]) };
+    let error = list_of_statements(&script, &mut Effort::of(10)).err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     script.assert_drained();
 }
 
@@ -921,17 +1435,21 @@ fn after_a_read_that_took_too_long_the_next_ones_ask_for_the_shorter_time_at_onc
 fn a_read_that_not_even_one_minute_fits_is_named_with_its_limit() {
     let every_window = || [FIFTEEN_MINUTES, FIVE_MINUTES, SINCE].map(families_since);
     for (code, limit) in [
-        (158, CollectionStop::RowLimit),
-        (307, CollectionStop::ByteLimit),
-        (241, CollectionStop::ByteLimit),
-        (159, CollectionStop::TimedOut),
+        (Some(158), CollectionStop::RowLimit),
+        (Some(307), CollectionStop::ByteLimit),
+        (Some(241), CollectionStop::ByteLimit),
+        (Some(159), CollectionStop::TimedOut),
+        (None, CollectionStop::TimedOut),
     ] {
-        let script = Script::new(every_window().map(|query| query.refused(code)));
+        let script = Script::new(every_window().map(|query| match code {
+            Some(code) => query.refused(code),
+            None => query.stopped(limit),
+        }));
         let error = list_of_statements(&script, &mut Effort::of(10)).err().unwrap();
         script.assert_drained();
         let named = Availability::settled_failure(script.shutdown, &error, &QueryFamilies::READ).unwrap();
         let coverage = named.coverage(&QueryFamilies::READ);
-        assert_eq!((coverage.state, coverage.stopped), (SourceState::Unavailable, Some(limit)), "{code}");
+        assert_eq!((coverage.state, coverage.stopped), (SourceState::Unavailable, Some(limit)), "{code:?}");
         assert!(coverage.is_valid());
     }
     // Nothing else is a reason to ask for less.

@@ -40,6 +40,30 @@ pub struct ClickHousePopulation {
     pub executions: u64,
     pub elapsed_ms: u64,
     pub families: u64,
+    /// What all of them did in each full part of an hour, the oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<ClickHousePopulationPart>>", optional)]
+    pub parts: Vec<ClickHousePopulationPart>,
+}
+
+/// What finished in five minutes for which the log had everything when it was read.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
+pub struct ClickHouseLoggedWork {
+    pub executions: u64,
+    pub elapsed_ms: u64,
+    pub cpu_us: u64,
+    /// So many of them have no profile, so nobody knows their processor time.
+    pub without_profile: u64,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
+pub struct ClickHousePopulationPart {
+    pub families: u64,
+    pub work: ClickHouseLoggedWork,
 }
 
 impl ClickHousePopulation {

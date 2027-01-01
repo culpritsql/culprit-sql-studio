@@ -2,7 +2,7 @@
 
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::Counter;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use crate::mssql::MssqlBinding;
 use crate::mssql::{EngineFact, MssqlFact, telemetry::*};
@@ -72,15 +72,6 @@ fn open_traced(
 
 fn open(replies: Vec<Reply>, req: &CollectionRequest) -> Box<TelemetrySource> {
     open_traced(replies, req).0
-}
-
-/// The replies of a server without a replica.
-pub(crate) fn without_replicas(edition: i64) -> Vec<Reply> {
-    let families = match edition {
-        5 => vec![Ok(vec![])],
-        _ => vec![Ok(vec![layout(Val::Int(1), 1)]), Ok(vec![])],
-    };
-    complete(edition, families)
 }
 
 fn source(edition: i64, data: Vec<Reply>) -> Box<TelemetrySource> {

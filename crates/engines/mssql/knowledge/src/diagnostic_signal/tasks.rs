@@ -29,7 +29,8 @@ pub(crate) struct TaskPoint<'a> {
     pub task: &'a MssqlPageTaskWait,
     actor: &'a ActivityKey,
     statement: &'a NativeIdentity,
-    database_writable: bool,
+    /// `None` for a wait that a poll of a whole server saw.
+    database_writable: Option<bool>,
 }
 
 impl<'a> TaskPoint<'a> {
@@ -56,11 +57,11 @@ impl<'a> TaskPoint<'a> {
         let native = poll.native();
         poll.row(self.actor).is_some_and(|seen| {
             seen.reference == Some(self.parent) && seen.observation.statement_identity.as_ref() == Some(self.statement)
-        }) && native.database_writable == Some(self.database_writable)
+        }) && native.database_writable == self.database_writable
             && ObservationBounds::new(&native.at, self.observed_at()).is_some()
     }
 
-    pub(crate) fn is_shown_by_page<N, L>(
+    pub(crate) fn is_shown_by_page<N: RequestSession, L: ActivityLock>(
         &self,
         source: &impl PageCapture<RequestPoint<N, L>>,
         page: &PageWaitObservation<RequestPoint<N, L>>,
@@ -68,7 +69,7 @@ impl<'a> TaskPoint<'a> {
     ) -> bool {
         reference == self.page
             && source.contains_page(page, reference)
-            && matches_task_origin(source, self.parent, Some(self.database_writable))
+            && matches_task_origin(source, self.parent, self.database_writable)
             && &page.request.key == self.actor
             && page.waiting_statement() == Some(self.statement)
             && page.task_wait.as_ref() == Some(self.task)
@@ -134,7 +135,7 @@ impl MssqlDiagnosticSignal {
             parent: Box::new(original.parent.clone()),
             page: Box::new(page.clone()),
             task: Box::new(task.clone()),
-            database_writable: original.database_writable?,
+            database_writable: original.database_writable,
         })
     }
 
@@ -151,9 +152,9 @@ impl MssqlDiagnosticSignal {
             && point.parent == &original.parent
             && point.page == &focus.page
             && point.task == &focus.task
-            && Some(point.database_writable) == original.database_writable
+            && point.database_writable == original.database_writable
             && scope.source == original.source
-            && scope.native_epoch.as_deref() == Some(original.epoch.as_str())
+            && scope.native_epoch == original.epoch
             && scope.partition == original.partition
             && scope.target == original.target
     }

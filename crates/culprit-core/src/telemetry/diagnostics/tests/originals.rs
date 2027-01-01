@@ -6,7 +6,7 @@ use super::{
 use crate::telemetry::{
     CollectionDescription, DiagnosticInputQualification, DiagnosticOriginalCondition, DiagnosticSourceKind,
     EngineCondition, EngineConditionSource, EngineIncident, ProviderIncident, SourceObservation,
-    StateSnapshotDescription, TelemetryCollection, diagnostic_original_input_qualification,
+    StateSnapshotDescription, TelemetryCollection, TelemetryRecord, diagnostic_original_input_qualification,
     diagnostic_original_source_kind,
 };
 use culprit_clickhouse_knowledge::own_conditions::{ClickhouseCondition, ClickhouseConditionFamily};
@@ -15,21 +15,40 @@ use culprit_clickhouse_knowledge::{
     health::original::ClickHouseOriginalCondition,
 };
 use culprit_model::{
-    EngineId, MeasurementScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind, identity::DatabaseIdentity,
+    EngineId, MeasurementScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind, UnplacedAnswer,
+    coverage::HiddenStart, identity::DatabaseIdentity,
 };
+use culprit_mssql::agent_jobs::incidents::FailedRun;
 use culprit_mssql::dataset::IncidentFamily;
 use culprit_mssql::diagnostic_incident::MssqlDiagnosticIncident;
 use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
+use culprit_mssql::native_failures::extended_events::LoggedEvent;
+use culprit_mssql::replication::suspended::SuspendedCopy;
 use culprit_mysql_knowledge::own_conditions::MysqlOriginalCondition;
-use culprit_mysql_knowledge::{diagnostic_incident::MysqlDiagnosticIncident, incidents::MysqlChannelFailure};
+use culprit_mysql_knowledge::{
+    auto_increment,
+    diagnostic_incident::MysqlDiagnosticIncident,
+    incidents::MysqlChannelFailure,
+    thread_pool::{StalledGroup, sessions::GroupSessions},
+};
 use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES};
 use culprit_postgres_knowledge::own_conditions::PostgresOriginalCondition;
 use culprit_postgres_knowledge::{
-    diagnostic_incident::PostgresDiagnosticIncident, replication::slot::PostgresSlotLoss,
+    diagnostic_incident::PostgresDiagnosticIncident,
+    incident_history::{
+        counter_events::{ArchiveFailure, ChecksumFailure},
+        last_numbers,
+    },
+    replication::slot::PostgresSlotLoss,
+    timescale::jobs::evidence::incidents::FailedJob,
 };
 use culprit_protocol::{
     DiagnosticAnalysisStatus, DiagnosticInputIneligibility, SourcePartition, TelemetryRange, batch_id,
     collector_fleet::DiagnosticAnalysisIssue,
+};
+use culprit_yugabyte_knowledge::evidence::{
+    ended_query::{EndedProcess, TooLargeFiles},
+    incidents::FullNode,
 };
 
 fn database_queue(
@@ -49,7 +68,13 @@ fn database_queue(
         },
         measurement_scope: measurement,
         only_writer: false,
+        hidden_start: None,
     };
+    queue_in(scope, source)
+}
+
+/// Tasks waited for a worker there.
+fn queue_in(scope: DiagnosticScope, source: &str) -> culprit_model::Result<DiagnosticEpisode> {
     let mut point = reference("queue");
     point.source_scope_id = scope.receipt_scope_id()?;
     point.stream = TelemetryStream::OperationalSamples;
@@ -96,6 +121,47 @@ fn operational_input(
             records: 1,
             sources: vec![culprit_model::StateSourceCoverage::collected(measured.into(), 1)],
         }),
+    }
+}
+
+/// Azure SQL Database shows only to some logins when its server was started. The incident says which right is missing. Without
+/// that, the next read would open a second one for the same trouble as soon as somebody grants the right or takes it away.
+#[test]
+fn a_hidden_start_stays_with_its_incident_and_the_next_read_goes_on_with_it() {
+    const QUEUES: &str = culprit_mssql::source_read::WORKER_QUEUE_SOURCE;
+    let answer = UnplacedAnswer::new("sqlserver_start_time", None).needs("##MS_ServerStateReader##");
+    let database = DatabaseIdentity {
+        incarnation: Some("logical-guid".into()),
+        ..DatabaseIdentity::server(MSSQL, "db", "fixture.invalid", 1433, None)
+    };
+    let copy = SharedResourceIdentity {
+        engine: MSSQL,
+        kind: SharedResourceKind::Node,
+        namespace: NativeIdentity::new("logical-guid").qualified("kind", "azure-sql-logical-database"),
+        native: NativeIdentity::new("dc394046-b438-420d-bf2d-dece80b81270")
+            .qualified("kind", "azure-sql-hyperscale-replica"),
+    };
+    let read = |epoch: Option<&str>| {
+        let place = SourcePartition::InstanceLocal { member: Some(copy.clone()), epoch: epoch.map(str::to_owned) };
+        let mut source = operational_input(database.clone(), place, QUEUES, QUEUES);
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("one read") };
+        let hidden = HiddenStart { answer: answer.clone(), ran_since: None };
+        snapshot.sources[0] = snapshot.sources[0].clone().with_hidden_start(Some(hidden));
+        source.diagnostic_scope().unwrap()
+    };
+    let (hides, shows) = (read(None), read(Some("startup")));
+    assert_eq!(hides.hidden_start.as_ref().map(|start| &start.answer), Some(&answer));
+    assert_eq!(
+        (shows.native_epoch.as_deref(), &shows.hidden_start),
+        (Some("startup"), &None),
+        "nothing is missing here"
+    );
+
+    for opened_in in [&hides, &shows] {
+        let open = queue_in(opened_in.clone(), QUEUES).unwrap();
+        for next in [&hides, &shows] {
+            assert!(open.is_known_in(next), "from {:?} to {:?}", opened_in.native_epoch, next.native_epoch);
+        }
     }
 }
 
@@ -161,19 +227,13 @@ fn an_exact_worker_member_cannot_claim_another_engines_operational_source_on_cap
 
 #[test]
 fn every_sql_server_original_preserves_its_flat_record_and_requires_the_observed_owner() {
-    for original in [
-        r#"{"kind":"mssql-out-of-memory"}"#,
-        r#"{"kind":"mssql-worker-queue"}"#,
-        r#"{"kind":"mssql-extended-event","error":"701"}"#,
-        r#"{"kind":"mssql-extended-event","error":"1205","only_at":"2026-10-01T03:12:00.000000000Z"}"#,
-        r#"{"kind":"mssql-cleanup-boundary","session":{"id":"55","generation":"session-1"},"transaction":{"id":"117","generation":"transaction-1"}}"#,
-        concat!(
-            r#"{"kind":"mssql-temporary-space","request":{"session":{"id":"55","generation":"session-1"},"#,
-            r#""request":{"id":"0","generation":"request-1"},"transaction":null},"statement_identity":{"id":"stmt","qualifiers":{}}}"#,
-        ),
-    ] {
-        let condition: DiagnosticOriginalCondition = serde_json::from_str(original).unwrap();
-        assert_eq!(serde_json::to_string(&condition).unwrap(), original);
+    let saved = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../engines/mssql/knowledge/src/diagnostic_signal/original/saved.jsonl"
+    ));
+    for original in culprit_check_kit::test_support::saved_cases(saved) {
+        let condition: DiagnosticOriginalCondition = serde_json::from_value(original.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&condition).unwrap(), original);
         culprit_model::OwnerVisitor::walk(&condition, &mut |id| id == &MSSQL).unwrap();
         assert!(culprit_model::OwnerVisitor::walk(&condition, &mut |id| id == &MYSQL).is_err());
     }
@@ -301,12 +361,12 @@ fn only_an_incident_that_should_carry_a_report_is_unresolved_without_one() {
             assert_eq!(condition.settled_analysis(reported), recorded, "{condition:?}");
         }
     }
-    let provider = DiagnosticOriginalCondition::Provider {
-        incident: ProviderIncident::Engine(EngineIncident::Mssql(MssqlDiagnosticIncident::AgentJobFailed {
-            job: "aa100000-0000-0000-0000-000000000001".into(),
-            run: "431".into(),
-        })),
-    };
+    let provider =
+        DiagnosticOriginalCondition::Provider {
+            incident: ProviderIncident::Engine(EngineIncident::Mssql(MssqlDiagnosticIncident::AgentJobFailed(
+                FailedRun { job: "aa100000-0000-0000-0000-000000000001".into(), run: "431".into(), name: None },
+            ))),
+        };
     assert_eq!(provider.settled_analysis(true), (DiagnosticAnalysisStatus::Analyzed, None));
     assert_eq!(
         provider.settled_analysis(false),
@@ -328,7 +388,10 @@ fn every_kind_of_moment_says_what_shows_an_old_one_and_every_state_what_a_restar
     let own = |incident| DiagnosticOriginalCondition::Provider { incident: ProviderIncident::Engine(incident) };
     let mssql = |condition| DiagnosticOriginalCondition::Engine(EngineCondition::Mssql(condition));
     let event = |error: &str, only_at: Option<&str>| {
-        mssql(MssqlOriginalCondition::ExtendedEvent { error: error.into(), only_at: only_at.map(Into::into) })
+        mssql(MssqlOriginalCondition::ExtendedEvent(LoggedEvent {
+            error: error.into(),
+            only_at: only_at.map(Into::into),
+        }))
     };
     let failure = |only_at: Option<&str>| {
         DiagnosticOriginalCondition::Engine(EngineCondition::Postgres(PostgresOriginalCondition::Failure {
@@ -356,49 +419,57 @@ fn every_kind_of_moment_says_what_shows_an_old_one_and_every_state_what_a_restar
         ("the report about deadlocks", DiagnosticOriginalCondition::DeadlockEvent),
         (
             "the report about jobs",
-            own(EngineIncident::Mssql(MssqlDiagnosticIncident::AgentJobFailed {
+            own(EngineIncident::Mssql(MssqlDiagnosticIncident::AgentJobFailed(FailedRun {
                 job: "aa100000-0000-0000-0000-000000000001".into(),
                 run: "431".into(),
-            })),
+                name: None,
+            }))),
         ),
         (
             "the report about jobs",
-            own(EngineIncident::Postgres(PostgresDiagnosticIncident::TimescaleJobFailed {
+            own(EngineIncident::Postgres(PostgresDiagnosticIncident::TimescaleJobFailed(FailedJob {
                 job: "1001".into(),
+                procedure: None,
                 started_at: at(),
                 finished_at: at(),
                 sql_state: None,
                 extension: digest("extension"),
                 native_run_id: None,
-            })),
+            }))),
         ),
         (
             "the finding about damaged pages",
-            own(EngineIncident::Postgres(PostgresDiagnosticIncident::ChecksumFailure { at: at() })),
+            own(EngineIncident::Postgres(PostgresDiagnosticIncident::ChecksumFailure(ChecksumFailure { at: at() }))),
         ),
         (
             "the report about queries that the server ended",
-            own(EngineIncident::Yugabyte(YugabyteDiagnosticIncident::YsqlTermination {
+            own(EngineIncident::Yugabyte(YugabyteDiagnosticIncident::YsqlTermination(EndedProcess {
                 node: "a".into(),
                 reason: TerminationReason::Sigsegv,
                 ended_at: at(),
-            })),
+            }))),
         ),
         (
             "the report about queries that the server ended",
-            own(EngineIncident::Yugabyte(YugabyteDiagnosticIncident::TempFileLimit { node: "a".into() })),
+            own(EngineIncident::Yugabyte(YugabyteDiagnosticIncident::TempFileLimit(TooLargeFiles {
+                node: "a".into(),
+            }))),
         ),
     ];
     for (shown_by, condition) in moments {
         let old = condition.recovery_policy().old_moment();
-        assert_eq!(old, Some(OldMoment::ShownElsewhere), "{shown_by}: {condition:?}");
+        assert_eq!(old, Some(OldMoment::ShownElsewhere(())), "{shown_by}: {condition:?}");
     }
 
     let moment = mssql(MssqlOriginalCondition::OutOfMemory).recovery_policy();
     assert_eq!(moment.after_restart(), None, "it was over before");
     let over = [
         mssql(MssqlOriginalCondition::WorkerQueue),
-        own(EngineIncident::Mysql(MysqlDiagnosticIncident::ThreadPoolGroupStalled { group: 1 })),
+        own(EngineIncident::Mysql(MysqlDiagnosticIncident::ThreadPoolGroupStalled(StalledGroup {
+            group: 1,
+            run: None,
+            running: GroupSessions::NotAsked,
+        }))),
         DiagnosticOriginalCondition::Engine(EngineCondition::Clickhouse(ClickhouseCondition::Recorded(
             ClickHouseOriginalCondition { incident: ClickHouseIncident::ReadWriteLockWait, subject: None },
         ))),
@@ -407,30 +478,34 @@ fn every_kind_of_moment_says_what_shows_an_old_one_and_every_state_what_a_restar
         DiagnosticOriginalCondition::Engine(EngineCondition::Clickhouse(ClickhouseCondition::Recorded(
             ClickHouseOriginalCondition { incident: ClickHouseIncident::PartsLimit, subject: Some("a".repeat(64)) },
         ))),
-        own(EngineIncident::Mssql(MssqlDiagnosticIncident::MovementSuspended {
+        own(EngineIncident::Mssql(MssqlDiagnosticIncident::MovementSuspended(SuspendedCopy {
             group: "orders".into(),
             database: "shop".into(),
             replica: "second".into(),
             reason: None,
-        })),
-        own(EngineIncident::Mysql(MysqlDiagnosticIncident::AutoIncrementBoundary {
+        }))),
+        own(EngineIncident::Mysql(MysqlDiagnosticIncident::AutoIncrementBoundary(auto_increment::LastNumbers {
             column: "shop.orders.id".into(),
             remaining_steps: None,
-        })),
+        }))),
         own(EngineIncident::Postgres(PostgresDiagnosticIncident::SlotLost(PostgresSlotLoss {
             slot: "ledger".into(),
             reason: None,
             backend_start: None,
         }))),
-        own(EngineIncident::Postgres(PostgresDiagnosticIncident::SequenceBoundary {
+        own(EngineIncident::Postgres(PostgresDiagnosticIncident::SequenceBoundary(last_numbers::LastNumbers {
             sequence: "public.orders_id_seq".into(),
             remaining_steps: None,
-        })),
-        own(EngineIncident::Postgres(PostgresDiagnosticIncident::ArchiveFailure {
+        }))),
+        own(EngineIncident::Postgres(PostgresDiagnosticIncident::ArchiveFailure(ArchiveFailure {
             at: at(),
             wal: "000000010000000000000034".into(),
-        })),
-        own(EngineIncident::Yugabyte(YugabyteDiagnosticIncident::TserverMemoryLimit { node: "a".into() })),
+        }))),
+        own(EngineIncident::Yugabyte(YugabyteDiagnosticIncident::TserverMemoryLimit(FullNode {
+            node: "a".into(),
+            used: culprit_model::Counter::new(100),
+            limit: culprit_model::Counter::new(100),
+        }))),
     ];
     let over = over.map(|condition| (condition, AfterRestart::Over));
     for (condition, expected) in over.into_iter().chain(goes_on.map(|condition| (condition, AfterRestart::GoesOn))) {
@@ -440,10 +515,8 @@ fn every_kind_of_moment_says_what_shows_an_old_one_and_every_state_what_a_restar
     }
 }
 
-/// The report about deadlocks links each of them to its incident. An old one has none, so there must be no link either.
-#[test]
-fn a_saved_deadlock_names_an_incident_only_if_it_was_news_when_it_was_read() {
-    use crate::telemetry::TelemetryRecord;
+/// A deadlock that `partition` had at 03:12, read at `observed_at`.
+fn a_saved_deadlock(partition: SourcePartition, observed_at: &str) -> (CollectionDescription, TelemetryRecord) {
     use culprit_model::deadlock::{DeadlockPattern, DeadlockProcess};
     use culprit_protocol::{DeadlockEvent, EventHistoryDescription};
 
@@ -458,33 +531,70 @@ fn a_saved_deadlock_names_an_incident_only_if_it_was_news_when_it_was_read() {
         resources: vec![],
         pattern: DeadlockPattern::Cycle,
     });
+    let source = CollectionDescription {
+        target: DatabaseIdentity::server(MSSQL, "db", "fixture.invalid", 1433, None).into(),
+        partition,
+        source: culprit_model::coverage::sources::DEADLOCKS.into(),
+        continuity: culprit_model::SourceContinuity::Unverified,
+        observation: SourceObservation::event_history(EventHistoryDescription {
+            from: "2026-10-01T03:00:00Z".into(),
+            until: "2026-10-01T04:00:00Z".into(),
+            observed_at: observed_at.into(),
+            retained_from: Some("2026-10-01T03:00:00Z".into()),
+            read_until: None,
+            next: None,
+            history_complete: true,
+            unavailable_error: None,
+        }),
+    };
+    (source, deadlock)
+}
+
+fn incident_of_a_deadlock(source: &CollectionDescription, deadlock: &TelemetryRecord) -> Option<culprit_model::Digest> {
+    let mut evidence = reference("deadlock");
+    evidence.stream = TelemetryStream::DeadlockEvents;
+    evidence.batch_id = batch_id("deadlock", evidence.stream).unwrap();
+    evidence.source_scope_id = source.diagnostic_scope().unwrap().receipt_scope_id().unwrap();
+    evidence.native_key = deadlock.native_identity();
+    DiagnosticEpisode::opened_by_row(source, deadlock, &evidence).unwrap()
+}
+
+/// The report about deadlocks links each of them to its incident. An old one has none, so there must be no link either.
+#[test]
+fn a_saved_deadlock_names_an_incident_only_if_it_was_news_when_it_was_read() {
     let incident = |observed_at: &str| {
-        let source = CollectionDescription {
-            target: DatabaseIdentity::server(MSSQL, "db", "fixture.invalid", 1433, None).into(),
-            partition: SourcePartition::Target,
-            source: culprit_model::coverage::sources::DEADLOCKS.into(),
-            continuity: culprit_model::SourceContinuity::Unverified,
-            observation: SourceObservation::event_history(EventHistoryDescription {
-                from: "2026-10-01T03:00:00Z".into(),
-                until: "2026-10-01T04:00:00Z".into(),
-                observed_at: observed_at.into(),
-                retained_from: Some("2026-10-01T03:00:00Z".into()),
-                read_until: None,
-                next: None,
-                history_complete: true,
-                unavailable_error: None,
-            }),
-        };
-        let mut evidence = reference("deadlock");
-        evidence.stream = TelemetryStream::DeadlockEvents;
-        evidence.batch_id = batch_id("deadlock", evidence.stream).unwrap();
-        evidence.source_scope_id = source.diagnostic_scope().unwrap().receipt_scope_id().unwrap();
-        evidence.native_key = deadlock.native_identity();
-        DiagnosticEpisode::opened_by_row(&source, &deadlock, &evidence).unwrap()
+        let (source, deadlock) = a_saved_deadlock(SourcePartition::Target, observed_at);
+        incident_of_a_deadlock(&source, &deadlock)
     };
     assert!(incident("2026-10-01T04:00:00Z").is_some());
     assert!(incident("2026-10-03T03:12:00Z").is_some(), "exactly two days");
     assert_eq!(incident("2026-10-03T03:12:01Z"), None);
+}
+
+/// A deadlock says itself when it happened. So the copy that had it is enough, also if it hides when it was started. A
+/// server that doesn't even say which one it is has no deadlock that anybody could find again.
+#[test]
+fn a_deadlock_needs_the_copy_that_had_it_and_not_its_start() {
+    use culprit_protocol::CaptureExport as _;
+
+    let copy = SharedResourceIdentity {
+        engine: MSSQL,
+        kind: SharedResourceKind::Node,
+        namespace: culprit_model::NativeIdentity::new("logical"),
+        native: culprit_model::NativeIdentity::new("copy"),
+    };
+    let known = |member: Option<&SharedResourceIdentity>, epoch: Option<&str>| {
+        let partition = SourcePartition::InstanceLocal { member: member.cloned(), epoch: epoch.map(str::to_owned) };
+        let (source, deadlock) = a_saved_deadlock(partition, "2026-10-01T04:00:00Z");
+        let capture = culprit_model::CaptureIdentity { observation_id: "a-read".into(), revision: None };
+        let is_exported = TelemetryRecord::export(&source, &capture, deadlock.clone()).is_ok();
+        assert_eq!(source.partition_is_consistent(), is_exported);
+        is_exported && incident_of_a_deadlock(&source, &deadlock).is_some()
+    };
+    assert!(known(Some(&copy), Some("first")));
+    assert!(known(Some(&copy), None));
+    assert!(!known(None, Some("first")));
+    assert!(!known(None, None));
 }
 
 #[test]
@@ -503,10 +613,11 @@ fn accepts_native_row(incident: ProviderIncident, native_key: NativeRecordIdenti
 fn a_job_failure_cannot_borrow_a_different_run_from_the_same_history() {
     let run_matches = |run: &str, row: &str| {
         accepts_native_row(
-            ProviderIncident::Engine(EngineIncident::Mssql(MssqlDiagnosticIncident::AgentJobFailed {
+            ProviderIncident::Engine(EngineIncident::Mssql(MssqlDiagnosticIncident::AgentJobFailed(FailedRun {
                 job: "aa100000-0000-0000-0000-000000000001".into(),
                 run: run.into(),
-            })),
+                name: None,
+            }))),
             NativeRecordIdentity::Operational {
                 source: culprit_mssql::agent_jobs::HISTORY.into(),
                 key: culprit_model::plan::digest(row.as_bytes()),
@@ -541,7 +652,13 @@ fn a_stopped_default_channel_cannot_borrow_another_replication_channel_receipt()
     let matches = |name: &str| {
         accepts_native_row(
             ProviderIncident::Engine(EngineIncident::Mysql(MysqlDiagnosticIncident::ChannelStopped(
-                MysqlChannelFailure { channel: String::new(), receiver: Some(1236), applier: None },
+                MysqlChannelFailure {
+                    channel: String::new(),
+                    receiver: Some(1236),
+                    applier: None,
+                    refused_login: None,
+                    source_purged: false,
+                },
             ))),
             NativeRecordIdentity::Replication {
                 source: culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE.into(),
@@ -560,12 +677,9 @@ fn suspended_movement_requires_its_exact_group_database_and_replica() {
     let replica = "cc300000-0000-0000-0000-000000000003";
     let matches = |a, b, c| {
         accepts_native_row(
-            ProviderIncident::Engine(EngineIncident::Mssql(MssqlDiagnosticIncident::MovementSuspended {
-                group: group.into(),
-                database: database.into(),
-                replica: replica.into(),
-                reason: None,
-            })),
+            ProviderIncident::Engine(EngineIncident::Mssql(MssqlDiagnosticIncident::MovementSuspended(
+                SuspendedCopy { group: group.into(), database: database.into(), replica: replica.into(), reason: None },
+            ))),
             NativeRecordIdentity::Replication {
                 source: culprit_mssql::replication::samples::AVAILABILITY_STATE_SOURCE.into(),
                 key: format!("ag:{a}:{b}:{c}"),
@@ -614,11 +728,13 @@ fn native_incidents_cannot_borrow_a_different_familys_fields() {
     for value in [
         serde_json::json!({"kind":"checksum-failure","at":"2026-03-05T00:00:00Z"}),
         serde_json::json!({"kind":"slot-lost","slot":"ledger","reason":"wal_removed"}),
-        serde_json::json!({"kind":"channel-stopped","channel":"","receiver":1236,"applier":null}),
+        serde_json::json!({
+            "kind":"channel-stopped","channel":"","receiver":1236,"applier":null,"refused_login":null,"source_purged":false
+        }),
         serde_json::json!({"kind":"movement-suspended","group":"g","database":"d","replica":"r","reason":null}),
         serde_json::json!({"kind":"agent-job-failed","job":"aa100000-0000-0000-0000-000000000001","run":"431"}),
-        serde_json::json!({"kind":"tserver-memory-limit","node":"yb-1"}),
-        serde_json::json!({"kind":"thread-pool-group-stalled","group":1}),
+        serde_json::json!({"kind":"tserver-memory-limit","node":"yb-1","used":"4310695936","limit":"4294967296"}),
+        serde_json::json!({"kind":"thread-pool-group-stalled","group":1,"run":null,"running":{"kind":"not-asked"}}),
     ] {
         let incident: ProviderIncident = serde_json::from_value(value.clone()).unwrap();
         assert_eq!(serde_json::to_value(&incident).unwrap(), value);

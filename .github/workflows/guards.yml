@@ -54,7 +54,18 @@ jobs:
   # An engine that stops answering one of Core's questions looks like an engine that never could. And what no test of a
   # changed rule's own package notices needs a test, or a line in rule_mutation.toml with the reason.
   rules:
-    name: Engine answers and changed rules
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Engine answers and changed rules
+            list: changed-rules
+            asks: --minutes 9 --answers
+          # One change in Core takes a minute or two, and its build six. With the others, most of its rules would never get their turn.
+          - name: Changed rules of Core
+            list: changed-core-rules
+            asks: --package culprit-core --minutes 18
     permissions:
       actions: read
       contents: read
@@ -72,22 +83,25 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           # A pull request reads the cache of main. Its own copy would only push others out.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.list == 'changed-rules' }}
           cache-on-failure: true
       # A failed or cancelled run leaves its list too, so nothing that it didn't get to is forgotten. A pull request goes
-      # on with its own list, so a large one gets through all its rules with several pushes.
+      # on with its own list, so a large one gets through all its rules with several pushes. Or somebody starts the job again:
+      # then it goes on with what it left itself.
       - name: Take over what the last push left
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           BRANCH: ${{ github.head_ref || 'main' }}
           EVENT: ${{ github.event_name }}
+          LIST: ${{ matrix.list }}
         run: |
+          if [ "$GITHUB_RUN_ATTEMPT" -gt 1 ] && gh run download "$GITHUB_RUN_ID" --name "$LIST"; then exit; fi
           gh run list --workflow guards.yml --branch "$BRANCH" --event "$EVENT" --status completed --limit 100 \
               --json databaseId,headSha --jq '.[] | "\(.databaseId) \(.headSha)"' > "$RUNNER_TEMP/runs"
           while read -r run commit; do
             if [ "$commit" != "$GITHUB_SHA" ] && git merge-base --is-ancestor "$commit" HEAD \
-                && gh run download "$run" --name changed-rules; then
+                && gh run download "$run" --name "$LIST"; then
               break
             fi
           done < "$RUNNER_TEMP/runs"
@@ -96,12 +110,13 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           FROM: ${{ github.event_name == 'pull_request' && '--since=HEAD^1' || '' }}
-        run: python3 -B dev/rule_mutation.py ${FROM:+"$FROM"} --state=changed-rules.json --minutes 9 --answers
+        run: python3 -B dev/rule_mutation.py ${FROM:+"$FROM"} --state=${{ matrix.list }}.json ${{ matrix.asks }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() }}
         with:
-          name: changed-rules
-          path: changed-rules.json
+          name: ${{ matrix.list }}
+          path: ${{ matrix.list }}.json
+          overwrite: true
 
   # In a build of the workspace, another package can turn on a feature that this one needs and forgot to ask for. It isn't
   # in ci.yml, because on main the next push would wait there until this one is through.

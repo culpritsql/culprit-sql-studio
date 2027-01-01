@@ -13,7 +13,10 @@ use culprit_mssql::request_work::{
 
 use culprit_mssql_portable::capture::MssqlQuestion;
 
-use super::{current_request_work as current, *};
+use super::{
+    current_request_work::{self as current, finished_runs, runs_in, text_only},
+    *,
+};
 use crate::mssql::{EngineFact, MssqlFact};
 use culprit_core::{Observation, ObservationBody};
 use culprit_model::{
@@ -200,11 +203,12 @@ fn replies() -> Replies {
         Ok(vec![current::point("2020-01-01T06:00:00.1Z")]),
         Ok(vec![task("2020-01-01T06:00:00.15Z", 1), task("2020-01-01T06:00:00.15Z", 2)]),
         Ok(vec![layout(true, true)]),
-        Ok(vec![cache("2020-01-01T06:00:00.2Z", 4)]),
+        Ok(vec![text_only(&cache("2020-01-01T06:00:00.2Z", 4))]),
         Ok(vec![profile(1, 1), profile(2, 9_007_199_254_740_993), guard()]),
         Ok(vec![task("2020-01-01T06:00:00.6Z", 1), task("2020-01-01T06:00:00.6Z", 2)]),
-        Ok(vec![cache("2020-01-01T06:00:00.7Z", 4)]),
+        Ok(vec![text_only(&cache("2020-01-01T06:00:00.7Z", 4))]),
         Ok(vec![current::point("2020-01-01T06:00:00.8Z")]),
+        Ok(runs_in(&cache("2020-01-01T06:00:00.7Z", 4))),
         Ok(vec![binding_row()]),
         Ok(vec![instance_metadata()]),
         Ok(vec![instance_epoch(100)]),
@@ -218,7 +222,7 @@ fn module_replies() -> Replies {
         &current::point("2020-01-01T06:00:00.1Z"),
         &[("checked_begin", Val::Int(i64::from(module_offset())))],
     )]);
-    native[6] = Ok(vec![module_cache("2020-01-01T06:00:00.2Z")]);
+    native[6] = Ok(vec![text_only(&module_cache("2020-01-01T06:00:00.2Z"))]);
     let rows = replace(
         &profile(0, 10_000),
         &[
@@ -230,11 +234,12 @@ fn module_replies() -> Replies {
         ],
     );
     native[7] = Ok(vec![rows, replace(&guard(), &[("checked_begin", Val::Int(i64::from(module_offset())))])]);
-    native[9] = Ok(vec![module_cache("2020-01-01T06:00:00.7Z")]);
+    native[9] = Ok(vec![text_only(&module_cache("2020-01-01T06:00:00.7Z"))]);
     native[10] = Ok(vec![replace(
         &current::point("2020-01-01T06:00:00.8Z"),
         &[("checked_begin", Val::Int(i64::from(module_offset())))],
     )]);
+    native[11] = Ok(runs_in(&module_cache("2020-01-01T06:00:00.7Z")));
     native
 }
 
@@ -278,7 +283,7 @@ async fn execution_profile_request(writable: bool, begin: u32) -> CollectionRequ
     let work_description = work_source.describe().await.unwrap();
     let mut work_records = drain(&mut *work_source, TelemetryStream::OperationalSamples).await;
     assert_eq!(work_source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(work_source.query_count(), 10);
+    assert_eq!(work_source.query_count(), 11);
     assert_eq!(work_source.close().await, SourceShutdown::Quiescent);
     assert_eq!(work_trace.close_count(), 1);
     assert_eq!(work_records.len(), 1);
@@ -391,9 +396,9 @@ async fn bound_execution_profile_threads_and_parser_context_flow_through_binding
         let records = drain(&mut *source, TelemetryStream::OperationalSamples).await;
         assert_eq!(records.len(), 1);
         assert_exported(&description, &records[0]);
-        assert_eq!(source.query_count(), 15);
+        assert_eq!(source.query_count(), 16);
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-        assert_eq!(source.query_count(), 15);
+        assert_eq!(source.query_count(), 16);
 
         let point = extract_profile_point(&records);
         assert!(point.is_valid());
@@ -417,7 +422,7 @@ async fn bound_execution_profile_threads_and_parser_context_flow_through_binding
         assert_eq!(trace.close_count(), 1);
 
         let calls = trace.calls();
-        assert_eq!(calls.iter().filter(|call| call.sql.contains("FROM sys.dm_exec_query_stats stats")).count(), 2);
+        assert_eq!(calls.iter().filter(|call| call.sql.contains("FROM sys.dm_exec_query_stats stats")).count(), 1);
         assert_eq!(
             calls.iter().filter(|call| call.sql.contains("worker.worker_address=task.worker_address")).count(),
             2
@@ -456,7 +461,7 @@ async fn bound_empty_hidden_and_absent_profiling_preserve_request_work_through_b
             assert!(matches!(point.profiles, MssqlExecutionProfiles::Unavailable { .. }));
         }
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-        assert_eq!(source.query_count(), if unavailable == "empty" { 15 } else { 14 });
+        assert_eq!(source.query_count(), if unavailable == "empty" { 16 } else { 15 });
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(trace.close_count(), 1);
     }
@@ -465,7 +470,7 @@ async fn bound_empty_hidden_and_absent_profiling_preserve_request_work_through_b
 #[tokio::test]
 async fn bound_native_errors_and_cancellation_stop_before_publishing_or_final_dispatch() {
     let request = execution_profile_request(true, 0).await;
-    for index in [4, 5, 6, 7, 8, 9, 10, 11, 14] {
+    for index in [4, 5, 6, 7, 8, 9, 10, 11, 12, 15] {
         let mut native = replies();
         native[index] = Err(ScriptError::Source(Error::new(ErrorCode::QueryFailed, "controlled native failure")));
         let (mut source, trace) = open_source(native, &request, Some(1));
@@ -502,7 +507,8 @@ async fn bound_replaced_actor_plan_or_cache_generation_never_publishes_a_bound_o
     for defect in ["login", "request", "statement", "plan", "cache-generation", "guard-plan"] {
         let mut native = replies();
         if defect == "cache-generation" {
-            native[9] = Ok(vec![cache("2020-01-01T06:00:00.7Z", 5)]);
+            let later = [("compiled_later", Val::Bool(true))];
+            native[11] = Ok(vec![replace(&finished_runs(5), &later)]);
         } else if defect == "guard-plan" {
             native[7] =
                 Ok(vec![profile(1, 1), replace(&guard(), &[("checked_plan_handle", Val::Text("EEFF".into()))])]);
@@ -515,9 +521,13 @@ async fn bound_replaced_actor_plan_or_cache_generation_never_publishes_a_bound_o
             };
             native[10] = Ok(vec![replace(&current::point("2020-01-01T06:00:00.8Z"), &changes)]);
         }
-        if defect != "guard-plan" {
-            native.remove(11).unwrap();
-        }
+        // Without the finished runs of the same plan, nothing asks where the parameters came from.
+        let unasked = match defect {
+            "guard-plan" => 0,
+            "cache-generation" => 1,
+            _ => 2,
+        };
+        native.drain(13 - unasked..13);
         let (mut source, trace) = open_source(native, &request, Some(1));
         let description = source.describe().await.unwrap();
         assert!(description.matches_request(&request).is_ok());
@@ -540,7 +550,10 @@ async fn bound_replaced_actor_plan_or_cache_generation_never_publishes_a_bound_o
             ));
         }
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-        assert_eq!(source.query_count(), if defect == "guard-plan" { 15 } else { 14 });
+        assert_eq!(
+            source.query_count(),
+            if matches!(defect, "guard-plan" | "cache-generation") { 16 - unasked as u32 } else { 14 }
+        );
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(trace.close_count(), 1);
     }
@@ -654,9 +667,9 @@ async fn bound_unknown_or_internal_origin_keeps_profiles_without_claiming_relati
         [("engine_internal", Val::Int(1)), ("cloud_internal", Val::Int(0))],
     ] {
         let mut native = replies();
-        native[6] = Ok(vec![replace(&cache("2020-01-01T06:00:00.2Z", 4), &flags)]);
-        native[9] = Ok(vec![replace(&cache("2020-01-01T06:00:00.7Z", 4), &flags)]);
-        native.remove(11).unwrap();
+        native[6] = Ok(vec![text_only(&replace(&cache("2020-01-01T06:00:00.2Z", 4), &flags))]);
+        native[9] = Ok(vec![text_only(&replace(&cache("2020-01-01T06:00:00.7Z", 4), &flags))]);
+        native.remove(12).unwrap();
         let (mut source, trace) = open_source(native, &request, Some(1));
         let description = source.describe().await.unwrap();
         let records = drain(&mut *source, TelemetryStream::OperationalSamples).await;
@@ -668,7 +681,7 @@ async fn bound_unknown_or_internal_origin_keeps_profiles_without_claiming_relati
         assert!(point.relational_inputs.is_none());
         assert!(!CurrentExecutionProfileEvidence::from_point(point).unwrap().has_relational_input_context());
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-        assert_eq!(source.query_count(), 14);
+        assert_eq!(source.query_count(), 15);
         assert!(trace.calls().iter().all(|call| !call.sql.contains("sys.dm_exec_plan_attributes")));
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(trace.close_count(), 1);
@@ -685,7 +698,7 @@ async fn bound_module_and_same_request_plan_authenticate_tvp_witness_through_bin
     assert_eq!(records.len(), 1);
     assert_exported(&description, &records[0]);
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.query_count(), 15);
+    assert_eq!(source.query_count(), 16);
 
     let point = extract_profile_point(&records);
     assert!(point.is_valid());
@@ -726,10 +739,14 @@ async fn bound_missing_truncated_foreign_or_changed_header_never_mints_a_tvp_wit
             "number" => vec![("module_number", Val::Int(2))],
             _ => vec![("module_object_id", Val::Int(1002))],
         };
-        native[9] = Ok(vec![replace(&module_cache("2020-01-01T06:00:00.7Z"), &values)]);
-        if defect != "changed" {
-            native.remove(11).unwrap();
-        }
+        native[9] = Ok(vec![replace(&text_only(&module_cache("2020-01-01T06:00:00.7Z")), &values)]);
+        // A text that got shorter is another one, so nobody asks for its runs.
+        let unasked = match defect {
+            "changed" => 0,
+            "truncated" => 2,
+            _ => 1,
+        };
+        native.drain(13 - unasked..13);
         let (mut source, trace) = open_source(native, &request, Some(1));
         let described = source.describe().await;
         if defect == "changed" {
@@ -763,7 +780,7 @@ async fn bound_plan_sql_verification_failure_or_unconfirmed_shutdown_stops_befor
     let request = execution_profile_request(true, module_offset()).await;
     for defect in ["changed-token", "missing-token", "cancelled", "timed-out", "unconfirmed"] {
         let mut native = module_replies();
-        native[11] = match defect {
+        native[12] = match defect {
             "changed-token" => Ok(vec![NativeRow::of(&[
                 ("plan_handle", Val::Text("0xCCDD".into())),
                 ("sql_handle", Val::Text("0xEEFF".into())),
@@ -781,7 +798,7 @@ async fn bound_plan_sql_verification_failure_or_unconfirmed_shutdown_stops_befor
         if defect == "changed-token" {
             assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
         }
-        assert_eq!(source.query_count(), 12);
+        assert_eq!(source.query_count(), 13);
         assert!(source.read_page(TelemetryStream::OperationalSamples, None).await.is_err());
         assert!(source.finish().await.is_err());
         assert_eq!(
@@ -804,7 +821,7 @@ async fn bound_ordinary_current_work_never_requests_module_columns_or_profile_ve
     let _description = source.describe().await.unwrap();
     let _records = drain(&mut *source, TelemetryStream::OperationalSamples).await;
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.query_count(), 10);
+    assert_eq!(source.query_count(), 11);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
     assert!(
@@ -876,7 +893,7 @@ async fn source_focus_result(origin: StatementOrigin, defect: Option<&str>) -> R
     let mut description = source.describe().await.unwrap();
     let mut records = drain(&mut *source, TelemetryStream::OperationalSamples).await;
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.query_count(), 10, "pure nomination performs no additional source dispatch");
+    assert_eq!(source.query_count(), 11, "pure nomination performs no additional source dispatch");
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
 
@@ -1013,17 +1030,17 @@ async fn incomplete_missing_plan_and_foreign_receipts_cannot_nominate_from_an_ot
 #[tokio::test]
 async fn stricter_total_caller_cannot_spend_setup_allowance_on_final_identity_or_expand_declared_profile() {
     let mut request = execution_profile_request(true, 0).await;
-    request.budget.max_queries = 15;
+    request.budget.max_queries = 16;
     let (mut source, trace) = open_source(replies(), &request, Some(1));
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::QueryLimit);
-    assert_eq!(source.query_count(), 14);
+    assert_eq!(source.query_count(), 15);
     assert!(source.finish().await.is_err());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
     let budget = capture_budgets::bounded("mssql.current-execution-profile", &CollectionBudget::upper_limits());
     assert_eq!(
         (budget.max_queries, budget.max_snapshot_rows, budget.statement_timeout_ms, budget.total_timeout_ms),
-        (16, 1024, 1000, 5000)
+        (17, 1024, 1000, 5000)
     );
 }
 
@@ -1060,7 +1077,7 @@ async fn profile_disagrees_with_a_different_execution_role_or_native_epoch_befor
         let CollectionSelection::SourceRead { execution, .. } = &mut request.selection else { panic!() };
         let SourceReadExecutionScope::Local(scope) = execution.as_mut() else { panic!() };
         if change_role {
-            scope.database_writable = !scope.database_writable;
+            scope.database_writable = scope.database_writable.map(|writable| !writable);
         } else {
             let SourcePartition::InstanceLocal { epoch, .. } = &mut scope.partition else { panic!() };
             *epoch = Some(digest(b"another engine start"));

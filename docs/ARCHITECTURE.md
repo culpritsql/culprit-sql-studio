@@ -208,7 +208,7 @@ shows every required and optional workspace dependency. Refresh it with
 | [`culprit-provider-roster`](../crates/culprit-provider-roster) | Adapts the selected drivers to the application's native unions and dynamic provider interfaces. |
 | [`culprit-driver-stream`](../crates/culprit-driver-stream) | Bounded row delivery, backpressure and cursor cleanup for the SQL Server and MySQL drivers and the PostgreSQL wire host. |
 | [`culprit-pgwire`](../crates/culprit-pgwire) | Shared wire transport for PostgreSQL and YugabyteDB. It owns the connection driver, route lease, notice count and read cancellation. Its workspace dependencies are Model, Protocol and Read. |
-| [`culprit-pgwire-host`](../crates/culprit-pgwire-host) | Adapts the admitted provider session to the transport. The selected provider supplies the statement suffix, planning policy and decoder. The host checks ownership before it sends planner work. |
+| [`culprit-pgwire-host`](../crates/culprit-pgwire-host) | Adapts the admitted provider session to the transport. The selected provider supplies the statement suffix, what goes in front of a read, planning policy and decoder. The host checks ownership before it sends planner work. |
 | [`culprit-admission`](../crates/culprit-admission), [`culprit-auth`](../crates/authentication/culprit-auth) | Typed admission at saved and live boundaries, and authentication services provided by a host. |
 | [`culprit-core`](../crates/culprit-core) | Native union, owner registry, native scan and replay composition, and concrete report assembly. |
 | [Database providers](../crates/engines), [`culprit-querylog`](../crates/culprit-querylog) | Source sessions and read-only acquisition. Query Log reads existing application logs and groups statements over the logs' own period. |
@@ -433,8 +433,9 @@ must return an explicit error.
 
 Each telemetry adapter has one `telemetry_source` method. `TelemetryRequest::Ordinary` carries the explicit
 collection request. `TelemetryRequest::Profiled` also carries the admission for the selected route. Providers that
-only support ordinary reads call `require_ordinary()` before opening a source. For baseline enrollment,
-`ProviderRegistration::with_profile_selectors` declares which native readers enforce an approved profile.
+only support ordinary reads call `require_ordinary()` before opening a source. A baseline read that its engine
+approves (`RecipeDescriptor::is_approved_baseline`) enforces that approval, and the registration takes the list from
+the reads themselves. Only a provider of your own names them with `ProviderRegistration::with_profile_selectors`.
 The registration checks the selected recipe, scope and authority before invoking the provider. The reader
 retains that approval through dispatch and completion. Revocation still permits the original owner to close.
 
@@ -644,8 +645,9 @@ somebody reads it: in a scan, in the collector or in a file. Each engine's decod
 numbers and times the server itself knows it, and Model makes the ID from that. Everybody may see an ID, so no value,
 statement or lock key goes in. The place in a file or a buffer isn't part of it either. If one read finds the same
 deadlock twice, a number keeps the two rows apart. Whether an event is still there unchanged is shown by a digest of
-everything that was read, which never leaves the reader. Interactive
-system_health reads can merge the ring buffer for freshness; Azure export reads an explicitly configured, bounded
+everything that was read, which never leaves the reader. Somebody
+who asks for recent deadlocks gets them from the files of system_health in the same small steps as a collector, and the
+answer says what it leaves out; Azure export reads an explicitly configured, bounded
 database-scoped deadlock ring buffer through the same native reader and
 rechecks exact event membership before completing a capture. The files of system_health only grow, so their export goes on
 from the last position and rechecks the server and the configuration instead. A recipe declares how late its events can
@@ -765,6 +767,11 @@ there are more, the one with the oldest failure goes first. A job that a complet
 after 48 hours each one does. If nobody knows whether the work went well in between, the incident goes on and says so
 (`has_gap`).
 
+A read that has no room for a whole log keeps its newest entries and says since when it has all of them
+(`UnreadLog::Before`). If it brings no time of the incident that was known, there may be others that nobody read. The
+incident then says "at least" so many times and names how far back the log was read (`Moments::read_back_to`). A
+deadlock doesn't, because others take part in each one, so each one is an incident of its own.
+
 Some servers only have a running total, so nothing but two reads that follow each other shows a trouble. The engine
 declares which of the two kinds it is. Errors, refused connections and write conflicts are moments: they happened between
 the two reads (`MomentTime::Between`), and later growth that reaches the limit is the next time of the same incident. A
@@ -788,12 +795,18 @@ work takes precedence; a focused attempt must fit its start window, native deadl
 the next periodic deadline. A fresh baseline binds the selected saved route to its native source, epoch and population.
 Authentication uses the same frozen saved metadata and cannot start native work after admission expires. The capture
 owner returns native settlement independently of success or failure; interrupted ownership remains unconfirmed after
-restart. A built-in recipe runs automatically only under a built-in safety policy or a measured source-cost approval. An
-incident's next question starts once the last one has its result, was refused or used up its one chance. It doesn't wait
-until the archive has confirmed that result. Per-template read accounting retains the original owner's typed stop
-request separately from final native settlement. For example, a byte limit remains visible when cancellation is
-unconfirmed. Native errors and abandoned guards do not establish an original stop request; an unknown cause stays
-absent. Unconfirmed ownership keeps admission fenced even when the stop cause is known.
+restart. A built-in recipe runs automatically only under a built-in safety policy or a measured source-cost approval.
+The policy rests on what the read cost a real server. A script in `dev/` measures that on a server of its own at several
+sizes, and writes the worst run into a file beside the engine's reads, with the fingerprint of the statements and with
+where and when it was measured. The engine's own test compares the file with what the read sends today through
+[`measured_cost`](../crates/culprit-protocol/src/measured_cost.rs), so a changed statement needs new numbers. A `null` is
+no gap: a question about an open incident is measured beside the load that causes it, which writes too, so nobody can say
+how much of the server's log or pages the question used. An incident's next question starts once the last one has its
+result, was refused or used up its one chance. It doesn't wait until the archive has confirmed that result.
+Per-template read accounting retains the original owner's typed stop request separately from final native settlement.
+For example, a byte limit remains visible when cancellation is unconfirmed. Native errors and abandoned guards do not
+establish an original stop request; an unknown cause stays absent. Unconfirmed ownership keeps admission fenced even
+when the stop cause is known.
 
 `Workspace::monitor_activity` owns a single-target loop, cancellation and bounded failure backoff. It schedules the
 next poll after completion, at least one minute later. It invokes that same worker and reports active and uncertain
@@ -1204,13 +1217,59 @@ sources. Each [`Source`](../crates/culprit-model/src/coverage.rs) has a stable n
 capabilities it delivers. `Coverage::read` records a source failure as a note and explains which capabilities are
 unavailable. A failed detail read limits the claims a check can make.
 
-`DECLARED_READS` also says what makes the collector open a read that isn't on its schedule. For each trigger of a case, the
-engine's `questions.rs` lists the reads that it asks for, or says that the first report is the whole story, that another
-case asks, or why nobody asks. Some triggers exist on every engine, such as a lock wait. The others belong to one engine,
-and a new one doesn't compile without its row. A read for an investigation that no case asks for stands in a list of its
-own with the reason. [The rule](../crates/culprit-protocol/src/recipes/asked.rs) compares this with the registered
-recipes, and a test of the Workspace registry fails if a read is never asked for, or is asked for without an approval of
-its cost. The planner asks nothing that isn't declared for the trigger, so the list can't fall behind the collector.
+A new read of SQL Server is its own file with a `mod` line, and one row in [the table of
+reads](../crates/engines/mssql/knowledge/src/reads.rs). The file has the row type, the statements, their decoder and one
+recording of what a server answered. `saves` is a part of what only this read makes of the recording. The file also says
+what the read costs, how often it repeats, which rights it needs and what happens without them, what it masks and who
+may see it. None of this has a default, so a read that leaves one out doesn't compile. The dataset, the fact, the app's
+types, the recipe and the host's binding follow from the table. [The trial](../dev/captured_read_trial/read.rs) has a
+complete example.
+
+The other engines are moving to the same form. What a read and its rows say about themselves on every engine is in
+[Protocol](../crates/culprit-protocol/src/declared_reads.rs): the ID, how often it repeats, whether a collector may send it,
+whether a standby answers it, and for each row the key, the scope, the masked texts and who may see it. What only one
+engine has stands beside it, in a type of that engine. [SQLite's table](../crates/engines/sqlite/knowledge/src/reads.rs)
+is built like this. Its reads have an example file instead of a recording, and
+[the Provider Roster](../crates/culprit-provider-roster/src/bindings/sqlite/played.rs) reads each of them.
+
+A read can also fill a dataset that `every_engine` has, such as the tables. Its row names the dataset instead of adding
+one. A dataset with a row in the table belongs to that read alone, and a recipe of another read for it doesn't compile.
+
+A read has one of three forms. `point` gets all rows at once, `paged` gets them in pages, and `selected` asks about one
+object that the request names. Reads that fit none of them are `own`: they declare the same and keep their own capture.
+[The Provider Roster](../crates/culprit-provider-roster/src/bindings/mssql/telemetry_routes/recorded.rs) plays every
+recording on each product that the read admits. A recording can also belong to one version of SQL Server. The play fails
+if nothing that comes out has the part in `saves`, or if another read of the table gives the same. It also fails if a
+row holds a text that isn't declared, if a declared place stays empty, or if a login without one of the rights doesn't
+get a gap that names it. If only a part of the answer needs a right, such as the name of a procedure, the read declares
+that part under `parts`. Then the play also fails if anything else is missing without the right, or if the answer
+doesn't name it.
+
+The live jobs start SQL Server 2017, 2019, 2022 and 2025. Each of them gets every statement that the recordings send to a
+server of its release, and the whole read wherever no incident is needed to ask it. So
+[the live test](../crates/culprit-provider-roster/src/bindings/mssql/native_captures/every_read.rs) covers a new read
+without another line. If a server can't answer a statement, the test names the reason in a list of its own, and an entry
+that is no longer needed fails. No live job has what only Azure answers, so SQL Server 2025 also reads the text of every
+declared statement without running it. A mistake in one fails, and so does a name that this server doesn't know, unless the
+test lists it as one that only Azure has. The server can't check a text that fills a temp table in this way, so the test runs
+such a text. Each of these servers also runs the commands that a finding about a plan or a hint
+gives,
+[exactly as they're written](../crates/engines/mssql/provider/src/query_store/native_tests/plan_commands.rs).
+
+An elastic pool refuses more than a database of its own, and so do Basic, S0 and S1.
+[One list](../crates/engines/mssql/knowledge/src/test_support/elastic_pool.rs) says which views Microsoft's pages open there
+only to a role on the server. The play refuses them by this list, whatever the read declares. So it fails if a read loses
+rows and doesn't declare the role, or declares another one. It also fails for a view that nobody has decided about yet: the
+section "Permissions" of its page says who sees it.
+
+The engine's `questions.rs` says what makes the collector open a read that isn't on its schedule. For each kind of case
+it names the reads that show it first and lists those that it asks for, or says that the first report is the whole
+story, that another case asks, or why nobody asks. Some kinds exist on every engine, such as a lock wait. The others
+belong to one engine and say this in [their declaration](#adding-an-incident). A read for an investigation that no case
+asks for stands in a list of its own with the reason. [The rule](../crates/culprit-protocol/src/recipes/asked.rs)
+compares this with the registered recipes, and a test of the Workspace registry fails if a read is never asked for, or
+is asked for without an approval of its cost. The planner asks nothing that isn't declared for the trigger, so the list
+can't fall behind the collector.
 
 Source names are stored in snapshots and archive references. Core's
 [catalog of names](../crates/culprit-core/src/coverage.rs) is the union of what the engines declare in their `SCAN_SOURCES`,
@@ -1311,8 +1370,11 @@ polling omits query text. Definition collection has a separate cadence.
 Catalog export avoids expression deparsing and physical relation-size functions. Unavailable
 definitions remain explicit. The [read session](../crates/culprit-pgwire-host/src/read.rs) owns
 its native client, driver and SSH route through completion or cancellation. A CancelRequest asks
-the server to stop. The original response must reach ReadyForQuery to prove completion. An
-interrupted client is discarded. Unconfirmed shutdown blocks further work on that connector.
+the server to stop. Only the original response proves completion: with the server's error, or
+with ReadyForQuery after its rows. After an error the session has two seconds of its own to get
+ready for the next statement. Nothing runs in that time, so nobody asks for a stop, and a session
+that isn't ready by then is closed. An interrupted client is discarded. Unconfirmed shutdown
+blocks further work on that connector.
 
 The cleanup reader retains native session, transaction, prepared-transaction and slot lifetimes separately.
 `RetentionObservation` names each native horizon and the cleanup classes it protects; current-database data,
@@ -1925,6 +1987,13 @@ clients on a reusable physical backend. The provider's observation deadline boun
 [Warehouse replay](../crates/culprit-warehouse/src/replay/fleet.rs) collects the row facts.
 [Protocol](../crates/culprit-protocol/src/warehouse_fleet.rs) publishes them with one
 `needs_attention` decision. Consumers use that decision for attention counts, sorting and filtering.
+The newest analysis of a database says how fresh a row is and which findings it has. It doesn't know every open incident,
+because it can be about another read, or come from a readable copy that is fine. So one more question asks for the
+[open incidents](../crates/culprit-warehouse/src/replay/fleet/open_incidents.rs) of the databases on the page and of every
+server. A row counts those of its database, and `at_the_server` names those of the server on which the newest poll saw it.
+Only that poll says on which server a database runs. If the login can't see the server, the row says nothing about it.
+If one answer of the archive can't hold them all, a second question leaves out the other servers. It reads at most four
+answers. If that isn't enough, the report has the gap `open-incidents-not-read` and says so in a sentence.
 `recent_changes` counts observed changes. `recent_regressions` counts the subset supported by evidence of worsening.
 
 The [notification evaluator](../crates/notify/culprit-notify/src/evaluator.rs) requires an installed engine
@@ -1939,6 +2008,23 @@ For a finding that needs several windows to trigger, the triggering window suppl
 environment and database presence for both the alert and its resolution. Later observations advance
 the clock without replacing those details. A resolution never carries the opening query.
 
+An incident that ends because it goes on in another one is no resolution. Its row names the other incident, and the
+event says "goes on" with the connection of that one. "Has resolved" comes once, when the other incident ends. The
+journal remembers whose alerts an incident took over, so its first alert says so. Rows that go on elsewhere are evaluated
+before the others of their batch. If one batch brings both, only the incident that goes on alerts.
+
+An incident that was over at once, such as a deadlock or a failed job, has one message with the time at which it happened,
+and no all-clear. The event says "happened". Its row has the column `Happened`: the trouble, how often it happened and when
+it did for the last time. The [rule for these messages](../crates/notify/culprit-notify/src/evaluator/moments.rs) goes by
+the trouble and not by the incident, because each deadlock has an incident of its own. Two deadlocks are the same if they
+have the same pattern and the same tables. After a message about a trouble the next one waits for 48 hours and then says how
+often it happened since. The 48 hours count from the message, or else a job that fails every night would be told only once.
+What happened more than 24 hours ago brings no message, and counts if it happens again. A row without the column is from a
+collector before this version. It brings no message and counts for nothing.
+
+A route names the categories it wants. A deadlock has the category `deadlock` and is an incident too, so a route for
+`incident` has all incidents and one for `deadlock` has only the deadlocks. Every route that matches gets the message.
+
 An alert names a statement as its case does. The batch gives its text, its kind and the status of the case, which are
 the columns `Sql`, `SqlKind` and `AttributionStatus` of the [ranked answers](warehouse-queries.md). The sinks print what
 the statement is before its text, because a statement that only waited isn't the cause. If the batch calls a statement
@@ -1946,7 +2032,7 @@ responsible that the status doesn't confirm, the alert says that it may be. A qu
 
 A complete assessment records the latest time it covered for each resource. This lets a restart reject
 older findings even after a resolution removed the last active finding. The
-[notification journal](../crates/notify/culprit-notify/src/store.rs) uses `culprit.notify.v6` for every
+[notification journal](../crates/notify/culprit-notify/src/store.rs) uses `culprit.notify.v7` for every
 write, including an empty history. It requires the assessment map even when empty. An incompatible
 `notify-dedup.json` follows the discard policy for invalid state. The first accepted delivery run
 replaces that state with a warning. A dry run or a rejected update leaves the file unchanged.
@@ -2027,6 +2113,80 @@ Implemented provider coverage is indexed in [Engine parity](parity.md). The unim
   engine's policies with `culprit_checks::open_scan` and run the supplied registry with `culprit_checks::analyze`.
   A [native plugin](../crates/culprit-workspace/tests/check_analysis/plugin.rs) implements
   `culprit_core::Check` and joins the Workspace pipeline through `Workspace::with_check`.
+
+### Adding an incident
+
+A kind of incident is one declaration beside its rule. It has the limit, who can be responsible or why nobody can be
+named, whether it's the trouble of one database or of the whole server, which read shows it first and which rows of a long
+list that read brings, what the collector asks, how a later read shows that it's over, and the words. Nothing has a default,
+so a kind that leaves one of these out doesn't compile. One that was over at once, as a failed run, says with that how its
+time is found.
+
+An incident of one engine is a [`DeclaredIncident`](../crates/culprit-check-kit/src/declared_incident.rs):
+
+1. Put the declaration in a file of its own beside the row that shows the trouble, with what a case keeps of it. The read
+   in `opened_by` has to run by itself, as described below. `responsible` says who can be to blame, and `names` how the row
+   names each of them. If the server never says it, the kind is `Unnamed` with what is missing.
+2. Add the module, and one line in the engine's list of kinds: `diagnostic_incident.rs` or `evidence/incident.rs`. On SQL
+   Server, what a row of its operational reads shows goes into
+   [`original.rs`](../crates/engines/mssql/knowledge/src/diagnostic_signal/original.rs).
+3. Add a line to the `saved.jsonl` beside that list: what is saved of a case, a row that opens it and one just below the
+   limit. On SQL Server it also names the dataset that has these rows. One test tries all kinds with these lines, so a kind
+   needs no tests of its own for that.
+4. Write the English messages under a prefix that the engine owns in `dev/catalog-owners.toml`, such as `incident.mssql.`.
+5. Run `python3 -B dev/generated_bindings.py --write` and `python3 dev/catalog.py bundle --write`.
+6. Prove it with what the server says, as described below. The row of step 3 only tries the declaration against itself.
+
+An incident of all engines is a [`SharedIncident`](../crates/culprit-check-kit/src/shared_incident.rs). One about the
+hours of a statement is an [`HourIncident`](../crates/culprit-checks/src/work_share/incident.rs). Name it in
+[`shared_triggers!`](../crates/culprit-protocol/src/recipes/asked.rs), register it, and say in each engine's `questions.rs`
+what that engine asks and which of its reads shows it. Then run the two commands of step 5 for it too.
+
+A kind counts as proven once a test lets the collector run, causes the trouble and reads in the product who is
+responsible. [every_trouble.rs](../crates/culprit-workspace/src/source_host/tests/startup/acceptance/every_trouble.rs)
+causes each kind that all engines have, and its modules those that only one engine has. The kinds that still lack
+one stand in `without_a_proof.rs` with the reason. `dev/budgets.toml` counts them, so that list only gets shorter.
+
+A kind also has to open without anybody's help.
+[opens_by_itself.rs](../crates/culprit-workspace/src/source_host/tests/monitoring/opens_by_itself.rs) makes a plan with
+the standard schedule for each target that an engine has, and looks for the read that shows the kind first. A read that
+answers a question counts too, if the case that asks it opens. The kinds whose read doesn't run by itself stand in
+`not_scheduled.rs` with the reason, and `dev/budgets.toml` counts them too. The test believes the engine about which read
+shows a kind. It doesn't ask for each release of a server, so a read that is approved for one release counts.
+
+A kind of another engine than SQL Server is a [`Trouble`](../crates/culprit-read/src/scripted_trouble.rs) in the
+`troubles.rs` of the engine's provider, such as
+[PostgreSQL's](../crates/engines/postgres/provider/src/native_test_support/troubles.rs): what its server shows just below the
+limit, while the trouble lasts and after it, and what a person then reads. That server speaks the engine's own protocol, so
+the driver and the whole reader run. It refuses a statement that nobody has written an answer for, and the test names it.
+Take each answer from a real server. Where there is none, take it from the documentation of the database and name the page
+beside it. Then give the kind a line in
+[at_the_wire.rs](../crates/culprit-workspace/src/source_host/tests/startup/acceptance/every_trouble/at_the_wire.rs), which
+makes a test of it. The kinds of SQL Server have their tests in `seen_by_a_poll.rs`, for a poll, and
+`shown_by_a_report.rs`, for a record of the server.
+
+Such a test has the schedule of a user who configures nothing. As long as the read has no approved cost, that schedule
+doesn't ask it. The read then stands in `NOT_APPROVED`, its tests end without a result, and its kinds count as unproven. A
+test fails when somebody approves the read and leaves it there.
+
+Some evidence is new to the collector and takes more than this:
+
+| New | What it takes besides |
+|---|---|
+| Work that the hours of a statement don't have yet | A `HeavyMeasure`, and what the ledger calls it |
+| Something that a poll of all engines sees | A variant of `DiagnosticSignal` in Core, and its rule in `culprit-checks` |
+| A wait that only one engine has | A variant of `ActivityWaitClass` in Protocol |
+| A type of recorded row in Core | An arm in Core's `DiagnosticSourceKind` and in `DiagnosticOriginalCondition` |
+| A dataset of SQL Server whose rows open incidents | An `IncidentFamily`, and an arm in `incident_sample` and `explain_incident_row` |
+
+The [trials](../dev/new_incident_trial) add one incident of each sort to a copy of the repository, count the edits and
+leave out each one once. Every pull request runs them without a compiler. That proves that each step still finds its place,
+that the count holds, and that a forgotten rebuild of the messages fails. At its end it names the steps that it didn't try.
+CI's Lint compiles what all trials add at once, so a change to the form of a declaration that forgets a trial fails there.
+Only the full run lets the addition open in a running collector, and proves that each of those steps fails when somebody
+forgets it. No pull request does that, so run it after a change to a trial:
+`python3 -B dev/shared_check_trial.py <scratch folder> --of new_incident_trial/one_engine --build`, and the same for
+`all_engines`.
 
 ### Adding an engine
 

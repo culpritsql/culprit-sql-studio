@@ -1,11 +1,21 @@
 //! The original counters and their reset must survive the normal producer and signed row identity.
 
-use culprit_postgres_knowledge::replication_errors::{PostgresReplicationError, PostgresSubscriptionConflict};
+use culprit_postgres_knowledge::{
+    replication_errors::{PostgresReplicationError, PostgresSubscriptionConflict},
+    source_question::PostgresPrerequisite,
+    subscription_writers::{StoppedSubscription, SubscriptionWriters},
+};
 
 use super::owned_fixture::{Captured, capture_parent, specification};
 use super::*;
+use crate::postgres::captures::SUBSCRIPTION_WRITERS;
+use culprit_core::{ObservationBody, facts::EngineFact};
 use culprit_model::native_counters::NativeCounterSet;
-use culprit_protocol::{CollectionBudget, CollectionSubject, connection::ConnectionSpec};
+use culprit_pgwire_host::connect::Connector;
+use culprit_postgres_provider::native_test_support::actor::Actor;
+use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, connection::ConnectionSpec};
+
+const IMPORT: &str = "culprit-nightly-import";
 
 #[tokio::test]
 #[ignore = "requires dev/smoke-providers.py postgres-subscription-errors"]
@@ -29,6 +39,9 @@ async fn native_subscription_error_intervals() {
     assert_eq!(count("sync_error_count"), 0);
     let before_errors = count("apply_error_count");
     let before = captured.original_evidence();
+    let mut import = actor(&connector(&connection), IMPORT).await;
+    import.execute("BEGIN").await.unwrap();
+    import.execute("INSERT INTO replicated_orders VALUES (100)").await.unwrap();
     retry_failure(&connection, FixtureFailure::Apply, before_errors).await;
     let later = captured.followup(&connection, request.clone(), &CancellationToken::new()).await;
     let after = later.original_evidence();
@@ -53,6 +66,17 @@ async fn native_subscription_error_intervals() {
         (&interval.before.reference.capture, &interval.after.reference.capture),
         (&captured.manifest.capture, &later.manifest.capture)
     );
+    let writers = who_else_writes(&mut captured, &later, interval, &connection).await;
+    let [writer] = writers.sessions.as_slice() else { panic!("one transaction is open there: {writers:?}") };
+    assert_eq!(writer.session.id, import.identity.id);
+    assert_eq!(writer.client.application.as_deref(), Some(IMPORT));
+    assert!(writer.client.user.is_some(), "{writer:?}");
+    assert_eq!(writer.tables.names, ["public.replicated_orders"]);
+    let statement = writer.statement.as_ref().and_then(|statement| statement.shown_text()).unwrap();
+    assert!(statement.contains("INSERT INTO replicated_orders"), "{statement}");
+    assert!(writers.subscriptions.is_empty(), "the other subscription has a table of its own: {writers:?}");
+    // The initial copy needs a slot, and the server waits with that for every open transaction.
+    assert!(import.retire().await);
     let baseline = native_count(subscription(&later, "copy_sub"), "sync_error_count");
     retry_failure(&connection, FixtureFailure::InitialCopy, baseline).await;
     let copied = captured.followup(&connection, request.clone(), &CancellationToken::new()).await;
@@ -77,6 +101,54 @@ async fn native_subscription_error_intervals() {
     assert!(error_intervals(&after, &restricted_capture.original_evidence()).is_empty());
 }
 
+/// The question about a subscription that `shown` found stopped.
+pub(super) fn about(stopped: StoppedSubscription, basis: DiagnosticEvidenceRef, shown: &Captured) -> CollectionRequest {
+    let context = shown.source().source_read_context().unwrap();
+    let focus = SourceReadFocus {
+        basis: Box::new(basis),
+        target: context.target.clone(),
+        question: SUBSCRIPTION_WRITERS,
+        prerequisite: SourceReadPrerequisite::Postgres(PostgresPrerequisite::ObservedStoppedSubscription {
+            subscription: Box::new(stopped),
+        }),
+    };
+    let execution = SourceReadExecutionScope::from_context(SUBSCRIPTION_WRITERS, &context).unwrap();
+    CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) },
+        budget: CollectionBudget::default(),
+    }
+}
+
+/// The question of the incident, from the errors that the server counted to its answer.
+async fn who_else_writes(
+    captured: &mut Captured,
+    later: &Captured,
+    interval: &PostgresErrorInterval,
+    connection: &ConnectionSpec,
+) -> SubscriptionWriters {
+    let id = &subscription(later, &interval.subject).identity.qualifiers["subid"];
+    let stopped = StoppedSubscription::of(interval, id).expect("a row was in its way");
+    let request = about(stopped, interval.after.reference.clone(), later);
+    let answer = captured.followup(connection, request, &CancellationToken::new()).await;
+    let [row] = answer.records.as_slice() else { panic!("one row, not {}", answer.records.len()) };
+    let TelemetryRecord::Operational(row) = &row.record else { panic!("{row:?}") };
+    let ObservationBody::Engine(EngineFact::Postgres(fact)) = &row.body else { panic!("{row:?}") };
+    fact.subscription_writers().expect("the answer").clone()
+}
+
+fn connector(spec: &ConnectionSpec) -> Connector {
+    let roster = culprit_postgres_provider::native_test_support::inspection::roster();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
+    culprit_postgres_provider::native_test_support::inspection::connector(spec, owner).unwrap()
+}
+
+/// A session that may change something.
+async fn actor(connector: &Connector, application: &str) -> Actor {
+    let marker = format!("culprit_owned_{}", culprit_postgres_provider::native_test_support::owner());
+    Actor::open(connector, "culprit_smoke", &marker, application, &CancellationToken::new()).await.unwrap()
+}
+
 fn subscription<'a>(captured: &'a Captured, name: &str) -> &'a NativeCounterSet {
     captured
         .records
@@ -95,7 +167,9 @@ fn subscription<'a>(captured: &'a Captured, name: &str) -> &'a NativeCounterSet 
 // makes PostgreSQL produce another real failure between independently sealed collector reads.
 fn native_count(set: &NativeCounterSet, name: &str) -> u64 {
     let counter = set.counters.iter().find(|counter| counter.key == name).unwrap();
-    assert!(matches!(counter.reset, culprit_model::time::ResetMarker::At(_)));
+    // The server has no time of a reset until somebody resets the statistics, and the fixture does that for one of the two.
+    let was_reset = matches!(counter.reset, culprit_model::time::ResetMarker::At(_));
+    assert_eq!(was_reset, set.properties["subname"] == "copy_sub", "{counter:?}");
     counter.value.integer().unwrap()
 }
 
@@ -116,31 +190,18 @@ impl FixtureFailure {
     fn counter(self) -> &'static str {
         match self {
             Self::Apply => "apply_error_count",
-            Self::InitialCopy => "sync_error_count",
+            // From 19 on, tables have a counter of their own.
+            Self::InitialCopy => {
+                "coalesce(to_jsonb(s)->'sync_table_error_count',to_jsonb(s)->'sync_error_count')::bigint"
+            }
         }
     }
 }
 
-async fn retry_failure(spec: &culprit_protocol::connection::ConnectionSpec, failure: FixtureFailure, baseline: u64) {
-    let roster = culprit_postgres_provider::native_test_support::inspection::roster();
-    use culprit_pgwire_host::connect::INTERACTIVE;
-    use culprit_postgres_provider::native_test_support::{actor::Actor, owner};
-    let connector = {
-        let owner = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
-        culprit_postgres_provider::native_test_support::inspection::connector(spec, owner)
-    }
-    .unwrap();
-    let client = connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
-    let cancellation = CancellationToken::new();
-    let mut subscriber_control = Actor::open(
-        &connector,
-        "culprit_smoke",
-        &format!("culprit_owned_{}", owner()),
-        "culprit-subscription-fixture",
-        &cancellation,
-    )
-    .await
-    .unwrap();
+async fn retry_failure(spec: &ConnectionSpec, failure: FixtureFailure, baseline: u64) {
+    let connector = connector(spec);
+    let client = connector.connect_unsettled_for_test(culprit_pgwire_host::connect::INTERACTIVE).await.unwrap();
+    let mut subscriber_control = actor(&connector, "culprit-subscription-fixture").await;
     subscriber_control.execute(&format!("ALTER SUBSCRIPTION {} ENABLE", failure.subscription())).await.unwrap();
     let outcome =
         tokio::time::timeout(std::time::Duration::from_secs(30), wait_for_error(&client, failure, baseline)).await;
@@ -157,7 +218,7 @@ async fn wait_for_error(
 ) -> std::result::Result<(), tokio_postgres::Error> {
     let baseline = i64::try_from(baseline).unwrap();
     let query = format!(
-        "/* culprit */ SELECT {} FROM pg_catalog.pg_stat_subscription_stats WHERE subname=$1",
+        "/* culprit */ SELECT {} FROM pg_catalog.pg_stat_subscription_stats s WHERE s.subname=$1",
         failure.counter()
     );
     loop {

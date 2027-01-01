@@ -51,6 +51,7 @@ fn selected_row(at: &str) -> NativeRow {
         ("checked_wait_type", Val::Null),
         ("checked_wait_resource", Val::Null),
         ("work_database_id", Val::Int(7)),
+        ("work_database_name", Val::Text("shop".into())),
         ("work_elapsed_ms", Val::Int(250)),
         ("work_cpu_ms", Val::Int(120)),
         ("work_reads", Val::Int(10)),
@@ -63,6 +64,7 @@ fn selected_row(at: &str) -> NativeRow {
 fn ag_layout() -> NativeRow {
     NativeRow::of(&[
         ("hadr_enabled", Val::Int(1)),
+        ("names_visible", Val::Int(1)),
         ("lag_column", Val::Int(1)),
         ("primary_column", Val::Int(1)),
         ("distributed_column", Val::Int(1)),
@@ -204,7 +206,7 @@ async fn recovery_request(statement: &str) -> CollectionRequest {
     focus.database_writable = Some(false);
     focus.target = owner.target.clone();
     focus.partition = owner.partition.clone();
-    focus.epoch = owner.partition.native_epoch().unwrap().into();
+    focus.epoch = owner.partition.native_epoch().map(str::to_owned);
     focus.original.key = ActivityKey {
         session: NativeActivityIdentity { id: "42".into(), generation: "2020-01-01T04:00:00.0030000".into() },
         request: Some(NativeActivityIdentity { id: "0".into(), generation: "2020-01-01T05:59:00.0030000".into() }),
@@ -229,7 +231,7 @@ async fn recovery_request(statement: &str) -> CollectionRequest {
             at: focus.original_observed_at.clone(),
             observed_from: focus.original_observed_at.clone(),
             observed_until: focus.original_observed_at.clone(),
-            epoch: Some(focus.epoch.clone()),
+            epoch: focus.epoch.clone(),
             database_writable: focus.database_writable,
             scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::DefaultDatabaseConnections,
@@ -268,7 +270,7 @@ async fn recovery_request(statement: &str) -> CollectionRequest {
         target: focus.target.clone(),
         question: SourceReadQuestion::ReadableSecondaryRecovery,
         prerequisite: SourceReadPrerequisite::ObservedReadableSecondaryReader(
-            culprit_protocol::secondary_recovery::SecondaryReader { request: Box::new(focus) },
+            culprit_protocol::secondary_recovery::SecondaryReader { request: Box::new(focus), seen: None },
         ),
     };
     let execution = SourceReadExecutionScope::from_context(request_focus.question, &context).unwrap();
@@ -339,7 +341,7 @@ async fn read_recovery(
             };
             assert_eq!(source.finish().await?, SourceCompletion::Verified);
             assert_eq!(source.query_count(), 14);
-            Ok((**point).clone())
+            Ok(point.0.clone())
         }
         Err(error) => Err(error),
     };
@@ -407,7 +409,7 @@ async fn recovery_focus_and_execution_validate_mssql_sessions_statement_identity
         let CollectionSelection::SourceRead { focus, execution } = &mut selected.selection else { panic!() };
         let SourceReadExecutionScope::Local(scope) = execution.as_mut() else { panic!() };
         let SourceReadPrerequisite::ObservedReadableSecondaryReader(
-            culprit_protocol::secondary_recovery::SecondaryReader { request },
+            culprit_protocol::secondary_recovery::SecondaryReader { request, .. },
         ) = &mut focus.prerequisite
         else {
             panic!()
@@ -432,7 +434,7 @@ async fn recovery_focus_and_execution_validate_mssql_sessions_statement_identity
                 focus.question =
                     SourceReadQuestion::Mssql(culprit_mssql_portable::capture::MssqlQuestion::WorkerStarvation)
             }
-            "role" => scope.database_writable = true,
+            "role" => scope.database_writable = Some(true),
             "target" => scope.target.database = "unrelated".into(),
             _ => unreachable!(),
         }

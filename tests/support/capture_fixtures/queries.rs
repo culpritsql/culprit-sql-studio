@@ -12,6 +12,7 @@ use culprit_model::{
     waits::WaitClass,
     workload::StatementOrigin,
 };
+use culprit_mssql::read_sources::query_store::QUERY_STORE;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::query_definitions::{NativeDefinitionIdentity, PlanDefinition, QueryDefinition};
 use culprit_protocol::{
@@ -26,15 +27,17 @@ pub fn source() -> CollectionDescription {
 fn history_source(engine: culprit_model::EngineId) -> CollectionDescription {
     let (mut manifest, _) = fixture();
     let CollectionTarget::Database(database) = &mut manifest.source.target else { panic!("database fixture") };
-    database.engine = engine;
-    manifest.source.source = "native-history-fixture".into();
+    database.engine = engine.clone();
+    // Only SQL Server has such a history, so there is no name to take for another engine.
+    let name = if engine == engine_ids::MSSQL { QUERY_STORE.id } else { "native-history-fixture" };
+    manifest.source.source = name.into();
     manifest.source.observation = SourceObservation::QueryHistory(QueryHistoryDescription {
         recording: culprit_protocol::IntervalRecording::Throughout,
         query_ids: culprit_protocol::QueryIdGeneration::InTarget,
         acquisition_owner: None,
         population_catalog: Some(culprit_protocol::runtime_population::NativeRuntimePopulationCatalog {
             membership: culprit_model::workload::RuntimePopulationMembership::NativeCatalog,
-            source: "native-history-fixture".into(),
+            source: name.into(),
             partitioned: false,
             requires_selection: false,
             populations: Vec::new(),

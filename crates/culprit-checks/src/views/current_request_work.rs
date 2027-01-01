@@ -1,9 +1,14 @@
 //! One original request and its native measurements. No later statement may supply missing SQL.
 use super::focused_request::Status;
 use culprit_check_kit::request_work::{ExplainRequestWork, RequestWorkGuidance};
-use culprit_model::{Error, Result, derived_diagnosis::DerivedClaimKind, locate_error, t};
+use culprit_model::{
+    Error, Result,
+    derived_diagnosis::{DerivedClaimKind, DerivedParticipantRole as Role},
+    locate_error, t,
+};
 use culprit_model::{i18n::ReportText, message, plan::DefinitionPayload};
-use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation;
+use culprit_protocol::activity::{ActivityRequestFocus, NativeSessionDetails, RequestPoint};
+use culprit_protocol::derived_diagnosis::{explanation::IncidentExplanation, participants::DerivedParticipant};
 use culprit_protocol::{
     NativeReadContext,
     reports::current_request_work_report::CurrentRequestWorkEntry,
@@ -18,7 +23,7 @@ pub fn entry(
     work: &(impl RequestWorkEvidence + ExplainRequestWork),
     observation_key: &str,
 ) -> Result<CurrentRequestWorkEntry> {
-    let point = RequestWorkPoint::for_database(context, work)
+    let point = RequestWorkPoint::in_context(context, work)
         .ok_or_else(|| locate_error!(Error::invalid(t!("view.current_request_work.invalid"))))?;
     let details = work.explain_request_work();
     let title =
@@ -74,22 +79,25 @@ pub fn report(
     })
 }
 
-pub fn incident(report: CurrentRequestWorkReport, key: &str) -> IncidentExplanation {
-    let mut explanation = report
-        .entries
-        .iter()
-        .find(|entry| entry.observation_key == key)
-        .map(|entry| {
-            IncidentExplanation::words(
-                DerivedClaimKind::Observed,
-                &entry.explanation,
-                &entry.investigation,
-                &entry.verify,
-            )
-        })
-        .unwrap_or_default();
+/// `asked` is the request as the poll saw it that led to this read. The read has the statement, which no poll asks for.
+pub fn incident<N: NativeSessionDetails, L>(
+    report: CurrentRequestWorkReport,
+    key: &str,
+    asked: Option<&ActivityRequestFocus<RequestPoint<N, L>>>,
+) -> Result<IncidentExplanation> {
+    let entry = report.entries.iter().find(|entry| entry.observation_key == key);
+    let words = |entry: &CurrentRequestWorkEntry| {
+        IncidentExplanation::words(DerivedClaimKind::Observed, &entry.explanation, &entry.investigation, &entry.verify)
+    };
+    let mut explanation = entry.map(words).unwrap_or_default();
+    if let Some((entry, focus)) = entry.zip(asked) {
+        let (role, at, receipt) = ([Role::Affected], &focus.original_observed_at, focus.parent.clone());
+        let mut request = DerivedParticipant::from_activity(&focus.original, role, at, None, receipt);
+        request.add_missing_text(&entry.statement);
+        explanation.participants.add(request)?;
+    }
     explanation.add_limits(report.limitations);
-    explanation
+    Ok(explanation)
 }
 
 fn limitations(
@@ -117,3 +125,6 @@ fn limitations(
     limitations.extend(guidance.stages);
     limitations
 }
+
+#[cfg(test)]
+mod tests;

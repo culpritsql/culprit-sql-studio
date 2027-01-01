@@ -1,11 +1,11 @@
 //! The profile, the budget and the ownership of a read of one cache entry.
-use super::{Captured, Scripted, given_by_core, scripted};
+use super::{Scripted, scripted};
 use crate::resources::test_support::{FakeRead, replace};
 use crate::value::{Rec, Val};
 use crate::{capture_budgets::bounded, read::ReadSession};
 use culprit_model::{Counter, Result};
+use culprit_mssql_knowledge::plan_cache::memory::CacheEntryMemoryFocus;
 use culprit_mssql_knowledge::plan_cache::reads::cache_entry_memory::fixture::{AT, focus, native_rows};
-use culprit_mssql_knowledge::{capture_recipes::CaptureRead, plan_cache::memory::CacheEntryMemoryFocus};
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, SourceShutdown};
 
 fn replies(final_rows: Vec<Rec>, final_owner: Rec) -> Vec<crate::read::ReadResult<Vec<Rec>>> {
@@ -27,16 +27,6 @@ fn replies(final_rows: Vec<Rec>, final_owner: Rec) -> Vec<crate::read::ReadResul
 }
 
 const RECIPE: &str = "mssql.cache-entry-memory";
-
-/// The entry belongs to the database of the grants' fixtures, so those answer for the server too.
-pub(in crate::telemetry) async fn script(read: &CaptureRead) -> Vec<Captured> {
-    let server = (
-        "Azure SQL Database".to_owned(),
-        replies(native_rows(), culprit_mssql_knowledge::plan_cache::reads::grants::fixture::authority(AT)),
-    );
-    let captured = super::capture(read, focus().await, &CollectionSubject::Database, server, |_| Vec::new()).await;
-    vec![Captured { sources: given_by_core(read), ..captured }]
-}
 
 fn capture(
     io: FakeRead,

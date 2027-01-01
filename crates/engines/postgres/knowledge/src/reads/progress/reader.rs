@@ -14,6 +14,7 @@ use crate::{
 };
 use culprit_model::{
     Error, ErrorCode, Result, StateSourceCoverage,
+    coverage::{SourcePart, WhyPartial},
     identity::{FocusedRequestBinding, FocusedRequestMembership},
 };
 use culprit_protocol::text_query::QueryRead;
@@ -60,11 +61,18 @@ impl NativeProgress {
         };
         let coverage = match unavailable {
             Some(failure) => StateSourceCoverage::unavailable(source.into(), failure, None),
-            None => StateSourceCoverage::observed(
-                source.into(),
-                records,
-                matches!(&self, Self::CurrentWork(_)) && records != 0 && context.has_qualified_local_owner(),
-            ),
+            None => {
+                let has_all = matches!(&self, Self::CurrentWork(_)) && records != 0;
+                let why = match binding {
+                    _ if has_all && context.has_qualified_local_owner() => None,
+                    _ if has_all => Some(WhyPartial::UnknownServer),
+                    FocusedRequestBinding::ParticipantMissing | FocusedRequestBinding::ParticipantChanged => {
+                        Some(WhyPartial::RequestsGone)
+                    }
+                    _ => Some(WhyPartial::OnlyAsked),
+                };
+                StateSourceCoverage::collected(source.into(), records).with_part(why.map(SourcePart::Because))
+            }
         };
         let outcome = FocusedRequestOutcome { binding, membership };
         match self {

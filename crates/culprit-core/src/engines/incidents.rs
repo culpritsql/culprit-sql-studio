@@ -42,10 +42,13 @@ where
     (engine, Own::focused_lock_guidance)
 }
 
+/// The row that an incident is told by, as its original and its place in there.
+type ExplainedRow<'a> = (&'a NativeProjection<'a>, usize);
+
 struct IncidentDatasets {
     engine: EngineId,
     validate: fn(NativeDataset, Option<&Observation>) -> Result<()>,
-    explain: fn(NativeDataset, &NativeProjection<'_>, usize, RetainedAccess<'_>) -> Result<Explanation>,
+    explain: fn(NativeDataset, ExplainedRow<'_>, Option<&Observation>, RetainedAccess<'_>) -> Result<Explanation>,
 }
 
 impl IncidentDatasets {
@@ -71,11 +74,11 @@ where
             let own = Option::<Own::Dataset>::from(dataset).ok_or_else(|| locate_error!(invalid()))?;
             Own::validate_incident_row(own, point)
         },
-        explain: |dataset, original, position, access| {
+        explain: |dataset, (original, position), opened, access| {
             let own = Option::<Own::Dataset>::from(dataset).ok_or_else(|| locate_error!(invalid()))?;
             let point = original.records().get(position).and_then(|row| row.row().record.operational());
             let receipt = original.reference(position)?;
-            Own::explain_incident_row(own, point, &receipt, |kind| {
+            Own::explain_incident_row(own, point, opened, &receipt, |kind| {
                 let made = operational_reports::explain_original(EngineReportKind::from(kind), original, access)?;
                 Option::<Own::Report>::from(made).ok_or_else(|| locate_error!(invalid()))
             })
@@ -91,15 +94,16 @@ pub(crate) fn validate_dataset(engine: &EngineId, dataset: NativeDataset, point:
     }
 }
 
+/// `opened` is the row that opened the incident, if that was an earlier one.
 pub(crate) fn explain_dataset(
     engine: RetainedAccess<'_>,
     dataset: NativeDataset,
-    original: &NativeProjection<'_>,
-    position: usize,
+    row: ExplainedRow<'_>,
+    opened: Option<&Observation>,
 ) -> Result<Explanation> {
     culprit_model::record_native_lookup();
     match IncidentDatasets::of(&engine.owner().id()) {
-        Some(own) => (own.explain)(dataset, original, position, engine),
+        Some(own) => (own.explain)(dataset, row, opened, engine),
         None => Ok(Explanation::default()),
     }
 }
@@ -115,7 +119,7 @@ mod tests {
     use crate::test_support::captures;
     use culprit_model::EngineId;
     use culprit_model::error_detail::DeliveryProblem;
-    use culprit_mssql_portable::capture::MssqlDataset;
+    use culprit_mssql::dataset::MssqlDataset;
     use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset;
     use culprit_postgres_knowledge::source_question::PostgresDataset;
 

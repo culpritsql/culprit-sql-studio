@@ -12,7 +12,7 @@ use culprit_protocol::DatasetFields;
 use crate::{
     catalog::{self, ForeignKeyRow, IndexOrigin, ObjectKind, SchemaRow},
     invalid,
-    reads::{FileDataset, Read},
+    reads::{FileDataset, Read, SqliteDataset},
     scan,
     selected::accepts_catalog_kind,
     session::NativeRow,
@@ -133,7 +133,16 @@ impl RecordedRow<'_> {
         }
         let row = catalog::foreign_key_row(
             &table,
-            &self.cells(&["id", "sequence", "parent_table", "column", "parent_column", "on_delete", "on_update"]),
+            &self.cells(&[
+                "id",
+                "sequence",
+                "parent_table",
+                "column",
+                "parent_column",
+                "on_delete",
+                "on_update",
+                "match",
+            ]),
         )?;
         row.is_valid().then_some(row).ok_or_else(invalid)
     }
@@ -145,7 +154,7 @@ impl RecordedRow<'_> {
 
 /// Each position refers to the authenticated row in the same original. Missing
 /// portable prerequisites leave that part of the catalog partial.
-pub fn project<'a, Native: PartialEq>(
+pub fn project<'a, Native: PartialEq + From<SqliteDataset>>(
     dataset: &DatasetFields<Native>,
     rows: impl IntoIterator<Item = Option<RecordedRow<'a>>>,
 ) -> Result<Option<Projection>> {
@@ -220,7 +229,7 @@ mod tests {
         .into();
         let project_table = |properties: &std::collections::BTreeMap<String, String>| {
             project(
-                &DatasetFields::<()>::Tables,
+                &DatasetFields::<SqliteDataset>::Tables,
                 [Some(RecordedRow { identity: &identity, kind: "table", properties })],
             )
         };

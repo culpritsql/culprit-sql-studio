@@ -209,6 +209,7 @@ impl Fixture {
             profile: None,
             definitions: None,
             statements: None,
+            when_busy: Default::default(),
         }
     }
 

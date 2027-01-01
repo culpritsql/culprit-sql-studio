@@ -1,9 +1,11 @@
 //! Page-target explanations reference observed waiters and metadata. They never assert transient latch ownership.
+use culprit_check_kit::presentation::statement::how_to_find_the_name;
 use culprit_model::Counter;
 use culprit_model::i18n::ReportText;
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
+    request_code::NameLookup,
 };
 use culprit_protocol::activity::{ActivityLock, ActivityWaitOwner, NativeSessionDetails, RequestPoint};
 use std::collections::BTreeSet;
@@ -12,8 +14,9 @@ use culprit_model::{
     Error, Result, SourceOutcome, SourceState, format, key, locate_error, t, wait_resources::WaitResourceKind,
 };
 
+use super::writers::PageWriterTargetState;
 use super::{
-    MAX_PAGE_WAIT_OBSERVATIONS, MssqlPageTaskWait, PageIndexOperationRelation, PageIndexOperations,
+    MAX_PAGE_WAIT_OBSERVATIONS, MappedPageTarget, MssqlPageTaskWait, PageIndexOperationRelation, PageIndexOperations,
     PageTargetIdentityBasis, PageWaitObservation, PageWaitRecheck, PageWaitRelation, PageWaitRequest,
     PageWaitRequestState, PageWaitResolution, PageWaitTargetKind, busy_page::PageContent,
 };
@@ -301,12 +304,12 @@ fn render<Request: PageWaitRequest>(
         if let Some(object) = &target.object {
             details.push(object_detail(object));
         }
+        details.extend(target.object_lookup.as_ref().into_iter().flat_map(unnamed_object));
         if let Investigation::Content { explained, .. } = &case.investigation {
             details.push(explained.clone());
         }
-    } else if let Some(content) = observation.content() {
-        details.push(content.explain());
-        details.extend(observation.how_owner_is_known(&content));
+    } else if let Some(page) = read_once(observation) {
+        details.extend(page);
     } else {
         details.push(Message::catalog(unresolved_message(observation.resolution), &[]));
     }
@@ -437,6 +440,15 @@ fn render_index_point(details: &mut Vec<Message>, point: &IndexPoint, wait: Wait
     }
 }
 
+/// What a page is that was read only once, and how anybody knows it.
+fn read_once<Request>(observation: &PageWaitObservation<Request>) -> Option<Vec<Message>> {
+    let content = observation.content()?;
+    let mut details = vec![content.explain()];
+    details.extend(observation.object_lookup().map(how_to_find_the_name));
+    details.extend(observation.how_owner_is_known(&content));
+    Some(details)
+}
+
 fn object_detail(object: &culprit_mssql_portable::reports::page_waits::PageWaitObject) -> Message {
     if let Some(index) = &object.index_name {
         message!(
@@ -448,6 +460,28 @@ fn object_detail(object: &culprit_mssql_portable::reports::page_waits::PageWaitO
     } else {
         message!("view.page_waits.target.object", schema = object.schema.as_str(), object = object.name.as_str())
     }
+}
+
+/// What a login learns that may not see the object of the page.
+fn unnamed_object(lookup: &NameLookup) -> [Message; 2] {
+    [message!("view.page_waits.page.unknown"), how_to_find_the_name(lookup)]
+}
+
+/// How anybody knew that it's still the same page, if the login sees no more of its object than its number.
+fn known_by_numbers(
+    target: &MappedPageTarget,
+    found: Option<PageWriterTargetState>,
+) -> impl Iterator<Item = ReportText> {
+    let said = target.object_lookup.as_ref().filter(|_| found == Some(PageWriterTargetState::CurrentMapped));
+    let said = said.and_then(|lookup| {
+        let numbers = message!(
+            "view.page_waits.page.numbers",
+            object = MessageValue::Digits(target.header.object_id.as_deref()?.into()),
+            index = MessageValue::Digits(target.header.index_id.as_deref()?.into())
+        );
+        Some([numbers, how_to_find_the_name(lookup)])
+    });
+    said.into_iter().flatten().map(ReportText::from)
 }
 
 fn kind_message(kind: PageWaitTargetKind) -> &'static str {

@@ -5,8 +5,8 @@ use crate::telemetry::{
     StateSnapshotDescription, TelemetryRecord,
 };
 use culprit_model::{CaptureIdentity, SourceContinuity, StateSourceCoverage, identity::SessionLifecycle};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::request_work::page_waits::{MssqlPageTaskWait, PageTargetScope, focus};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{NativeReadContext, NativeRecordIdentity, activity::ActivityRequestFocus};
 
 /// The same request under the host's session and lock types.
@@ -72,7 +72,7 @@ fn writer_session_authority_requires_both_waiter_and_every_candidate_generation(
             else {
                 panic!("Activity")
             };
-            native.epoch = Some(original.epoch.clone());
+            native.epoch = original.epoch.clone();
             native.database_writable = original.database_writable;
             native.at = original.original_observed_at.clone();
             native.observed_from = native.at.clone();

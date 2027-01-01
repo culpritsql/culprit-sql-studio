@@ -1,4 +1,5 @@
 use crate::instance::fixture::{epoch, metadata};
+use crate::reads::Answers;
 use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadResult;
 
@@ -13,7 +14,7 @@ pub fn ag(at: &str) -> NativeRow {
 pub fn selected(at: &str) -> NativeRow {
     replace(
         &crate::activity::reads::held::current_request_work_fixture::point(at),
-        &[("updateability", Val::Text("READ_ONLY".into()))],
+        &["updateability", "work_updateability"].map(|role| (role, Val::Text("READ_ONLY".into()))),
     )
 }
 
@@ -34,6 +35,34 @@ pub fn redo_row(at: &str) -> NativeRow {
         ("reader_session_id", Val::Int(42)),
         ("reader_generation", Val::Text("2020-01-01T04:00:00.0030000".into())),
     ])
+}
+
+/// A poll of the secondary that finds the request which reads there, and what the redo waits for. Only a primary can be
+/// written to, so the database says here itself what it is. After the poll of a whole server, the answer about the work of
+/// the request says it, so that one is here too.
+pub fn recordings() -> Vec<Answers> {
+    use crate::activity::reads::held::current_request_work_fixture::{self, running};
+    const AT: &str = "2020-01-01T06:00:00Z";
+    let role = ("updateability", Val::Text("READ_ONLY".into()));
+    let plan = replace(&current_request_work_fixture::cache(AT, 4), std::slice::from_ref(&role));
+    let database = replace(&crate::backup_history::fixture::local(3, AT), &[role]);
+    let mut answers = running("READ_ONLY");
+    answers.extend([
+        (&["AS catalog_database_id,sd.name AS catalog_database_name"] as &[_], vec![database]),
+        (&["hadr_enabled"], vec![crate::replication::reads::fixture::layout(Val::Int(1), 1)]),
+        (&["recovery_observed_at"], vec![ag(AT)]),
+        (&["redo_session_id"], vec![redo_row(AT)]),
+        (&["@targets xml"], vec![selected(AT)]),
+        (&["sys.dm_exec_text_query_plan"], vec![current_request_work_fixture::text_only(&plan)]),
+        (&["sys.dm_exec_query_stats"], current_request_work_fixture::runs_in(&plan)),
+    ]);
+    // The server has groups, and this database is in none of them. Somebody set it to read-only.
+    let mut no_secondary = answers.clone();
+    let about_the_replica =
+        |asks: &[&str]| ["recovery_observed_at", "redo_session_id"].iter().any(|one| asks.contains(one));
+    no_secondary.retain(|(asks, _)| !about_the_replica(asks));
+    no_secondary.push((&["recovery_observed_at"], vec![]));
+    vec![answers, no_secondary]
 }
 
 pub fn replies() -> Vec<ReadResult<Vec<NativeRow>>> {

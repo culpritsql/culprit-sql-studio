@@ -1,11 +1,15 @@
 //! Allocations in PostgreSQL's main shared-memory segment (13+), not private backend or dynamic shared memory.
 //! The native name/offset tuple is namespaced by the observed postmaster epoch; it is not a host or query owner.
 //! Anonymous and free allocations retain their native NULLs rather than acquiring guessed component names.
-//! Access is restricted by default to superusers/pg_read_all_stats; permission failures remain explicit.
+//! Only a superuser may read them, and `pg_read_all_stats` since 15. An answer without them names the missing right.
 //! https://www.postgresql.org/docs/current/view-pg-shmem-allocations.html
-use crate::row_helpers::{flag_strict, invalid, text};
+use crate::{
+    family::rights::ALL_STATS,
+    row_helpers::{flag_strict, invalid, text},
+};
 use culprit_model::{
     Error, ErrorCode, MeasurementScope, NativeIdentity, Result,
+    error::{DeclaredRight, SourceRefusal},
     measurement::CounterUnit,
     native_counters::{NativeCounterSample, NativeCounterSet},
     plan::digest,
@@ -33,12 +37,19 @@ pub fn supported(version: u32) -> bool {
     version >= MIN_VERSION
 }
 
+/// What a login needs that isn't a superuser. Before 15 the server gives both to nobody, `pg_read_all_stats` included, and
+/// whoever may use a view still needs the right to call its function.
+/// https://github.com/postgres/postgres/blob/REL_14_STABLE/src/backend/catalog/system_views.sql
+pub fn rights(version: u32) -> &'static [DeclaredRight] {
+    const BOTH: &str =
+        "SELECT ON pg_catalog.pg_shmem_allocations + EXECUTE ON FUNCTION pg_catalog.pg_get_shmem_allocations()";
+    const BEFORE_15: &[DeclaredRight] = &[DeclaredRight::everywhere(BOTH)];
+    if version < 150_000 { BEFORE_15 } else { ALL_STATS }
+}
+
 pub fn access_sql() -> String {
     format!(
-        "SELECT
-        ((SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname=current_user)
-         OR pg_catalog.pg_has_role(current_user,'pg_read_all_stats','USAGE'))
-        AND pg_catalog.has_table_privilege(current_user,'{NATIVE_OBJECT}','SELECT')
+        "SELECT pg_catalog.has_table_privilege(current_user,'{NATIVE_OBJECT}','SELECT')
         AND pg_catalog.has_function_privilege(current_user,'pg_catalog.pg_get_shmem_allocations()','EXECUTE') AS can_read"
     )
 }
@@ -47,11 +58,8 @@ pub fn decode_access(row: &impl NativeRow) -> Result<Access> {
     Ok(if flag_strict(row, "can_read")? { Access::Available } else { Access::Restricted })
 }
 
-pub fn permission_error() -> Error {
-    Error::new(
-        ErrorCode::PermissionDenied,
-        culprit_model::t!("provider.postgres.shared_memory_allocations.permission_required"),
-    )
+pub fn permission_error(version: u32) -> Error {
+    SourceRefusal::missing_right(rights(version)).into_error()
 }
 
 /// One native projection serves the independent snapshot read and the InstanceOperational UNION.

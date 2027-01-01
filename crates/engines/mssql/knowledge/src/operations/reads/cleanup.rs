@@ -1,25 +1,147 @@
 //! Cleanup observations must retain their original authority and process through final verification.
 use crate::activity::profile::ActivityBinding;
+use crate::capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses};
 use crate::cleanup::capture::CleanupRead;
 use crate::cleanup::capture::CleanupRow;
+use crate::dataset::PlainSubject;
 use crate::facts::{MssqlFact, snapshot::SnapshotSample};
 use crate::local_source::Context;
+use crate::local_source::Detail;
+use crate::operations::reads::version_store::persistent;
 use crate::operations::reads::{open_transactions, version_store};
 use crate::operations::transactions::{MssqlCleanupHorizon, oldest_open_transaction};
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::reads::Answers;
+use crate::reads::{
+    Cost, DeclaredRecipe, Hidden, Lacking, OnStandby, OwnRead, PartWithRights, ReadId, Recipe, Repeats, WithoutRights,
+};
 use crate::resources::sample::{ResourcePoint, ResourceSample};
+use crate::rights;
 use crate::row::invalid_data;
+use crate::safety::{Admission, DeclaredSql};
 use crate::session::FrozenDeclaration;
 use crate::session::FrozenRequest;
 use crate::session::Opening;
 use crate::session::SqlServerSession;
 use crate::sources;
-use culprit_model::{ObservationBounds, SharedResourceKind, StateSourceCoverage, locate_error};
+use culprit_model::{
+    NativeActivityIdentity, ObservationBounds, SharedResourceKind, SourceFailure, StateSourceCoverage, locate_error,
+};
 use culprit_model::{Result, Source};
 use culprit_model::{error_detail::DeliveryProblem, resources::OpenTransaction};
 use culprit_protocol::{
-    CollectionStop, CollectionTarget, DatasetFields, NativeReadContext, SourcePartition, StateSnapshotDescription,
-    captured_snapshot::OperationalSource, source_observation::CollectionSource,
+    CollectionBudget, CollectionStop, CollectionTarget, DatasetFields, RecipePurpose, SourcePartition,
+    StateSnapshotDescription, captured_snapshot::OperationalSource, recipes::RecipeSubject,
+    source_observation::CollectionSource,
 };
+
+/// What holds old row versions back, and how much room they take.
+pub struct Cleanup;
+
+/// The other sources still answer a login that has no role on the server.
+pub(crate) const OPEN_TRANSACTIONS_IN_A_POOL: PartWithRights = PartWithRights {
+    rights: rights::TRANSACTIONS,
+    hides: &[
+        Hidden::View("sys.dm_tran_active_transactions"),
+        Hidden::View("sys.dm_tran_database_transactions"),
+        Hidden::View("sys.dm_tran_session_transactions"),
+        Hidden::View("sys.dm_tran_active_snapshot_database_transactions"),
+    ],
+    lacks: &[Lacking::RowsOf(sources::OPEN_TRANSACTIONS.name)],
+};
+pub(crate) const PERSISTENT_VERSIONS_IN_A_POOL: PartWithRights = PartWithRights {
+    rights: rights::PERSISTENT_VERSIONS_IN_A_POOL,
+    hides: &[Hidden::View("sys.dm_tran_persistent_version_store_stats")],
+    lacks: &[Lacking::RowsOf(sources::PERSISTENT_VERSION_STORE.name)],
+};
+
+impl DeclaredRecipe for Cleanup {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.cleanup"),
+        version: 5,
+        purpose: RecipePurpose::Baseline,
+        subjects: &[RecipeSubject::Database],
+        editions: crate::platform::CATALOG_EDITIONS,
+        rights: rights::STATE,
+        without_rights: WithoutRights::Refused,
+        parts: &[OPEN_TRANSACTIONS_IN_A_POOL, PERSISTENT_VERSIONS_IN_A_POOL],
+        limit: CaptureLimit::Source(bounded_budget),
+        // The highest number of the measured releases, at any size.
+        cost: Cost::Measured(Uses {
+            workers: AtMost(1),
+            data_reads: AtMost(152),
+            log_writes: AtMost(0),
+            memory_grants: AtMost(0),
+            ..Uses::UNMEASURED
+        }),
+        repeats: Repeats::AsForEveryEngine,
+        on_standby: OnStandby::Answers,
+        builtin_safety: true,
+        measured_profile: true,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Authority),
+            statements: |_, _| {
+                let mut statements = statements();
+                statements.push(crate::session::CLOCK.to_owned());
+                Ok(statements)
+            },
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        use crate::row::{NativeRow, Val, replace};
+        // Open for half an hour, so it opens an incident.
+        let began = ("transaction_generation", Val::Text("2020-01-01T07:30:00.1533333".into()));
+        vec![vec![
+            (&[open_transactions::OLDEST], vec![replace(&open_transactions::fixture::row(), &[began])]),
+            (&[version_store::SQL], vec![version_store::fixture::row()]),
+            (&[persistent::LAYOUT], vec![persistent::fixture::layout(3, 16, 1, 1)]),
+            (&["is_accelerated_database_recovery_on AS int) AS adr"], vec![NativeRow::of(&[("adr", Val::Int(1))])]),
+            (&[persistent::STATISTICS], vec![persistent::fixture::row()]),
+        ]]
+    }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!([
+            { "dataset": "cleanup" },
+            { "oldest_confirmed": { "session": { "id": "42" }, "transaction": { "id": "9007199254740993" } } },
+        ])
+    }
+}
+
+impl OwnRead for Cleanup {
+    const SELECTS: Selects = Selects::Dataset(DatasetFields::Cleanup);
+    const SOURCES: &'static [&'static str] =
+        &[sources::OPEN_TRANSACTIONS.name, sources::VERSION_STORE.name, sources::PERSISTENT_VERSION_STORE.name];
+    const READER: Reader = Reader::Cleanup;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
+}
+
+/// What the three families ask. The operational read of a database asks the same.
+pub(crate) fn statements() -> Vec<String> {
+    vec![
+        open_transactions::OLDEST.to_owned(),
+        version_store::SQL.to_owned(),
+        persistent::LAYOUT.to_owned(),
+        persistent::adr_query(),
+        persistent::STATISTICS.to_owned(),
+    ]
+}
+
+fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+    const MAX_PAGE_BYTES: u32 = 32 * 1024;
+    CollectionBudget {
+        max_snapshot_rows: requested.max_snapshot_rows.min(MAX_RECORDS),
+        page_rows: requested.page_rows.min(MAX_RECORDS),
+        page_bytes: requested.page_bytes.min(MAX_PAGE_BYTES),
+        total_bytes: requested.total_bytes.min(MAX_PAGE_BYTES),
+        max_pages: requested.max_pages.min(MAX_RECORDS),
+        max_queries: requested.max_queries.min(MAX_READER_QUERIES),
+        statement_timeout_ms: requested.statement_timeout_ms.min(1_000),
+        total_timeout_ms: requested.total_timeout_ms.min(15_000),
+        ..requested.clone()
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum CleanupFamily {
@@ -82,9 +204,9 @@ pub struct RetainedCleanup<'a> {
 }
 
 impl<'a> RetainedCleanup<'a> {
-    /// A dedicated read names the instance that answered and its epoch even if every point is missing, or says like
-    /// [`cleanup_read_context`] that Azure SQL Database told neither. A database Operational read can also carry other
-    /// sources.
+    /// A dedicated read names the instance that answered and its epoch even if every point is missing. Of a database in
+    /// Azure it can also know less, see [`Context::require_database`]. Its transactions are still
+    /// those of this database at that time. A database Operational read can also carry other sources.
     pub fn from_snapshot<D>(
         target: &CollectionTarget,
         partition: &SourcePartition,
@@ -93,7 +215,7 @@ impl<'a> RetainedCleanup<'a> {
     ) -> Result<Self> {
         let eligible = match snapshot.dataset {
             DatasetFields::Cleanup => {
-                (knows_only_its_database(target, partition)
+                (is_known_by_its_database(target, partition)
                     || crate::dataset::IncidentFamily::Cleanup.qualify(target, partition).is_ok())
                     && snapshot.sources.iter().all(|entry| CleanupFamily::declared(&entry.source).is_some())
             }
@@ -236,9 +358,11 @@ impl FrozenDeclaration for Capture {
         require_cleanup_owner(&context)?;
         if let Some(approval) = &self.profile {
             approval.check_release(context.activity.edition, context.activity.major)?;
-            approval
-                .guard()
-                .bind_native(&cleanup_read_context(&context, &context.activity.at)?, context.connection_generation())?;
+            approval.guard().bind_server(
+                &context.sessions_read(&context.activity.at)?,
+                context.unplaced().as_ref(),
+                context.connection_generation(),
+            )?;
         }
         let mut records = Vec::new();
         let mut sources = Vec::new();
@@ -250,12 +374,15 @@ impl FrozenDeclaration for Capture {
             let source = family.source().name.to_owned();
             let coverage = match family.read(io).await {
                 Ok(Some(row)) => {
-                    let coverage = StateSourceCoverage::observed(source, 1, row.complete_scope(context.database_wide));
+                    let sees_everybody = row.is_of_everybody(context.database_wide);
+                    let coverage = StateSourceCoverage::collected(source, 1)
+                        .with_part(row.part())
+                        .with_failure((!sees_everybody).then(|| SourceFailure::missing(family.source().needs)));
                     records.push(row);
                     coverage
                 }
                 Ok(None) => StateSourceCoverage::not_applicable(source),
-                Err(error) => crate::session::source_failure(source, error, crate::rights::STATE)?,
+                Err(error) => crate::session::source_failure(source, error, family.source().needs)?,
             };
             sources.push(coverage);
         }
@@ -263,7 +390,10 @@ impl FrozenDeclaration for Capture {
         if ObservationBounds::new(&context.activity.at, &until).is_none() {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let read = CleanupRead { context: cleanup_read_context(&context, &until)?, sources, observations: records };
+        let saved = context.sessions_read(&until)?;
+        let hidden = context.hides(&context, &sessions(&records), &saved.partition)?;
+        let sources = sources.into_iter().map(|source| hidden.mark(source)).collect();
+        let read = CleanupRead { context: saved, sources, observations: records };
         self.observed = Some((context, until));
         Ok(read)
     }
@@ -277,44 +407,38 @@ impl FrozenDeclaration for Capture {
         if require_cleanup_owner(&after).is_err() {
             return Ok(false);
         }
-        let same_owner = if original.is_qualified() {
-            original.same_source(&after) && original.completed(&after).is_ok()
-        } else {
-            !after.is_qualified() && original.same_observed_source(&after)
-        };
         if original.database_wide != after.database_wide
-            || !same_owner
+            || !original.same_server_for_database(&after)
             || ObservationBounds::new(until, &after.activity.at).is_none()
         {
             return Ok(false);
         }
         if let Some(profile) = &self.profile {
-            profile
-                .guard()
-                .verify_final(&cleanup_read_context(original, &after.activity.at)?, after.connection_generation())?;
+            profile.guard().verify_server(
+                &original.sessions_read(&after.activity.at)?,
+                after.unplaced().as_ref(),
+                after.connection_generation(),
+            )?;
         }
         Ok(true)
     }
 }
-/// How [`cleanup_read_context`] saves the primary of a database in Azure whose process nobody could name. Its transactions
-/// are still those of this database at that time. Nothing says that a later read reaches the same process, so no incident
-/// follows one of its sessions.
-fn knows_only_its_database(target: &CollectionTarget, partition: &SourcePartition) -> bool {
-    *partition == SourcePartition::Target
-        && target.engine() == crate::ID
-        && target.database().is_some_and(|database| database.incarnation.is_some())
+/// The sessions that have the oldest transactions open.
+pub(super) fn sessions<'a>(rows: impl IntoIterator<Item = &'a CleanupRow>) -> Vec<&'a NativeActivityIdentity> {
+    let horizons =
+        rows.into_iter().filter_map(|row| if let CleanupRow::Horizon(horizon) = row { Some(horizon) } else { None });
+    let holders = horizons.flat_map(|horizon| [&horizon.oldest_confirmed, &horizon.oldest_unattributed_versioning]);
+    holders.flatten().map(|holder| &holder.session).collect()
 }
 
-pub fn cleanup_read_context(before: &Context, observed_until: &str) -> Result<NativeReadContext> {
-    let partition = if before.is_qualified() { before.source_partition()? } else { SourcePartition::Target };
-    let context = NativeReadContext {
-        target: before.activity.database.clone().into(),
-        partition,
-        observed_from: before.activity.at.clone(),
-        observed_until: observed_until.into(),
-        database_writable: before.activity.writable,
-    };
-    context.is_valid().then_some(context).ok_or_else(invalid_data)
+/// It says what held back the cleanup at that time. Whether an incident can follow the session of it is for
+/// [`crate::dataset::IncidentFamily::qualify`].
+fn is_known_by_its_database(target: &CollectionTarget, partition: &SourcePartition) -> bool {
+    let is_named_so = *partition == SourcePartition::Target
+        || partition.hidden_part() == Some(culprit_protocol::collector_fleet::MissingIdentity::Epoch);
+    is_named_so
+        && target.engine() == crate::ID
+        && target.database().is_some_and(|database| database.incarnation.is_some())
 }
 
 fn require_cleanup_owner(context: &Context) -> Result<()> {
@@ -322,23 +446,7 @@ fn require_cleanup_owner(context: &Context) -> Result<()> {
         return Err(CollectionStop::SourceUnavailable.error());
     }
     if context.activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
-        if context.is_qualified() {
-            return Ok(());
-        }
-        if context.activity.writable == Some(false) {
-            return Err(culprit_model::Error::new(
-                culprit_model::ErrorCode::Unsupported,
-                culprit_model::t!("collection.unsupported"),
-            ));
-        }
-        if context.qualification_error.is_none()
-            && context.activity.writable == Some(true)
-            && context.activity.database.incarnation.is_some()
-            && context.physical_database.is_some()
-        {
-            return Ok(());
-        }
-        return Err(CollectionStop::SourceUnavailable.error());
+        return context.require_database();
     }
     context.require_server()?;
     if !matches!(context.source_instance(), Some(member) if member.kind == SharedResourceKind::Instance) {

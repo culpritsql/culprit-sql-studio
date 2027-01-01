@@ -9,12 +9,13 @@ use super::{
 use crate::{
     facts::MssqlFact,
     plan_capture::cache::{CacheRead, CacheSource},
+    source_read,
 };
 use culprit_model::{ObservationBounds, Result, locate_error, plan::facts::PlanParameterContext};
 use culprit_mssql_portable::{capture::MssqlQuestion, plan::MssqlCurrentTypeSchema};
 use culprit_protocol::{
-    LocalResourceReadScope, NativeReadContext, SourcePartition, own_followups::AnswersQuestion,
-    query_definitions::DefinitionSource, source_observation::ReadSays,
+    NativeReadContext, SourcePartition, own_followups::AnswersQuestion, query_definitions::DefinitionSource,
+    source_observation::ReadSays, source_read::SourceReadExecutionScope,
 };
 
 pub(crate) const CACHED: CacheRead = CacheRead::Definitions;
@@ -42,18 +43,24 @@ impl<'a, Source: OriginalDefinitions> DefinitionCapture<'a, Source> {
         let execution = match read.says {
             ReadSays::Nothing => None,
             ReadSays::Question(execution) => {
-                let answered = expected.asked_as().is_some_and(|question| source.was_asked(question))
+                let question = expected.asked_as()?;
+                let names_its_server = match read.observed_until {
+                    Some(_) => execution.can_be_asked(true, read.hidden_start),
+                    None => execution.has_local_owner(),
+                };
+                let answered = source.was_asked(question)
                     && source.partition_is_consistent()
                     && partition == &SourcePartition::Target
                     && execution.target == *target
-                    && LocalResourceReadScope::from_context(execution).is_ok();
+                    && names_its_server
+                    && SourceReadExecutionScope::under(source_read::definition(question).policy, execution).is_ok();
                 Some(answered.then_some(execution)?)
             }
             ReadSays::DatabaseRole | ReadSays::More => return None,
         };
         let admitted = expected.reads(read.dataset)
             && target.engine() == crate::ID
-            && target.database().is_some()
+            && (execution.is_some() || target.database().is_some())
             && partition.is_valid_for(target);
         admitted.then_some(Self {
             source,
@@ -64,9 +71,10 @@ impl<'a, Source: OriginalDefinitions> DefinitionCapture<'a, Source> {
     }
 
     fn proof_scope(&self, domain: &'static str) -> Result<String> {
-        let (target, partition) = self.source.target_partition();
+        let (_, partition) = self.source.target_partition();
         let partition = self.execution.map_or(partition, |execution| &execution.partition);
-        if !matches!(partition, SourcePartition::InstanceLocal { .. }) || !partition.is_qualified_for(target) {
+        let is_known = partition.is_qualified() || self.execution.is_some_and(NativeReadContext::has_local_owner);
+        if !matches!(partition, SourcePartition::InstanceLocal { .. }) || !is_known {
             return Err(locate_error!(invalid()));
         }
         self.source.scoped_definition(domain, &())
@@ -194,4 +202,118 @@ fn current_schema_matches_source(
         DefinitionCapture::admit(source, expected)
             .is_some_and(|capture| capture.covers_schema(schema) && capture.proof_scope(INPUT_SCOPE).is_ok())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{authority::fixture, dataset::MssqlDataset, test_support::page_waits::holder_of_a_server};
+    use culprit_model::{SourceContinuity, SourceState};
+    use culprit_protocol::{
+        CollectionTarget, DatasetFields, StateSnapshotDescription,
+        captured_snapshot::HeaderSource,
+        source_observation::{CollectionSource, StateRead},
+    };
+
+    /// The texts and plans of single statements, or of the whole cache.
+    struct Statements {
+        read: NativeReadContext,
+        answers_a_question: bool,
+    }
+
+    impl CollectionSource for Statements {
+        type Observation = ();
+        fn observation(&self) -> &() {
+            &()
+        }
+        fn source_name(&self) -> &str {
+            CACHED.source()
+        }
+        fn continuity(&self) -> &SourceContinuity {
+            &SourceContinuity::Unverified
+        }
+        fn target_partition(&self) -> (&CollectionTarget, &SourcePartition) {
+            let partition = if self.answers_a_question { &SourcePartition::Target } else { &self.read.partition };
+            (&self.read.target, partition)
+        }
+        fn partition_is_consistent(&self) -> bool {
+            true
+        }
+    }
+
+    impl HeaderSource for Statements {
+        type NativeDataset = MssqlDataset;
+        fn operational_header(&self) -> Option<&StateSnapshotDescription<DatasetFields<MssqlDataset>>> {
+            None
+        }
+        fn state_read(&self) -> Option<StateRead<'_, DatasetFields<MssqlDataset>>> {
+            static DATASET: DatasetFields<MssqlDataset> = CACHED.dataset();
+            Some(StateRead {
+                dataset: &DATASET,
+                observed_from: &self.read.observed_from,
+                observed_until: Some(&self.read.observed_until),
+                hidden_start: None,
+                says: if self.answers_a_question { ReadSays::Question(&self.read) } else { ReadSays::Nothing },
+            })
+        }
+        fn operational_context(&self) -> Result<NativeReadContext> {
+            Ok(self.read.clone())
+        }
+        fn execution_context(&self) -> Option<&NativeReadContext> {
+            self.answers_a_question.then_some(&self.read)
+        }
+    }
+
+    impl DefinitionSource for Statements {
+        fn scoped_definition(&self, domain: &'static str, _: &impl serde::Serialize) -> Result<String> {
+            Ok(domain.into())
+        }
+    }
+
+    impl AnswersQuestion<MssqlQuestion> for Statements {
+        fn answered_read(&self, _: MssqlQuestion) -> Option<(&NativeReadContext, SourceState)> {
+            None
+        }
+        fn was_asked(&self, question: MssqlQuestion) -> bool {
+            self.answers_a_question && question == MssqlQuestion::StatementDefinitions
+        }
+    }
+
+    /// The cache of a server has the statements of every database. Nobody reads all of them for a whole server.
+    #[test]
+    fn statements_of_a_whole_server_come_only_as_an_answer_from_a_known_run_of_it() {
+        let admitted = |read: &NativeReadContext, answers_a_question| {
+            require_source(&Statements { read: read.clone(), answers_a_question }, CACHED).is_ok()
+        };
+        let (database, server) = (fixture::local().0, holder_of_a_server().1);
+        assert!(admitted(&database, false) && admitted(&database, true));
+        assert!(!admitted(&server, false) && admitted(&server, true));
+        for mut unknown in [database, server] {
+            let SourcePartition::InstanceLocal { epoch, .. } = &mut unknown.partition else { unreachable!() };
+            *epoch = None;
+            assert!(!admitted(&unknown, true), "{:?}", unknown.target);
+        }
+    }
+
+    /// A proof stands beside a saved plan, and the next server can have another plan under the same number. So a cache whose
+    /// server didn't name itself proves nothing.
+    #[test]
+    fn only_the_cache_of_a_known_server_proves_whose_plan_it_is() {
+        let known = fixture::local().0;
+        let SourcePartition::InstanceLocal { member, .. } = known.partition.clone() else { unreachable!() };
+        let nameless = SourcePartition::InstanceLocal { member: None, epoch: None };
+        let without_a_start = SourcePartition::InstanceLocal { member, epoch: None };
+        for (partition, answers_a_question, proves) in [
+            (known.partition.clone(), false, true),
+            (known.partition.clone(), true, true),
+            (SourcePartition::Target, false, false),
+            (nameless, false, false),
+            (without_a_start, false, false),
+        ] {
+            let read = NativeReadContext { partition, ..known.clone() };
+            let source = Statements { read, answers_a_question };
+            assert!(require_source(&source, CACHED).is_ok(), "{:?}", source.read.partition);
+            assert_eq!(source_supports_relational_inputs(&source), proves, "{:?}", source.read.partition);
+        }
+    }
 }

@@ -8,7 +8,8 @@ use culprit_model::{
     identity::DatabaseLocation,
     plan::digest,
 };
-use culprit_mssql_portable::capture::{LabelledSection, MssqlDataset};
+use culprit_mssql::dataset::MssqlDataset;
+use culprit_mssql_portable::capture::LabelledSection;
 use culprit_protocol::provider_observation::ProviderReadKind;
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourceShutdown};
 

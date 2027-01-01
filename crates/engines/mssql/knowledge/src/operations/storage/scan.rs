@@ -34,9 +34,9 @@ impl OperationalScan {
                     observations.extend(rows);
                 }
             } else if let Some(rows) = coverage.read(source, result) {
-                let count = rows.row_count();
+                let (count, part) = (rows.row_count(), rows.part());
                 match rows {
-                    OperationalRows::Sequences(rows) if source.name == SEQUENCE_CAPACITY.name => {
+                    OperationalRows::Sequences { rows, .. } if source.name == SEQUENCE_CAPACITY.name => {
                         sequences.extend(rows.into_iter().map(|reading| reading.capacity));
                     }
                     // The separate suspect-pages read was checked at settlement.
@@ -46,7 +46,10 @@ impl OperationalScan {
                         continue;
                     }
                 }
-                coverage.completed(source, count);
+                match part {
+                    Some(part) => coverage.lacks(source, count, part),
+                    None => coverage.completed(source, count),
+                }
             }
         }
         let storage = self.context.and_then(|context| {
@@ -71,7 +74,7 @@ fn storage_outcome<Row>(source: &str, rows: &Result<Vec<Row>>, unread: &[UnreadC
             StateSourceCoverage::collected(source.into(), rows.len() as u32).with_unread_counts(unread.to_vec())
         }
         Err(error) => {
-            let failure = SourceFailure::of(error, crate::rights::STATE);
+            let failure = SourceFailure::of(error, crate::rights::STATE.named);
             StateSourceCoverage::unavailable(source.into(), failure, Some(CollectionStop::from_error(error)))
         }
     }

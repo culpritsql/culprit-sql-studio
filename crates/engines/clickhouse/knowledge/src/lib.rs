@@ -12,6 +12,7 @@ pub mod disk_space;
 pub mod evidence;
 pub mod guidance;
 pub mod health;
+pub mod logged_hours;
 pub mod lost_read;
 mod own_answers;
 pub mod own_catalog;

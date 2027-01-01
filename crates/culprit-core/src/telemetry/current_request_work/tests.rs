@@ -3,9 +3,9 @@ use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord,
     SnapshotSelectionFocus, SourceObservation, TelemetryRecord,
 };
-use crate::telemetry::{SnapshotDataset, SnapshotInput, StateSnapshotDescription};
+use crate::telemetry::{FocusedSnapshot, SnapshotDataset, SnapshotInput, StateSnapshotDescription};
 use culprit_model::identity::DatabaseIdentity;
-use culprit_model::{ActivityKey, Counter, NativeIdentity};
+use culprit_model::{ActivityKey, Counter, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{ActivityScopeBasis, plan::DefinitionPayload};
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeActivityIdentity, SourceContinuity};
 use culprit_model::{
@@ -252,7 +252,7 @@ pub(in crate::telemetry) fn focus(
         partition: original_source.partition,
         database_writable: input.context.database_writable,
         source: original_source.source,
-        epoch: input.context.partition.native_epoch().unwrap().into(),
+        epoch: Some(input.context.partition.native_epoch().unwrap().into()),
         original_observed_at: "2020-01-01T12:00:00Z".into(),
         statement_identity: Some(statement_identity.clone()),
         original,
@@ -477,6 +477,27 @@ pub(in crate::telemetry) fn focused_snapshot_request_fixture() -> (CollectionDes
         budget: CollectionBudget::default(),
     };
     (source(&input), request)
+}
+
+/// Otherwise another server is asked about whoever has the same session number there.
+#[test]
+fn current_work_is_asked_for_only_where_the_request_was_seen() {
+    let (_, request) = focused_snapshot_request_fixture();
+    let CollectionSelection::Snapshot { dataset, input: Some(SnapshotInput::Focused { focus, partition: None }) } =
+        &request.selection
+    else {
+        unreachable!()
+    };
+    let asked = FocusedSnapshot::bind(*dataset, focus, None).unwrap();
+    assert!(asked.validate(&CollectionSubject::Database).is_ok());
+    let SnapshotSelectionFocus::Request(focus) = focus else { unreachable!() };
+    let resource = SharedResourceIdentity {
+        engine: focus.target.engine(),
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("deployment"),
+        native: NativeIdentity::new("one"),
+    };
+    assert!(asked.validate(&CollectionSubject::Shared { resource }).is_err());
 }
 
 #[test]

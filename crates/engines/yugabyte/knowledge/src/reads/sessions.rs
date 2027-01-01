@@ -129,6 +129,7 @@ impl SessionIndex {
                 Some(node) => message!("provider.yugabyte.sessions.node_scope", node = node).into(),
                 None => message!("provider.yugabyte.sessions.unknown_node_scope").into(),
             });
+            notes.extend(p.no_global_views().map(ReportText::from));
         }
         if partial {
             notes.push(message!("provider.yugabyte.sessions.node_skipped").into());

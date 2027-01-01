@@ -4,17 +4,21 @@ use crate::replication::recovery::{MssqlRecoveryEndpoint, MssqlRedoRequest};
 use crate::row::{decode_row, integer, optional_count, optional_counter, optional_text, text};
 use crate::session::ReadError;
 use crate::sql_parameter::SqlParameter;
-use culprit_model::NativeActivityIdentity;
 use culprit_model::time::canonical_time;
+use culprit_model::{NativeActivityIdentity, coverage::HiddenRows};
 use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
+/// `None` if the database is no secondary, so that nothing is replayed there.
 pub async fn read<R: SqlServerSession>(
     reader: &mut R,
-    owner: &Context,
+    (owner, database): (&Context, u32),
     original: &NativeActivityIdentity,
     limit: usize,
     unread: &mut Vec<String>,
-) -> Result<Box<MssqlRecoveryEndpoint>> {
-    let (replica, replica_at) = Box::pin(crate::replication::reads::local_secondary(reader, owner)).await?;
+    hidden: &mut Option<HiddenRows>,
+) -> Result<Option<Box<MssqlRecoveryEndpoint>>> {
+    let secondary = Box::pin(crate::replication::reads::local_secondary(reader, owner, database)).await?;
+    let Some((replica, replica_at, names)) = secondary else { return Ok(None) };
+    *hidden = hidden.or(names);
     let limit = limit.min(MAX_BLOCKING_PARTICIPANTS as usize);
     if limit == 0 {
         return Err(CollectionStop::RowLimit.error());
@@ -26,7 +30,7 @@ pub async fn read<R: SqlServerSession>(
         .query(
             SQL,
             vec![
-                SqlParameter::Integer(i64::from(owner.database_id)),
+                SqlParameter::Integer(i64::from(database)),
                 SqlParameter::Integer(i64::from(session)),
                 SqlParameter::Text(login),
                 SqlParameter::Integer((limit + 1) as i64),
@@ -43,11 +47,11 @@ pub async fn read<R: SqlServerSession>(
     for row in rows {
         let at = canonical_time(&text(&row, "observed_at")?)?;
         if observed_at.as_ref().is_some_and(|previous| previous != &at)
-            || integer(&row, "selected_database_id")? != i64::from(owner.database_id)
+            || integer(&row, "selected_database_id")? != i64::from(database)
         {
             return Err(CollectionStop::SourceChanged.error());
         }
-        crate::plan_cache::reads::cached_statements::acquisition_frame::require_role(&row, owner.activity.writable)?;
+        crate::plan_cache::reads::cached_statements::acquisition_frame::require_role(&row, Some(false))?;
         observed_at = Some(at);
         let Some(session_id) = optional_counter(&row, "redo_session_id")? else {
             if requests.is_empty() { continue } else { return Err(invalid_data()) }
@@ -85,7 +89,7 @@ pub async fn read<R: SqlServerSession>(
     let point = Box::new(MssqlRecoveryEndpoint {
         observed_at: observed_at.ok_or_else(invalid_data)?,
         replica_observed_at: replica_at,
-        database_id: owner.database_id,
+        database_id: database,
         replica: Box::new(replica),
         requests,
         requests_limited: limited,
@@ -93,17 +97,17 @@ pub async fn read<R: SqlServerSession>(
     if !point.is_valid() {
         return Err(invalid_data());
     }
-    Ok(point)
+    Ok(Some(point))
 }
 pub(crate) const SQL: &str = r#"DECLARE /* culprit */ @at datetime2=SYSUTCDATETIME();
-SELECT /* culprit */ DB_ID() AS selected_database_id,CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N'Updateability')) AS updateability,
+SELECT /* culprit */ selected.database_id AS selected_database_id,CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(selected.database_id),N'Updateability')) AS updateability,
  CONVERT(varchar(40),@at,126)+'Z' AS observed_at,r.session_id AS redo_session_id,r.request_id AS redo_request_id,
  CONVERT(varchar(40),CAST(r.start_time AS datetime2),126) AS redo_started,r.redo_generation,r.command AS redo_command,
  r.wait_type AS redo_wait_type,r.wait_time AS redo_wait_ms,r.wait_resource AS redo_wait_resource,r.blocking_session_id AS redo_blocker,
  reader.session_id AS reader_session_id,CONVERT(varchar(40),CAST(reader.login_time AS datetime2),126) AS reader_generation
 FROM (SELECT @P1 AS database_id) selected
 OUTER APPLY(SELECT TOP(@P4) native.*,CONVERT(varchar(40),CAST(s.login_time AS datetime2),126) AS redo_generation FROM sys.dm_exec_requests native JOIN sys.dm_exec_sessions s ON s.session_id=native.session_id
- WHERE native.database_id=selected.database_id AND native.database_id=DB_ID() AND s.is_user_process=0
+ WHERE native.database_id=selected.database_id AND s.is_user_process=0
  AND native.command IN(N'DB STARTUP',N'PARALLEL REDO TASK',N'PARALLEL REDO HELP TASK') ORDER BY native.session_id,native.request_id) r
 LEFT JOIN sys.dm_exec_sessions reader ON reader.session_id=r.blocking_session_id AND reader.session_id=@P2
  AND CAST(reader.login_time AS datetime2)=CAST(@P3 AS datetime2)

@@ -121,6 +121,7 @@ impl Case {
                 check,
                 revision: 1,
                 lifecycle: "active",
+                goes_on_in: String::new(),
                 seen: [READ_ENDED; 2],
                 rules: if made.is_current { Rules::Current } else { Rules::Others },
                 score,

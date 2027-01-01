@@ -1,17 +1,20 @@
 //! Capture the exact native columnstore target before deletion, after deletion and after truncation.
 
-use super::{Captured, OwnedCaptures};
+use super::{Captured, OwnedCaptures, smaller_login::tells_a_smaller_login};
 use crate::mssql::telemetry::*;
 use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_model::coverage::SourceState;
 use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
-use culprit_mssql::columnstore_rowgroups::{self, MssqlColumnstoreRowgroup, MssqlColumnstoreTarget};
+use culprit_mssql::{
+    catalog::reads::columnstore_rowgroups::ColumnstoreRowgroups,
+    columnstore_rowgroups::{self, MssqlColumnstoreRowgroup, MssqlColumnstoreTarget},
+};
 use culprit_mssql_provider::native_test_support::with_rowgroup_fixture;
 use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject};
 use tokio_util::sync::CancellationToken;
 
 fn selection(target: &MssqlColumnstoreTarget) -> CollectionSelection {
-    crate::mssql::selections::columnstore_rowgroups_selection(Box::new(target.clone()))
+    crate::mssql::selections::about::<ColumnstoreRowgroups>(target.clone())
 }
 fn points(capture: &Captured) -> Vec<&MssqlColumnstoreRowgroup> {
     capture
@@ -57,6 +60,7 @@ async fn owned_selected_rowgroups_keep_compressed_deleted_empty_and_native_targe
                 "the real index build must supply a compressed native two-row group"
             );
             assert!(points(&initial).iter().all(|point| point.delta_store_hobt_id.is_none()));
+            tells_a_smaller_login("mssql.columnstore-rowgroups", &mut captures, &initial).await.unwrap();
             fixture.prove_native_denial(&target).await;
             fixture.delete_row().await;
             let deleted = capture(&mut captures, &target).await;

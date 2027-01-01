@@ -67,6 +67,7 @@ fn selected(at: &str) -> NativeRow {
         ("checked_wait_type", Val::Null),
         ("checked_wait_resource", Val::Null),
         ("work_database_id", Val::Int(7)),
+        ("work_database_name", Val::Text("shop".into())),
         ("work_elapsed_ms", Val::Int(60000)),
         ("work_cpu_ms", Val::Int(3200)),
         ("work_reads", Val::Int(9_007_199_254_740_993)),
@@ -79,6 +80,7 @@ fn selected(at: &str) -> NativeRow {
 fn ag_layout() -> NativeRow {
     NativeRow::of(&[
         ("hadr_enabled", Val::Int(1)),
+        ("names_visible", Val::Int(1)),
         ("lag_column", Val::Int(1)),
         ("primary_column", Val::Int(1)),
         ("distributed_column", Val::Int(1)),
@@ -281,7 +283,7 @@ async fn request() -> CollectionRequest {
         partition: description.partition.clone(),
         database_writable: activity.database_writable,
         source: description.source.clone(),
-        epoch: activity.epoch.clone().unwrap(),
+        epoch: activity.epoch.clone(),
         original_observed_at: activity.at.clone(),
         statement_identity: original.statement_identity.clone(),
         original: *original,
@@ -299,7 +301,7 @@ async fn request() -> CollectionRequest {
         target: activity_focus.target.clone(),
         question: SourceReadQuestion::ReadableSecondaryRecovery,
         prerequisite: SourceReadPrerequisite::ObservedReadableSecondaryReader(
-            culprit_protocol::secondary_recovery::SecondaryReader { request: Box::new(activity_focus) },
+            culprit_protocol::secondary_recovery::SecondaryReader { request: Box::new(activity_focus), seen: None },
         ),
     };
     let execution = SourceReadExecutionScope::from_context(focus.question, &context).unwrap();
@@ -360,7 +362,7 @@ async fn unknown_role_member_or_foreign_execution_scope_is_refused_before_reader
         let mut req = request().await;
         let CollectionSelection::SourceRead { focus, execution } = &mut req.selection else { panic!() };
         let SourceReadPrerequisite::ObservedReadableSecondaryReader(
-            culprit_protocol::secondary_recovery::SecondaryReader { request: original },
+            culprit_protocol::secondary_recovery::SecondaryReader { request: original, .. },
         ) = &mut focus.prerequisite
         else {
             panic!()
@@ -370,7 +372,7 @@ async fn unknown_role_member_or_foreign_execution_scope_is_refused_before_reader
             "member" => original.partition = SourcePartition::Target,
             _ => {
                 let SourceReadExecutionScope::Local(scope) = execution.as_mut() else { panic!() };
-                scope.database_writable = true;
+                scope.database_writable = Some(true);
             }
         }
         let (driver, trace) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();

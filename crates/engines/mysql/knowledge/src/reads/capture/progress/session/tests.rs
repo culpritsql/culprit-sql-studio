@@ -29,7 +29,7 @@ fn one_bounded_default_database_session_point_retains_no_native_request_or_plan_
         assert!(progress.plan.is_none() && progress.nodes.is_empty() && progress.elapsed_ms.is_none());
         assert_eq!(progress.statement.as_deref(), Some("ALTER TABLE orders ADD INDEX ix_customer(customer_id)"));
         let (sql, parameters, limit) = &io.queries[0];
-        assert!(sql.contains("WHERE ID=? AND DB=?"));
+        assert!(sql.contains("WHERE ID=? AND DB=CAST(? AS BINARY)"));
         assert!(sql.contains("OCTET_LENGTH(INFO)<=?"));
         assert!(!sql.contains("TIME AS") && !sql.contains("TIME_MS") && !sql.contains("performance_schema"));
         assert_eq!(parameters.len(), 3);

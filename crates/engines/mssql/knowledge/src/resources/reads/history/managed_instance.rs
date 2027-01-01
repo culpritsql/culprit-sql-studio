@@ -2,19 +2,78 @@
 pub mod capture;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
+use crate::capture_recipes::{CaptureLimit, Reader, Selects};
+use crate::dataset::PlainSubject;
 use crate::instance;
+use crate::platform::ENGINE_EDITION_MANAGED_INSTANCE;
+use crate::read_sources::resources::MANAGED_INSTANCE_RESOURCES;
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::reads::Answers;
+use crate::reads::{Cost, DeclaredRecipe, ONLY_AZURE, OnStandby, OwnRead, ReadId, Recipe, Repeats, WithoutRights};
 use crate::resources::managed_instance::{
     MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS, MssqlManagedInstanceResourceSample,
 };
-use crate::resources::managed_instance::{decode_frame_sample, layout, sql};
+use crate::resources::managed_instance::{bounded_budget, decode_frame_sample, layout, sql};
 use crate::resources::{InstancePointClock, instance_point_columns};
+use crate::rights;
 use crate::row::invalid_data;
+use crate::safety::{Admission, DeclaredSql, Owner};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
-use culprit_model::Result;
 use culprit_model::time::canonical_time;
-use culprit_protocol::CollectionStop;
+use culprit_model::{Result, SharedResourceKind};
+use culprit_protocol::{CollectionStop, RecipePurpose, recipes::RecipeSubject};
 pub use layout::Layout;
+
+/// What a managed instance used, one row for each interval that the service measured.
+pub struct ManagedInstanceResourceHistory;
+
+impl DeclaredRecipe for ManagedInstanceResourceHistory {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.managed-instance-resource-history"),
+        version: 2,
+        purpose: RecipePurpose::Investigation,
+        subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
+        editions: &[ENGINE_EDITION_MANAGED_INSTANCE],
+        rights: rights::MANAGED_INSTANCE_STATE,
+        without_rights: WithoutRights::Refused,
+        parts: &[],
+        limit: CaptureLimit::Inclusive(bounded_budget),
+        cost: Cost::Unmeasured(ONLY_AZURE),
+        repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::InstanceEpoch]),
+            statements: |_, _| Ok(vec![sql::layout(), samples(&Layout::complete())]),
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        let [from, until] = super::fixture::RECORDED_AT;
+        vec![vec![
+            (&["AS native_object_id"], fixture::layout_rows()),
+            (&["AS started_at_ticks", "resource_type"], vec![fixture::frame(from, until)]),
+        ]]
+    }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "avg_cpu_percent": "12.34", "sku": "General Purpose", "virtual_core_count": "8" })
+    }
+}
+
+impl OwnRead for ManagedInstanceResourceHistory {
+    // Approximately 14 days.
+    const SELECTS: Selects = Selects::ResourceHistory { keeps_seconds: 14 * 86_400 };
+    const SOURCES: &'static [&'static str] = &[MANAGED_INSTANCE_RESOURCES.id];
+    const READER: Reader = Reader::ManagedInstanceHistory;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
+}
+
+fn samples(layout: &Layout) -> String {
+    sql::samples(layout, &instance_point_columns(InstancePointClock::ManagedInstanceRead))
+}
 
 pub async fn layout<R: SqlServerSession>(reader: &mut R, major: u32) -> Result<Layout> {
     let rows = reader.query(&sql::layout(), vec![], layout::Field::ALL.len()).await.map_err(ReadError::into_error)?;
@@ -54,7 +113,7 @@ impl<'a> HistoryRead<'a> {
         crate::session::StreamQuery { sql: self.sql(), parameters: self.parameters(), row_limit: self.row_limit() }
     }
     pub fn sql(&self) -> String {
-        sql::samples(self.layout, &instance_point_columns(InstancePointClock::ManagedInstanceRead))
+        samples(self.layout)
     }
     pub fn parameters(&self) -> Vec<SqlParameter> {
         let [from, until] = self.bounds.clone();

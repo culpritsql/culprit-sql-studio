@@ -64,16 +64,24 @@ CREATE TABLE /* culprit */ dbo.culprit_owned_compile_probe(id bigint NOT NULL);
 INSERT /* culprit */ dbo.culprit_owned_compile_probe(id) VALUES(1);
 SELECT /* culprit */ COUNT_BIG(*) AS fixture_rows,MIN(id) AS fixture_value
 FROM dbo.culprit_owned_compile_probe OPTION(MAXDOP 1)"#;
-const FLUSH_CAPTURE_SQL: &str = "EXEC /* culprit */ sys.sp_query_store_flush_db";
-// Options, table, flush, exact lookup and the empty-lookup diagnostic.
-const FIXED_SETUP_QUERIES: usize = 5;
-const MAX_VISIBILITY_CHECKS: usize = 6;
+/// Limits of the preparation alone. It creates a table on a disk that other servers may share. The read under test
+/// has its own, much shorter budget.
+const SETUP_STATEMENT_TIMEOUT_MS: u32 = 10_000;
+const SETUP_TOTAL_TIMEOUT_MS: u32 = 30_000;
+// Options, table, exact lookup and the empty-lookup diagnostic.
+const FIXED_SETUP_QUERIES: usize = 4;
+/// Up to ten seconds. A server with a slow disk already needed four checks.
+const MAX_VISIBILITY_CHECKS: usize = 50;
 const VISIBILITY_INTERVAL: Duration = Duration::from_millis(200);
 const PROBE_INVENTORY_SQL: &str = r#"SELECT /* culprit */ COUNT_BIG(*) AS query_rows,
  COUNT_BIG(CASE WHEN CHARINDEX(@P1,t.query_sql_text)>0 THEN 1 END) AS marker_query_rows,
+ COUNT_BIG(CASE WHEN CHARINDEX(@P1,t.query_sql_text)>0 AND e.query_id IS NOT NULL THEN 1 END) AS marker_executed_rows,
  COUNT_BIG(CASE WHEN CHARINDEX(@P2,t.query_sql_text)>0 THEN 1 END) AS alias_query_rows
 FROM sys.query_store_query q
 LEFT JOIN sys.query_store_query_text t ON t.query_text_id=q.query_text_id
+LEFT JOIN (SELECT DISTINCT p.query_id FROM sys.query_store_plan p
+ JOIN sys.query_store_runtime_stats r ON r.plan_id=p.plan_id
+ JOIN sys.query_store_runtime_stats_interval i ON i.runtime_stats_interval_id=r.runtime_stats_interval_id) e ON e.query_id=q.query_id
 OPTION(MAXDOP 1)"#;
 pub(crate) async fn seed(
     fixture: &OwnedSourceFixture,
@@ -88,8 +96,8 @@ pub(crate) async fn seed(
         fixture.pool.clone(),
         CollectionBudget {
             max_queries: (count + FIXED_SETUP_QUERIES + MAX_VISIBILITY_CHECKS) as u32,
-            statement_timeout_ms: 1500,
-            total_timeout_ms: 20_000,
+            statement_timeout_ms: SETUP_STATEMENT_TIMEOUT_MS,
+            total_timeout_ms: SETUP_TOTAL_TIMEOUT_MS,
             ..Default::default()
         },
     );
@@ -114,7 +122,7 @@ pub(crate) async fn seed(
             "maximum_visibility_checks":MAX_VISIBILITY_CHECKS,"visibility_interval_ms":VISIBILITY_INTERVAL.as_millis(),
             "expected_probe_count":count,"retained_probe_count":result.as_ref().ok().and_then(|result|result.as_ref().ok()).map(|rows|rows.len()),
             "outside_source_measurement":true,"production_admission":"unqualified",
-            "setup":"one tagged owned-table CREATE/INSERT/verification batch, the requested distinct one-row probes, bounded marker visibility checks, flush and exact native identity/provenance lookup; only explicit owned-application probes omit monitoring tags; supervisor owns table teardown",
+            "setup":"one tagged owned-table CREATE/INSERT/verification batch, the requested distinct one-row probes, bounded marker visibility checks and exact native identity/provenance lookup; only explicit owned-application probes omit monitoring tags; supervisor owns table teardown",
         }),
     );
     let result = match result {
@@ -214,9 +222,6 @@ async fn seed_and_resolve<R: ProbeRead>(
         progress.probes_completed += 1;
     }
     await_visibility(owner, &marker, count, progress).await?;
-    progress.stage = SetupStage::Flush;
-    owner.query(FLUSH_CAPTURE_SQL, vec![], 1).await.map_err(ReadError::into_error)?;
-    progress.flush_completed = true;
     progress.stage = SetupStage::Lookup;
     let sql = format!(
         "SELECT TOP({}) /* culprit */ {},CAST(q.is_internal_query AS int) AS engine_internal,CAST(q.is_clouddb_internal_query AS int) AS cloud_internal,t.query_sql_text AS fixture_text FROM sys.query_store_query q JOIN sys.query_store_query_text t ON t.query_text_id=q.query_text_id WHERE CHARINDEX(@P1,t.query_sql_text)>0 OPTION(MAXDOP 1)",
@@ -240,8 +245,10 @@ fn probe_sql(marker: &str, index: usize, policy: ProbePolicy) -> String {
     }
 }
 
-/// Query Store can publish the fixture metadata after execution completes. Only the marker count
-/// guides this wait. Even on exhaustion the original exact lookup decides what was captured.
+/// Query Store can publish a probe and its execution after the statement completes. The views also show what is still
+/// in memory, so nothing here has to write Query Store to disk. Only the probes with an execution guide this wait,
+/// because the reads under test join it with its plan and its interval.
+/// Even on exhaustion the original exact lookup decides what was captured.
 async fn await_visibility<R: NativeRead>(
     owner: &mut R,
     marker: &str,
@@ -255,7 +262,7 @@ async fn await_visibility<R: NativeRead>(
         }
         progress.visibility_checks = check;
         let inventory = read_inventory(owner, marker).await?;
-        let visible = inventory.marker_query_rows >= count as i64;
+        let visible = inventory.marker_executed_rows >= count as i64;
         progress.last_visibility = Some(inventory);
         if visible {
             break;
@@ -301,11 +308,12 @@ async fn read_inventory<R: crate::read::NativeRead>(owner: &mut R, marker: &str)
     let [row] = rows.as_slice() else { return Err(invalid_data()) };
     let query_rows = crate::read::integer(row, "query_rows")?;
     let marker_query_rows = crate::read::integer(row, "marker_query_rows")?;
+    let marker_executed_rows = crate::read::integer(row, "marker_executed_rows")?;
     let alias_query_rows = crate::read::integer(row, "alias_query_rows")?;
-    if marker_query_rows > query_rows || alias_query_rows > query_rows {
+    if marker_query_rows > query_rows || marker_executed_rows > marker_query_rows || alias_query_rows > query_rows {
         return Err(invalid_data());
     }
-    Ok(QueryStoreInventoryCounts { query_rows, marker_query_rows, alias_query_rows })
+    Ok(QueryStoreInventoryCounts { query_rows, marker_query_rows, marker_executed_rows, alias_query_rows })
 }
 
 fn decode_population(
@@ -395,7 +403,6 @@ struct SetupProgress {
     last_probe_rows: Option<usize>,
     visibility_checks: usize,
     last_visibility: Option<QueryStoreInventoryCounts>,
-    flush_completed: bool,
     lookup_rows: Option<usize>,
     rows_examined: usize,
     matched_projections: usize,
@@ -438,6 +445,8 @@ struct QueryStoreInventoryCounts {
     #[serde(serialize_with = "receipt_count")]
     marker_query_rows: i64,
     #[serde(serialize_with = "receipt_count")]
+    marker_executed_rows: i64,
+    #[serde(serialize_with = "receipt_count")]
     alias_query_rows: i64,
 }
 
@@ -455,7 +464,6 @@ enum SetupStage {
     OwnedTable,
     Probes,
     Visibility,
-    Flush,
     Lookup,
     VerifyPopulation,
     Complete,
@@ -536,4 +544,4 @@ mod tests;
 
 mod closed_interval;
 #[cfg(feature = "native-test-support")]
-pub use closed_interval::seed_closed_interval;
+pub use closed_interval::{RECORDED_PROCEDURE, seed_closed_interval};

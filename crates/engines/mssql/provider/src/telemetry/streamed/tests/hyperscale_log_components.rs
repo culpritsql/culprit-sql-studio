@@ -1,7 +1,7 @@
 //! Pure driver tests for Hyperscale log components: wait classification, layout recheck and shutdown.
 use super::*;
 use crate::LogicalRead::HyperscaleLogComponents;
-use culprit_mssql_knowledge::query_store::reads::history::fixture::{layout_row, native_row};
+use culprit_mssql_knowledge::resources::hyperscale_log_components::fixture::{layout_row, native_row};
 use culprit_read::NativePagedCapture;
 
 #[tokio::test]

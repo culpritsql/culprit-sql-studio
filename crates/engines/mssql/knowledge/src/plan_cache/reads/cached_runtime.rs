@@ -1,9 +1,33 @@
 //! Completed statement-cache work, with the same native database relation used by grants and workload summaries.
 use crate::plan_cache::reads::cached_statements;
 use crate::plan_cache::runtime::{CachedCounterDistribution, CachedRuntimeMetric, CachedStatementRuntime};
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::reads::Answers;
 use crate::row::{NativeRow, RowError, count, decode_rows, integer, invalid_data, optional_text};
+use crate::{
+    capture_recipes::CaptureLimit,
+    dataset::DatabaseAnalysis,
+    local_source::Detail,
+    plan_cache::{
+        reads::capture::{CacheCapture, CacheRecipe},
+        runtime::CachedStatementIdentity,
+    },
+    plan_capture::{
+        PlanInputOrigin,
+        cache::{CACHED_RUNTIME_READ_SOURCE, CacheHeader, CacheSelection},
+    },
+    read_sources::query_store::PLAN_CACHE,
+    reads::{
+        Cost, DatasetRead, DeclaredRecipe, OnStandby, PagedRead, Process, ReadId, ReadRow as _, Recipe, Repeats, Saved,
+        WithoutRights,
+    },
+    rights,
+    safety::{Admission, DeclaredSql, streams},
+    session::{Opening, SqlServerSession},
+};
 use culprit_model::time::canonical_time;
 use culprit_model::{Counter, Result, coverage::UnreadCount};
+use culprit_protocol::{CollectionBudget, RecipePurpose, recipes::RecipeSubject, saved_scan::ScanUse};
 use std::collections::BTreeMap;
 
 #[cfg(any(test, feature = "native-test-support"))]
@@ -98,6 +122,94 @@ fn distribution(row: &NativeRow, metric: CachedRuntimeMetric) -> Result<Option<C
             Ok(Some(CachedCounterDistribution { total, last, minimum, maximum }))
         }
         _ => Err(invalid_data().into()),
+    }
+}
+
+pub struct CachedRuntime;
+
+impl DeclaredRecipe for CachedRuntime {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.cached-runtime"),
+        version: 4,
+        purpose: RecipePurpose::Investigation,
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        rights: rights::SERVER_STATE,
+        without_rights: WithoutRights::Refused,
+        parts: &[],
+        limit: CaptureLimit::Inclusive(Clone::clone),
+        cost: Cost::Unmeasured("not measured yet"),
+        repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Authority),
+            statements: |_, _| Ok(streams::cached_runtime()),
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        let of_a_server = |columns| vec![(COLUMNS_OF_SPILLS, columns), (STATEMENTS, vec![fixture::recorded()])];
+        vec![of_a_server(vec![]), of_a_server(fixture::spill_columns())]
+    }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "elapsed-microseconds": { "total": "9007199254740993", "last": "9007199254740993" } })
+    }
+}
+
+#[cfg(any(test, feature = "native-test-support"))]
+const COLUMNS_OF_SPILLS: &[&str] = &["sys.all_columns"];
+#[cfg(any(test, feature = "native-test-support"))]
+const STATEMENTS: &[&str] = &["FROM sys.dm_exec_query_stats"];
+
+impl DatasetRead for CachedRuntime {
+    type Row = CachedStatementRuntime;
+    const SAVED: Saved = Saved {
+        source: PLAN_CACHE.id,
+        capture: CACHED_RUNTIME_READ_SOURCE,
+        // The report of the spills asks for the process itself. So a host can name this capture as it likes.
+        process: Process::IfKnown,
+    };
+    const READ_BY: ScanUse<DatabaseAnalysis> = ScanUse::Read(DatabaseAnalysis::Spills);
+}
+
+impl PagedRead for CachedRuntime {
+    type Header = CacheHeader;
+    type Stream = CacheCapture<Self>;
+    fn stream(Opening { budget, host, port, .. }: Opening) -> Self::Stream {
+        CacheCapture::new(Self, budget, None, host, port)
+    }
+    fn is_whole(row: &CachedStatementRuntime) -> bool {
+        row.is_complete_scope()
+    }
+}
+
+#[async_trait::async_trait]
+impl CacheRecipe for CachedRuntime {
+    type Layout = Layout;
+    type Row = CachedStatementRuntime;
+    const SOURCE: &'static str = Self::SAVED.source;
+    async fn layout<R: SqlServerSession>(
+        &self,
+        reader: &mut R,
+        _: &CollectionBudget,
+        _: Option<&CacheSelection>,
+    ) -> Result<Option<Layout>> {
+        Layout::read(reader).await.map(Some)
+    }
+    fn query(&self, layout: &Layout) -> String {
+        acquisition_sql(layout)
+    }
+    fn decode(&self, row: &NativeRow, _: &Layout, _: PlanInputOrigin<'_>) -> Result<CachedStatementRuntime, RowError> {
+        decode(row)
+    }
+    fn records_role() -> bool {
+        true
+    }
+    fn counted_statement(row: &mut CachedStatementRuntime) -> Option<&mut CachedStatementIdentity> {
+        Some(&mut row.context.identity)
     }
 }
 

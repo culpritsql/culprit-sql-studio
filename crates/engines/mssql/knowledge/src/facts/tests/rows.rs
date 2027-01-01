@@ -15,6 +15,8 @@ use crate::{
         runtime::{CachedStatementContext, CachedStatementIdentity},
     },
     query_store::compilation::{MssqlCompilationTimings, MssqlQueryCompilation},
+    read_sources::{activity::TASK_SPACE, query_store::QUERY_COMPILATION},
+    reads::DeclaredRead,
     request_work::{memory::ExecutionGrantState, task_space::NativeTaskSpace},
     resources::log_rates::ConfiguredLogRateLimits,
     test_support::{page_waits, request_memory},
@@ -75,7 +77,7 @@ pub(super) fn columnstore() -> MssqlColumnstoreTarget {
 
 pub(super) fn task() -> NativeTaskSpace {
     NativeTaskSpace {
-        source: "native-task-space".into(),
+        source: TASK_SPACE.id.into(),
         observed_at: "2026-10-01T12:00:01Z".into(),
         task: TaskSpaceIdentity { session_id: "42".into(), request_id: "0".into(), execution_context_id: "1".into() },
         native_database_id: "2".into(),
@@ -142,6 +144,7 @@ pub(super) fn grants() -> StatementGrantStatistics {
 
 pub(super) fn compilation() -> MssqlQueryCompilation {
     MssqlQueryCompilation {
+        query_ids: culprit_protocol::QueryIdGeneration::InTarget,
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         origin: culprit_model::workload::StatementOrigin::Unknown,
         identity: NativeQueryIdentity {
@@ -171,6 +174,10 @@ fn suspect_pages() -> crate::suspect_pages::SuspectPageSample {
         database_writable: Some(true),
         active_rows: Counter::new(1),
         retained_rows: Counter::new(3),
+        table_is_full: false,
+        page_verify: None,
+        last_good_checkdb_without_offset: None,
+        before_database: None,
         last_reported_time_without_offset: None,
         pages: Vec::new(),
     };
@@ -191,7 +198,7 @@ pub(super) fn all() -> Vec<Row> {
         damaged: Fact::Queue(QueueSample { longest_wait_ms: Some(Counter::new(999)), ..queue(kind) }),
     };
     vec![
-        row(crate::suspect_pages::SOURCE, MssqlFact::MssqlSuspectPages, suspect_pages(), |row| row.key.clear()),
+        row(crate::suspect_pages::SOURCE, MssqlFact::SuspectPages, suspect_pages().into(), |row| row.key.clear()),
         queue(QueueKind::MemoryGrants),
         queue(QueueKind::WorkerTasks),
         queue(QueueKind::CompilationRequests),
@@ -199,7 +206,7 @@ pub(super) fn all() -> Vec<Row> {
         row(page_waits::SOURCE, MssqlFact::PageWait, page_waits::observation(), |row| row.request.wait = None),
         row(page_waits::SOURCE, MssqlFact::PageWaitWriters, page_waits::writer().2, |row| row.focus_key.clear()),
         row(page_waits::SOURCE, MssqlFact::PageTaskHolders, page_waits::holder().2, |row| row.focus_key.clear()),
-        row("native-task-space", MssqlFact::TaskSpace, task(), |row| row.bytes_per_page = 0),
+        row(TASK_SPACE.id, MssqlFact::TaskSpace, task(), |row| row.bytes_per_page = 0),
         row(
             crate::catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
             MssqlFact::DatabaseProperties,
@@ -322,7 +329,11 @@ pub(super) fn all() -> Vec<Row> {
             };
             row(feed.source(), MssqlFact::MssqlChangeFeed, feed, |row| row.position = 2)
         },
-        row(None, MssqlFact::MssqlStatementGrants, grants(), |row| row.context.identity.plan_handle = "".into()),
-        row(None, MssqlFact::MssqlQueryCompilation, compilation(), |row| row.average_duration_us = f64::NAN),
+        row(DeclaredRead::StatementGrants.source(), MssqlFact::MssqlStatementGrants, grants(), |row| {
+            row.context.identity.plan_handle = "".into()
+        }),
+        row(QUERY_COMPILATION.id, MssqlFact::MssqlQueryCompilation, compilation(), |row| {
+            row.average_duration_us = f64::NAN
+        }),
     ]
 }

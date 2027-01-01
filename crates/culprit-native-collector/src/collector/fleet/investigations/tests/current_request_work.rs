@@ -7,7 +7,7 @@ use culprit_mysql_knowledge::request_work::{
 
 use super::{
     runtime::Runtime,
-    support::{Frame, Harness, failed_questions},
+    support::{Frame, Harness, boxed, failed_questions},
 };
 use crate::capture_fixtures::investigations::investigation_fixture;
 use crate::collector::diagnostics::analyze_pending;

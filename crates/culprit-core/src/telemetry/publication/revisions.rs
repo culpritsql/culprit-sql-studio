@@ -13,9 +13,11 @@ use culprit_protocol::{
     diagnostic_revision::{
         self as shared, DiagnosticReferences, InputPositions, PublishedQuestionState, ReusedContext, WithheldPart,
     },
+    diagnostic_scope::SeenAtOpening,
     source_observation::DIAGNOSTICS_SOURCE,
 };
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 pub type PublishedRevision = shared::PublishedRevision<
     DiagnosticSourceKind,
@@ -63,18 +65,14 @@ pub fn question(
     let SourceReadFocus { basis: _, target: _, question, prerequisite: _ } = focus;
     let mut withheld = vec![WithheldPart::Target, WithheldPart::Proof];
     withheld.extend(asked_as.is_some().then_some(WithheldPart::SharedQuestion));
-    withheld.extend(last_try.is_some().then_some(WithheldPart::Reason));
+    withheld.extend((last_try.is_some() || state.issue().is_some()).then_some(WithheldPart::Reason));
     let mut answered_from = InputPositions::default();
     let state = match state {
         SourceReadStageState::Pending => PublishedQuestionState::Pending,
         SourceReadStageState::Collecting => PublishedQuestionState::Collecting,
         SourceReadStageState::Recovered => PublishedQuestionState::Recovered,
-        SourceReadStageState::Deferred { issue: _ } => {
-            withheld.push(WithheldPart::Reason);
-            PublishedQuestionState::Deferred
-        }
+        SourceReadStageState::Deferred { issue: _ } => PublishedQuestionState::Deferred,
         SourceReadStageState::Stopped { issue: _ } | SourceReadStageState::Refused { issue: _ } => {
-            withheld.push(WithheldPart::Reason);
             PublishedQuestionState::Stopped
         }
         SourceReadStageState::Answered { answer } => {
@@ -173,6 +171,17 @@ fn published_lineage(intent: &DiagnosticInvestigationIntent, intent_key: String)
     })
 }
 
+/// What a row of the archive has in place of the scope of its incident.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NamedScope {
+    /// The capture has the scope.
+    key: String,
+    /// The capture can have several incidents with this scope, and each has its own.
+    #[serde(default, skip_serializing_if = "SeenAtOpening::is_nothing")]
+    seen: SeenAtOpening,
+}
+
 /// The row that the archive gets. The capture has the scope of the incident, so the row only names it. It also names each
 /// row that the incident rests on once.
 pub(super) fn archive(revision: &DiagnosticRevision) -> Result<Value> {
@@ -180,7 +189,7 @@ pub(super) fn archive(revision: &DiagnosticRevision) -> Result<Value> {
     let mut row = cell(&copy)?;
     *row.pointer_mut(SCOPE)
         .ok_or_else(|| locate_error!(invalid(), "evidence.operational_projection.diagnostic_scope"))? =
-        json!({"key": copy.episode.scope.key()?});
+        cell(&NamedScope { key: copy.episode.scope.key()?, seen: copy.episode.scope.apart().1 })?;
     named_rows::name_once(&mut row)?;
     Ok(row)
 }
@@ -191,17 +200,15 @@ pub(super) fn restore(source: &CollectionDescription, kind: &str, details: &mut 
         return Ok(());
     }
     let scope = details.pointer_mut(SCOPE).ok_or_else(|| locate_error!(invalid()))?;
-    let reference = scope.as_object().filter(|reference| reference.len() == 1);
-    let key = reference.and_then(|reference| reference.get("key")).and_then(Value::as_str);
-    let key = key.ok_or_else(|| locate_error!(invalid()))?;
+    let NamedScope { key, seen } = serde_json::from_value(scope.take()).map_err(|_| locate_error!(invalid()))?;
     let SourceObservation::Diagnostics(description) = &source.observation else {
         return Err(locate_error!(invalid()));
     };
-    let original = description.scope_bindings.get(key).ok_or_else(|| locate_error!(invalid()))?;
+    let original = description.scope_bindings.get(&key).ok_or_else(|| locate_error!(invalid()))?;
     if original.key().map_err(|_| locate_error!(invalid()))? != key {
         return Err(locate_error!(invalid()));
     }
-    *scope = cell(original)?;
+    *scope = cell(&original.with_seen(seen))?;
     named_rows::restore(details)
 }
 

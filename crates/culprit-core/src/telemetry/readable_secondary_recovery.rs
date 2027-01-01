@@ -8,10 +8,10 @@ use crate::{
     facts::{EngineFact, ask},
 };
 use culprit_model::{
-    coverage::{StateSourceCoverage, UnreadCount},
+    coverage::{StateSourceCoverage, WhyPartial},
     error_detail::CollectionStop,
 };
-use culprit_protocol::secondary_recovery::RecoveryWindow;
+use culprit_protocol::{NativeReadContext, secondary_recovery::RecoveryWindow};
 
 pub type ReadableSecondaryRecoveryReport =
     culprit_protocol::secondary_recovery::ReadableSecondaryRecoveryReport<NativeRecoveryConflict>;
@@ -54,7 +54,7 @@ impl CollectionDescription {
 pub fn recovery_source_read(
     point: impl Into<EngineFact>,
     focus: &SourceReadFocus,
-    unread_counts: Vec<UnreadCount>,
+    with_gaps: impl FnOnce(StateSourceCoverage) -> StateSourceCoverage,
 ) -> Result<(CollectionDescription, TelemetryRecord)> {
     let fact = point.into();
     let window = fact.recovery_window().ok_or_else(|| CollectionStop::InvalidPage.error())?;
@@ -64,7 +64,7 @@ pub fn recovery_source_read(
     let context = window.context();
     let source = culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE.to_owned();
     // Selected endpoints are not an exhaustive process population or an absence/recovery verdict.
-    let coverage = StateSourceCoverage::observed(source.clone(), 1, false).with_unread_counts(unread_counts);
+    let coverage = with_gaps(StateSourceCoverage::partial(source.clone(), 1, WhyPartial::OnlyAsked));
     let description =
         focus.snapshot_description(SourceReadQuestion::ReadableSecondaryRecovery, context.clone(), coverage)?;
     if !description.matches_recovery(&window) {
@@ -72,6 +72,13 @@ pub fn recovery_source_read(
     }
     let record = TelemetryRecord::Operational(crate::Observation::engine_sample(source, window.key()?, fact));
     Ok((description, record))
+}
+
+/// The database takes no writes, and it's no secondary. The answer says that there is no replay, and has no row.
+pub fn no_recovery_to_read(context: NativeReadContext, focus: &SourceReadFocus) -> Result<CollectionDescription> {
+    let source = culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE.to_owned();
+    let coverage = StateSourceCoverage::not_applicable(source);
+    focus.snapshot_description(SourceReadQuestion::ReadableSecondaryRecovery, context, coverage)
 }
 
 pub(in crate::telemetry) fn supports_readable_secondary_recovery(engine: culprit_model::EngineId) -> bool {

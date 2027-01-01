@@ -280,13 +280,19 @@ impl Files {
                 }
             }
         }
+        // Only the analysis of the files themselves says who used them. An incident has that analysis beside it.
+        let is_incident = matches!(primary.source().observation, SourceObservation::Diagnostics(_));
+        if !is_incident {
+            let used = self.journal.with_conn(|conn| points::storage::select(conn, &primary))?;
+            broken.extend(used.broken);
+            point_hints.extend(used.hints);
+        }
         // Only an incident says what the machines had left. An analysis of one capture has nothing to say it beside.
-        let points::FrozenPointSelection { hints: machines, broken: broken_machines, .. } =
-            if matches!(primary.source().observation, SourceObservation::Diagnostics(_)) {
-                self.journal.with_conn(|conn| points::machines::select(conn, &primary, &selection.context))?
-            } else {
-                points::FrozenPointSelection::default()
-            };
+        let points::FrozenPointSelection { hints: machines, broken: broken_machines, .. } = if is_incident {
+            self.journal.with_conn(|conn| points::machines::select(conn, &primary, &selection.context))?
+        } else {
+            points::FrozenPointSelection::default()
+        };
         let reads_of_machines: Vec<_> = machines.iter().map(|(_, binding)| binding.clone()).collect();
         for issue in point_issues {
             selection.issue(issue);

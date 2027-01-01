@@ -20,7 +20,7 @@ use crate::{
 };
 use culprit_model::{
     Error, ErrorCode, Result,
-    coverage::{OtherMember, OtherMembers, SourcePart, UnreadAnswer},
+    coverage::{OtherMember, OtherMembers, SourcePart, UnreadAnswer, WhyPartial},
     time::canonical_time,
     waits::WaitClass,
 };
@@ -78,7 +78,11 @@ async fn page_header_and_settings_request_share_the_owner_budget_and_native_sour
     reader.notices += 1;
     let check = capture.recheck(&mut reader, Approval::default()).await.unwrap();
     assert!(!check.unchanged);
-    assert!(matches!(check.scopes.as_slice(), [SnapshotScope::Available { complete: false, .. }]));
+    let why = Some(SourcePart::Because(WhyPartial::LeftOut));
+    assert!(
+        matches!(check.scopes.as_slice(), [SnapshotScope::Available { part, .. }] if *part == why),
+        "the server warned"
+    );
     assert!(reader.replies.is_empty());
 }
 
@@ -97,6 +101,49 @@ async fn a_list_of_tables_says_which_node_it_asked_and_belongs_to_the_whole_data
         let check = capture.recheck(&mut reader, Approval::default()).await.unwrap();
         assert_eq!(check.execution.map(|node| node.partition), header.execution().map(|node| node.partition.clone()));
     }
+}
+
+/// An older release doesn't always show it. The tables are the same on every node, and what a node counts is not.
+#[tokio::test]
+async fn a_node_without_a_name_still_lists_the_tables_and_says_why_it_counts_nothing() {
+    let nameless = || {
+        let mut replies = context(NODE, STARTED);
+        replies[1] = Ok(vec![row(&[("node", None)])]);
+        scripted([replies, { context(NODE, STARTED) }].into_iter().flatten().collect())
+    };
+    let of = |read| PageCapture::new(HOST.into(), PORT, fixture_owner(), read, CollectionBudget::default());
+    let mut reader = nameless();
+    let mut tables = of(PageRead::Schema(SchemaRead::Tables));
+    assert!(tables.describe(&mut reader, Approval::default()).await.unwrap().execution().is_none());
+    assert!(tables.recheck(&mut reader, Approval::default()).await.unwrap().unchanged, "it has shown its name by now");
+    for read in [PageRead::Statements, PageRead::Plans, PageRead::Schema(SchemaRead::Indexes)] {
+        let refused = of(read).describe(&mut nameless(), Approval::default()).await.err().unwrap();
+        assert_eq!(refused.diagnostic().unwrap().refusal, Some(crate::own_node::hidden()), "{}", read.source());
+    }
+}
+
+/// Releases before 2026.1 start without them, and an empty list alone would say that no statement had a plan.
+#[tokio::test]
+async fn a_server_that_keeps_no_plans_is_named_as_the_reason_for_an_empty_list() {
+    let refusal = crate::reads::history::not_kept();
+    for (track, kept) in [("none", false), ("all", true)] {
+        let mut capture =
+            PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::Plans, CollectionBudget::default());
+        let mut replies = context(NODE, STARTED);
+        replies.extend(context(NODE, STARTED));
+        replies.push(Ok(vec![row(&[("track", Some(track))])]));
+        let mut reader = scripted(replies);
+        capture.describe(&mut reader, Approval::default()).await.unwrap();
+        capture.decode(&[], true).unwrap();
+        let ended = capture.recheck(&mut reader, Approval::default()).await.map(drop);
+        assert_eq!(ended.is_ok(), kept, "{track}");
+        let said = ended.err().and_then(|error| error.diagnostic().unwrap().refusal.clone());
+        assert_eq!(said, (!kept).then(|| refusal.clone()), "{track}");
+    }
+    let switch_on = "ALTER ROLE ALL SET yb_pg_stat_plans_track='all';";
+    assert!(refusal.message().render().contains(switch_on));
+    let seed = include_str!("../../../../../../dev/yugabyte/seed.sql");
+    assert!(seed.lines().any(|line| line == switch_on), "the live tests run the advice as it is");
 }
 
 fn member(node: &str, host: &str) -> Row {
@@ -391,12 +438,27 @@ async fn a_read_of_a_node_brings_the_sql_that_sessions_have_shown_of_its_stateme
             assert!(header.shown(second, &Capture).is_err(), "each node counts for itself");
         }
         let scopes = capture.recheck(&mut reader, Approval::default()).await.unwrap().scopes;
-        let [SnapshotScope::Available { complete: true, unread_texts, .. }] = scopes.as_slice() else {
-            panic!("the counters are worth the same without their SQL")
-        };
+        assert!(scopes[0].is_whole(), "the counters are worth the same without their SQL");
+        let [SnapshotScope::Available { unread_texts, .. }] = scopes.as_slice() else { panic!("one source") };
         let not_stored = UnreadAnswer::Stopped(CollectionStop::StorageFailed);
         assert_eq!(*unread_texts, is_broken.then_some(not_stored));
     }
+}
+
+/// It has just started, or somebody has reset its statistics.
+#[tokio::test]
+async fn a_node_that_has_no_statement_yet_is_read_in_full() {
+    let probe = super::fixture::probe(&[("started", Some(STARTED)), ("statement_schema", Some("public"))]);
+    let mut replies = context(NODE, STARTED);
+    replies[0] = Ok(vec![probe]);
+    replies.push(Ok(vec![row(&[("trusted", Some("t"))])]));
+    replies.push(Ok(known_columns().iter().map(|name| row(&[("attname", Some(name))])).collect()));
+    let sums = ["w0", "w1", "w2", "w3", "w4", "calls", "rows", "total_exec_time"].map(|sum| (sum, None));
+    replies.push(Ok(vec![row(&[&[("statements", Some("0"))][..], &sums].concat())]));
+    let mut capture =
+        PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::Statements, CollectionBudget::default());
+    capture.describe(&mut scripted(replies), Approval::default()).await.unwrap();
+    assert!(capture.decode(&[], true).unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -442,6 +504,41 @@ async fn a_poll_that_was_cut_off_knows_how_many_run_something_unless_the_node_wa
         assert_eq!(polled.can_show_absence(), running.is_some());
         // A warning adds to the session total. A decrease also looks like a changed count to the poller.
         assert_eq!(reader.notices(), u64::from(warns_with.is_some()));
+    }
+}
+
+#[tokio::test]
+async fn a_poll_is_whole_only_if_nothing_says_that_a_session_is_missing() {
+    let session = |state| {
+        row(&[
+            ("observed_at", Some(NOW)),
+            ("pid", Some("7")),
+            ("backend_type", Some("client backend")),
+            ("backend_start", Some(BACKEND)),
+            ("query_start", Some(REQUEST)),
+            ("database_oid", Some("42")),
+            ("database", Some("shop")),
+            ("state", Some(state)),
+        ])
+    };
+    let server = |all_stats| {
+        let who = [("started", Some(STARTED)), ("node", Some(NODE)), ("backend", Some("777"))];
+        Ok(vec![server_row(&[&who[..], &[("all_stats", Some(all_stats))]].concat())])
+    };
+    let left_out = Some(WhyPartial::LeftOut);
+    let missing = Some(CollectionStop::SourceUnavailable);
+    for (what, warns_with, state, all_stats, expected) in [
+        ("nothing is missing", None, "active", "t", (None, None)),
+        ("the node warned", Some(2), "active", "t", (left_out, missing)),
+        ("a session hides its work", None, "disabled", "t", (left_out, missing)),
+        ("the login may not see all", None, "active", "f", (None, missing)),
+    ] {
+        let replies = vec![server(all_stats), Ok(vec![session(state)]), server(all_stats)];
+        let mut reader = Reader { warns_with, ..scripted(replies) };
+        let budget = CollectionBudget::default();
+        let polled = activity::capture(&mut reader, HOST, PORT, &budget, Approval::default()).await.unwrap();
+        let coverage = polled.frame.snapshot.coverage;
+        assert_eq!((coverage.why_partial, coverage.stopped), expected, "{what}");
     }
 }
 

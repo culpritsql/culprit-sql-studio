@@ -17,8 +17,6 @@ pub enum MetadataQueueIssue {
     UnqualifiedParticipant,
     PointChanged,
     LockEvidenceLimited,
-    /// The server holds more locks than Culprit lists.
-    TooManyLocks,
     UnsupportedResource,
     UnknownModeOrEdge,
     MixedGrantedAndPending,

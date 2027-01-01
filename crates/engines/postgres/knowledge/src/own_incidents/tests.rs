@@ -3,7 +3,7 @@ use crate::{
     backend_activity::BackendPoint,
     operational::{ARCHIVER_SOURCE, CounterReadContext, decode_values},
     replication::slot_source,
-    timescale::jobs::evidence::{TimescaleContinuousAggregate, TimescaleJobPoint},
+    timescale::jobs::evidence::{TimescaleContinuousAggregate, TimescaleJobPoint, TimescaleJobState},
 };
 use culprit_model::{
     DatabaseIdentity, MeasurementScope, NativeIdentity, SourceContinuity, StateSourceCoverage,
@@ -39,6 +39,7 @@ fn snapshot(dataset: DatasetFields<PostgresDataset>, name: &str) -> Source {
 enum Point<'a> {
     Counters(&'a NativeCounterSet),
     Aggregate(&'a TimescaleContinuousAggregate),
+    Job(&'a TimescaleJobState),
 }
 
 struct Record<'a> {
@@ -62,15 +63,19 @@ impl StoredRow for Record<'_> {
     fn shared_body(&self) -> Option<SharedBody<'_>> {
         match self.point {
             Point::Counters(point) => Some(SharedBody::Counters(point)),
-            Point::Aggregate(_) => None,
+            Point::Aggregate(_) | Point::Job(_) => None,
         }
     }
 }
 
 impl SchedulerRow for Record<'_> {
     fn scheduler_point(&self) -> Option<(&str, &str, TimescaleJobPoint<'_>)> {
-        let Point::Aggregate(point) = self.point else { return None };
-        Some((self.header.source.as_str(), &self.header.key, TimescaleJobPoint::Aggregate(point)))
+        let point = match self.point {
+            Point::Counters(_) => return None,
+            Point::Aggregate(point) => TimescaleJobPoint::Aggregate(point),
+            Point::Job(point) => TimescaleJobPoint::State(point),
+        };
+        Some((self.header.source.as_str(), &self.header.key, point))
     }
 }
 
@@ -139,10 +144,26 @@ fn an_archive_failure_must_belong_to_the_recorded_counter_identity() {
         point: Point::Counters(&counters),
     };
     assert!(matches!(Facts::incident(Family::Archiver, &read, &record.row()),
-        Some(PostgresDiagnosticIncident::ArchiveFailure {wal: file, ..}) if file == wal));
+        Some(PostgresDiagnosticIncident::ArchiveFailure(failure)) if failure.wal == wal));
     record.header.key =
         NativeIdentity::new(ARCHIVER_SOURCE).qualified("postmaster_started_at", "2025-01-01T00:00:00Z").key().unwrap();
     assert!(Facts::incident(Family::Archiver, &read, &record.row()).is_none());
+}
+
+/// A schedule takes only reads with an approval, and each of them records its server.
+#[test]
+fn a_capture_that_names_its_server_can_open_the_same_incidents() {
+    for (dataset, families) in [
+        (DatasetFields::Cleanup, &[Family::Cleanup][..]),
+        (DatasetFields::Sequences, &[Family::Sequences]),
+        (DatasetFields::Operational, &[Family::Database, Family::Archiver]),
+    ] {
+        let source = snapshot(dataset, "any");
+        for recorded in [Recorded::Nothing, Recorded::Acquisition] {
+            let read = IncidentRead { source: &source, dataset, recorded };
+            assert_eq!(<Facts as OwnIncidents<Source, Record>>::families(&read), families, "{dataset:?}");
+        }
+    }
 }
 
 #[test]

@@ -10,7 +10,10 @@ use crate::request_work::page_waits::{
     report::{holders::explain_task_holders, incident},
     writers::PageWriterTargetState,
 };
-use crate::{activity::MssqlActivityPoint, test_support::page_waits::reference};
+use crate::{
+    activity::MssqlActivityPoint,
+    test_support::page_waits::{hide_object, holder_of_a_server, reference},
+};
 use culprit_model::{
     NativeIdentity, SourceState,
     derived_diagnosis::DerivedParticipantRole as Role,
@@ -23,7 +26,10 @@ use culprit_protocol::{
     NativeReadContext, NativeRecordIdentity,
     derived_diagnosis::{
         explanation::{Doubt, IncidentExplanation},
-        participants::{DerivedParticipant, DerivedParticipantStatement, DerivedStatementProof, DerivedWaitResource},
+        participants::{
+            DerivedParticipant, DerivedParticipantStatement, DerivedStatementProof, DerivedWaitEdge,
+            DerivedWaitResource,
+        },
         responsibility::StatementEvidence,
     },
 };
@@ -57,7 +63,7 @@ fn fixture() -> (PageTaskHolderFocus<MssqlActivityPoint>, NativeReadContext, Nat
         page: reference,
         address: page.observed_address.unwrap(),
         task: task.clone(),
-        target: page.target.clone().unwrap(),
+        target: page.target.clone(),
         original_observed_until: page.observed_until.clone(),
     };
     context.observed_from = "2026-11-13T10:01:00Z".into();
@@ -185,17 +191,42 @@ fn a_statement_is_responsible_only_if_both_looks_found_it_with_the_page() {
     assert_eq!(incident.participants.entries.len(), 2, "the session is shown nevertheless");
 }
 
+/// The poll of a whole server saw the wait. Nobody compares what the page belongs to then, but the server names its holder.
+#[test]
+fn a_statement_is_responsible_for_a_page_in_any_database_of_a_server() {
+    let (focus, context, row) = holder_of_a_server();
+    let incident = explained(&focus, &context, &row);
+    let [before, after] = holders(&incident)[..] else { panic!("{incident:?}") };
+    assert!(is_responsible(before) && is_responsible(after) && before.actor == after.actor);
+    assert!(incident.claims.iter().any(|claim| claim.1.render().contains("dbo.orders")), "{incident:?}");
+    let names_the_table = |edge: &DerivedWaitEdge| edge.object.is_some() || edge.index.is_some();
+    assert!(!incident.participants.edges.iter().any(names_the_table), "the page could have got another owner");
+
+    let mut gone = row.clone();
+    gone.target_state = PageWriterTargetState::NoLongerObserved;
+    (gone.after.wait, gone.after_task) = (PageWaitRelation::NoLongerObserved, None);
+    gone.after.holder = nobody_known();
+    assert!(focus.accepts_observation(&context, &gone));
+    let incident = explained(&focus, &context, &gone);
+    assert!(holders(&incident).is_empty(), "nobody waited any more at the second look");
+}
+
+/// The server didn't show the task that waits, so it didn't say who has its page either.
+fn nobody_known<Request>() -> MssqlPageTaskHolder<Request> {
+    MssqlPageTaskHolder {
+        relation: PageTaskHolderRelation::Unavailable,
+        matching_owner_rows: 0,
+        task: None,
+        request: None,
+    }
+}
+
 /// The second look names the task that has the page, and the first one found neither the page nor its holder.
 fn without_a_mapped_page(mut row: NativeHolderObservation) -> NativeHolderObservation {
     row.page = None;
     row.final_target = None;
     row.before.wait = PageWaitRelation::NoLongerObserved;
-    row.before.holder = MssqlPageTaskHolder {
-        relation: PageTaskHolderRelation::Unavailable,
-        matching_owner_rows: 0,
-        task: None,
-        request: None,
-    };
+    row.before.holder = nobody_known();
     row.target_state = PageWriterTargetState::Unavailable;
     row
 }
@@ -216,6 +247,28 @@ fn native_task_holder_is_an_exact_point_request_without_contribution_or_continuo
     }
     assert_eq!(report.entries[0].investigation, t!("view.page_holders.investigate.request"));
     assert!(!serde_json::to_string(&report).unwrap().contains("private-writer-value"));
+}
+
+/// Without the right nobody can say how the table is called, but who holds its page is known all the same.
+#[test]
+fn a_login_that_sees_no_names_learns_who_held_the_page_and_which_right_names_the_table() {
+    let (mut focus, context, mut row) = fixture();
+    hide_object(focus.target.as_mut().unwrap());
+    hide_object(row.page.as_mut().unwrap().target.as_mut().unwrap());
+    hide_object(&mut row.final_target.as_mut().unwrap().target);
+    row.focus_key = focus.key().unwrap();
+    let explained = |row: &NativeHolderObservation| {
+        explain_task_holders(&focus, &context, Some(row), Some(&source(SourceState::Partial))).unwrap()
+    };
+    let report = explained(&row);
+    assert_eq!(report.summary, t!("view.page_holders.summary.same"));
+    let limits: Vec<_> = report.limitations.iter().map(|text| text.as_str()).collect();
+    let [.., numbers, lookup] = limits[..] else { panic!("{limits:?}") };
+    assert!(numbers.starts_with("Culprit recognized the page by its numbers"), "{numbers}");
+    assert!(lookup.contains("VIEW DEFINITION"), "{lookup}");
+    assert!(limits.len() <= crate::presentation::page_task_holders::MAX_HOLDER_LIMITATIONS);
+    row.target_state = PageWriterTargetState::Unavailable;
+    assert!(!explained(&row).limitations.iter().any(|text| text.as_str() == numbers), "it wasn't recognized");
 }
 
 /// Who held the page and for how long somebody had waited for it are measured. Since when it was held isn't.

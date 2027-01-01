@@ -17,7 +17,10 @@ async fn told(fixture: &mut RowWaitFixture, case: &str, is_over_first: bool) -> 
     let configured = configured_spec(&fixture.specification, "CULPRIT_PREVIEW_PG_PASSWORD", &directory);
     let mut watch = Box::pin(Watch::start(&directory, configured, &cancellation)).await;
     if fixture.hidden_login().is_some() {
-        watch.may_not_read("postgres.statement-counters");
+        // Each of them tells about the sessions or the statements of all logins.
+        for read in ["postgres.statement-counters", "postgres.replication", "postgres.cleanup"] {
+            watch.may_not_read(read);
+        }
     }
     let meanwhile = async {
         if is_over_first {

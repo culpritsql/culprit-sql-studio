@@ -3,7 +3,7 @@
 use super::{CollectionSource, SnapshotCaptureHeader, SourceObservation};
 use crate::{CollectionTarget, DatasetFields, invalid_page, valid_key};
 use culprit_model::{
-    EngineId, Result, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage,
+    EngineId, Result, SharedResourceIdentity, StateSourceCoverage,
     native_failures::{NativeFailureBatch, NativeFailureEvent},
     plan::MAX_NATIVE_FAILURE_OBSERVATIONS,
 };
@@ -44,7 +44,7 @@ impl<D, Settings, Request, Blocking, Scope, Fact>
             return None;
         }
         let resource = match target {
-            CollectionTarget::Shared(resource) if resource.kind == SharedResourceKind::Instance => Some(resource),
+            CollectionTarget::Shared(resource) => Some(resource),
             CollectionTarget::Database(_) => None,
             _ => return None,
         };

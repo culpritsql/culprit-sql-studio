@@ -3,6 +3,7 @@ mod accounting;
 use crate::{lost_read, map_error, task_stopped};
 pub(crate) use accounting::FileAccounting;
 use culprit_model::GrammarProfile;
+use culprit_model::statement_end::{LeftBehind, PersonsStatement};
 use culprit_model::{Result, limits};
 use culprit_protocol::lost_read::SessionJournal;
 use culprit_protocol::read_metrics::ClientReadMetrics;
@@ -12,7 +13,7 @@ use culprit_read::{ReadFence, ReadWork, SessionRecord, StatementSettlement};
 use rusqlite::{Connection, OpenFlags};
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
 
@@ -112,8 +113,28 @@ impl FileReader {
         + 'static,
     ) -> Result<T> {
         let accounting = FileAccounting::with_grammar(u32::MAX, self.grammar);
-        self.owned(budget, accounting, self.observer.as_deref(), operation).await
+        self.owned(budget, accounting, self.observer.as_deref(), || {}, operation).await
     }
+
+    /// Through Culprit, a person only reads from a file.
+    pub(crate) async fn for_a_person<T: Send + 'static>(
+        &self,
+        limit: Duration,
+        operation: impl FnOnce(&mut Connection) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let sent = OnceLock::new();
+        let has_its_turn = || {
+            let _ = sent.set(PersonsStatement::sent_now(limit));
+        };
+        let accounting = FileAccounting::with_grammar(u32::MAX, self.grammar);
+        let observer = self.observer.as_deref();
+        let read = self.owned(limit, accounting, observer, has_its_turn, move |conn, _, _, _| operation(conn));
+        read.await.map_err(|error| match sent.get() {
+            Some(sent) => sent.ended(error, false, LeftBehind::OnlyRead),
+            None => error,
+        })
+    }
+
     pub(crate) async fn with_accounting<T: Send + 'static>(
         &self,
         budget: Duration,
@@ -122,13 +143,15 @@ impl FileReader {
     ) -> Result<T> {
         // This caller-supplied recorder may outlive/reuse several file operations. Never register copies as
         // independent normal readers or pretend its earlier counts belong to this invocation.
-        self.owned(budget, accounting, None, move |conn, path, _, accounting| operation(conn, path, accounting)).await
+        self.owned(budget, accounting, None, || {}, move |conn, path, _, accounting| operation(conn, path, accounting))
+            .await
     }
     async fn owned<T: Send + 'static>(
         &self,
         budget: Duration,
         mut accounting: FileAccounting,
         observer: Option<&dyn FileReadObserver>,
+        has_its_turn: impl FnOnce(),
         operation: impl FnOnce(&mut Connection, &std::path::Path, limits::OperationHandle, FileAccounting) -> Result<T>
         + Send
         + 'static,
@@ -155,6 +178,7 @@ impl FileReader {
         let worker = self.fence.start_work()?;
         let unanswered = culprit_read::Unanswered::begin();
         self.partial_coverage();
+        has_its_turn();
         let observation = observer.map(|observer| accounting.observe(observer.reader_started()));
         let interruption = Interruption::default();
         let cancellation = CancelOnDrop(interruption.clone());

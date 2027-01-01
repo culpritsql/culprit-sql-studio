@@ -6,6 +6,7 @@ import os
 from datetime import datetime, timezone, timedelta
 import subprocess
 import tempfile
+import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -23,7 +24,16 @@ from test_workspace import launcher
 POSTGRES_PORT = 9005
 OTHER_PORTS = [9000, 9004, POSTGRES_PORT]
 IMAGE = "clickhouse/clickhouse-server:26.8"
+# How a text ends that `log_queries_cut_to_length` has cut or left out, as in `query_log.rs`.
+CUT_TEXT = "[(](truncated|removed) [0-9]+ characters[)]$"
+# What the log names as the database of `numbers()`, `s3()` and every other table function.
+OF_FUNCTIONS = "_table_function"
 SQL = Path(__file__).resolve().parents[1] / "crates/engines/clickhouse/knowledge/src/reads/sql"
+
+
+def part_of(moment):
+    """The number of the five minutes that this moment is in, as `workload.sql` counts them."""
+    return int(datetime.fromisoformat(moment).replace(tzinfo=timezone.utc).timestamp()) // 300
 
 
 class Server:
@@ -60,7 +70,9 @@ class Server:
 
     def observe(self, source, **params):
         defaults = dict(culprit_id_pattern="^culprit-[0-9a-f]{32}$", endpoint_labels="", since=self.since, until=self.until, row_limit=32, text_bytes=128,
-                        profile_events="UserTimeMicroseconds,SelectedParts", least_failures=5, per_thousand=10)
+                        cut_text=CUT_TEXT,
+                        profile_events="UserTimeMicroseconds,SelectedParts", least_failures=5, per_thousand=10,
+                        first_part=part_of(params.get("since", self.since)))
         sql = (SQL / f"{source}.sql").read_text()
         return self.rows(sql, database="orders", **{f"param_{key}": value for key, value in (defaults | params).items()})
 
@@ -201,8 +213,7 @@ def verify_fleet_pair(run, workspace, collection, expected):
 
 
 @contextmanager
-def running_query(db, password, age_seconds):
-    query_id = "smoke-running"
+def running_query(db, password, age_seconds, query_id="smoke-running"):
     client = subprocess.Popen(
         ["docker", "exec", db.container, "clickhouse-client", "--user=source_reader", f"--password={password}",
          "--database=orders", f"--query_id={query_id}", "--query",
@@ -222,6 +233,32 @@ def running_query(db, password, age_seconds):
     finally:
         db.reply(f"KILL QUERY WHERE query_id='{query_id}' SYNC")
         client.communicate(timeout=15)
+
+
+@contextmanager
+def short_requests(db, clients=20):
+    """A busy server always runs requests that have just begun. A poll has to answer beside them."""
+    ended = threading.Event()
+
+    def go_on():
+        while not ended.is_set():
+            db.ask("SELECT sleep(0.5)", database="orders")
+
+    with ThreadPoolExecutor(clients) as workers:
+        running = [workers.submit(go_on) for _ in range(clients)]
+        try:
+            yield
+        finally:
+            ended.set()
+    for client in running:
+        client.result()
+
+
+def verify_poll_of_a_busy_server(db, provider_test, env, password):
+    """The long requests run for so long that a poll can find them again. Both are of one user, as those of an application are."""
+    with running_query(db, password, 20), running_query(db, password, 20, "smoke-running-too"), short_requests(db):
+        subprocess.run([provider_test, "--ignored", "--exact", "bindings::clickhouse::tests::running::a_poll_has_each_long_request_beside_those_that_have_just_begun",
+                        "--nocapture"], env=env, check=True)
 
 
 def verify_live_followup(db, password, run, workspace):
@@ -260,6 +297,8 @@ def record_faults(db):
     assert "TOO_MANY_ROWS" in limited.stderr, limited.stderr
     malformed = db.run("""INSERT INTO orders.async_events SETTINGS async_insert=1,wait_for_async_insert=1 FORMAT JSONEachRow {"n":"not-an-integer"}""", check=False)
     assert malformed.returncode != 0
+    # Nobody waits for this one, so the log of queries says that it went well.
+    db.run("""INSERT INTO orders.async_events SETTINGS async_insert=1,wait_for_async_insert=0 FORMAT JSONEachRow {"n":"not-an-integer"}""", "--query_id=sent-and-left")
     db.ask("CREATE TABLE orders.mutation_test(k UInt64, v String) ENGINE=MergeTree ORDER BY k")
     db.ask("INSERT INTO orders.mutation_test VALUES (1, 'invalid')")
     db.ask("ALTER TABLE orders.mutation_test UPDATE v=toString(toUInt64(v)) WHERE k=1")
@@ -268,6 +307,64 @@ def record_faults(db):
             return
         time.sleep(0.2)
     raise AssertionError("the test mutation did not record a failed part")
+
+
+# One server is enough for two replicas of a table, each with a table of its own.
+KEEPER = """<keeper_server><tcp_port>9181</tcp_port><server_id>1</server_id>
+<log_storage_path>/var/lib/clickhouse/coordination/log</log_storage_path>
+<snapshot_storage_path>/var/lib/clickhouse/coordination/snapshots</snapshot_storage_path>
+<raft_configuration><server><id>1</id><hostname>localhost</hostname><port>9234</port></server></raft_configuration></keeper_server>
+<zookeeper><node><host>localhost</host><port>9181</port></node></zookeeper>"""
+
+
+def verify_late_replica(image):
+    """The queue of a replica says from which one its tasks come."""
+    with server(image, True, settings_xml=KEEPER) as db:
+        db.since, db.until = db.utc_now(), db.utc_now()
+        db.ask("CREATE DATABASE orders")
+        for name in ("early", "late"):
+            db.ask(f"CREATE TABLE orders.{name}(n UInt64) ENGINE=ReplicatedMergeTree('/tables/orders', '{name}') ORDER BY n")
+        db.ask("SYSTEM STOP FETCHES orders.late")
+        for value in range(3):
+            db.ask(f"INSERT INTO orders.early VALUES ({value})")
+        for _ in range(60):
+            replicas = {row["table"]: row for row in db.observe("replicas")}
+            tasks = [row for row in db.observe("replication_queue") if row["table"] == "late"]
+            if int(replicas["late"]["queue_size"]) >= 3 and tasks:
+                break
+            time.sleep(0.25)
+        assert int(replicas["early"]["queue_size"]) == 0 and tasks and all(row["source_replica"] == "early" and row["replica_name"] == "late" for row in tasks), (replicas, tasks)
+        print(f"{image}: {replicas['late']['queue_size']} tasks of the late replica come from the early one", flush=True)
+
+
+def exactly(started, ended):
+    return dict(started_from=started, started_until=started, ended_from=ended, ended_until=ended)
+
+
+def verify_named_runs(db, views, stamp):
+    """The logs of views and of asynchronous inserts have the ID of a query and one moment of it. The log of queries has its
+    end up to 10 minutes later, or a little earlier, and says who ran it."""
+    named = [(row["initial_query_id"], row["node"], int(row["ended_us"])) for row in views]
+    late = [row for row in db.observe("async_inserts") if row["status"] in ("ParsingError", "FlushError")]
+    assert {"view-failure", "view-slow"} <= {query_id for query_id, *_ in named} and "sent-and-left" in {row["query_id"] for row in late}, (views, late)
+    for query_id, node, at in named + [(row["query_id"], row["node"], int(row["queued_us"])) for row in late]:
+        around = dict(started_from=stamp(0), started_until=stamp(at), ended_from=stamp(at - 60_000_000), ended_until=stamp(at + 600_000_000))
+        rows = db.observe("execution", node=node, query_id=query_id, text_bytes=4096, **around)
+        assert len(rows) == 1 and rows[0]["user"] and rows[0]["statement"].startswith("INSERT INTO orders."), (query_id, at, rows)
+        print(f"{query_id}: {rows[0]['outcome']} by {rows[0]['user']}, {at - int(rows[0]['started_us'])} us after its start and {int(rows[0]['ended_us']) - at} us before its end", flush=True)
+    # Whoever asks sees the runs that touched its own database, also if they touched another one. The rest is somebody else's.
+    db.ask("CREATE DATABASE elsewhere")
+    db.ask("CREATE TABLE elsewhere.copies(n UInt64) ENGINE=MergeTree ORDER BY n")
+    db.ask("CREATE TABLE orders.copied(n UInt64) ENGINE=MergeTree ORDER BY n")
+    db.ask("CREATE MATERIALIZED VIEW orders.copies TO elsewhere.copies AS SELECT n FROM orders.copied")
+    since = stamp(int(db.ask("SELECT toUnixTimestamp64Micro(now64(6))")) - 60_000_000)
+    db.ask("INSERT INTO elsewhere.copies VALUES (1)", query_id="only-elsewhere")
+    db.ask("INSERT INTO orders.copied VALUES (1)", query_id="here-and-elsewhere")
+    db.write_logs()
+    until, node = db.utc_now(), db.ask("SELECT hostName()")
+    touched = {query_id: db.observe("execution", node=node, query_id=query_id, text_bytes=4096, started_from=since, started_until=until,
+                                    ended_from=since, ended_until=until) for query_id in ("only-elsewhere", "here-and-elsewhere")}
+    assert touched["only-elsewhere"] == [] and len(touched["here-and-elsewhere"]) == 1, touched
 
 
 def left_out_on_23(db, what):
@@ -455,7 +552,7 @@ def verify_packed_part_spill(db):
            "SETTINGS min_bytes_for_full_part_storage=1099511627776, min_rows_for_full_part_storage=1000000000, "
            "min_level_for_full_part_storage=100, max_bytes_to_buffer_for_packed_part=131072")
     since = db.utc_now()
-    # Both input and output belong to orders. A numbers() table function would change the logged database roster.
+    # Both input and output belong to orders.
     db.ask("INSERT INTO orders.packed_output SELECT n,k FROM orders.spill_input "
            "WHERE (SELECT sleep(1.2) FROM orders.spill_input LIMIT 1)=0 SETTINGS max_threads=1", database="orders", query_id="packed-part-insert")
     event = "ExternalPackedPartWriterCompressedBytes"
@@ -608,11 +705,14 @@ def verify_table_lock_contention(db):
 
 
 def verify_distributed_regression(db):
+    """A distributed table and a table function both send a query to other servers. The log only says whose tables a function
+    reads if this server is one of them."""
     db.ask("CREATE TABLE orders.distributed_events AS orders.events ENGINE=Distributed('default', 'orders', 'events')")
+    sent = {"orders.distributed_events": 0, "cluster('default', orders.events)": 1}
     def batch(delay):
         with ThreadPoolExecutor() as workers:
-            for run in [workers.submit(db.ask, f"SELECT sleep({delay}), max(n) FROM orders.distributed_events", database="orders",
-                                       prefer_localhost_replica=0) for _ in range(5)]:
+            for run in [workers.submit(db.ask, f"SELECT sleep({delay}), max(n) FROM {table}", database="orders",
+                                       prefer_localhost_replica=here) for table, here in sent.items() for _ in range(5)]:
                 run.result()
     batch(0.01)
     # The boundary between the two windows is now.
@@ -621,8 +721,249 @@ def verify_distributed_regression(db):
     batch(1.2)
     db.write_logs()
     rows = db.observe("distributed_regressions", compared_since=compared_since, since=since, until=upper, min_runs=5, factor=2, delta_ms=1000)
-    assert any(int(row["earlier_runs"]) == 5 and int(row["recent_runs"]) == 5 and row["earlier_example"][0] != row["example"][0]
-               and int(row["earlier_example"][2]) < int(row["boundary_us"]) <= int(row["example"][2]) for row in rows), rows
+    # They slept for longer, and read as many rows as before.
+    slower = [row for row in rows if int(row["earlier_runs"]) == 5 and int(row["recent_runs"]) == 5 and row["earlier_example"][0] != row["example"][0]
+              and int(row["earlier_rows"]) == int(row["recent_rows"]) > 0
+              and int(row["earlier_example"][2]) < int(row["boundary_us"]) <= int(row["example"][2])]
+    assert len(slower) == len(sent), (rows, db.requests(compared_since, ["Query"]))
+
+
+def verify_table_functions(db):
+    """Loading through a table function is everyday work. Such a query is one of this database, unless it also touches
+    another one. One that reads nothing but a table function is nobody's, also if that function reads from another server."""
+    db.ask("CREATE TABLE orders.loaded(n UInt64) ENGINE=MergeTree ORDER BY n")
+    since = db.utc_now()
+
+    def loads(value):
+        rows = f"SELECT number + {value} FROM numbers(10)"
+        return {"only-here": f"INSERT INTO orders.loaded {rows}", "also-elsewhere": f"INSERT INTO orders.loaded {rows} WHERE number NOT IN (SELECT n FROM elsewhere.copies)",
+                "nowhere": rows}
+
+    for name, query in loads("throwIf(number = 5)").items():
+        for number in range(5):
+            db.refused(query, query_id=f"fails-{name}-{number}")
+    with ThreadPoolExecutor() as workers:
+        for run in [workers.submit(db.ask, query, query_id=f"slow-{name}") for name, query in loads("sleepEachRow(0.13)").items()]:
+            run.result()
+    # The server that answers a part of it knows whose tables these are, and the one that asks doesn't.
+    db.ask("SELECT count() FROM cluster('default', orders.events) WHERE n IN (SELECT number FROM numbers(10))", query_id="sent-away", prefer_localhost_replica=0)
+    slow = {row["request"]["query_id"] for row in db.pressure_rows(since, {"RealTimeMicroseconds": 1})}
+    until = db.utc_now()
+    logged = db.rows("SELECT query_id, type, is_initial_query, databases, query_duration_ms FROM system.query_log WHERE type != 'QueryStart' AND event_time_microseconds >= {since:DateTime64(6, 'UTC')} "
+                     "AND (initial_query_id LIKE 'fails-%' OR initial_query_id LIKE 'slow-%' OR initial_query_id = 'sent-away') ORDER BY query_id", param_since=since)
+    print(f"With a table function: {json.dumps(logged)}", flush=True)
+    assert slow == {"slow-only-here"} and all(int(row["query_duration_ms"]) >= 1000 for row in logged if row["query_id"].startswith("slow-")), (slow, logged)
+    failed = {row["query_id"].rsplit("-", 1)[0] for row in db.observe("failures", since=since, until=until)}
+    assert failed == {"fails-only-here"}, (failed, logged)
+    families = db.observe("workload", since=since, until=until, text_bytes=4096)
+    loaded = [(row["sample_sql"], int(row["executions"]), int(row["failures"])) for row in families if "loaded" in row["sample_sql"] or "throwIf" in row["sample_sql"]]
+    here = [query for of in ("throwIf(number = 5)", "sleepEachRow(0.13)") for name, query in loads(of).items() if name == "only-here"]
+    assert sorted(loaded) == sorted([(here[0], 5, 5), (here[1], 1, 0)]), (families, logged)
+    timeline = db.observe("timeline", since=since, until=until, width_us=3_600_000_000, families="[]")
+    assert sum(int(row["executions"]) for row in timeline) == 6, (timeline, logged)
+    assert "sent-away" in {row["initial_query_id"] for row in db.observe("worker_executions", since=since, until=until)}, logged
+
+
+def verify_who_was_at_work(db):
+    """A node that is short of workers, or late with its merges, says which statements had the threads and made the parts:
+    the log those that ended, and the list of processes those that still run."""
+    password = uuid.uuid4().hex
+    db.ask("CREATE TABLE orders.small_batches(n UInt64) ENGINE=MergeTree ORDER BY n")
+    db.ask("CREATE TABLE orders.slow_rows(n UInt64) ENGINE=Memory")
+    db.ask("INSERT INTO orders.slow_rows SELECT number FROM numbers(40) "
+           "SETTINGS max_block_size=1,min_insert_block_size_rows=1,min_insert_block_size_bytes=1")
+    jobs = {"night_import": "INSERT ON orders.small_batches", "night_count": "SELECT ON orders.slow_rows"}
+    for user, right in jobs.items():
+        db.ask(f"CREATE USER {user} IDENTIFIED BY '{password}'")
+        db.ask(f"GRANT {right} TO {user}")
+    # Each block of one row takes a tenth of a second.
+    count = "SELECT sum(sleepEachRow(0.1)) FROM orders.slow_rows WHERE n < 25 SETTINGS max_threads=1"
+    at_work = lambda source, since: {row["by_user"]: row for row in db.observe(source, since=since, until=db.utc_now(), row_limit=8, text_bytes=4096)}
+    since = db.utc_now()
+    for value in range(5):
+        db.ask(f"INSERT INTO orders.small_batches VALUES ({value})", user="night_import", password=password, database="orders", async_insert=0)
+    with ThreadPoolExecutor() as workers:
+        counting = workers.submit(db.ask, count, user="night_count", password=password, database="orders")
+        await_fixture_state(db, counting, "SELECT count() FROM system.processes WHERE user='night_count' AND elapsed >= 0.5", "the slow count")
+        running = at_work("running_statements", since)
+        assert counting.result() == "0"
+    row = running["night_count"]
+    assert int(row["runs"]) == 1 and 400 <= int(row["threads_ms"]) <= int(row["all_threads_ms"]) and row["used_database"] == "orders", running
+    assert "night_import" not in running and int(row["from_us"]) < int(row["until_us"]), running
+    db.write_logs()
+    until, ended = db.utc_now(), at_work("node_statements", since)
+    writer, reader = ended["night_import"], ended["night_count"]
+    assert int(writer["runs"]) == int(writer["new_parts"]) == 5 and 5 <= int(writer["all_new_parts"]), ended
+    assert int(reader["runs"]) == 1 and 2_500 <= int(reader["threads_ms"]) <= int(reader["all_threads_ms"]), ended
+    assert reader["family"] == row["family"] and reader["host"] and "?" in reader["statement"] and "25" not in reader["statement"], (row, reader)
+    assert "night_count" not in at_work("running_statements", since), "it has ended"
+    # Of a run that began before, only the part within the time counts.
+    half = db.ask(f"SELECT toString(fromUnixTimestamp64Micro(toInt64({(int(reader['from_us']) + int(reader['until_us'])) // 2}), 'UTC'))")
+    part = int(at_work("node_statements", half)["night_count"]["threads_ms"])
+    assert abs(part * 2 - int(reader["threads_ms"])) <= 2, (part, reader)
+    print(f"At work between {since} and {until}: {writer['new_parts']} parts by {writer['by_user']}, "
+          f"{row['threads_ms']} and later {reader['threads_ms']} ms of threads by {reader['by_user']}", flush=True)
+
+
+def verify_who_stopped_the_sending(db):
+    """The queue of a distributed table says that it's stopped. The log has the statement, however somebody wrote the table."""
+    password = uuid.uuid4().hex
+    db.ask("CREATE TABLE orders.received(n UInt64) ENGINE=MergeTree ORDER BY n")
+    db.ask("CREATE TABLE orders.sent AS orders.received ENGINE=Distributed('default', 'orders', 'received')")
+    db.ask(f"CREATE USER operator IDENTIFIED BY '{password}'")
+    db.ask("GRANT SYSTEM DISTRIBUTED SENDS ON *.* TO operator")
+    since = db.utc_now()
+    db.ask("SELECT 'SYSTEM STOP DISTRIBUTED SENDS orders.sent'", database="orders")
+
+    def newest():
+        """The newest statements, and what the queue of the table says."""
+        db.write_logs()
+        [queue] = [row for row in db.observe("distribution_queue") if row["table"] == "sent"]
+        return db.observe("sending_stops", since=since, until=db.utc_now(), row_limit=128, text_bytes=4096), queue
+
+    for text, is_stop in [
+        ("SYSTEM STOP DISTRIBUTED SENDS orders.sent", 1),
+        ('/* over */ system start distributed sends "orders"."sent"', 0),
+        ("SYSTEM STOP\nDISTRIBUTED SENDS `sent`", 1),
+        ("SYSTEM/**/START/* a * b */DISTRIBUTED -- why\n SENDS # and who\n orders /* here */ . sent/* now */;", 0),
+        ("/* one */ SYSTEM STOP /* two */ DISTRIBUTED /* three\n*/ SENDS sent -- until later", 1),
+    ]:
+        db.ask(text, user="operator", password=password, database="orders")
+        if is_stop:
+            db.ask("INSERT INTO orders.sent SETTINGS prefer_localhost_replica=0, insert_distributed_sync=0 VALUES (1)")
+        rows, queue = newest()
+        [row] = [row for row in rows if row["of_table"] == "sent"]
+        assert (int(row["is_stop"]), row["by_user"]) == (is_stop, "operator") and "sent" in row["statement"], (text, rows)
+        assert int(queue["is_blocked"]) == is_stop and (int(queue["data_files"]) > 0 or not is_stop), (text, queue)
+    # Nobody can read all of these two, so the answer has them without a table, and with nothing of their text.
+    start, comment = "SYSTEM START DISTRIBUTED SENDS", "x" * 200
+    for name, text, settings in [("escaped", f"{start} orders.`\\x73ent`", {}),
+                                 ("cut", f"{start} -- {comment}\n orders.sent", {"log_queries_cut_to_length": 100})]:
+        db.ask(text, query_id=name, **settings)
+        (unread, older), queue = newest()
+        assert unread["query_id"] == name, (name, unread)
+        assert (int(unread["is_read"]), unread["of_table"], unread["statement"]) == (0, "", ""), unread
+        assert (int(older["is_read"]), older["of_table"]) == (1, "sent"), older
+        assert int(unread["ended_us"]) > int(older["ended_us"]) and int(queue["is_blocked"]) == 0, (unread, older, queue)
+    # A server without Keeper refuses these, so the test writes them into the log itself.
+    for number, (rest, table) in enumerate([
+        ("ON CLUSTER '{cluster}' orders.sent", "sent"), ("orders.sent ON CLUSTER everywhere;", "sent"),
+        ("ON CLUSTER everywhere", ""), ("ON CLUSTER everywhere orders.`\\x73ent`", None),
+        ("ON CLUSTER 'every\\x77here' orders.sent", None), ("orders.sent ON CLUSTER 'every\\x77here'", None),
+        ("ON CLUSTER 'every\\x77here'", None),
+    ]):
+        db.ask("INSERT INTO system.query_log (type, query_kind, event_time_microseconds, event_time, event_date, query_start_time_microseconds, "
+               "query_start_time, query_id, is_initial_query, current_database, user, query) SELECT 'QueryFinish', 'System', now64(6) AS at, "
+               "toDateTime(at), toDate(at), at, toDateTime(at), {id:String}, 1, 'orders', 'operator', {text:String}",
+               param_id=f"cluster-{number}", param_text=f"{start} {rest}".replace("\\", "\\\\"))
+        row_of_it = newest()[0][0]
+        assert row_of_it["query_id"] == f"cluster-{number}", (rest, row_of_it)
+        assert (int(row_of_it["is_read"]), row_of_it["of_table"]) == (int(table is not None), table or ""), (rest, row_of_it)
+        assert bool(row_of_it["statement"]) == (table is not None), (rest, row_of_it)
+    # Newer releases stop every table at once, from any database. An older one refuses that.
+    for text, is_stop in [("SYSTEM STOP DISTRIBUTED SENDS", 1), ("SYSTEM START DISTRIBUTED SENDS -- all", 0)]:
+        answered, reply = db.reply(text, user="operator", password=password, database="default")
+        if not answered:
+            assert "SYNTAX_ERROR" in reply, reply
+            print("This release can't stop every distributed table at once", flush=True)
+            break
+        rows, queue = newest()
+        [every] = [row for row in rows if int(row["is_read"]) == 1 and row["of_table"] == ""]
+        assert (int(every["is_stop"]), every["by_user"], int(queue["is_blocked"])) == (is_stop, "operator", is_stop), (rows, queue)
+        assert "DISTRIBUTED SENDS" in every["statement"], every
+    db.ask("SYSTEM START DISTRIBUTED SENDS orders.sent")
+    print(f"The sending was stopped by {row['by_user']} with {row['statement']!r}", flush=True)
+
+
+def verify_statement_texts(db):
+    """The page shows the text of a query without its values, and none if the server has only a part of it. Says which of
+    these queries it is whole for."""
+    since = db.utc_now()
+    db.ask("CREATE TABLE orders.notes(v String) ENGINE=MergeTree ORDER BY tuple()")
+    count = lambda name: f"SELECT count() AS {name.replace('-', '_')} FROM orders.events WHERE toString(n) ="
+    cut = {"log_queries_cut_to_length": 170}
+    long = "private-value " * 12
+    whole = {
+        "text-with-a-list": f"{count('text-with-a-list')} 'private-value' AND n IN (1, 2, 3) -- private-value",
+        "text-with-a-heredoc": f"{count('text-with-a-heredoc')} $tag$private-value$tag$",
+        "text-with-an-unnamed-heredoc": f"{count('text-with-an-unnamed-heredoc')} $$private-value$$",
+        "text-with-two-quotes": f"{count('text-with-two-quotes')} 'it''s private'",
+        "text-with-an-escaped-quote": rf"{count('text-with-an-escaped-quote')} 'it\'s private'",
+        "text-with-a-comment": f"{count('text-with-a-comment')} /* private-value */ '7'",
+        # The log keeps such a query without its rows.
+        "text-of-an-insert": "INSERT INTO orders.notes VALUES ('private-value')",
+    }
+    parts = {
+        "cut-in-a-string": (f"{count('cut-in-a-string')} '{long}'", cut),
+        "cut-in-a-heredoc": (f"{count('cut-in-a-heredoc')} $tag${long}$tag$", cut),
+        "cut-behind-a-string": (f"{count('cut-behind-a-string')} 'private-value'" + " OR n = 1" * 12, cut),
+        "left-out-of-the-log": (f"{count('left-out-of-the-log')} 'private-value'", {"log_queries_cut_to_length": 20}),
+    }
+    for name, (query, settings) in ({name: (query, {}) for name, query in whole.items()} | parts).items():
+        db.ask(query, database="orders", query_id=name, **settings)
+    broken = db.refused(f"{count('never-closed')} 'private-value", database="orders", query_id="never-closed")
+    assert "Code: 62" in broken, broken
+    db.write_logs()
+    logged = {row["query_id"]: row for row in db.rows(
+        "SELECT query_id, query, databases, hostName() AS node, normalizeQueryKeepNames(query) AS normalized, "
+        "toString(query_start_time_microseconds, 'UTC') AS started, toString(event_time_microseconds, 'UTC') AS ended "
+        "FROM system.query_log WHERE type != 'QueryStart' AND query_start_time_microseconds >= {since:DateTime64(6, 'UTC')} "
+        "AND query_id IN {names:Array(String)}", param_since=since, param_names=str([*whole, *parts, "never-closed"]))}
+    assert logged.keys() == whole.keys() | parts.keys() | {"never-closed"}, logged
+
+    def shown(name, **params):
+        row = logged[name]
+        return db.observe("execution", node=row["node"], query_id=name, **exactly(row["started"], row["ended"]), **params)
+
+    for name, row in logged.items():
+        print(f"{name}: the log has {row['query']!r}; the server alone would say {row['normalized']!r}", flush=True)
+    # Otherwise nothing has shown what happens to a value that the log has a part of.
+    for name in ("cut-in-a-string", "cut-in-a-heredoc", "cut-behind-a-string"):
+        assert "private-value" in logged[name]["query"] and "characters)" in logged[name]["query"], logged[name]
+    # The server can't tell which database such a query is for, so no read about a database has it.
+    assert logged["never-closed"]["databases"] == [] and not shown("never-closed"), logged["never-closed"]
+    seen = {name: shown(name, text_bytes=4096)[0] for name in [*whole, *parts]}
+    for name, row in seen.items():
+        flags = {key: int(row[key]) for key in ("statement_complete", "statement_closed")}
+        print(f"{name}: {flags}, {row['statement']!r}", flush=True)
+        assert "private" not in row["statement"], row
+        assert bool(row["statement"]) == (name in whole) == (flags["statement_complete"] == 1), row
+        assert name not in whole or flags["statement_closed"] == 1, row
+    first = seen["text-with-a-list"]
+    assert first["statement"] == f"{count('text-with-a-list')} ? AND n IN (?..)", first
+    assert first["user"] == "default" and first["host"], first
+    assert int(shown("text-with-a-list", text_bytes=20)[0]["statement_complete"]) == 0
+    # The regular report has the values taken out by Culprit itself, and it says there too which texts aren't whole.
+    families = db.observe("workload", since=since, until=db.utc_now(), text_bytes=4096)
+    cut_short = [row for row in families if "characters)" in row["sample_sql"]]
+    assert len(cut_short) == len(parts) and all(int(row["sample_complete"]) == 0 for row in cut_short), families
+    return {name: name in whole for name in seen}
+
+
+def verify_work_in_parts(db):
+    """What a report says about each five minutes is what the log says when somebody counts its runs one by one."""
+    first, families = part_of(db.since), db.observe("workload", row_limit=500)
+    runs = db.rows(
+        "SELECT toString(normalized_query_hash) AS family, toUnixTimestamp(event_time) AS second, query_duration_ms AS ms, "
+        "ProfileEvents['UserTimeMicroseconds'] + ProfileEvents['SystemTimeMicroseconds'] AS cpu_us, "
+        "empty(ProfileEvents) AND type != 'ExceptionBeforeStart' AS without_profile, databases FROM system.query_log "
+        f"WHERE event_time_microseconds >= toDateTime64('{db.since}', 6, 'UTC') AND event_time_microseconds < toDateTime64('{db.until}', 6, 'UTC') "
+        "AND type != 'QueryStart' AND is_initial_query AND NOT match(query_id, '^culprit-[0-9a-f]{32}$')")
+    runs = [run for run in runs if set(run["databases"]) - {OF_FUNCTIONS} == {"orders"}]
+    assert any(OF_FUNCTIONS in run["databases"] for run in runs), runs
+    counted, everything = {}, [0] * 10
+    for run in runs:
+        part, numbers = int(run["second"]) // 300 - first, counted.setdefault(run["family"], [0] * 10)
+        if part in (0, 1):
+            for of, amount in enumerate((1, run["ms"], run["cpu_us"], run["without_profile"])):
+                numbers[2 * of + part] += int(amount)
+            numbers[8 + part] = 1
+    for numbers in counted.values():
+        everything = [one + other for one, other in zip(everything, numbers)]
+    assert families and everything[0] + everything[1] >= len(families), (everything, families)
+    for row in families:
+        assert [int(number) for number in row["parts"]] == counted[row["family"]][:8], (row, counted[row["family"]])
+        assert [int(number) for number in row["population_parts"]] == everything, (row, everything)
 
 
 def record_investigation_inputs(db):
@@ -633,6 +974,12 @@ def record_investigation_inputs(db):
     assert failed.returncode
     db.ask("CREATE MATERIALIZED VIEW orders.slow_mv ENGINE=MergeTree ORDER BY tuple() AS SELECT v, sleepEachRow(1.1) AS delay FROM orders.view_input")
     db.run("INSERT INTO orders.view_input VALUES ('42')", "--query_id=view-slow", "--async_insert=0", "--log_query_views=1")
+    # This one has a table of its own, because it computes for as long as it takes. It compares each letter with each other one,
+    # which needs seconds and hardly any memory.
+    db.ask("CREATE TABLE orders.busy_input(n UInt64) ENGINE=MergeTree ORDER BY tuple()")
+    db.ask("CREATE MATERIALIZED VIEW orders.busy_mv ENGINE=MergeTree ORDER BY tuple() AS "
+           "SELECT editDistance(repeat('a', n), repeat('b', n)) AS far FROM orders.busy_input")
+    db.run("INSERT INTO orders.busy_input VALUES (50000)", "--query_id=view-busy", "--async_insert=0", "--log_query_views=1")
     db.run("SELECT max(n) FROM remote('127.0.0.1', 'orders', 'events')", "--database=orders", "--prefer_localhost_replica=0", "--query_id=distributed-read")
     metrics = db.ask("SELECT count() FROM system.settings WHERE name='query_metric_log_interval'") == "1"
     if metrics:
@@ -656,6 +1003,7 @@ def verify(image, provider_test, question_test, cli):
         for value in (1, 2):
             db.run(f"SELECT sum(n) FROM orders.events WHERE n > {value}", "--log_comment=checkout", *record_plan)
         db.run("SELECT countIf(toString(n) = 'fixture-private-value') FROM orders.events")
+        db.run("SELECT count() FROM orders.events WHERE n IN (SELECT number FROM numbers(3))")
         db.run("/* culprit */ SELECT avg(n) FROM orders.events", "--query_id=probe-self")
         # Some servers drop the leading comment when expanding typed parameters. The reserved
         # native ID must still exclude our read, while a similarly prefixed application ID survives.
@@ -672,6 +1020,9 @@ def verify(image, provider_test, question_test, cli):
         views = db.observe("view_events", slow_ms=1000)
         assert any(row["view_name"] == "orders.mv" and row["initial_query_id"] == "view-failure" and int(row["exception_code"]) > 0 for row in views), views
         assert any(row["view_name"] == "orders.slow_mv" and row["initial_query_id"] == "view-slow" and int(row["view_duration_ms"]) >= 1000 and row["outcome"] == "QueryFinish" for row in views), views
+        # Only the one that computed did the work itself. The other one slept.
+        computed = {row["view_name"]: int(row["cpu_us"] or 0) / 1000 >= int(row["view_duration_ms"]) / 2 for row in views if row["outcome"] == "QueryFinish"}
+        assert computed == {"orders.slow_mv": False, "orders.busy_mv": True}, views
         workers = db.observe("worker_executions")
         initial = db.ask("SELECT toUnixTimestamp64Micro(query_start_time_microseconds) FROM system.query_log WHERE is_initial_query AND type='QueryFinish' AND query_id='distributed-read'")
         assert any(row["initial_query_id"] == "distributed-read" and int(row["initial_started_us"]) == int(initial) for row in workers), workers
@@ -686,9 +1037,14 @@ def verify(image, provider_test, question_test, cli):
         assert sum(int(q["executions"]) for q in queries if "marker_regression" in q["sample_sql"]) == 1, queries
         assert any(int(q["executions"]) == 2 and "SELECT sum(n)" in q["sample_sql"] for q in queries)
         assert all("/* culprit */" not in q["sample_sql"] for q in queries)
+        verify_work_in_parts(db)
         family = next(row for row in queries if "SELECT sum(n)" in row["sample_sql"])
         assert int(family["latency_samples"]) == 2 and family["p95_ms"] is not None
         assert family["examples"] and all(sample[-1] is None for sample in family["examples"])
+        assert all(sample[11] == "default" and sample[12] for sample in family["examples"]), family["examples"]
+        writes = [row for row in queries if int(row["bytes_written"])]
+        assert any(sample[6] and "orders.events" in sample[10] for row in writes for sample in row["examples"]), queries
+        assert int(family["bytes_written"]) == 0, family
         labeled = next(row for row in db.observe("workload", endpoint_labels="checkout") if "SELECT sum(n)" in row["sample_sql"])
         assert all(sample[-1] == "checkout" for sample in labeled["examples"])
         for name in ["node_minutes", "activity_minutes", "part_minutes", "part_limits", "disk_space"]:
@@ -703,11 +1059,13 @@ def verify(image, provider_test, question_test, cli):
             db.observe(source)
         epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
         stamp = lambda value: (epoch + timedelta(microseconds=int(value))).strftime("%Y-%m-%d %H:%M:%S.%f")
-        focus = dict(node=rejection["node"], query_id="refused", started=stamp(rejection["started_us"]), ended=stamp(rejection["ended_us"]))
+        focus = dict(node=rejection["node"], query_id="refused", **exactly(stamp(rejection["started_us"]), stamp(rejection["ended_us"])))
         assert len(db.observe("execution", **focus)) == 1
         assert not db.observe("execution", **(focus | {"query_id": "not-the-request"}))
+        verify_named_runs(db, views, stamp)
         actual = db.observe("part_history", table="events", node=rejection["node"])
         assert sum(row["event"] == "NewPart" for row in actual) == 3
+        texts = verify_statement_texts(db)
         counts_join_spills = verify_execution_spills(db)
         if provider_test or cli:
             password = uuid.uuid4().hex
@@ -721,11 +1079,13 @@ def verify(image, provider_test, question_test, cli):
             port = published_port(db.container)
             env = os.environ | {"CULPRIT_TEST_CLICKHOUSE_PORT": port, "CULPRIT_TEST_CLICKHOUSE_PASSWORD": password,
                                 "CULPRIT_TEST_CLICKHOUSE_LOGGED_PLANS": str(int(recorded_plans)),
-                                "CULPRIT_TEST_CLICKHOUSE_JOIN_SPILLS": str(int(counts_join_spills))}
+                                "CULPRIT_TEST_CLICKHOUSE_JOIN_SPILLS": str(int(counts_join_spills)),
+                                "CULPRIT_TEST_CLICKHOUSE_TEXTS": json.dumps(texts)}
             if cli:
                 verify_cli(cli,port,password,db)
             if provider_test:
                 subprocess.run([provider_test, "--ignored", "--exact", "bindings::clickhouse::tests::disposable_http_source", "--nocapture"], env=env, check=True)
+                verify_poll_of_a_busy_server(db, provider_test, env, password)
                 db.ask(f"CREATE USER other_reader IDENTIFIED BY '{password}'")
                 # It's asked whether its own read has ended.
                 db.ask("GRANT SELECT ON system.* TO other_reader")
@@ -735,9 +1095,13 @@ def verify(image, provider_test, question_test, cli):
                 verify_stopped_statement(db)
                 # It stops two more statements, so it comes after the check that counts them.
                 verify_lost_read_question(question_test, env, password,
-                                          "native_tests::a_statement_ends_with_its_caller_and_whoever_stays_is_told")
+                                          "native_tests::a_statement_ends_with_its_caller_and_whoever_stays_is_told",
+                                          "native_tests::scripted_rows::a_real_server_has_every_column_and_every_error_that_the_scripted_ones_answer_with")
                 report_pressure_read_cost(db)
+        verify_who_was_at_work(db)
+        verify_who_stopped_the_sending(db)
         verify_distributed_regression(db)
+        verify_table_functions(db)
         verify_cpu_slot_contention(db)
         verify_part_cleanup_observation(db)
         verify_packed_part_spill(db)
@@ -752,7 +1116,8 @@ def verify(image, provider_test, question_test, cli):
             with restarts_on_request(lambda: begin_restart(db.container)) as restarts:
                 verify_lost_read_question(question_test, env | restarts, password,
                                           "native_tests::restarted_server_has_ended_a_cut_read")
-        print(f"{image}: native workload, bounded follow-up, execution spills, materialized view failure, worker chain and distributed regression passed", flush=True)
+    verify_late_replica(image)
+    print(f"{image}: native workload, bounded follow-up, execution spills, materialized view failure, worker chain and distributed regression passed", flush=True)
 
 
 if __name__ == "__main__":

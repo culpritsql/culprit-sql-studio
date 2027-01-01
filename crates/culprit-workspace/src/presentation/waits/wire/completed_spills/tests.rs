@@ -16,6 +16,7 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 use culprit_model::{coverage::SourceState, error::ErrorCode, identity::DatabaseIdentity};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::plan_cache::runtime::read::{CachedRuntimeReadOrigin, cached_statement_read_id};
 use culprit_mssql::{
     own_reports::completed_spills::try_shown,
@@ -25,12 +26,11 @@ use culprit_mssql::{
     plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
     presentation::CompletedSpillReference,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourcePartition};
 
 const ENTRY_LIMIT: usize = 5;
-const SOURCE: &str = "private-completed-spill-source-canary";
+const SOURCE: &str = culprit_mssql::read_sources::query_store::PLAN_CACHE.id;
 const EXACT_COUNT: &str = "9007199254740993";
 const FROM: &str = "2026-11-13T10:00:00.000000001Z";
 const UNTIL: &str = "2026-11-13T10:00:01.000000002Z";

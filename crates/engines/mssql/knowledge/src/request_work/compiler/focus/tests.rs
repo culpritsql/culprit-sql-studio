@@ -51,6 +51,10 @@ fn a_later_read_supports_only_the_request_that_was_seen_waiting() {
         result.matches_original_request(source, &other, &actor)
     };
     assert!(!read(|other| other.database_writable = Some(false)));
+    let silent = NativeReadContext { database_writable: None, ..context.clone() };
+    let mut asked_of_it = result.clone();
+    asked_of_it.focus.database_writable = None;
+    assert!(!asked_of_it.matches_original_request(source, &silent, &actor), "nobody knows whether it's a copy");
     assert!(!read(|other| {
         let SourcePartition::InstanceLocal { epoch, .. } = &mut other.partition else { unreachable!() };
         *epoch = Some("another-epoch".into());
@@ -96,4 +100,19 @@ fn only_an_answer_about_those_whom_the_question_named_belongs_to_it() {
     assert!(result.answers(Some(&asked)) && !result.answers(Some(&others)) && !result.answers(None));
     result.waiters = None;
     assert!(result.answers(None) && !result.answers(Some(&asked)));
+}
+
+/// The queue for compiling is there all the same, so a reader has to learn that nobody saw the request in it.
+#[test]
+fn a_request_that_ended_before_the_read_is_named_as_the_reason() {
+    let said = |membership| {
+        let context = writer().1;
+        let read =
+            CompilerRead { context, membership, waiter: None, gateways: vec![], gateway_failure: None, texts: None };
+        read.coverage().unwrap().why_partial
+    };
+    assert_eq!(said(FocusedRequestMembership::Observed), None);
+    for membership in [FocusedRequestMembership::NotObserved, FocusedRequestMembership::Unavailable] {
+        assert_eq!(said(membership), Some(WhyPartial::RequestsGone), "{membership:?}");
+    }
 }

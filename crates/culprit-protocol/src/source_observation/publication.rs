@@ -9,14 +9,15 @@ use crate::{
     request_work::FocusedRequestResult,
 };
 use culprit_model::{
-    CaptureIdentity, Result,
+    CaptureIdentity, Result, StateSourceCoverage,
+    coverage::UnreadFiles,
     error_detail::DeliveryProblem,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
     locate_error,
     plan::digest,
     valid_digest,
 };
-use serde::Serialize;
+use serde::{Deserialize as _, Serialize};
 use serde_json::Value;
 
 /// A read whose scope only its engine can publish.
@@ -74,6 +75,33 @@ enum PublicObservation<'a, D, Settings, Blocking> {
     DerivedDiagnosis(&'a DerivedDiagnosisDescription),
     #[serde(untagged)]
     FocusedBlocking(Blocking),
+}
+
+/// What the publication of a read of a server's log tells about it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PublishedLogRead {
+    pub failures: u32,
+    /// The entries that it found and couldn't use.
+    pub unusable: Option<UnreadFiles>,
+}
+
+impl PublishedLogRead {
+    /// `None` for the publication of anything else.
+    pub fn of_publication(source_description: &Value) -> Option<Self> {
+        let observation = source_description.get("observation")?;
+        if observation.get("kind")?.as_str()? != "file-feed" {
+            return None;
+        }
+        let snapshot = observation.pointer("/data/snapshot")?;
+        let failures = u32::try_from(snapshot.get("records")?.as_u64()?).ok()?;
+        let sources = Vec::<StateSourceCoverage>::deserialize(snapshot.get("sources")?).ok()?;
+        Some(Self::of_sources(failures, &sources))
+    }
+
+    pub fn of_sources(failures: u32, sources: &[StateSourceCoverage]) -> Self {
+        let unusable = sources.iter().filter_map(StateSourceCoverage::unusable_entries).reduce(UnreadFiles::and);
+        Self { failures, unusable }
+    }
 }
 
 #[derive(Serialize)]
@@ -235,7 +263,7 @@ where
             },
             Self::Snapshot {
                 snapshot,
-                header: Some(SnapshotCaptureHeader::LocalResource { database_writable }),
+                header: Some(SnapshotCaptureHeader::LocalResource { database_writable, .. }),
                 scope: None,
             } => PublicObservation::LocalResourceContext { snapshot, database_writable: *database_writable },
             Self::Snapshot {

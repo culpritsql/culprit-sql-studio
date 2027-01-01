@@ -3,14 +3,14 @@
 use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::resources::performance::{self, validate_database_performance_identity};
 
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
-use super::OwnedCaptures;
+use super::{Captured, OwnedCaptures};
 use crate::mssql::telemetry::*;
-use culprit_model::{MeasurementScope, coverage::SourceState};
+use culprit_model::{MeasurementScope, Result, coverage::SourceState};
 use culprit_mssql::catalog::settings::SettingsCatalog;
 use culprit_mssql_provider::native_test_support::{
-    OwnedSourceFixture, finish_case, receipt_directory, save_cost_receipt,
+    HeldRights, LimitedLogin, LoginChange, OwnedSourceFixture, finish_case, receipt_directory, save_cost_receipt,
 };
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 use std::time::Duration;
@@ -83,7 +83,7 @@ async fn owned_boxed_settings_use_the_actual_factory_and_same_native_decoder_thr
 }
 
 #[tokio::test]
-#[ignore = "requires the existing nonce-owned SQL Server16+ fixture; selected counter source cost remains unqualified"]
+#[ignore = "requires the existing nonce-owned SQL Server14+ fixture; selected counter source cost remains unqualified"]
 async fn owned_selected_database_performance_counters_use_the_real_factory_and_sealed_original_outbox() {
     let cancellation = CancellationToken::new();
     let (expired, fixture) = finish_case(
@@ -169,4 +169,66 @@ async fn owned_selected_database_performance_counters_use_the_real_factory_and_s
     .await;
     outcome.expect("all three genuine selected database native counters must be captured");
     assert!(!expired);
+}
+
+/// What this login gets, read as the collector reads it.
+async fn counters_seen_by(
+    login: &LimitedLogin<'_>,
+    cancellation: &CancellationToken,
+) -> Result<(HeldRights, Captured)> {
+    let held = login.held().await?;
+    let mut originals = OwnedCaptures::new(login.provider())?;
+    let counters = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::DatabasePerformanceCounters));
+    let captured = originals.capture(CollectionSelection::plain_snapshot(counters), cancellation).await?;
+    originals.verify_retained(&captured).await?;
+    Ok((held, captured))
+}
+
+#[tokio::test]
+#[ignore = "requires the existing nonce-owned SQL Server16+ fixture and its restricted login"]
+async fn a_login_that_only_monitors_reads_the_counters_of_its_database_and_learns_which_right_it_lacks() {
+    let cancellation = CancellationToken::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(40);
+    let (expired, (seen, hidden, taken_back)) = finish_case(deadline, &cancellation, async {
+        let fixture = OwnedSourceFixture::open("culprit-limited-counters").await.expect("the owned SQL Server fixture");
+        let login = fixture.limited_login().expect("the restricted login of the fixture");
+        let seen = async {
+            login.change(LoginChange::LetMonitor).await?;
+            counters_seen_by(&login, &cancellation).await
+        };
+        let seen = seen.await;
+        let hidden = async {
+            login.change(LoginChange::HideDatabaseNames).await?;
+            counters_seen_by(&login, &cancellation).await
+        };
+        let hidden = hidden.await;
+        (seen, hidden, login.change(LoginChange::TakeBack).await)
+    })
+    .await;
+    taken_back.expect("the login is as the fixture made it");
+    assert!(!expired);
+
+    let (held, captured) = seen.expect("a login that only monitors reads the counters");
+    // An earlier version of the statement asked for ALTER ANY DATABASE. This login would have got nothing from it.
+    assert_eq!(held, HeldRights::MONITORS);
+    let coverage = &captured.source().unwrap().observation.snapshot().unwrap().sources[0];
+    assert_eq!((coverage.state, coverage.complete_scope, coverage.records), (SourceState::Collected, true, 1));
+    let [row] = captured.records.as_slice() else { panic!("one set of counters") };
+    let TelemetryRecord::Operational(culprit_core::Observation {
+        body: culprit_core::ObservationBody::CounterSet(set),
+        ..
+    }) = &row.record
+    else {
+        panic!("the counters of the database")
+    };
+    assert_eq!(set.counters.len(), 3);
+    assert!(set.counters.iter().all(|counter| counter.value.integer().is_some()));
+
+    let (held, captured) = hidden.expect("without the names only the counters are missing, not the whole read");
+    assert_eq!(held, HeldRights { database_names: false, ..HeldRights::MONITORS });
+    assert!(captured.records.is_empty());
+    let coverage = &captured.source().unwrap().observation.snapshot().unwrap().sources[0];
+    assert_eq!((coverage.state, coverage.complete_scope), (SourceState::Unavailable, false));
+    let missing = coverage.missing_rows_message().expect("the gap says why it's there").render();
+    assert!(missing.contains("VIEW ANY DATABASE"), "{missing}");
 }

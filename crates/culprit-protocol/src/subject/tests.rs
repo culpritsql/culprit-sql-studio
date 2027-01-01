@@ -94,6 +94,22 @@ fn incident_selectors_validate_sha256_on_decode_and_match_only_the_original_rout
 }
 
 #[test]
+fn a_server_has_a_selector_of_its_own_and_an_unseen_database_has_none() {
+    use crate::IncidentDatabaseSelector;
+    let of = |target: &CollectionTarget| IncidentDatabaseSelector::of(target).unwrap();
+    let target = CollectionTarget::Shared(resource(SharedResourceKind::Instance, "one"));
+    let selector = of(&target);
+    assert!(selector.is_some());
+    assert!(IncidentDatabaseSelector::matches_target(&selector, &target));
+    assert!(!IncidentDatabaseSelector::matches_target(&None, &target), "it would be lost for whoever looks it up");
+    for other in [resource(SharedResourceKind::Node, "one"), resource(SharedResourceKind::Instance, "two")] {
+        assert_ne!(of(&CollectionTarget::Shared(other)), selector);
+    }
+    let unseen = ConfiguredConnectionIdentity::new("fleet", &"a".repeat(64), "shop", ENGINE).unwrap();
+    assert_eq!(of(&CollectionTarget::ConfiguredConnection(unseen)), None);
+}
+
+#[test]
 fn shared_member_epoch_requires_the_exact_owner_and_a_valid_native_generation() {
     let owner = resource(SharedResourceKind::Instance, "instance-a");
     let local = |member: SharedResourceIdentity, epoch: Option<&str>| SourcePartition::InstanceLocal {
@@ -176,6 +192,40 @@ fn a_read_names_the_server_then_its_start_time_then_the_role_it_lacks() {
     assert_eq!(context(shared, None).missing_part(), None, "a shared resource has no role of its own");
 }
 
+/// Whoever asks has to find the same server again. Once it has answered, its name alone says whose answer that is.
+#[test]
+fn a_question_needs_a_server_with_a_name_a_role_and_its_start_or_the_word_that_it_hides_it() {
+    let answer = culprit_model::UnplacedAnswer::new("start", None).needs("the right");
+    let hidden = HiddenStart { answer, ran_since: None };
+    let on = |named: bool, epoch: Option<&str>| SourcePartition::InstanceLocal {
+        member: named.then(|| resource(SharedResourceKind::Instance, "instance-a")),
+        epoch: epoch.map(str::to_owned),
+    };
+    let (run, writes) = (Some("run"), Some(true));
+    for (partition, database_writable, hidden_start, can_be_asked, has_owner) in [
+        (on(true, run), writes, None, true, true),
+        (on(true, None), writes, Some(&hidden), true, true),
+        (on(true, None), writes, None, false, true),
+        (on(true, run), None, None, false, true),
+        (on(false, run), writes, Some(&hidden), false, false),
+        (SourcePartition::Target, writes, None, false, false),
+    ] {
+        let read = NativeReadContext {
+            target: DatabaseIdentity::server(ENGINE, "app", "fixture.invalid", 1000, None).into(),
+            partition,
+            database_writable,
+            observed_from: "2026-01-01T00:00:00Z".into(),
+            observed_until: "2026-01-01T00:00:01Z".into(),
+        };
+        assert!(read.is_valid());
+        assert_eq!(
+            (read.can_be_asked(true, hidden_start), read.has_local_owner()),
+            (can_be_asked, has_owner),
+            "{read:?}"
+        );
+    }
+}
+
 #[test]
 fn a_node_of_a_cluster_that_writes_everywhere_names_itself_without_a_role() {
     let database = DatabaseIdentity::server(ENGINE, "app", "fixture.invalid", 1000, None);
@@ -191,17 +241,19 @@ fn a_node_of_a_cluster_that_writes_everywhere_names_itself_without_a_role() {
     };
     let (node, instance) = (SharedResourceKind::Node, SharedResourceKind::Instance);
     let started = Some("start");
-    for (kind, role, epoch, with_role, without) in [
-        (node, None, started, false, true),
-        (node, None, None, false, false),
-        (node, Some(true), started, false, false),
-        (instance, Some(true), started, true, false),
-        (instance, Some(false), started, true, false),
-        (instance, None, started, false, false),
+    // Only the engine knows whether a role is missing here or there is none.
+    for (kind, role, epoch, named, asked) in [
+        (node, None, started, [false, true], [false, true]),
+        (node, None, None, [false, false], [false, false]),
+        (node, Some(true), started, [false, false], [true, true]),
+        (instance, Some(true), started, [true, false], [true, true]),
+        (instance, Some(false), started, [true, false], [true, true]),
+        (instance, None, started, [false, false], [false, true]),
     ] {
         let read = read(kind, role, epoch);
-        let named = [true, false].map(|has_role| read.names_its_server(has_role));
-        assert_eq!(named, [with_role, without], "{kind:?} {role:?} {epoch:?}");
+        assert_eq!([true, false].map(|has_role| read.names_its_server(has_role)), named, "{kind:?} {role:?} {epoch:?}");
+        let can_be_asked = [true, false].map(|have_role| read.can_be_asked(have_role, None));
+        assert_eq!(can_be_asked, asked, "{kind:?} {role:?} {epoch:?}");
     }
 
     let first = read(node, None, started);
@@ -330,4 +382,188 @@ fn a_read_never_belongs_to_a_scan_when_either_database_is_unknown() {
         Comparison::Incompatible(ComparisonReason::DifferentEngine)
     );
     assert!(!same.is_scanned_database(&foreign, Some(&identity)));
+}
+
+#[test]
+fn a_server_hides_one_part_of_itself_only_if_it_says_the_other() {
+    let member = Some(resource(SharedResourceKind::Node, "replica"));
+    let start = Some("first".to_owned());
+    let digest = culprit_model::plan::digest(b"route");
+    let connection = ConfiguredConnectionIdentity::new("fixture", &digest, "app", ENGINE).unwrap();
+    let connection = CollectionTarget::ConfiguredConnection(connection);
+    let (_, database) = scanned("app");
+    let database = CollectionTarget::Database(database);
+    let on = |member: &Option<SharedResourceIdentity>, epoch: &Option<String>| SourcePartition::InstanceLocal {
+        member: member.clone(),
+        epoch: epoch.clone(),
+    };
+    // An event has its own time. So it's enough to know who had it.
+    for (partition, hidden, places_events) in [
+        (on(&member, &start), None, true),
+        (on(&member, &None), Some(MissingIdentity::Epoch), true),
+        (on(&None, &start), Some(MissingIdentity::Member), false),
+        (on(&None, &None), None, false),
+        (SourcePartition::Target, None, true),
+    ] {
+        assert_eq!(partition.hidden_part(), hidden, "{partition:?}");
+        assert_eq!(partition.places_events(), places_events, "{partition:?}");
+        let mut without_an_id = database.clone();
+        let CollectionTarget::Database(address) = &mut without_an_id else { unreachable!() };
+        address.incarnation = None;
+        assert_eq!(partition.places_database(&database), places_events, "{partition:?}");
+        assert_eq!(partition.places_database(&without_an_id), partition.is_qualified(), "{partition:?}");
+        let identifies = |target, stream| partition.identifies_rows_of(target, stream);
+        assert_eq!(identifies(&database, TelemetryStream::DeadlockEvents), places_events, "{partition:?}");
+        assert_eq!(identifies(&database, TelemetryStream::ResourceSamples), partition.is_qualified(), "{partition:?}");
+        assert!(
+            identifies(&database, TelemetryStream::OperationalSamples),
+            "a row of a snapshot belongs to its capture"
+        );
+        assert!(!identifies(&connection, TelemetryStream::DeadlockEvents), "nobody knows which server that is");
+        assert!(identifies(&connection, TelemetryStream::OperationalSamples));
+    }
+}
+
+/// Two servers can have started at the same time, so a start alone names nobody. And a name alone doesn't say that the
+/// server is still the same run, unless its engine says that a session is known all the same.
+#[test]
+fn a_source_can_be_followed_if_it_names_itself_and_says_its_start_or_that_it_hides_it() {
+    use culprit_model::UnplacedAnswer;
+    let hidden = HiddenStart { answer: UnplacedAnswer::new("start", None).needs("the right"), ran_since: None };
+    let named = resource(SharedResourceKind::Node, "server");
+    let on = |member: Option<&SharedResourceIdentity>, epoch: Option<&str>| SourcePartition::InstanceLocal {
+        member: member.cloned(),
+        epoch: epoch.map(str::to_owned),
+    };
+    for (partition, start, follows, without_a_word) in [
+        (on(Some(&named), Some("run")), Some("run"), true, true),
+        (on(Some(&named), None), None, true, false),
+        (on(None, Some("run")), Some("run"), false, false),
+        (on(None, None), None, false, false),
+    ] {
+        assert_eq!(partition.can_be_followed(Some(&hidden)), follows, "{partition:?}");
+        assert_eq!(partition.names_a_run(start, Some(&hidden)), follows, "{partition:?}");
+        assert_eq!(partition.can_be_followed(None), without_a_word, "{partition:?}");
+        assert_eq!(partition.names_a_run(start, None), without_a_word, "{partition:?}");
+    }
+    // A database is known by its own name, and that says nothing about the server that runs it.
+    let database = SourcePartition::Target;
+    assert!(database.can_be_followed(None) && database.names_a_run(Some("run"), None));
+    assert!(!database.names_a_run(None, None) && !database.names_a_run(None, Some(&hidden)));
+}
+
+#[test]
+fn rows_that_the_database_keeps_need_its_id_or_a_server_that_names_itself() {
+    let (_, database) = scanned("app");
+    let member = Some(resource(SharedResourceKind::Node, "replica"));
+    let on = |start: Option<&str>| SourcePartition::InstanceLocal {
+        member: member.clone(),
+        epoch: start.map(str::to_owned),
+    };
+    let read = |partition: SourcePartition, from: &str, until: &str| NativeReadContext {
+        target: CollectionTarget::Database(database.clone()),
+        partition,
+        database_writable: Some(true),
+        observed_from: format!("2026-01-01T10:00:{from}Z"),
+        observed_until: format!("2026-01-01T10:00:{until}Z"),
+    };
+    for partition in [SourcePartition::Target, on(Some("first"))] {
+        let (first, next) = (read(partition.clone(), "00", "01"), read(partition.clone(), "02", "03"));
+        assert!(first.names_its_database());
+        assert!(next.follows_database_read(&first) && !first.follows_database_read(&next));
+        assert!(read(partition.clone(), "00", "05").completes_database_read(&first));
+        assert!(!next.completes_database_read(&first));
+        assert!(!read(on(Some("second")), "02", "03").follows_database_read(&first), "another start or no start");
+        let copy = NativeReadContext { database_writable: Some(false), ..next.clone() };
+        assert!(!copy.follows_database_read(&first));
+        let unknown = NativeReadContext { database_writable: None, ..first };
+        assert!(!NativeReadContext { database_writable: None, ..next }.follows_database_read(&unknown));
+    }
+    let on_a_copy = |member, until| {
+        let partition = SourcePartition::InstanceLocal { member, epoch: None };
+        NativeReadContext { database_writable: Some(false), ..read(partition, "00", until) }
+    };
+    let named = on_a_copy(member.clone(), "01");
+    assert!(named.names_its_database() && !named.names_only_its_database());
+    assert!(on_a_copy(member.clone(), "05").completes_database_read(&named));
+    let another = Some(resource(SharedResourceKind::Node, "another-replica"));
+    assert!(!on_a_copy(another, "05").completes_database_read(&named));
+    assert!(!on_a_copy(None, "01").names_its_database(), "a copy that doesn't say which one it is");
+    for partition in [SourcePartition::Target, on(None)] {
+        let mut nameless = read(partition, "00", "01");
+        assert!(nameless.names_its_database());
+        let CollectionTarget::Database(database) = &mut nameless.target else { panic!("a database") };
+        database.incarnation = None;
+        assert!(!nameless.names_its_database());
+    }
+    // A restart in between is no other history, but the counters of a server need more.
+    let at = |from, until| read(SourcePartition::Target, from, until);
+    assert!(!at("02", "03").matches_earlier_scope(&at("00", "01")));
+}
+
+/// Several databases can wait in the same queues. Their incidents become one only if both reads name the same run of the same
+/// server. A database without that would take the trouble of another one for its own.
+#[test]
+fn a_process_is_shared_only_if_one_run_of_a_server_of_this_engine_is_named() {
+    let database = CollectionTarget::Database(DatabaseIdentity::server(ENGINE, "app", "first.invalid", 1000, None));
+    let run_of = |member: Option<SharedResourceIdentity>, epoch: Option<&str>| SourcePartition::InstanceLocal {
+        member,
+        epoch: epoch.map(str::to_owned),
+    };
+    let instance = || resource(SharedResourceKind::Instance, "machine");
+    let pool = || resource(SharedResourceKind::Pool, "server");
+    let run = Some("started");
+    for member in [instance(), pool()] {
+        assert!(run_of(Some(member.clone()), run).is_a_process_of(&database), "{:?}", member.kind);
+        let itself = CollectionTarget::Shared(member.clone());
+        assert!(!run_of(Some(member), run).is_a_process_of(&itself), "a server doesn't share itself");
+    }
+    let foreign = SharedResourceIdentity { engine: OTHER_ENGINE, ..instance() };
+    let mut nameless = instance();
+    nameless.native = NativeIdentity::new("");
+    for (partition, why) in [
+        (SourcePartition::Target, "it names nothing"),
+        (run_of(None, run), "it names no server"),
+        (run_of(Some(instance()), None), "it doesn't say which run"),
+        (run_of(Some(instance()), Some("")), "it doesn't say which run"),
+        (run_of(Some(nameless), run), "the server has no name"),
+        (run_of(Some(foreign), run), "another engine"),
+        (run_of(Some(resource(SharedResourceKind::Node, "cluster")), run), "a node has a copy, and not a part"),
+    ] {
+        assert!(!partition.is_a_process_of(&database), "{why}");
+    }
+}
+
+#[test]
+fn a_question_goes_only_to_the_server_that_was_polled() {
+    let [one, two] = ["one", "two"].map(|name| resource(SharedResourceKind::Instance, name));
+    let polled = CollectionTarget::Shared(one.clone());
+    let database = DatabaseIdentity::server(ENGINE, "app", "fixture.invalid", 1000, None).into();
+    let asked = |resource: &SharedResourceIdentity| CollectionSubject::Shared { resource: resource.clone() };
+    assert!(asked(&one).is_where(&polled) && CollectionSubject::Database.is_where(&database));
+    assert!(!asked(&two).is_where(&polled));
+    assert!(!asked(&one).is_where(&database) && !CollectionSubject::Database.is_where(&polled));
+}
+
+#[test]
+fn a_whole_server_owns_its_reads_without_being_a_database() {
+    let server = resource(SharedResourceKind::Instance, "one");
+    let read = |target: CollectionTarget, database_writable, epoch: &str| NativeReadContext {
+        target,
+        partition: SourcePartition::InstanceLocal { member: Some(server.clone()), epoch: Some(epoch.into()) },
+        database_writable,
+        observed_from: "2026-01-01T00:00:00Z".into(),
+        observed_until: "2026-01-01T00:00:00Z".into(),
+    };
+    let database = DatabaseIdentity::server(ENGINE, "app", "fixture.invalid", 1000, None);
+    let of_a_database = |epoch: &str| read(database.clone().into(), Some(true), epoch);
+    let of_a_server = |epoch: &str| read(CollectionTarget::Shared(server.clone()), None, epoch);
+    for of_one in [&of_a_database as &dyn Fn(&str) -> NativeReadContext, &of_a_server] {
+        let first = of_one("started");
+        assert!(first.matches_earlier_scope(&first));
+        assert!(!of_one("started again").matches_earlier_scope(&first));
+    }
+    let [database, server] = [of_a_database("started"), of_a_server("started")];
+    assert!(database.same_local_database_owner(&database));
+    assert!(!server.same_local_database_owner(&server), "it can't speak for one of its databases");
 }

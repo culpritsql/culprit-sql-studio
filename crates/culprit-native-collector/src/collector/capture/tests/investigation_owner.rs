@@ -4,7 +4,7 @@ use crate::capture_fixtures::mssql_test_ext::DiagnosticFocusMssqlTestExt;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::SnapshotInput;
 use culprit_model::{error_detail::CollectionStop, plan::DefinitionPayload};
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionStatus, CollectionSubject, SourceShutdown, TelemetryStream};
 use std::{

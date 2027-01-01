@@ -8,6 +8,7 @@
 use crate::own_failures::OwnFailures;
 use culprit_model::{
     AdviceDisclosure, Result,
+    coverage::UnreadFiles,
     events::ChangeEvent,
     plan::{ImportedEventDeadlock, ImportedEventLocation, NativeLogIssue, NativeLogLimits, NativeLogProblem},
 };
@@ -21,8 +22,18 @@ pub trait OwnLogs<Job: 'static>: OwnFailures + 'static {
     fn share_log_file(&mut self, disclosure: AdviceDisclosure) -> bool;
 }
 
-/// Reads the next page of a log that the server still writes.
-pub type Follow<Own> = fn(&LogPage<'_>) -> Result<PageRows<Own>>;
+/// How a collector follows a log that the server still writes.
+pub struct Follow<Own> {
+    pub next: fn(&LogPage<'_>) -> Result<PageRows<Own>>,
+    /// The time of the first record, as the file has it. The files of one server come in the order of these times. `None`
+    /// for a file that doesn't begin like a log of this format.
+    pub began: fn(&[u8]) -> Option<&str>,
+    pub end_of_record: EndOfRecord,
+}
+
+/// Where the record ends to which these bytes belong, whatever is in it. `None` if they aren't its last ones. The flag is
+/// `false` for the first bytes of a record, and stays what it is for the next ones.
+pub type EndOfRecord = fn(&[u8], &mut bool) -> Option<usize>;
 
 /// One format of an engine's log, and how the engine reads it.
 pub struct LogFormat<Own: OwnFailures, Job> {
@@ -60,16 +71,21 @@ pub struct LogPage<'a> {
     pub limits: NativeLogLimits,
     /// The file ends with `bytes`. Otherwise their last record may be cut off.
     pub last: bool,
-    /// When the server started that wrote the file, in RFC 3339.
+    /// When the server started that writes the log, in RFC 3339.
     pub epoch: &'a str,
+    /// Somebody answers for it that the server wrote the whole file after this start. Then a record from before means that
+    /// it's another file. Otherwise the engine leaves out what it can't place or can't read, and says so.
+    pub is_vouched_for: bool,
 }
 
-/// The complete records of a page, up to the first one that the engine couldn't read.
+/// The complete records of a page. Of a file that somebody vouches for, they end before the first one that the engine
+/// couldn't read.
 pub struct PageRows<Own> {
     /// Each row under its own key.
     pub rows: Vec<(String, Own)>,
     /// The bytes of the page that these records take. The next page starts behind them.
     pub bytes: usize,
+    pub left_out: UnreadFiles,
 }
 
 pub struct LogRecords<Rows, Job> {

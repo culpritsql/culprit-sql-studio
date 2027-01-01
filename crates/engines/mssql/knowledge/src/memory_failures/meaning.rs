@@ -10,9 +10,7 @@ use culprit_model::{i18n::Message, message};
 use crate::activity::reads::visibility::missing_right;
 use culprit_check_kit::sections::failures::FailureSource;
 use culprit_model::i18n::MessageValue;
-use culprit_protocol::{
-    DiagnosticInputIneligibility, DiagnosticInputQualification, reports::retained_failure_report::RetainedFailureReport,
-};
+use culprit_protocol::{DiagnosticInputQualification, reports::retained_failure_report::RetainedFailureReport};
 
 pub fn explain<Source>(
     evidence: &MemoryFailureSnapshot,
@@ -24,23 +22,13 @@ pub fn explain<Source>(
         return Err(locate_error!(Error::invalid(t!("view.memory_failures.invalid_capture"))));
     }
     let pool = evidence.resource.as_ref().filter(|resource| resource.kind == SharedResourceKind::Pool);
-    let mut hidden = Vec::new();
-    if pool.is_some()
-        && matches!(
-            input,
-            DiagnosticInputQualification::Ineligible { reason: DiagnosticInputIneligibility::NativeEpochUnavailable }
-        )
-    {
-        let start = message!("view.memory_failures.limit.pool_start");
-        hidden.push(Message::paragraph(vec![start, missing_right()]).into());
-    }
     let limitations = buffer.limitations(
         vec![
             message!("view.memory_failures.limit.retention").into(),
             message!("view.memory_failures.limit.clock").into(),
             message!("view.memory_failures.limit.attribution").into(),
         ],
-        hidden,
+        vec![],
         source,
     );
     let summary = match buffer.count {

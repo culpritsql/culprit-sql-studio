@@ -9,13 +9,13 @@ use culprit_check_kit::{
     ScoreBasis, Verdict, Wording, Words, evidence::requirements::Requirement, severity_score,
 };
 use culprit_model::{
-    EngineId, Fix, Result, SectionProvenance, Severity,
+    EngineId, Fix, Result, SectionProvenance,
     finding::{
-        Actionability, CatalogObjectRef, Category, Confidence, DashboardSignalSlot, FindingFacts, QueryPart, QueryRef,
-        Subject, SubjectKind,
+        Actionability, CatalogObjectRef, Category, Confidence, DashboardSignalSlot, FindingFacts, QueryRef, Subject,
+        SubjectKind,
     },
     i18n::Message,
-    workload::{Workload, family::FamilyBasis},
+    workload::Workload,
 };
 
 use crate::evidence::{ClickHouseIncident, ClickHouseObservation, ClickHousePartsMinute, ClickHouseReplicationTask};
@@ -86,14 +86,8 @@ enum IncidentContext {
 }
 
 pub(crate) fn verdict(case: &Case) -> Verdict {
-    let severity = match case.incident {
-        ClickHouseIncident::ReplicaReadOnly
-        | ClickHouseIncident::ReplicaSessionExpired
-        | ClickHouseIncident::DistributedSendBlocked => Severity::High,
-        _ => Severity::Medium,
-    };
     Verdict {
-        severity,
+        severity: case.incident.declared().words.severity,
         confidence: Confidence::High,
         actionability: Actionability::OptionalImprovement,
         category: Category::Maintenance,
@@ -126,11 +120,9 @@ fn select_context<P, C, V, W>(
     let super::Case { point, incident, key, observations, failed_elapsed_ms } = group;
     let identity = point.identity();
     let label = |key: &str| identity.qualifiers.get(key).map(String::as_str).unwrap_or_default();
-    let (kind, subject_name) = match point {
-        ClickHouseObservation::Failure(row) => (SubjectKind::Query, row.family.clone()),
-        ClickHouseObservation::DistributedRegression(row) => (SubjectKind::Query, row.family.clone()),
-        ClickHouseObservation::ExecutionPressure(row) => (SubjectKind::Query, row.family.clone()),
-        ClickHouseObservation::ViewEvent(row) => (SubjectKind::Table, row.view_name.clone()),
+    let (kind, subject_name) = match (point.query(), point) {
+        (Some(query), _) => (SubjectKind::Query, query.query_id),
+        (None, ClickHouseObservation::ViewEvent(row)) => (SubjectKind::Table, row.view_name.clone()),
         _ => (SubjectKind::Table, format!("{}.{}", label("database"), label("table"))),
     };
     let query = if kind == SubjectKind::Query {
@@ -198,10 +190,7 @@ pub(crate) fn decision(case: Case) -> Decision<Case> {
         },
         facts: FindingFacts {
             catalog_refs: case.relations(),
-            query_part: case.query.is_some().then(|| match case.incident.is_the_work_of_the_query() {
-                true => QueryPart::DidTheWork { basis: FamilyBasis::VerifiedDefinition },
-                false => QueryPart::HadTheTrouble,
-            }),
+            query_part: case.query.is_some().then(|| case.incident.part_of_the_query(None)),
             ..Default::default()
         },
         rate_basis: Default::default(),
@@ -236,10 +225,10 @@ pub(crate) fn words(case: &Case) -> Words {
         );
     }
     Words {
-        title: case.incident.title().render(),
+        title: (case.incident.declared().words.title)().render(),
         summary: summary.render(),
         caveats,
-        fix: Some(Fix { summary: case.incident.followup().render(), sql: None, cost: None }),
+        fix: Some(Fix { summary: (case.incident.declared().words.next_step)().render(), sql: None, cost: None }),
         verify: vec![verify.render()],
         ..Default::default()
     }
@@ -252,6 +241,7 @@ mod tests {
         ClickHouseExecutionPressure, ClickHousePostponement, ClickHousePressureEvent, ClickHouseReplica,
         ClickHouseRequestIdentity,
     };
+    use culprit_model::{finding::QueryPart, workload::family::FamilyBasis};
 
     #[test]
     fn a_counted_failure_says_how_often_it_happened_only_once() {
@@ -316,6 +306,7 @@ mod tests {
                 database: "shop".into(),
                 table: "orders".into(),
                 replica_name: "private-replica".into(),
+                source_replica: None,
                 node_name: "private-queue-entry".into(),
                 task_type: "PRIVATE_TASK_TYPE".into(),
                 num_tries: 0,
@@ -327,6 +318,7 @@ mod tests {
             };
             let unrelated = ClickHouseObservation::ReplicationTask(ClickHouseReplicationTask {
                 replica_name: "another-replica".into(),
+                source_replica: None,
                 node_name: "unrelated-entry".into(),
                 created_seconds: 11,
                 ..task.clone()
@@ -351,7 +343,7 @@ mod tests {
             assert_eq!(*place, 5);
             assert!(label.contains(explanation), "{label}");
             assert!(label.contains("13 times"), "{label}");
-            let mechanism = original.mechanism.render();
+            let mechanism = original.mechanism.unwrap().render();
             for name in ["private-node", "shop.orders", "private-replica"] {
                 assert!(mechanism.contains(name), "{mechanism}");
             }

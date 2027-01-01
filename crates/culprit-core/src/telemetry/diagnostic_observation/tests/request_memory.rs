@@ -20,17 +20,18 @@ use culprit_model::Counter;
 use culprit_model::coverage::{CostliestPart, SourcePart};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql::activity::session_context::MssqlRequestExecution;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::request_work::memory::{ExecutionGrantQueue, ExecutionGrantState, RequestGrantAssociation};
 use culprit_mssql::test_support::statement;
-use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_mssql_portable::reports::focus::{FocusSourceState, RequestMemoryMembership};
 use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::activity::{ChainAnswer, ChainMember, MemoryQueue, QueryMemory};
 use culprit_protocol::collector_fleet::MissingIdentity;
 
-fn memory_actor() -> ActivityObservation {
+pub(super) fn memory_actor() -> ActivityObservation {
     let mut row = actor();
     row.blocking_status = ActivityBlockingStatus::Unknown;
     let wait = row.wait.as_mut().unwrap();

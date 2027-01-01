@@ -1,12 +1,14 @@
 //! What each of MySQL's questions finds, and what an incident says about it.
 use super::{MetadataLockContextAnswer, MysqlAnswer, MysqlPrerequisite, MysqlQuestion};
 use crate::{
+    conflict_losers::ConflictLosersAnswer,
     diagnostic_incident::MysqlDiagnosticIncident,
     facts::MysqlFact,
     incident_history::missing_metadata_lock_context,
     invalid,
-    member_log::{MemberLogAnswer, MemberLogRequest},
+    member_log::MemberLogAnswer,
     metadata_locks::{MetadataLockContextDescription, MysqlMetadataLockPoint},
+    replica_writers::ReplicaWritersAnswer,
 };
 use culprit_check_kit::presentation::metadata_queue;
 use culprit_model::{Result, locate_error};
@@ -19,7 +21,8 @@ use culprit_protocol::{
     derived_diagnosis::explanation::IncidentExplanation,
     own_explanations::{ExplainsAnswers, Reopened, ReopenedCapture, ReportsSessions},
     own_followups::{
-        AskedSessions, FollowupHost, FollowupRecord, FreshRead, Nomination, OwnAnswers, ShowsIncident, VerifiedRead,
+        AskedSessions, FollowupHost, FollowupRecord, FreshRead, Nomination, OwnAnswers, RecordsIncident, ShowsIncident,
+        VerifiedRead,
     },
     own_rows::Lends,
 };
@@ -32,7 +35,9 @@ where
     Host: FollowupHost<
             Activity = RequestPoint<N, L>,
             Fact: Lends<Self>,
-            Capture: AskedSessions<Self> + ActivityFrameSource<RequestPoint<N, L>, Record: From<RequestPoint<N, L>>>,
+            Capture: AskedSessions<Self>
+                         + ActivityFrameSource<RequestPoint<N, L>, Record: From<RequestPoint<N, L>>>
+                         + RecordsIncident<MysqlDiagnosticIncident, Host::Record>,
             Incident: ShowsIncident<MysqlDiagnosticIncident>,
         >,
     N: RequestSession,
@@ -43,27 +48,16 @@ where
     type Answer = MysqlAnswer;
 
     fn answer(question: MysqlQuestion, proof: &Proof<N, L>, read: FreshRead<'_, Host>) -> Result<MysqlAnswer> {
-        let answer = match question {
-            MysqlQuestion::MetadataLockContext => Self::queue_in(read.read).map(MysqlAnswer::from)?,
-            MysqlQuestion::GroupMemberLog => Self::member_log_in(read.read).map(MysqlAnswer::from)?,
-        };
-        let is_asked = <Self as OwnAnswers<Host>>::matches_participant(&answer, proof);
-        is_asked.then_some(answer).ok_or_else(|| locate_error!(invalid()))
+        let answer = Self::found_in(question, read.read)?;
+        proof.is_answered_by(&answer).then_some(answer).ok_or_else(|| locate_error!(invalid()))
     }
 
     fn answered(answer: &MysqlAnswer) -> MysqlQuestion {
         answer.question()
     }
 
-    /// The answer about a metadata lock names nobody itself. Its capture recorded whose wait it was asked about.
     fn matches_participant(answer: &MysqlAnswer, proof: &Proof<N, L>) -> bool {
-        match (answer, proof) {
-            (MysqlAnswer::MetadataLockContext(_), MysqlPrerequisite::ObservedMetadataLockWait { .. }) => true,
-            (MysqlAnswer::GroupMemberLog(answer), MysqlPrerequisite::MemberGone { loss }) => {
-                MemberLogRequest::about(loss) == Some(answer.log.request())
-            }
-            _ => false,
-        }
+        proof.is_answered_by(answer)
     }
 
     fn verify_reopened(
@@ -74,9 +68,11 @@ where
     ) -> Result<()> {
         let matches = match answer {
             MysqlAnswer::MetadataLockContext(answer) => Self::still_says(answer, read, complete)?,
-            // Its only row can be out of the archive by now. The answer has kept what it said.
-            MysqlAnswer::GroupMemberLog(_) if read.rows.missing_singleton() => true,
-            MysqlAnswer::GroupMemberLog(answer) => Self::member_log_in(read)? == **answer,
+            MysqlAnswer::GroupMemberLog(_) | MysqlAnswer::ReplicaWriters(_) | MysqlAnswer::ConflictLosers(_) => {
+                let is_gone = read.rows.missing_singleton();
+                let again = if is_gone { None } else { Some(Self::found_in(answer.question(), read)?) };
+                answer.still_holds(again.as_ref())
+            }
         };
         matches.then_some(()).ok_or_else(|| locate_error!(invalid()))
     }
@@ -116,13 +112,31 @@ where
         source.asked_scope().and_then(Self::metadata_lock_context).ok_or_else(|| locate_error!(invalid()))
     }
 
-    /// What the server's log said, from the only row of the read.
-    fn member_log_in<Host>(read: VerifiedRead<'_, Host>) -> Result<MemberLogAnswer>
+    /// All but the queue at a table come from the only row of the read.
+    fn found_in<Host>(question: MysqlQuestion, read: VerifiedRead<'_, Host>) -> Result<MysqlAnswer>
     where
-        Host: FollowupHost<Fact: Lends<Self>>,
+        Host: FollowupHost<
+                Activity = RequestPoint<N, L>,
+                Fact: Lends<Self>,
+                Capture: AskedSessions<Self>
+                             + ActivityFrameSource<RequestPoint<N, L>, Record: From<RequestPoint<N, L>>>,
+            >,
     {
-        let row = read.single_fact::<Self, _>(Self::member_log)?;
-        MemberLogAnswer::from_row(read.receipts, row)
+        Ok(match question {
+            MysqlQuestion::MetadataLockContext => Self::queue_in(read)?.into(),
+            MysqlQuestion::GroupMemberLog => {
+                let row = read.single_fact::<Self, _>(Self::member_log)?;
+                MemberLogAnswer::from_row(read.receipts, row)?.into()
+            }
+            MysqlQuestion::ReplicaWriters => {
+                let row = read.single_fact::<Self, _>(Self::replica_writers)?;
+                ReplicaWritersAnswer::from_row(read.receipts, row)?.into()
+            }
+            MysqlQuestion::ConflictLosers => {
+                let row = read.single_fact::<Self, _>(Self::conflict_losers)?;
+                ConflictLosersAnswer::from_row(read.receipts, row)?.into()
+            }
+        })
     }
 
     /// Everybody who has a ticket for the table, and what that says about the queue.
@@ -183,7 +197,9 @@ where
     Host: ReportsSessions<
             Activity = RequestPoint<N, L>,
             Fact: Lends<Self>,
-            Capture: AskedSessions<Self> + ActivityFrameSource<RequestPoint<N, L>, Record: From<RequestPoint<N, L>>>,
+            Capture: AskedSessions<Self>
+                         + ActivityFrameSource<RequestPoint<N, L>, Record: From<RequestPoint<N, L>>>
+                         + RecordsIncident<MysqlDiagnosticIncident, Host::Record>,
             Incident: ShowsIncident<MysqlDiagnosticIncident>,
         >,
     N: RequestSession + Clone,
@@ -198,6 +214,8 @@ where
         let queue = match answer {
             MysqlAnswer::MetadataLockContext(answer) => answer,
             MysqlAnswer::GroupMemberLog(answer) => return Ok(answer.retained_explanation()),
+            MysqlAnswer::ReplicaWriters(answer) => return answer.retained_explanation(),
+            MysqlAnswer::ConflictLosers(answer) => return answer.retained_explanation(),
         };
         // The queue and everybody in it come from the same capture. With a part of it, nobody is named.
         if !reopened.read.is_complete() {

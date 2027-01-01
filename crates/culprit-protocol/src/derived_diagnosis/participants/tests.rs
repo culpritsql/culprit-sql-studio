@@ -2,6 +2,7 @@ use super::*;
 use crate::derived_diagnosis::{
     CaseVerdict, DerivedCase, DerivedConfidence, DerivedDiagnosisDescription, DerivedImpact, DerivedInputReference,
     ListedRing, ListedStatements,
+    responsibility::{NamedPart, PartEvidence, PartName, StatementEvidence},
 };
 use crate::{
     Look, NativeRecordIdentity, TelemetryStream, TransactionWaitOwner,
@@ -20,6 +21,11 @@ use culprit_model::{
     finding::Confidence,
     identity::{CaptureIdentity, CaptureRevision, SessionLifecycle},
     plan::{DefinitionPayload, PayloadUnavailable, digest},
+    time::TelemetryInterval,
+    workload::{
+        family::{FamilyBasis, FamilyMember, RecordedPeriod, RecordedWork, StatementFamily, StatementId},
+        share::{StorageUse, StorageWork},
+    },
 };
 use std::convert::Infallible;
 
@@ -58,6 +64,12 @@ impl NativeSessionDetails for Details {
     }
     fn run_keys(&self, _: RunningRequest<'_>) -> Vec<RunKey> {
         vec![]
+    }
+    fn works_for(
+        &self,
+    ) -> Option<(culprit_model::derived_diagnosis::DerivedPartKind, crate::derived_diagnosis::responsibility::PartName)>
+    {
+        None
     }
     fn hide_for_sharing(&mut self) {}
 }
@@ -488,6 +500,10 @@ fn a_candidate_needs_a_reason_and_running_is_none() {
     assert!(add(on_object(FIRST, vec![])).is_err());
     assert!(add(on_object("yesterday", vec![receipt("61")])).is_err());
     assert!(add(on_object(FIRST, vec![receipt("61")])).is_ok());
+    let used = |own, listed| {
+        vec![DerivedStatementSupport::UsedStorage { used: StorageUse { work: StorageWork::PagesRead, own, listed } }]
+    };
+    assert!(add(used(3.0, 3.0)).is_ok() && add(used(4.0, 3.0)).is_err());
 }
 
 #[test]
@@ -503,8 +519,16 @@ fn a_proof_without_a_statement_identity_or_a_receipt_cannot_be_made_or_read() {
     let unknown = vec![DerivedRelation::at(DerivedWhen::Unknown)];
     assert!(prove(native("s"), unknown, vec![receipt("61")]).is_err(), "and this one for none");
     // Only a statement that ran has a task, a request or a transaction.
-    let recorded = DerivedStatementIdentity::QueryHistory(query("41"));
-    assert!(prove(recorded, at_first(), vec![receipt("61")]).is_err());
+    let recorded = || DerivedStatementIdentity::QueryHistory(query("41"));
+    assert!(prove(recorded(), at_first(), vec![receipt("61")]).is_err());
+    // A log names the statements that worked or asked for something by its own numbers.
+    for (proof, kind) in [
+        (DerivedStatementProof::MeasuredWork, StatementEvidence::MeasuredWork),
+        (DerivedStatementProof::AskedForIt, StatementEvidence::AskedForIt),
+    ] {
+        assert_eq!((proof.kind(), proof.shown_for()), (kind, ShownFor::ThatTime));
+        ResponsibleStatement::new(recorded(), statement(), at_first(), proof, vec![receipt("61")]).unwrap();
+    }
     let stored = serde_json::to_value(&good).unwrap();
     assert_eq!(serde_json::from_value::<ResponsibleStatement>(stored.clone()).unwrap(), good);
     // Who has a lock is an answer of the server, and no row has it. So the read with the answer is named.
@@ -541,6 +565,8 @@ fn something_else_than_a_statement_can_be_responsible_with_its_own_proof() {
         ResponsiblePart::new(DerivedPartKind::Job, "", DerivedPartProof::EngineReported, vec![receipt("a")]).is_err()
     );
     assert!(ResponsiblePart::new(DerivedPartKind::Job, "a", DerivedPartProof::EngineReported, vec![]).is_err());
+    let listed = |at: &str| part(DerivedPartKind::Application, DerivedPartProof::Listed { at: at.into() });
+    assert!(listed(FIRST).is_ok() && listed("noon").is_err());
 
     let job = |participant: &str| {
         let when = vec![DerivedWhen::look(FIRST)];
@@ -555,6 +581,22 @@ fn something_else_than_a_statement_can_be_responsible_with_its_own_proof() {
     assert_eq!(read_back(&blocked), blocked);
     blocked.entries.remove(0);
     assert!(!blocked.is_valid());
+}
+
+#[test]
+fn what_a_list_names_stands_on_the_row_of_the_list_and_not_on_the_one_that_opened_the_case() {
+    let named =
+        |shown_by, name| NamedPart { kind: DerivedPartKind::Application, shown_by, name }.shown_in(receipt("counter"));
+    let shop = || PartName::new("shop");
+    let listed = || shop().listed(FIRST, receipt("client"));
+    let part = named(PartEvidence::Listed, listed()).unwrap();
+    assert_eq!(part.proof(), &DerivedPartProof::Listed { at: FIRST.into() });
+    assert_eq!(part.evidence(), [receipt("client")]);
+    let likely = named(PartEvidence::Likely, shop()).unwrap();
+    assert_eq!((likely.proof(), likely.evidence()), (&DerivedPartProof::Likely, &[receipt("counter")][..]));
+    assert_eq!(named(PartEvidence::EngineReported, shop()).unwrap().evidence(), [receipt("counter")]);
+    assert!(named(PartEvidence::Listed, shop()).is_err(), "no row shows it");
+    assert!(named(PartEvidence::EngineReported, listed()).is_err(), "two rows would show it");
 }
 
 #[test]
@@ -642,6 +684,42 @@ fn a_match_needs_what_it_claims() {
         unreachable!()
     };
     assert!(add(DerivedHistoryMatch::Exact { query: query("42"), plans, evidence }).is_err());
+}
+
+/// The log has the text next to the numbers, and calls the statement by an ID of its own.
+#[test]
+fn a_recorded_statement_is_the_one_that_its_record_measured() {
+    let id = |hash: &str| StatementId::HashOnly { hash: hash.into(), schema: None };
+    let is_valid = |identity: StatementId, evidence: DiagnosticEvidenceRef| {
+        let interval = TelemetryInterval { native_id: "71".into(), from: FIRST.into(), until: LATER.into() };
+        let period = RecordedPeriod { intervals: 1, interval, work: RecordedWork::nothing() };
+        let member = FamilyMember {
+            query: query("41"),
+            object: None,
+            object_lookup: None,
+            plans: vec![],
+            periods: vec![period],
+        };
+        let family = StatementFamily {
+            id: id("0A"),
+            basis: FamilyBasis::QueryHashOnly,
+            text_digest: None,
+            differs_in: Default::default(),
+            also_in_callers: false,
+            members: vec![member],
+            omitted: None,
+        };
+        let found =
+            DerivedHistoryMatch::Recorded { family: Box::new(family), evidence: vec![evidence], has_its_text: true };
+        let mut statement = supported("61");
+        history(&mut statement, found);
+        let DerivedParticipantStatement::Supported { statement: named, .. } = &mut statement else { unreachable!() };
+        named.identity = Some(DerivedStatementIdentity::Recorded(identity));
+        DerivedParticipants::default().add(with(head("61"), statement)).is_ok()
+    };
+    assert!(is_valid(id("0A"), sample()));
+    assert!(!is_valid(id("0B"), sample()), "the record is about another statement");
+    assert!(!is_valid(id("0A"), receipt("61")), "a session measures nothing");
 }
 
 fn code(content: CodeContent) -> RequestCode {
@@ -854,7 +932,7 @@ fn a_missing_proof_has_a_reason_that_can_be_stored() {
     assert!(refused(SourceRefusal::missing_right(&[])).is_err());
     assert!(refused(SourceRefusal::switched_off("lock_history")).is_ok());
     assert!(refused(SourceRefusal::switched_off("")).is_err());
-    assert!(refused(SourceRefusal::ReadOnly).is_ok());
+    assert!(refused(SourceRefusal::NOT_OFFERED).is_ok());
 }
 
 #[test]
@@ -916,6 +994,14 @@ fn a_status_needs_somebody_who_can_carry_it() {
     );
     limited.blame(limit.unwrap()).unwrap();
     assert_eq!(can_carry(&limited), [Status::Unestablished, Status::PartConfirmed]);
+    let mut likely = DerivedParticipants::default();
+    likely
+        .blame(
+            ResponsiblePart::new(DerivedPartKind::Login, "shop", DerivedPartProof::Likely, vec![receipt("part")])
+                .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(can_carry(&likely), [Status::Unestablished, Status::CandidatesOnly]);
 }
 
 fn verdict(status: Status) -> CaseVerdict {
@@ -1242,4 +1328,17 @@ fn an_answer_shows_the_last_batch_of_an_idle_session_and_says_that_it_is_a_whole
     // Without a reason it isn't suspected, and what waited says more.
     let waited = (AnsweredStatementKind::Suffered, Some("UPDATE orders SET state = ?".to_owned()));
     assert_eq!(answered(idle(sql(batch))), waited);
+}
+
+/// Then nothing measured what it did, and the case can only say that it was there.
+#[test]
+fn whoever_was_only_at_the_object_was_there_at_every_look() {
+    let there = || head("61").holding(DerivedHolding::OnAffectedObject);
+    let measured = || head("61").holding(DerivedHolding::NotMeasured);
+    assert!(there().was_only_at_affected_object());
+    assert!(!measured().was_only_at_affected_object());
+    assert!(!head("61").was_only_at_affected_object(), "nobody said what it had");
+    let mut both = there();
+    both.sightings.extend(measured().sightings);
+    assert!(!both.was_only_at_affected_object());
 }

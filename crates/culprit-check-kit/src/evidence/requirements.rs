@@ -840,12 +840,13 @@ fn all_but(
 }
 
 fn no_workload_reason<S: ScanEvidenceSource + ?Sized>(s: &S) -> LocalizedText {
-    s.server()
-        .missing
-        .iter()
-        .find(|m| m.capability.is_workload_source())
-        .map(|missing| missing.reason.message().into())
-        .unwrap_or_else(|| message!("evidence.no_history").into())
+    missing_workload_source(s.server()).unwrap_or_else(|| message!("evidence.no_history").into())
+}
+
+/// Why the server has no source with the numbers of its statements, if the scan looked for one.
+pub fn missing_workload_source(server: &ServerInfo) -> Option<LocalizedText> {
+    let missing = server.missing.iter().find(|missing| missing.capability.is_workload_source())?;
+    Some(missing.reason.message().into())
 }
 
 pub fn workload_absence_problem<S: ScanEvidenceSource + ?Sized>(s: &S) -> Option<LocalizedText> {

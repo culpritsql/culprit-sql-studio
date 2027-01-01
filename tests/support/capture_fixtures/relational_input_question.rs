@@ -81,7 +81,7 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
     let focus = result.focus.as_mut().unwrap();
     focus.target = native_source.target.clone();
     focus.partition = native_source.partition.clone();
-    focus.epoch = native_source.partition.native_epoch().unwrap().into();
+    focus.epoch = native_source.partition.native_epoch().map(str::to_owned);
     focus.original.database = Some(focus.target.database().unwrap().database.clone());
     focus.original.elapsed_ms = Some(culprit_model::Counter::new(420_000));
     focus.original.statement = retained.statement.payload.clone();
@@ -99,7 +99,7 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
             at: focus.original_observed_at.clone(),
             observed_from: focus.original_observed_at.clone(),
             observed_until: focus.original_observed_at.clone(),
-            epoch: Some(focus.epoch.clone()),
+            epoch: focus.epoch.clone(),
             database_writable: Some(writable),
             scope: culprit_model::MeasurementScope::Database,
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,

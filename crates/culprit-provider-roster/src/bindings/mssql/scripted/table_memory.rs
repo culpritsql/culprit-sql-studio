@@ -3,13 +3,14 @@ use culprit_model::Counter;
 use culprit_model::ErrorCode;
 use culprit_model::SourceState;
 use culprit_model::error_detail::CollectionStop;
+use culprit_mssql::catalog::reads::table_memory::TableMemory;
 use culprit_mssql::operations::table_memory::{self, TableMemoryCoverage};
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use scripted::table_memory as rows;
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: crate::mssql::selections::table_memory_selection(Box::new(rows::selection())),
+        selection: crate::mssql::selections::about::<TableMemory>(rows::selection()),
         budget: CollectionBudget::default(),
     }
 }
@@ -137,7 +138,7 @@ async fn native_before_a_frame_b_after_a_role_foreign_database_and_object_reuse_
 }
 #[tokio::test]
 async fn final_native_member_process_database_object_or_role_change_withdraws_original_completion() {
-    for change in ["object", "member", "process", "database", "role", "permission"] {
+    for change in ["object", "member", "process", "database", "role", "permission", "visibility"] {
         let mut data = replies();
         let index = match change {
             "object" | "permission" => 7,
@@ -152,6 +153,7 @@ async fn final_native_member_process_database_object_or_role_change_withdraws_or
             "member" => ("process_id", Val::Int(43)),
             "process" => ("started_at_ticks", Val::Int(101)),
             "database" => ("database_guid", Val::Text("recreated".into())),
+            "visibility" => ("database_wide", Val::Int(0)),
             _ => ("updateability", Val::Text("READ_ONLY".into())),
         };
         data[index] = Ok(vec![replace(&row, &[(name, value)])]);
@@ -220,9 +222,10 @@ async fn hidden_native_target_and_unsupported_platform_do_not_publish_a_zero_mem
     assert_eq!(closed.close_count(), 1);
     let mut data = replies();
     let original = data[0].as_ref().unwrap()[0].clone();
-    data[0] = Ok(vec![replace(&original, &[("major", Val::Text("15".into()))])]);
+    // SQL Server 2014 is the first one that keeps a table in memory.
+    data[0] = Ok(vec![replace(&original, &[("major", Val::Text("11".into()))])]);
     let original = data[2].as_ref().unwrap()[0].clone();
-    data[2] = Ok(vec![replace(&original, &[("major", Val::Int(15))])]);
+    data[2] = Ok(vec![replace(&original, &[("major", Val::Int(11))])]);
     let (mut source, _) = super::source(data, &request(), Some(1));
     assert_eq!(source.describe().await.unwrap_err().code, ErrorCode::Unsupported);
     assert_eq!(source.query_count(), 3);

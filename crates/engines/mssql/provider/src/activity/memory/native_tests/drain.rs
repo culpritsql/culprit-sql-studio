@@ -7,8 +7,9 @@ use super::{
 use crate::{read::invalid_data, test_support::save_cost_receipt};
 use culprit_model::Counter;
 use culprit_model::Result;
-use culprit_mssql_knowledge::request_work::memory::{
-    ExecutionGrantState, NativeExecutionGrant, RequestGrantAssociation,
+use culprit_mssql_knowledge::{
+    activity::reads::census_scope::CensusScope,
+    request_work::memory::{ExecutionGrantState, NativeExecutionGrant, RequestGrantAssociation},
 };
 use culprit_protocol::{CollectionStop, SourceShutdown};
 
@@ -116,7 +117,7 @@ mod tests {
 
     async fn original() -> NativeExecutionGrant {
         let mut reader = culprit_mssql_knowledge::activity::reads::held::memory::fixture::successful();
-        let captured = reader.capture_memory().await.unwrap();
+        let captured = reader.capture_memory(CensusScope::Database).await.unwrap();
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         captured.observations.into_iter().next().unwrap()
     }
@@ -211,7 +212,7 @@ mod tests {
             Ok(culprit_mssql_knowledge::activity::reads::held::memory::fixture::columns()),
             Ok(vec![holder, waiter]),
         ]);
-        let frame = reader.observe_memory().await.unwrap();
+        let frame = reader.observe_memory(CensusScope::Database).await.unwrap();
         let observations = frame.into_observations().unwrap();
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         let waiter = observations.iter().find(|row| row.state == ExecutionGrantState::Waiting).unwrap();

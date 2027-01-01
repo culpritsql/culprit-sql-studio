@@ -1,3 +1,8 @@
 {
-  "_meta": {}
+  "_meta": {
+    "source_hashes": {
+      "activity.cli.max_rows": "f7da01dc055af72264c72716ba9fd5c80122a85ea88292f0bdfec8081df8d877"
+    }
+  },
+  "activity.cli.max_rows": "一次读取最多获取的行数。如果省略，会话列表为 {sessions}，其他内容为 {rows}。"
 }

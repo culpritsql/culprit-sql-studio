@@ -1,8 +1,13 @@
 use super::*;
-use culprit_model::{error_detail::CollectionStop, plan::NativeLogLimits};
+use crate::{family::server_log::words::recorded_failure, native_failures::PostgresLogFailureObservation};
+use culprit_model::Result;
+use culprit_model::{
+    error_detail::CollectionStop,
+    plan::{DefinitionPayload, NativeLogLimits},
+};
 use culprit_protocol::{
     own_failures::OwnFailures,
-    own_logs::{LogRecords, SuppliedLog},
+    own_logs::{LogPage, LogRecords, PageRows, SuppliedLog},
 };
 
 type Own = PostgresFact<(), (), (), (), (), ()>;
@@ -13,8 +18,9 @@ fn format(option: &str) -> &'static LogFormat<Own, ()> {
 
 /// Read a page of a server that started at `epoch`.
 fn page(option: &str, text: &str, last: bool, epoch: &str) -> Result<PageRows<Own>> {
-    let page = LogPage { bytes: text.as_bytes(), limits: NativeLogLimits::default(), last, epoch };
-    (format(option).follow.expect("a collector can follow it"))(&page)
+    let limits = NativeLogLimits::default();
+    let page = LogPage { bytes: text.as_bytes(), limits, last, epoch, is_vouched_for: true };
+    (format(option).follow.as_ref().expect("a collector can follow it").next)(&page)
 }
 
 fn read(option: &str, text: &str, complete: bool) -> LogRecords<Vec<PostgresLogFailureObservation>, ()> {
@@ -70,6 +76,45 @@ fn a_page_of_a_log_ends_behind_its_last_whole_record() {
     }
 }
 
+/// A value can also stand in the message, its detail, its context and its hint. None of these goes on.
+#[test]
+fn a_followed_log_shows_the_statement_without_its_values_and_who_ran_it() {
+    let record = r#"{"timestamp":"2026-11-29 12:00:00 UTC","error_severity":"ERROR","state_code":"23505","user":"batch",
+        "dbname":"shop","application_name":"nightly-import","remote_host":"192.0.2.7","message":"m private@example.test",
+        "detail":"Key (email)=(private@example.test) already exists.","context":"c private@example.test",
+        "hint":"h private@example.test","statement":"INSERT INTO people (email) VALUES ('private@example.test')"}"#;
+    let page = page("json", &format!("{}\n", record.replace('\n', "")), false, "2026-11-29T12:00:00Z").unwrap();
+    let [(_, fact)] = page.rows.as_slice() else { panic!("one failure") };
+    let failed = recorded_failure(fact.event().unwrap());
+    let DefinitionPayload::Available { text, .. } = failed.statement.unwrap() else { panic!("its statement") };
+    assert_eq!(text, "INSERT INTO people (email) VALUES ('?')");
+    let client = failed.client.unwrap();
+    let who = [&client.user, &client.application, &client.host].map(|name| name.as_deref().unwrap());
+    assert_eq!((who, failed.database), (["batch", "nightly-import", "192.0.2.7"], Some("shop")));
+    let saved = serde_json::to_string(fact.event().unwrap()).unwrap();
+    assert!(!saved.contains("private"), "{saved}");
+}
+
+/// Somebody vouches for one file, and the collector found the other in a folder.
+#[test]
+fn a_page_with_a_long_record_has_its_failure_and_those_behind_it() {
+    let long = "('one row'), ".repeat(20_000);
+    for (option, record) in files() {
+        let long = match option {
+            "json" => record.replacen('{', &format!(r#"{{"statement":"SELECT {long}","#), 1),
+            _ => record.replacen("53200,,", &format!("53200,\"{long}\","), 1),
+        };
+        let text = format!("{long}\n{record}\n");
+        for is_vouched_for in [true, false] {
+            let (bytes, limits) = (text.as_bytes(), NativeLogLimits::default());
+            let page = LogPage { bytes, limits, last: false, epoch: "2026-11-29T12:00:00Z", is_vouched_for };
+            let page = (format(option).follow.as_ref().unwrap().next)(&page).unwrap();
+            assert_eq!((page.rows.len(), page.bytes), (2, text.len()), "{option}");
+            assert!(page.left_out.is_empty(), "{option}");
+        }
+    }
+}
+
 #[test]
 fn a_record_from_before_the_servers_start_belongs_to_another_file() {
     for (option, record) in files() {
@@ -80,7 +125,7 @@ fn a_record_from_before_the_servers_start_belongs_to_another_file() {
 
 #[test]
 fn the_file_sharing_path_refuses_a_log_owned_by_a_running_instance() {
-    use crate::native_failures::log::PostgresLogFailuresSnapshot;
+    use crate::native_failures::PostgresLogFailuresSnapshot;
 
     let batch = PostgresLogFailuresSnapshot {
         source: SOURCE.into(),

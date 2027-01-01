@@ -1,8 +1,38 @@
+use crate::activity::reads::held::fixture::{metadata, procedure};
 use crate::activity::reads::held::page_targets::fixture::{
-    context, header, page_wait, participant, successful_replies,
+    context, header, page_wait, participant, recordings_of, successful_replies,
 };
-use crate::row::{NativeRow, Val};
+use crate::activity::reads::roster::fixture::poll;
+use crate::reads::{Answers, CUSTOMER_VALUE};
+use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadResult;
+
+/// Session 43 writes to the table while session 42 waits for one of its pages. In the second recording the one that waits
+/// runs a procedure.
+pub fn recordings() -> Vec<Answers> {
+    let statement = format!("INSERT INTO dbo.orders(customer) VALUES ('{CUSTOMER_VALUE}')");
+    let plan = plan_xml(&statement, "Clustered Index Insert", "Insert", "orders");
+    let writer = metadata(43);
+    let of = |wait: NativeRow| {
+        // Who waits may write as well, and is the first one that the read asks about. It also looks for the wait at the end.
+        let asked = [&wait, &writer, &wait];
+        let each = |build: fn(usize, &NativeRow) -> NativeRow| {
+            asked.iter().enumerate().map(|(ordinal, row)| build(ordinal, row)).collect()
+        };
+        let plans = [0, 1].map(|ordinal| replace(&payload(&statement, &plan), &[("ordinal", Val::Int(ordinal))]));
+        let mut answers = poll(vec![wait.clone(), writer.clone()]);
+        answers.extend([
+            (&["<writers>"] as &[_], plans.into()),
+            (&["/activity/row", "native_observed_at"], each(metadata_point)),
+            (&["/activity/row", "session=\"43\""], each(participant)),
+        ]);
+        answers.extend(recordings_of(wait));
+        answers
+    };
+    let wait = page_wait(42, "PAGELATCH_EX", "7:1:4144");
+    let in_procedure = replace(&wait, &[("sql_handle", procedure())]);
+    vec![of(wait), of(in_procedure)]
+}
 
 pub const STATEMENT: &str = "INSERT INTO dbo.orders(id) VALUES (1)";
 

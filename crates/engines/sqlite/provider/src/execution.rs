@@ -8,7 +8,11 @@ use crate::{
 };
 use culprit_model::{Counter, Result};
 use culprit_protocol::CollectionBudget;
-use culprit_sqlite_knowledge::{reads::Read, selected::Selection};
+use culprit_sqlite_knowledge::{
+    reads::Read,
+    selected::Selection,
+    session::{FileSession, NativeRow, Session},
+};
 use rusqlite::Connection;
 use std::{path::Path, time::Duration};
 
@@ -26,6 +30,23 @@ pub(crate) struct FileExecution {
 pub(crate) struct Captured {
     pub(crate) identity: FileIdentity,
     pub(crate) selection: Selection,
+}
+
+struct SelectedFile<'a> {
+    reader: CatalogReader<'a>,
+    path: &'a Path,
+}
+
+impl Session for SelectedFile<'_> {
+    fn query(&mut self, sql: &str, parameters: &[&str]) -> Result<Vec<NativeRow>> {
+        Session::query(&mut self.reader, sql, parameters)
+    }
+}
+
+impl FileSession for SelectedFile<'_> {
+    fn wal_bytes(&self) -> Result<Counter> {
+        native::wal_bytes(self.path).map(Counter::new)
+    }
 }
 
 impl FileExecution {
@@ -64,10 +85,9 @@ impl FileExecution {
             conn.transaction().map_err(|error| crate::map_error(&error))
         })?;
         let result = (|| {
-            let mut reader = CatalogReader::new(&tx, &self.native_budget, accounting.clone());
-            let captured = self.read.capture(&mut reader, &identity.database, &self.native_budget, || {
-                native::wal_bytes(path).map(Counter::new)
-            })?;
+            let reader = CatalogReader::new(&tx, &self.native_budget, accounting.clone());
+            let mut file = SelectedFile { reader, path };
+            let captured = self.read.capture(&mut file, &identity.database, &self.native_budget)?;
             identity.bound_to(&tx, path)?;
             Ok::<_, culprit_model::Error>(captured)
         })();

@@ -99,8 +99,8 @@ impl RowLockList {
     }
 
     /// Who has what they wait for, with a row for each of them. If somebody waits only for others who wait too, the answer
-    /// has one of those. MySQL 8 names whoever waits by the transaction, and the others by the number of the session. Bind
-    /// the transactions of those who are `asked` about.
+    /// has one of those. Whoever has it comes first, so that a limit takes away the others. MySQL 8 names whoever waits by
+    /// the transaction, and the others by the number of the session. Bind the transactions of those who are `asked` about.
     pub(crate) fn queues_sql(self, flavor: Flavor, asked: usize) -> String {
         match self {
             Self::PerformanceSchema => behind_the_same_locks(asked),
@@ -132,7 +132,7 @@ fn behind_the_same_locks(asked: usize) -> String {
 SELECT p.waiter, o.session AS blocking, p.trx AS blocking_transaction_id, o.state AS blocking_transaction_state,
   bt.THREAD_ID AS blocking_native_thread, p.waits_too, p.place, p.resource, p.object, p.index_name
  FROM pairs p JOIN owned o ON o.trx=p.trx
- LEFT JOIN performance_schema.threads bt ON bt.PROCESSLIST_ID=o.session LIMIT {MAX_ROWS}"
+ LEFT JOIN performance_schema.threads bt ON bt.PROCESSLIST_ID=o.session ORDER BY p.waits_too LIMIT {MAX_ROWS}"
     )
 }
 
@@ -155,7 +155,7 @@ fn everybody(flavor: Flavor) -> String {
    JOIN {transactions} r ON r.trx_requested_lock_id=w.requested_lock_id
    LEFT JOIN {transactions} b ON b.trx_id=w.blocking_trx_id AND w.blocking_trx_id<>0
    GROUP BY r.trx_mysql_thread_id, w.requested_lock_id, {ONLY_REQUESTS_IT},
-     IF({ONLY_REQUESTS_IT},0,b.trx_id) LIMIT {MAX_ROWS}) f
+     IF({ONLY_REQUESTS_IT},0,b.trx_id) ORDER BY waits_too LIMIT {MAX_ROWS}) f
  LEFT JOIN {transactions} b ON b.trx_id=f.trx
  LEFT JOIN ({locks} LIMIT 100000) l ON l.lock_id=f.lock_id
  LEFT JOIN performance_schema.threads bt ON bt.PROCESSLIST_ID=b.trx_mysql_thread_id"

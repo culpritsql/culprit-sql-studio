@@ -3,7 +3,6 @@ use super::{
     ByRow, CollectionDescription, DiagnosticOriginalCondition, DiagnosticSourceKind, ProviderIncident, Result,
     TelemetryRecord, shared_extent,
 };
-use crate::facts::EngineFact;
 use culprit_check_kit::incident_limit::Extent;
 use culprit_protocol::DiagnosticOriginals;
 use std::collections::BTreeSet;
@@ -54,12 +53,9 @@ impl<'a> OriginalCaptureClassifier<'a> {
 
     /// How far a trouble goes in all rows of the read that show it.
     pub(in crate::telemetry) fn extent(&self, rows: &[&TelemetryRecord]) -> Extent {
-        rows.iter().filter_map(|row| row.operational()).fold(Extent::default(), |all, row| {
-            all.and(
-                shared_extent(self.source, row).unwrap_or_else(|| {
-                    row.body.engine_fact().map_or_else(Extent::default, EngineFact::incident_extent)
-                }),
-            )
+        let by_its_fact = |row: &TelemetryRecord| Some(row.operational()?.body.engine_fact()?.incident_extent());
+        rows.iter().fold(Extent::default(), |all, row| {
+            all.and(shared_extent(self.source, row).or_else(|| by_its_fact(row)).unwrap_or_default())
         })
     }
 

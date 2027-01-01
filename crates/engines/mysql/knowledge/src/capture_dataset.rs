@@ -22,6 +22,12 @@ pub enum MysqlCaptureDataset {
     SessionMemory,
     /// What a server logged about one member of its group.
     GroupMemberLog,
+    /// Which logins have changed rows on a replica itself.
+    ReplicaWriters,
+    /// Whose changes a group or a cluster gave up.
+    ConflictLosers,
+    /// The groups of workers of a MariaDB server.
+    ThreadPool,
 }
 
 impl<Row, Read, Focus> OwnDatasets for MysqlFact<Row, Read, Focus> {
@@ -31,22 +37,29 @@ impl<Row, Read, Focus> OwnDatasets for MysqlFact<Row, Read, Focus> {
 
     fn validate_plain_subject(dataset: MysqlCaptureDataset, subject: &CollectionSubject) -> Result<()> {
         match dataset {
-            MysqlCaptureDataset::Galera | MysqlCaptureDataset::GroupReplication
+            MysqlCaptureDataset::Galera | MysqlCaptureDataset::GroupReplication | MysqlCaptureDataset::ThreadPool
                 if !matches!(subject, CollectionSubject::Shared { resource }
                     if resource.kind == SharedResourceKind::Instance) =>
             {
                 Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
             }
-            MysqlCaptureDataset::GroupMemberLog => {
+            MysqlCaptureDataset::GroupMemberLog
+            | MysqlCaptureDataset::ReplicaWriters
+            | MysqlCaptureDataset::ConflictLosers => {
                 Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
             }
             _ => Ok(()),
         }
     }
 
-    /// The log is read only about a member that somebody misses.
+    /// Each is asked about one incident, and says nothing without it.
     fn permits_plain_capture(dataset: MysqlCaptureDataset) -> bool {
-        dataset != MysqlCaptureDataset::GroupMemberLog
+        !matches!(
+            dataset,
+            MysqlCaptureDataset::GroupMemberLog
+                | MysqlCaptureDataset::ReplicaWriters
+                | MysqlCaptureDataset::ConflictLosers
+        )
     }
 
     fn retained_point_family(dataset: MysqlCaptureDataset) -> Option<RetainedPointFamily> {
@@ -56,12 +69,31 @@ impl<Row, Read, Focus> OwnDatasets for MysqlFact<Row, Read, Focus> {
             }
             MysqlCaptureDataset::RuntimeDistributions
             | MysqlCaptureDataset::SessionMemory
+            | MysqlCaptureDataset::ThreadPool
+            | MysqlCaptureDataset::ReplicaWriters
+            | MysqlCaptureDataset::ConflictLosers
+            | MysqlCaptureDataset::GroupMemberLog => None,
+        }
+    }
+
+    fn repeats_every(dataset: MysqlCaptureDataset) -> Option<u32> {
+        match dataset {
+            // A node without its cluster and a group of workers that stands still stop everybody's work at once.
+            MysqlCaptureDataset::Galera | MysqlCaptureDataset::ThreadPool => Some(60),
+            MysqlCaptureDataset::GroupReplication
+            | MysqlCaptureDataset::RuntimeDistributions
+            | MysqlCaptureDataset::SessionMemory
+            | MysqlCaptureDataset::ReplicaWriters
+            | MysqlCaptureDataset::ConflictLosers
             | MysqlCaptureDataset::GroupMemberLog => None,
         }
     }
 
     fn admits_incident_original(dataset: MysqlCaptureDataset) -> bool {
-        matches!(dataset, MysqlCaptureDataset::Galera | MysqlCaptureDataset::GroupReplication)
+        matches!(
+            dataset,
+            MysqlCaptureDataset::Galera | MysqlCaptureDataset::GroupReplication | MysqlCaptureDataset::ThreadPool
+        )
     }
 
     fn names_spilled_statements(_: MysqlCaptureDataset) -> bool {
@@ -72,8 +104,8 @@ impl<Row, Read, Focus> OwnDatasets for MysqlFact<Row, Read, Focus> {
         false
     }
 
-    /// Reads of a group or a cluster record which member answered, and the answer about the log records its question. One
-    /// that recorded nothing has no place.
+    /// Reads of a group or a cluster record which member answered, and an answer records its question. One that recorded
+    /// nothing has no place.
     fn place_fits<Host: From<MysqlCaptureDataset> + PartialEq>(
         dataset: MysqlCaptureDataset,
         _: &impl CollectionSource,
@@ -81,8 +113,12 @@ impl<Row, Read, Focus> OwnDatasets for MysqlFact<Row, Read, Focus> {
     ) -> Option<bool> {
         match dataset {
             MysqlCaptureDataset::GroupReplication | MysqlCaptureDataset::Galera => Some(false),
-            MysqlCaptureDataset::GroupMemberLog => read.is_bare.then_some(false),
-            MysqlCaptureDataset::RuntimeDistributions | MysqlCaptureDataset::SessionMemory => None,
+            MysqlCaptureDataset::GroupMemberLog
+            | MysqlCaptureDataset::ReplicaWriters
+            | MysqlCaptureDataset::ConflictLosers => read.is_bare.then_some(false),
+            MysqlCaptureDataset::RuntimeDistributions
+            | MysqlCaptureDataset::SessionMemory
+            | MysqlCaptureDataset::ThreadPool => None,
         }
     }
 }

@@ -1,5 +1,5 @@
 use super::{Flavor, Rec, channel, query, read};
-use crate::incidents::MysqlPurgedGtids;
+use crate::incidents::{MysqlPurgedGtids, channel_extent_from_sample, channel_running_from_sample};
 use crate::reads::session::Value;
 use crate::reads::testing::Read;
 use crate::replication_trends::CHANNEL_SOURCE;
@@ -184,9 +184,10 @@ fn bounded_filter_context_is_exact_or_explicitly_withheld_and_secrets_never_ente
     assert_eq!(point.properties["replicate_ignore_db"], "");
     assert_eq!(point.properties["withheld_fields"], "replicate_wild_do_table");
     assert!(!point.properties.contains_key("replicate_wild_do_table"));
+    // Logins are shown, also when the source refuses this one. Nothing else of how it logs in is.
+    assert_eq!(point.properties["source_user"], "PRIVATE_LOGIN_CANARY");
     let json = serde_json::to_string(&point).unwrap();
     for private in [
-        "PRIVATE_LOGIN_CANARY",
         "PRIVATE_PASSWORD_CANARY",
         "PRIVATE_KEY_PATH_CANARY",
         "PRIVATE_ERROR_SQL_CANARY",
@@ -238,6 +239,23 @@ fn failure_empty_and_duplicate_channels_preserve_the_native_read_result_without_
         assert!(read(&mut reader, Flavor::Mysql, "8.4.11").await.is_err());
         assert_eq!(reader.queries.len(), 1);
     });
+}
+
+#[test]
+fn only_the_list_of_the_channels_says_that_a_receiver_tries_again() {
+    let refused = NativeReplicationSample::new(channel(&mysql("orders"), Flavor::Mysql).unwrap()).unwrap();
+    assert!(channel_extent_from_sample(CHANNEL_SOURCE, &refused).is_some_and(|seen| seen.is_tried_again));
+    assert!(channel_extent_from_sample("another-list", &refused).is_none());
+}
+
+/// Another list can have rows that look like a channel. None of them ends the incident about one.
+#[test]
+fn only_the_list_of_the_channels_says_that_a_channel_runs_again() {
+    let read = |row: Rec| NativeReplicationSample::new(channel(&row, Flavor::Mysql).unwrap()).unwrap();
+    let running = read(mysql("orders").with_fields(&[("replica_io_running", "Yes".into())]));
+    assert!(channel_running_from_sample(CHANNEL_SOURCE, &running));
+    assert!(!channel_running_from_sample("another-list", &running));
+    assert!(!channel_running_from_sample(CHANNEL_SOURCE, &read(mysql("orders"))), "its receiver is refused");
 }
 
 /// A shared copy says everything that a channel reported, so it explains the same failure.

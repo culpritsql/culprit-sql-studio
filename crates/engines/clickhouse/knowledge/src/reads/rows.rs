@@ -1,15 +1,19 @@
 //! Native projections of declared statements and their pure normalization.
 use culprit_model::{
-    Result,
+    ClientName, Result,
     catalog::{ColumnInfo, TableStat},
-    plan::{DefinitionPayload, PayloadUnavailable},
+    ids::valid_evidence_key as valid_key,
+    plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use ts_rs::TS;
 
 use super::{Identity, Window, instant, invalid_response, parse_utc};
-use crate::evidence::*;
+use crate::{
+    evidence::*,
+    logged_hours::{full_parts, population_in_parts, work_in_parts},
+};
 
 #[derive(Deserialize)]
 pub struct ServerVersionRow {
@@ -130,6 +134,9 @@ pub struct ExampleRow {
     pub memory_bytes: u64,
     pub profile: std::collections::BTreeMap<String, u64>,
     pub tables: Vec<String>,
+    pub user: String,
+    pub application: String,
+    pub host: String,
     pub endpoint: Option<String>,
 }
 impl ExampleRow {
@@ -145,6 +152,8 @@ impl ExampleRow {
                 ended_us: self.ended_us,
             },
             family: family.into(),
+            client: Some(logged_client(&self.user, &self.application, &self.host)),
+            statement: None,
             outcome: "QueryFinish".into(),
             exception_code: 0,
             query_duration_ms: self.elapsed_ms,
@@ -176,6 +185,9 @@ pub struct FamilyRow {
     pub population_executions: u64,
     pub population_elapsed_ms: u64,
     pub population_families: u64,
+    /// What it did in the full parts of an hour, as [`logged_hours`](crate::logged_hours) reads it.
+    pub parts: Vec<u64>,
+    pub population_parts: Vec<u64>,
     pub max_memory_bytes: u64,
     pub cpu_samples: u64,
     pub total_cpu_us: u64,
@@ -183,6 +195,7 @@ pub struct FamilyRow {
     pub p95_ms: Option<f64>,
     pub stddev_ms: f64,
     pub network_send_us: Option<u64>,
+    pub bytes_written: u64,
     pub examples: Vec<ExampleRow>,
 }
 impl FamilyRow {
@@ -191,6 +204,7 @@ impl FamilyRow {
             executions: self.population_executions,
             elapsed_ms: self.population_elapsed_ms,
             families: self.population_families,
+            parts: vec![],
         }
     }
     pub fn fact(&self, owner: &Identity, window: &Window, sample: DefinitionPayload) -> Result<ClickHouseQueryFamily> {
@@ -207,6 +221,7 @@ impl FamilyRow {
                 p95_ms: self.p95_ms,
                 stddev_ms: self.stddev_ms,
                 network_send_us: self.network_send_us,
+                bytes_written: Some(self.bytes_written),
                 examples: self.examples.iter().map(|e| e.execution(owner, &self.family)).collect(),
             })),
             node: self.node.clone(),
@@ -217,6 +232,7 @@ impl FamilyRow {
             first_seen: instant(parse_utc(&self.first_started)?),
             last_seen: instant(parse_utc(&self.last_started)?),
             population: self.population(),
+            parts: vec![],
             sample,
             executions: self.executions,
             failures: self.failures,
@@ -248,6 +264,15 @@ pub struct ExecutionRow {
     pub memory_usage: u64,
     pub profile: BTreeMap<String, u64>,
     pub tables: Vec<String>,
+    pub user: String,
+    /// What the client calls itself.
+    pub application: String,
+    /// Its host, or its address if it didn't say the host.
+    pub host: String,
+    /// Without its values, and nothing if the server can't read it to its end. There it wouldn't know what a value is.
+    pub statement: String,
+    pub statement_complete: u8,
+    pub statement_closed: u8,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
@@ -304,16 +329,125 @@ pub struct TimelineRow {
 
 impl FamilyRow {
     pub fn archive(&self, owner: &Identity, window: &Window) -> Result<ClickHouseQueryFamily> {
-        // A truncated token cannot be redacted. Keep the numeric family without its statement.
-        let sample = if self.sample_sql.is_empty() {
-            DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing }
-        } else if self.sample_complete != 1 {
-            DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized }
-        } else {
-            DefinitionPayload::sql_with_grammar(&self.sample_sql, culprit_clickhouse_portable::PROFILE.grammar)
-        };
-        self.fact(owner, window, sample)
+        // Keep the numeric family without its statement if nobody can save that.
+        let mut family = self.fact(owner, window, saved_text(&self.sample_sql, self.sample_complete, 1))?;
+        let parts = full_parts(window).count();
+        family.parts = work_in_parts(&self.parts, parts).ok_or_else(invalid_response)?;
+        family.population.parts = population_in_parts(&self.population_parts, parts).ok_or_else(invalid_response)?;
+        Ok(family)
     }
+}
+
+/// All runs of one statement by one user, from the log or from the list of processes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
+pub struct NodeStatementRow {
+    pub node: String,
+    pub family: String,
+    pub by_user: String,
+    pub application: String,
+    pub host: String,
+    pub used_database: String,
+    pub runs: u64,
+    pub threads_ms: u64,
+    pub new_parts: u64,
+    pub from_us: i64,
+    pub until_us: i64,
+    pub all_threads_ms: u64,
+    pub all_new_parts: u64,
+    pub statement: String,
+    pub statement_complete: u8,
+    pub statement_closed: u8,
+}
+
+impl NodeStatementRow {
+    pub fn statement(self) -> Result<ClickHouseNodeStatement> {
+        let row = ClickHouseNodeStatement {
+            node: self.node,
+            database: self.used_database,
+            family: self.family,
+            client: logged_client(&self.by_user, &self.application, &self.host),
+            from_us: self.from_us,
+            until_us: self.until_us,
+            runs: self.runs,
+            work: ClickHouseNodeWork { threads_ms: self.threads_ms, new_parts: self.new_parts },
+            of_all: ClickHouseNodeWork { threads_ms: self.all_threads_ms, new_parts: self.all_new_parts },
+            sample: text_without_values(&self.statement, self.statement_complete, self.statement_closed),
+        };
+        ClickHouseObservation::NodeStatement(row.clone()).is_valid().then_some(row).ok_or_else(invalid_response)
+    }
+}
+
+/// The newest statement that stopped or started the sending of one table.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
+pub struct SendingStopRow {
+    pub node: String,
+    /// 0 if it mentions the sending of distributed tables and nobody could read all of its text.
+    pub is_read: u8,
+    /// Empty if it's about every table of the server.
+    pub of_table: String,
+    pub is_stop: u8,
+    pub query_id: String,
+    pub family: String,
+    pub started_us: i64,
+    pub ended_us: i64,
+    pub by_user: String,
+    pub application: String,
+    pub host: String,
+    pub statement: String,
+    pub statement_complete: u8,
+    pub statement_closed: u8,
+}
+
+impl SendingStopRow {
+    /// `None` if a part is wrong without which it names nobody.
+    pub(super) fn stop(&self, database: &str, table: &str) -> Option<ClickHouseObservation> {
+        let row = ClickHouseObservation::SendingStop(ClickHouseSendingStop {
+            node: self.node.clone(),
+            database: database.into(),
+            table: table.into(),
+            // The client chooses it, so it can be anything.
+            query_id: Some(self.query_id.clone()).filter(|id| valid_key(id)),
+            started_us: self.started_us,
+            ended_us: self.ended_us,
+            family: self.family.clone(),
+            client: logged_client(&self.by_user, &self.application, &self.host),
+            sample: text_without_values(&self.statement, self.statement_complete, self.statement_closed),
+        });
+        row.is_valid().then_some(row)
+    }
+}
+
+/// The server writes `?..` for a list of values. Culprit can't read two dots as SQL and would show nothing.
+fn text_without_values(statement: &str, complete: u8, closed: u8) -> DefinitionPayload {
+    saved_text(&statement.replace("?..", "?"), complete, closed)
+}
+
+fn logged_client(user: &str, application: &str, host: &str) -> ActivityClient {
+    let named = |name: &str| (!name.is_empty()).then(|| ClientName::from(name));
+    // The log has an IPv4 address in the form of IPv6, and only zeros if there was no connection.
+    let host = host.strip_prefix("::ffff:").unwrap_or(host);
+    let is_nowhere = matches!(host, "::" | "0.0.0.0");
+    ActivityClient { application: named(application), user: named(user), host: named(host).filter(|_| !is_nowhere) }
+}
+
+/// Only a whole text is saved. A part of it would look like another query, and in one that ends within a string nobody
+/// can tell where a value ends.
+fn saved_text(sql: &str, complete: u8, closed: u8) -> DefinitionPayload {
+    let grammar = culprit_clickhouse_portable::PROFILE.grammar;
+    let reason = if complete != 1 {
+        PayloadUnavailable::Oversized
+    } else if closed != 1 {
+        PayloadUnavailable::RedactionFailed
+    } else if sql.is_empty() {
+        PayloadUnavailable::Missing
+    } else if culprit_model::sql::single_statement_for_grammar(sql, grammar).is_err() {
+        PayloadUnavailable::RedactionFailed
+    } else {
+        return DefinitionPayload::sql_with_grammar(sql, grammar);
+    };
+    DefinitionPayload::Unavailable { reason }
 }
 
 /// The scan sends a bounded number of raw live statements to the owner-facing view.
@@ -330,16 +464,22 @@ impl LiveProcessRow {
 }
 
 impl ExecutionRow {
-    pub fn observation(self, focus: &ClickHouseRequestIdentity) -> Result<ClickHouseExecution> {
-        if self.node != focus.node
-            || self.query_id != focus.query_id
-            || self.started_us != focus.started_us
-            || self.ended_us != focus.ended_us
-        {
+    pub fn observation(self, asked: &ClickHouseInvestigation) -> Result<ClickHouseExecution> {
+        let focus = ClickHouseRequestIdentity {
+            node: self.node,
+            database: asked.request.database.clone(),
+            query_id: self.query_id,
+            started_us: self.started_us,
+            ended_us: self.ended_us,
+        };
+        if !asked.is_about(&focus) {
             return Err(culprit_protocol::CollectionStop::SourceChanged.error());
         }
+        let client = logged_client(&self.user, &self.application, &self.host);
         let point = ClickHouseExecution {
-            focus: focus.clone(),
+            focus,
+            client: Some(client),
+            statement: Some(text_without_values(&self.statement, self.statement_complete, self.statement_closed)),
             tables: self.tables,
             endpoint: self.endpoint,
             family: self.family,

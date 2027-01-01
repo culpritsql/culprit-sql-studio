@@ -3,4 +3,8 @@ import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 import type { ReplicationMemberCounters } from "./ReplicationMemberCounters";
 import type { ReplicationMemberIdentity } from "./ReplicationMemberIdentity";
 
-export type ReplicationMemberReading = { reference: DiagnosticEvidenceRef, observed_from: string, observed_until: string, member: ReplicationMemberIdentity, counters: ReplicationMemberCounters, };
+export type ReplicationMemberReading = { reference: DiagnosticEvidenceRef, observed_from: string, observed_until: string, member: ReplicationMemberIdentity, 
+/**
+ * What its configuration calls the member.
+ */
+name?: string, counters: ReplicationMemberCounters, };

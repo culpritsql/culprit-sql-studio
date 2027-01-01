@@ -3,38 +3,39 @@
 use crate::{
     diagnostic_incident::{YugabyteDiagnosticIncident, YugabyteIncidentFamily as Family},
     evidence::{
-        YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YugabyteFact, incidents::node_below_hard_limit,
+        YB_SERVERS_METRICS_SOURCE, YB_TERMINATED_QUERIES_SOURCE, YsqlTerminationObservation, YugabyteFact, ended_query,
+        incidents::{node_at_hard_limit, node_below_hard_limit},
     },
-    storage_wait::{YSQL_ASH_SOURCE, YsqlStorageWaitEvidence},
+    long_waits::{LONG_WAITS_SOURCE, LongWait},
 };
 use culprit_check_kit::{
     incident_limit::Extent,
     own_incidents::{CaptureContext, IncidentRead, IncidentRow, OwnIncidents, Recorded},
 };
-use culprit_model::{ObservationBounds, UtcInstant, i18n::Message};
+use culprit_model::{ObservationBounds, i18n::Message};
 use culprit_protocol::{
     DatasetFields,
-    diagnostic_revision::{Moment, WorkRow},
+    diagnostic_revision::WorkRow,
     own_rows::{RowSource, RowView, SharedBody, StoredRow},
 };
 use std::convert::Infallible;
 
-fn storage_wait<Read, Source, Row>(
+fn long_wait<Read, Source, Row>(
     read: &IncidentRead<'_, YugabyteFact<Read>, Source>,
     row: &RowView<'_, YugabyteFact<Read>, Row>,
-) -> Option<YsqlStorageWaitEvidence>
+) -> Option<LongWait>
 where
     Source: RowSource<Row>,
     Row: StoredRow,
 {
     let snapshot = read.source.operational_header()?;
     let (target, partition) = read.source.target_partition();
-    YsqlStorageWaitEvidence::from_counters(
+    LongWait::from_counters(
         target,
         partition,
         read.source.source_name(),
         ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)?,
-        row.plain_counters().filter(|_| row.row.sample().source.as_str() == YSQL_ASH_SOURCE)?,
+        row.plain_counters().filter(|_| row.row.sample().source.as_str() == LONG_WAITS_SOURCE)?,
     )
 }
 
@@ -43,7 +44,8 @@ impl<Read, Source: RowSource<Row>, Row: StoredRow> OwnIncidents<Source, Row> for
 
     fn families(read: &IncidentRead<'_, Self, Source>) -> &'static [Family] {
         match (&read.recorded, &read.dataset) {
-            (Recorded::Nothing, DatasetFields::Operational) => &[Family::Operational],
+            // A read with an approval also records which server answered. That changes nothing about its rows.
+            (Recorded::Nothing | Recorded::Acquisition, DatasetFields::Operational) => &[Family::Operational],
             _ => &[],
         }
     }
@@ -57,16 +59,14 @@ impl<Read, Source: RowSource<Row>, Row: StoredRow> OwnIncidents<Source, Row> for
         let snapshot = read.source.operational_header()?;
         let sample = row.row.sample();
         match sample.source.as_str() {
-            YSQL_ASH_SOURCE => {
-                let request = Box::new(storage_wait(read, row)?.request);
-                Some(YugabyteDiagnosticIncident::YsqlStorageWait { request })
-            }
+            LONG_WAITS_SOURCE => long_wait(read, row)?.incident(),
             YB_SERVERS_METRICS_SOURCE => {
                 let Some(SharedBody::Counters(point)) = row.row.shared_body() else { return None };
                 if point.key().ok()? != sample.key {
                     return None;
                 }
-                YugabyteDiagnosticIncident::from_memory(point, &snapshot.observed_from, &snapshot.observed_until)
+                let full = node_at_hard_limit(point, &snapshot.observed_from, &snapshot.observed_until)?;
+                Some(YugabyteDiagnosticIncident::TserverMemoryLimit(full))
             }
             YB_TERMINATED_QUERIES_SOURCE => {
                 let Some(YugabyteFact::Termination(point)) = row.own else { return None };
@@ -74,13 +74,7 @@ impl<Read, Source: RowSource<Row>, Row: StoredRow> OwnIncidents<Source, Row> for
                     return None;
                 }
                 let (target, partition) = read.source.target_partition();
-                YugabyteDiagnosticIncident::from_termination(
-                    point,
-                    target,
-                    partition,
-                    read.source.source_name(),
-                    &snapshot.observed_until,
-                )
+                ended_query::incident(point, target, partition, read.source.source_name(), &snapshot.observed_until)
             }
             _ => None,
         }
@@ -102,22 +96,12 @@ impl<Read, Source: RowSource<Row>, Row: StoredRow> OwnIncidents<Source, Row> for
         None
     }
 
-    #[deny(clippy::wildcard_enum_match_arm)]
-    fn moment(
-        incident: &YugabyteDiagnosticIncident,
+    fn dated_row<'a>(
         _: &IncidentRead<'_, Self, Source>,
-        row: &IncidentRow<'_, Self, Row>,
-    ) -> Option<Moment> {
-        match incident {
-            YugabyteDiagnosticIncident::YsqlTermination { ended_at, .. } => Some(Moment::at(ended_at)),
-            YugabyteDiagnosticIncident::TempFileLimit { .. } => {
-                let IncidentRow::Operational(row) = row else { return None };
-                let Some(YugabyteFact::Termination(point)) = row.own else { return None };
-                Some(Moment::at(&UtcInstant::parse(&point.ended_at).ok()?))
-            }
-            YugabyteDiagnosticIncident::YsqlStorageWait { .. }
-            | YugabyteDiagnosticIncident::TserverMemoryLimit { .. } => None,
-        }
+        row: &IncidentRow<'a, Self, Row>,
+    ) -> Option<&'a YsqlTerminationObservation> {
+        let IncidentRow::Operational(row) = row else { return None };
+        if let Some(YugabyteFact::Termination(ended)) = row.own { Some(ended) } else { None }
     }
 
     /// A node that measured its memory below the limit. Samples and records of ended queries say only that something
@@ -154,14 +138,14 @@ impl<Read, Source: RowSource<Row>, Row: StoredRow> OwnIncidents<Source, Row> for
         read: &IncidentRead<'_, Self, Source>,
         row: &IncidentRow<'_, Self, Row>,
     ) -> Option<Message> {
-        let YugabyteDiagnosticIncident::YsqlStorageWait { request } = incident else { return None };
         let IncidentRow::Operational(row) = row else { return None };
-        let evidence = storage_wait(read, row)?;
-        (&evidence.request == request.as_ref()).then(|| evidence.explanation())
+        let wait = long_wait(read, row)?;
+        (wait.incident().as_ref() == Some(incident)).then(|| wait.explanation())
     }
 
-    fn extent(read: &IncidentRead<'_, Self, Source>, row: &RowView<'_, Self, Row>) -> Option<Extent> {
-        Some(storage_wait(read, row)?.extent())
+    fn extent(read: &IncidentRead<'_, Self, Source>, row: &IncidentRow<'_, Self, Row>) -> Option<Extent> {
+        let IncidentRow::Operational(row) = row else { return None };
+        Some(long_wait(read, row)?.extent())
     }
 
     fn context<'a>(

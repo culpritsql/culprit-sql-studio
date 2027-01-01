@@ -10,7 +10,6 @@ use culprit_model::{
     CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity, StateSourceCoverage,
 };
 use culprit_model::{coverage::SourceState, error::ErrorCode};
-use culprit_mssql::agent_jobs::incidents::failed_agent_run_steps;
 use culprit_mssql::agent_jobs::{
     CONTEXT as MSSQL_AGENT_CONTEXT_SOURCE, HISTORY as MSSQL_AGENT_HISTORY_SOURCE, JOBS as MSSQL_AGENT_JOBS_SOURCE,
     STEPS as MSSQL_AGENT_STEPS_SOURCE,
@@ -46,6 +45,7 @@ fn read() -> MssqlAgentJobsSnapshot {
                 observed_at: culprit_model::UtcInstant::parse(UNTIL).unwrap(),
                 job_id: JOB.into(),
                 instance_id: "2147483647".into(),
+                record_before: None,
                 step_id: "1".into(),
                 stored_step_name: Some("PRIVATE-original-stored-label".into()),
                 run_status: 0,
@@ -272,7 +272,9 @@ fn incomplete_archive_bodies_preserve_original_source_population_and_never_becom
     assert!(read.observations.is_empty());
     let mut changed = original.clone();
     changed.metadata.visibility = MssqlAgentVisibility::ExplicitSelect;
-    assert!(!changed.is_valid_read(true), "owner-limited data cannot claim whole-instance completeness");
+    assert!(changed.is_valid_read(true), "a login that may select from the tables has every row of them");
+    changed.metadata.recheck = MssqlAgentMetadataRecheck::Changed;
+    assert!(!changed.is_valid_read(true), "a login whose rights changed while it read can't claim every row");
     for coverage in &mut changed.sources {
         if coverage.state == SourceState::Collected || coverage.state == SourceState::Empty {
             *coverage = StateSourceCoverage::observed(coverage.source.clone(), coverage.records, false);
@@ -319,60 +321,6 @@ fn only_a_failed_job_summary_opens_an_agent_incident() {
             expected,
             "step {step} status {status}"
         );
-    }
-}
-
-#[test]
-fn failed_steps_require_an_unbroken_history_and_the_recorded_run_window_on_one_server() {
-    let read = read();
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentHistory(
-        history,
-    ))) = &read.observations[1].body
-    else {
-        panic!()
-    };
-    let mut step = history.as_ref().clone();
-    step.instance_id = "12".into();
-    step.run_time = "235957".into();
-    step.run_duration = "4".into();
-    let mut summary = step.clone();
-    summary.step_id = "0".into();
-    summary.instance_id = "14".into();
-    summary.run_time = "235955".into();
-    summary.run_duration = "8".into();
-    let mut concurrent = step.clone();
-    concurrent.job_id = "56644321-0000-4000-8000-000000000001".into();
-    concurrent.instance_id = "13".into();
-    let pairs = |step: &MssqlAgentHistory, other: &MssqlAgentHistory, summary: &MssqlAgentHistory| {
-        failed_agent_run_steps([(2, summary), (0, step), (1, other)])
-            .into_iter()
-            .map(|(summary, failed)| {
-                assert!(std::ptr::eq(failed.history, step));
-                (summary, failed.position)
-            })
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(pairs(&step, &concurrent, &summary), [(2, 0)]);
-    assert!(failed_agent_run_steps([(2, &summary), (0, &step)]).is_empty());
-    for change in
-        ["foreign server", "unknown server", "after run", "before run", "retry", "later success", "duplicate row"]
-    {
-        let mut altered = step.clone();
-        let mut middle = concurrent.clone();
-        match change {
-            "foreign server" => altered.reported_server = Some("another server".into()),
-            "unknown server" => altered.reported_server = None,
-            "after run" => altered.run_duration = "12".into(),
-            "before run" => altered.run_time = "235950".into(),
-            "retry" => altered.run_status = 2,
-            "later success" => {
-                middle.job_id = step.job_id.clone();
-                middle.run_status = 1;
-            }
-            "duplicate row" => middle.instance_id = step.instance_id.clone(),
-            _ => unreachable!(),
-        }
-        assert!(pairs(&altered, &middle, &summary).is_empty(), "{change}");
     }
 }
 

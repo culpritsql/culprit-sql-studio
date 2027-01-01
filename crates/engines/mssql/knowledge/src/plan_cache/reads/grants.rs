@@ -1,12 +1,36 @@
 //! One native cache relation and decoder retain original statement-grant observations for scans and telemetry.
 use crate::plan_cache::grants::StatementGrantStatistics;
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::reads::{Answers, CUSTOMER_VALUE};
 use crate::rights::HAS_DEFINITION;
 use crate::row::{NativeRow, RowError, count, decode_rows, integer, invalid_data, optional_count, optional_text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
-use culprit_model::{Result, coverage::UnreadCount};
+use crate::{
+    capture_recipes::CaptureLimit,
+    dataset::DatabaseAnalysis,
+    local_source::Detail,
+    plan_cache::{
+        reads::capture::{CacheAuthority, CacheCapture, CacheRecipe},
+        runtime::CachedStatementIdentity,
+    },
+    plan_capture::{
+        PlanInputOrigin,
+        cache::{CacheHeader, CacheSelection},
+    },
+    platform::ENGINE_EDITION_AZURE_SQL_DATABASE,
+    read_sources,
+    reads::{
+        Cost, DatasetRead, DeclaredRecipe, ONLY_AZURE, OnStandby, PagedRead, Process, ReadId, ReadRow, Recipe, Repeats,
+        Saved, WithoutRights,
+    },
+    rights,
+    safety::{Admission, DeclaredSql, streams},
+    session::Opening,
+};
+use culprit_model::{Result, coverage::UnreadCount, error::SourceRefusal};
 use culprit_mssql_portable::reports::statements::Twins;
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{CollectionBudget, CollectionStop, RecipePurpose, recipes::RecipeSubject, saved_scan::ScanUse};
 
 pub const MAX_APPLICATION_ENTRIES: usize = 10_000;
 use crate::plan_cache::reads::cached_statements::{MAX_HASH_SELECTORS, bind_hashes, hash_placeholders, valid_hash};
@@ -54,7 +78,8 @@ impl Layout {
                     culprit_model::ErrorCode::PermissionDenied,
                     culprit_model::t!("provider.mssql.grants.metadata_unavailable"),
                 )
-                .with_hint("GRANT VIEW DEFINITION TO [<user>];"));
+                .with_hint("GRANT VIEW DEFINITION TO [<user>];")
+                .with_refusal(SourceRefusal::missing_right(rights::DEFINITION.named)));
             }
             return Ok(None);
         }
@@ -182,6 +207,95 @@ async fn selected_entries<R: SqlServerSession>(
         }
     }
     Ok(SelectedGrants { entries, unread_counts })
+}
+
+pub struct StatementGrants;
+
+impl DeclaredRecipe for StatementGrants {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.statement-grants"),
+        version: 3,
+        purpose: RecipePurpose::Investigation,
+        subjects: &[RecipeSubject::Database],
+        editions: &[ENGINE_EDITION_AZURE_SQL_DATABASE],
+        rights: rights::AZURE_SERVER_STATE,
+        without_rights: WithoutRights::Refused,
+        parts: &[],
+        limit: CaptureLimit::Inclusive(Clone::clone),
+        cost: Cost::Unmeasured(ONLY_AZURE),
+        repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::Azure(Detail::Authority),
+            statements: |_, _| Ok(streams::statement_grants()),
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        let layout = fixture::layout_row(true, &crate::plan_cache::reads::grants::COLUMNS);
+        let row = fixture::with_text(&format!("SELECT '{CUSTOMER_VALUE}'"));
+        vec![vec![(&["AS metadata_visibility"], vec![layout]), (&["qs.plan_handle"], vec![row])]]
+    }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "last_grant_kibibytes": "12", "last_used_kibibytes": "6", "total_grant_kibibytes": "20" })
+    }
+}
+
+impl DatasetRead for StatementGrants {
+    type Row = StatementGrantStatistics;
+    const SAVED: Saved = Saved {
+        source: read_sources::activity::STATEMENT_GRANTS.id,
+        capture: read_sources::activity::STATEMENT_GRANTS.id,
+        process: Process::Required,
+    };
+    const READ_BY: ScanUse<DatabaseAnalysis> = ScanUse::Read(DatabaseAnalysis::MemoryGrants);
+}
+
+impl PagedRead for StatementGrants {
+    type Header = CacheHeader;
+    type Stream = CacheCapture<Self>;
+    fn stream(Opening { budget, host, port, .. }: Opening) -> Self::Stream {
+        CacheCapture::new(Self, budget, None, host, port)
+    }
+    fn is_whole(row: &StatementGrantStatistics) -> bool {
+        row.is_complete_scope()
+    }
+}
+
+#[async_trait::async_trait]
+impl CacheRecipe for StatementGrants {
+    type Layout = Layout;
+    type Row = StatementGrantStatistics;
+    const SOURCE: &'static str = Self::SAVED.source;
+    const AUTHORITY: CacheAuthority = CacheAuthority::AzureDatabase;
+    async fn layout<R: SqlServerSession>(
+        &self,
+        reader: &mut R,
+        _: &CollectionBudget,
+        _: Option<&CacheSelection>,
+    ) -> Result<Option<Layout>> {
+        Layout::read(reader).await
+    }
+    fn query(&self, layout: &Layout) -> String {
+        select_sql(layout, 0)
+    }
+    fn decode(
+        &self,
+        row: &NativeRow,
+        layout: &Layout,
+        _: PlanInputOrigin<'_>,
+    ) -> Result<StatementGrantStatistics, RowError> {
+        decode(row, layout)
+    }
+    fn records_role() -> bool {
+        false
+    }
+    fn counted_statement(row: &mut StatementGrantStatistics) -> Option<&mut CachedStatementIdentity> {
+        Some(&mut row.context.identity)
+    }
 }
 
 #[cfg(test)]

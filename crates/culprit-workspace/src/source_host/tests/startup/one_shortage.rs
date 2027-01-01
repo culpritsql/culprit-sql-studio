@@ -11,7 +11,7 @@ use super::shard::{Accepted, minutes_before_an_hour_ends};
 use super::*;
 use chrono::{DateTime, Utc};
 use culprit_model::LimitedResource::{self, Cpu, DataReads, LogWrites, MemoryGrants, Workers};
-use culprit_mssql::{row::Val, sql_parameter::SqlParameter};
+use culprit_mssql::{row::Val, sql_parameter::SqlParameter, statement_texts::asks_for_client_text};
 use culprit_mssql_provider::native_test_support::scripted::{RecordedHours, ScriptError};
 use culprit_protocol::CollectionStatus;
 use std::{collections::BTreeMap, sync::Mutex};
@@ -32,16 +32,27 @@ fn no_answer(_: &Server, _: &[SqlParameter], _: DateTime<Utc>) -> Vec<Reply> {
     vec![Err(ScriptError::Stopped(CollectionStop::TimedOut))]
 }
 
-fn scripts() -> Vec<Script> {
+/// Both questions about a lock ask for the same texts. The short one does it as soon as it knows the load, and the other
+/// one after it has read the chain.
+fn is_load_check(sql: &str) -> bool {
+    sql.contains("scheduler_population_rows") || sql.contains("sys.dm_db_resource_stats")
+}
+
+pub(super) fn scripts() -> Vec<Script> {
     let work = |before: &str, sql: &str| sql.contains("work_elapsed_ms") && !after_the_counters_of_requests(before);
     vec![
         Script { recipe: GENERAL, asks: work, answers: general },
         Script {
             recipe: PARTICIPANTS,
-            asks: |_, sql| culprit_mssql::statement_texts::asks_for_client_text(sql),
+            asks: |before, sql| asks_for_client_text(sql) && is_load_check(before),
             answers: no_answer,
         },
-        Script { recipe: BLOCKING, asks: |_, sql| sql.contains("/heads/head"), answers: no_answer },
+        // It asks for the texts first, and without an answer it asks nothing else.
+        Script {
+            recipe: BLOCKING,
+            asks: |before, sql| asks_for_client_text(sql) && !is_load_check(before),
+            answers: no_answer,
+        },
         Script { recipe: WORKERS, asks: |_, sql| sql.contains("worker_row_kind"), answers: no_answer },
         Script { recipe: MEMORY, asks: |_, sql| sql.contains("resource_grantee_count"), answers: no_answer },
     ]
@@ -129,11 +140,14 @@ async fn each_shortage_is_explained_while_it_lasts_also_if_other_reads_wait_for_
         (ENTERPRISE, Cpu, GENERAL),
         (ENTERPRISE, Workers, WORKERS),
         (ENTERPRISE, MemoryGrants, MEMORY),
+        (ENTERPRISE, MemoryGrants, BLOCKING),
     ] {
         for others_wait in [false, true] {
             let asked = asked(edition, short_of(edition, resource), question, others_wait).await;
-            if resource == LogWrites {
-                assert!(!asked.contains(&BLOCKING), "the full lock read can write to the log");
+            match (resource, question) {
+                (LogWrites, _) => assert!(!asked.contains(&BLOCKING), "the full lock read can write to the log"),
+                (_, BLOCKING) => assert!(!asked.contains(&PARTICIPANTS), "nobody showed that it needs no query memory"),
+                _ => {}
             }
             assert!(asked.contains(&question), "{resource:?} on {edition}, others wait: {others_wait}: {asked:?}");
         }

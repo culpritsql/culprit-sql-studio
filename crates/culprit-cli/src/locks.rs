@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use clap::Args;
 use culprit_checks::case::words;
-use culprit_core::BlockNode;
+use culprit_core::{BlockNode, Blocking};
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::{
     deadlock::{Deadlock, DeadlockReport},
@@ -75,7 +75,15 @@ pub async fn blocking(ws: &Workspace, connection: &str, out: &Out) -> Result<u8>
         }
         return Ok(0);
     };
-    let policy = SqlDisclosure::redacted(prepared.engine());
+    print_chains(blocking, out, SqlDisclosure::redacted(prepared.engine()));
+    Ok(0)
+}
+
+fn print_chains(blocking: &Blocking, out: &Out, policy: SqlDisclosure) {
+    if let Some(note) = &blocking.note {
+        out.line(t!("cli.live.limitation", note = note));
+        out.line("");
+    }
     for chain in &blocking.chains {
         out.line(out.bold(&chain.headline));
         print_node(&chain.tree, out, policy, 0);
@@ -85,7 +93,6 @@ pub async fn blocking(ws: &Workspace, connection: &str, out: &Out) -> Result<u8>
         out.line(format_args!("  {}", out.dim(&chain.advice)));
         out.line("");
     }
-    Ok(0)
 }
 
 const BLOCKING_SQL_CHARS: usize = 90;
@@ -386,6 +393,26 @@ mod tests {
             session_actions: vec![],
             session_actions_note: None,
         }
+    }
+
+    #[test]
+    fn what_is_missing_about_the_locks_stands_before_the_chains() {
+        let mut blocking = blocking_live(&[]).blocking.unwrap();
+        let printed = |blocking: &Blocking| {
+            let mut file = tempfile::tempfile().unwrap();
+            let out = Out::plain(Format::Text, Some(file.try_clone().unwrap()));
+            print_chains(blocking, &out, test_policy());
+            out.flush().unwrap();
+            file.rewind().unwrap();
+            std::io::read_to_string(file).unwrap()
+        };
+        let chains = printed(&blocking);
+        assert!(chains.starts_with(blocking.chains[0].headline.as_str()));
+        blocking.note = Some("The question about the locks ran out of time.".into());
+        assert_eq!(
+            printed(&blocking),
+            format!("Collection limitation: The question about the locks ran out of time.\n\n{chains}")
+        );
     }
 
     #[test]

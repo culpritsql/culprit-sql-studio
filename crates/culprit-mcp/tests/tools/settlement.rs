@@ -127,7 +127,7 @@ async fn dropped_scan_and_verify_audit_the_actual_report_commit() {
                 assert_eq!(row.message.as_deref(), Some("The report was saved. The response was not delivered."));
             } else {
                 assert_eq!(row.outcome, AuditOutcome::Error);
-                assert_eq!(row.message.as_deref(), Some("query_failed: collection.source_stopped"));
+                assert_eq!(row.message.as_deref(), Some("query_failed: collection.cancelled"));
             }
         }
     }
@@ -169,7 +169,7 @@ async fn dropped_query_withdraws_approval_and_records_cleanup_failure() {
             assert_eq!(row.message.as_deref(), Some("The operation was interrupted. A pending approval may remain."));
         } else {
             // The worker settles this cancellation while the runtime is still running.
-            assert_eq!(row.message.as_deref(), Some("query_failed: collection.source_stopped"));
+            assert_eq!(row.message.as_deref(), Some("query_failed: collection.cancelled"));
         }
     }
 }
@@ -513,8 +513,10 @@ async fn approved_read_hides_a_real_outer_timeout_after_a_query_downgrade() {
         }
 
         // Retain the native notification so only the deadline can release the call. The clock of this runtime jumps there.
+        // The server gets its time to confirm the end first: whoever leaves before that never learns whether it stopped.
+        let deadline = culprit_model::limits::QUERY_TIMEOUT + culprit_model::limits::SETTLEMENT_ALLOWANCE;
         tokio::time::pause();
-        tokio::time::advance(Duration::from_secs(29)).await;
+        tokio::time::advance(deadline - Duration::from_secs(1)).await;
         tokio::select! { biased; reply = &mut query => panic!("{reply:?}"), () = std::future::ready(()) => () }
         tokio::time::advance(Duration::from_secs(1)).await;
         tokio::time::resume();
@@ -524,9 +526,11 @@ async fn approved_read_hides_a_real_outer_timeout_after_a_query_downgrade() {
             assert_eq!(reply, hidden);
         } else {
             assert!(reply.0);
-            assert_eq!(reply.1["error"]["code"], "timeout");
-            assert_eq!(reply.1["error"]["message"], culprit_model::t!("mcp.error.timeout"));
-            assert_eq!(reply.1["error"]["hint"], culprit_model::t!("mcp.error.timeout_hint"));
+            assert_eq!(
+                reply.1["error"]["message"],
+                culprit_model::t!("collection.cancellation_unconfirmed"),
+                "nobody has confirmed the end, so nothing else would be true"
+            );
         }
     }
 

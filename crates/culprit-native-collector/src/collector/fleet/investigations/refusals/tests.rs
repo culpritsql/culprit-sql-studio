@@ -38,7 +38,7 @@ fn what_an_operator_can_change_rests_for_an_hour_and_everything_else_for_a_day()
         (refused(SourceRefusal::missing_right(&[DeclaredRight::everywhere("PROCESS")])), 1),
         (refused(SourceRefusal::switched_off("performance_schema")), 1),
         (unsupported(), 24),
-        (refused(SourceRefusal::ReadOnly), 24),
+        (refused(SourceRefusal::NOT_OFFERED), 24),
         (DiagnosticAnalysisIssue::SourceUnavailable { code: Some(ErrorCode::Unsupported), stopped: None }, 24),
     ] {
         let mut refusals = Refusals::default();

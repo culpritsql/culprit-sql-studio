@@ -32,3 +32,14 @@ pub fn frame(name: &str) -> NativeRow {
 pub fn frames() -> Vec<NativeRow> {
     ["Log Bytes Flushed/sec", "Log Flushes/sec", "Log Flush Wait Time"].map(frame).to_vec()
 }
+
+/// The same from the database that the other recordings are about.
+pub fn recorded() -> Vec<NativeRow> {
+    use crate::backup_history::fixture::{DATABASE, FILE, FORK};
+    let here = [
+        ("database_guid", Val::Text(DATABASE.into())),
+        ("recovery_fork_guid", Val::Text(FORK.into())),
+        ("database_file_guid", Val::Text(FILE.into())),
+    ];
+    frames().iter().map(|row| replace(row, &here)).collect()
+}

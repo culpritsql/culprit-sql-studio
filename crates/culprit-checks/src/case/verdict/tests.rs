@@ -5,8 +5,8 @@ use crate::{
         Case, JudgedCase, Role, Status,
         holders::tests::{amount, likely},
         tests::{
-            FIRST, LATER, OWN_TRANSACTION, affected, case, edge, head, job_of, native, part, responsible, seen, sql,
-            supported, with,
+            FIRST, LATER, OWN_TRANSACTION, affected, case, edge, head, job_of, native, part, responsible, saved, seen,
+            sql, supported, with,
         },
         who, words,
     },
@@ -15,7 +15,6 @@ use culprit_model::{
     Counter, NativeIdentity,
     derived_diagnosis::{DerivedPartKind, DerivedWaitBasis},
     finding::Confidence,
-    i18n::Message,
     message,
     plan::ActivityClient,
 };
@@ -23,10 +22,11 @@ use culprit_protocol::activity::{CountedWaiters, UnknownWaitOwner};
 use culprit_protocol::blocking::{ClientWait, Contended, KnownClient};
 use culprit_protocol::derived_diagnosis::{
     participants::{
-        DerivedPartProof, DerivedParticipant, DerivedParticipantStatement as Statement, DerivedSharedWait,
-        DerivedSightingWait, DerivedStatement, DerivedStatementProof, DerivedUnproven, DerivedWaitCount,
+        DerivedActor, DerivedHolding, DerivedPartProof, DerivedParticipant, DerivedParticipantStatement as Statement,
+        DerivedSharedWait, DerivedSightingWait, DerivedStatement, DerivedStatementProof, DerivedUnproven,
+        DerivedWaitCount, ResponsiblePart,
     },
-    responsibility::Responsibility,
+    responsibility::{NamedSession, Responsibility, SeenSession, SeenStatement, StatementEvidence, Suspect, WhenItRan},
 };
 
 fn waited(session: &str, at: &str, elapsed_ms: Option<u64>) -> DerivedParticipant {
@@ -68,7 +68,7 @@ fn shared(waiters: &[u32]) -> DerivedSharedWait {
 }
 
 fn headline(judged: &JudgedCase) -> Option<String> {
-    judged.verdict.headline.as_ref().map(Message::render)
+    judged.verdict.headline.as_ref().map(saved)
 }
 
 #[test]
@@ -242,6 +242,32 @@ fn a_cut_case_says_that_more_of_them_waited() {
     assert_eq!(judged(40), (40, false), "they were counted before some of them were left out");
 }
 
+/// A list of the server says that they did what can be the reason, so they are named, and never as the ones who did it.
+#[test]
+fn whoever_only_likely_had_a_part_is_named_and_not_called_responsible() {
+    let likely = |name: &str| {
+        let evidence = vec![made_up_engine::receipt(&made_up_engine::request("75"))];
+        ResponsiblePart::new(DerivedPartKind::Login, name, DerivedPartProof::Likely, evidence).unwrap()
+    };
+    let blaming = |mut case: Case, parts: &[ResponsiblePart]| {
+        parts.iter().for_each(|part| case.blame(part.clone()).unwrap());
+        case.judge(ANYBODY).verdict
+    };
+    let two = blaming(case([affected("75")]), &[likely("shop"), likely("batch")]);
+    assert_eq!((two.status, two.confidence.level), (Status::CandidatesOnly, Confidence::Medium));
+    assert_eq!(two.headline.unwrap().render(), "The login shop likely had a part in it.");
+    let reasons: Vec<_> = two.confidence.reasons.iter().map(|reason| reason.message().render()).collect();
+    assert_eq!(reasons, ["Who or what likely had a part in it is known. Nothing confirms that it was the reason."]);
+    // Whoever is known comes first, and so does a part that is proven.
+    let known = blaming(case([head("61")]), &[likely("shop")]);
+    assert_eq!(known.status, Status::ActorOnly);
+    assert!(known.headline.unwrap().render().contains("61"));
+    let proven = part(DerivedPartKind::ServiceLimit, DerivedPartProof::ReachedLimit);
+    let limit = blaming(case([affected("75")]), &[likely("shop"), proven]);
+    assert_eq!((limit.status, limit.confidence.level), (Status::PartConfirmed, Confidence::High));
+    assert!(limit.headline.unwrap().render().starts_with("A limit of the service is responsible"));
+}
+
 #[test]
 fn how_sure_the_answer_is_follows_what_is_proven() {
     let transaction = with(head("61"), responsible(native("s"), OWN_TRANSACTION));
@@ -390,6 +416,33 @@ fn whoever_only_likely_had_some_of_it_is_named_with_the_reason_and_not_as_known(
     assert!(reasons.contains("One session is known to have contributed"), "{reasons}");
 }
 
+/// Two sessions write to the same table, and a row of one of them is in the way.
+#[test]
+fn of_several_at_the_same_object_each_is_named_and_none_is_called_the_one() {
+    let there = |id: &str| seen(id, Role::Contributor, FIRST, Some(false)).holding(DerivedHolding::OnAffectedObject);
+    let judged = |sessions: &[&str]| {
+        let judged = case(sessions.iter().copied().map(there).collect::<Vec<_>>()).judge(ANYBODY);
+        assert_eq!((judged.verdict.status, judged.verdict.confidence.level), (Status::ActorOnly, Confidence::Medium));
+        assert_eq!(judged.participants.entries.len(), sessions.len(), "nobody is left out");
+        for entry in &judged.participants.entries {
+            let part: Vec<_> = words::part_in_case(entry).iter().map(|said| said.render()).collect();
+            assert_eq!(
+                part,
+                ["It was at work on the same object at that time. Nothing proves that the trouble there came from it."]
+            );
+        }
+        let reasons = &judged.verdict.confidence.reasons;
+        reasons.iter().map(|reason| reason.text().to_owned()).collect::<Vec<_>>()
+    };
+    let why = "The server shows who was at work on the same object at that time. It doesn't say who caused the trouble there.";
+    assert_eq!(
+        judged(&["61"]),
+        ["One session likely contributed. Which of its statements did isn't known.", why],
+        "the amount of nobody is told"
+    );
+    assert_eq!(judged(&["61", "62"]), ["One of these 2 sessions likely contributed. Which one isn't known.", why]);
+}
+
 #[test]
 fn the_reasons_name_what_speaks_for_a_statement_and_why_a_proof_is_missing() {
     let reasons = |entry: DerivedParticipant| case([entry]).judge(ANYBODY).verdict.confidence.reasons;
@@ -506,6 +559,15 @@ fn as_long_as_nobody_is_known_the_declared_sentence_says_what_is_missing() {
     assert!(said(vec![affected("75")], Responsibility::ItsSubject).is_empty(), "its title names what has to change");
 }
 
+/// A sequence without numbers has to change itself. A reader who sees a low confidence would look for somebody else.
+#[test]
+fn a_title_that_names_what_has_to_change_is_no_uncertain_answer() {
+    let level = |rule| case([]).judge(rule).verdict.confidence.level;
+    assert_eq!(level(Responsibility::ItsSubject), Confidence::High);
+    assert_eq!(level(who::LOCK_HOLDER), Confidence::Low, "somebody is responsible, and nobody knows who");
+    assert_eq!(level(Responsibility::Nobody { reason: || message!("view.case.who.deadlock") }), Confidence::Low);
+}
+
 #[test]
 fn what_nobody_declared_confirms_nothing() {
     const ONLY_WORK: Responsibility = who::MEASURED_STATEMENT;
@@ -518,9 +580,42 @@ fn what_nobody_declared_confirms_nothing() {
     assert!(matches!(proven, Statement::Previous { .. }), "what it ran is still shown");
     let mut limit = case([affected("75")]);
     limit.blame(part(DerivedPartKind::ServiceLimit, DerivedPartProof::ReachedLimit)).unwrap();
-    assert_eq!(limit.clone().judge(who::STORAGE).verdict.status, Status::PartConfirmed);
+    assert_eq!(limit.clone().judge(ANYBODY).verdict.status, Status::PartConfirmed);
     let judged = limit.judge(ONLY_WORK);
     assert_eq!((judged.verdict.status, judged.participants.parts.len()), (Status::Unestablished, 0));
+}
+
+/// Nobody waits for a session that only keeps old data, so it can't be told as the end of a wait.
+#[test]
+fn whoever_the_row_of_an_incident_names_is_responsible_with_the_program_and_the_whole_transaction() {
+    const KEEPS_ROWS: Responsibility = Responsibility::OneOf {
+        who: &[Suspect::Statement(StatementEvidence::StatementTransaction), Suspect::Session(Role::Retainer)],
+        unknown: || message!("view.case.who.cleanup"),
+    };
+    let row = made_up_engine::receipt(&made_up_engine::request("61"));
+    let judged = |ran: WhenItRan, rule| {
+        let session = SeenSession {
+            actor: DerivedActor::Activity(made_up_engine::idle_session::<()>("61").key),
+            client: Some(ActivityClient { application: Some("nightly-report".into()), user: None, host: None }),
+            state: None,
+            native_state: None,
+            database: None,
+            transaction_age_ms: Some(Counter::new(1_800_000)),
+            statement: Some(SeenStatement { identity: NativeIdentity::new("last"), ran, row: None }),
+        };
+        let named = NamedSession { role: Role::Retainer, session };
+        case([DerivedParticipant::of_a_row(named, FIRST, row.clone(), None).unwrap()]).judge(rule)
+    };
+    let whole = judged(WhenItRan::WholeTransaction, KEEPS_ROWS);
+    assert_eq!(whole.verdict.status, Status::StatementConfirmed);
+    assert_eq!(headline(&whole).unwrap(), "Session 61 keeps the server from cleaning up.");
+    let program = whole.participants.entries[0].client.as_ref().and_then(|client| client.application.as_deref());
+    assert_eq!(program, Some("nightly-report"));
+    let why = whole.verdict.confidence.reasons.iter().map(ToString::to_string).collect::<Vec<_>>();
+    assert!(why.contains(&message!("view.case.proof.whole_transaction").render()), "{why:?}");
+    for ran in [WhenItRan::Then, WhenItRan::Before] {
+        assert_eq!(judged(ran, KEEPS_ROWS).verdict.status, Status::ActorOnly, "{ran:?} proves no statement");
+    }
 }
 
 #[test]
@@ -534,6 +629,27 @@ fn those_whom_the_server_only_counted_are_part_of_the_cost_and_of_the_headline()
     assert!(said.starts_with("Session 61 kept at least 14 requests waiting. The longest had waited 40"), "{said}");
     let untimed = headline(&case([counted(head("61"), 1, None)]).judge(ANYBODY)).unwrap();
     assert_eq!(untimed, "Session 61 kept at least 1 request waiting.");
+}
+
+/// The later look has everybody, and it can't say who else waited at the first one.
+#[test]
+fn a_look_that_missed_some_of_those_who_waited_never_states_an_exact_number() {
+    let look = |misses_waiters| {
+        let mut look = case([head("61"), waited("75", FIRST, Some(3_000))]);
+        look.participants.misses_waiters = misses_waiters;
+        look
+    };
+    let said = |judged: &JudgedCase| {
+        (
+            headline(judged).unwrap().contains("at least 1 request"),
+            judged.verdict.impact.waiting.clone().unwrap().at_least,
+        )
+    };
+    assert_eq!(said(&look(false).judge(ANYBODY)), (false, false));
+    assert_eq!(said(&look(true).judge(ANYBODY)), (true, true));
+    let mut both = look(true);
+    both.merge(case([waited("75", LATER, Some(63_000))]).participants).unwrap();
+    assert_eq!(said(&both.judge(ANYBODY)), (true, true));
 }
 
 #[test]

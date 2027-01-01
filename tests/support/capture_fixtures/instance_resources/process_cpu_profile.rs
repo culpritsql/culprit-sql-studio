@@ -13,6 +13,7 @@ use culprit_model::{
     plan::digest,
     runtime_measurement::MeasurementValue,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::resources::instance::report::{
     ProcessCpuIntervalReport, process_cpu::interval::compare_cpu_originals,
 };
@@ -20,7 +21,6 @@ use culprit_mssql::resources::processor::{
     MSSQL_CPU_HISTORY_KIND, MSSQL_CPU_HISTORY_OBJECT, MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOL_KIND,
     MSSQL_CPU_POOL_OBJECT, MSSQL_CPU_POOLS_SOURCE, MSSQL_CPU_PROFILE_SOURCE, MssqlCpuHistoryPoint,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, DatasetFields, SourcePartition, saved_report::LendsRead};
 
 pub fn process_cpu_interval_evidence(

@@ -36,7 +36,6 @@ fn open<C: InstanceQuery>(
     expected: SharedResourceIdentity,
     requested: &CollectionBudget,
 ) -> Result<FrozenReader> {
-    C::validate(&expected)?;
     let budget = C::budget(requested);
     let limit = C::row_limit(&budget);
     Ok(Box::new(InstanceReader::<_, C> {

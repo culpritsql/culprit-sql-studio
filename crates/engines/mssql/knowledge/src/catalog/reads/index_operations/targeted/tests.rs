@@ -1,5 +1,6 @@
 use super::fixture::point_row;
 use super::*;
+use crate::activity::reads::sql::NO_SPOOLS;
 use crate::catalog::index_operations::MssqlIndexCounter;
 use crate::catalog::reads::index_operations::Layout;
 use crate::catalog::reads::index_operations::fixture::layout_row;
@@ -47,7 +48,7 @@ async fn exact_partition_points_reuse_native_units_and_never_expand_to_a_databas
     ));
     assert!(call.sql.contains("sys.dm_db_index_operational_stats(@P1,@P2,@P3,@P4)"));
     assert!(call.sql.contains("LEFT JOIN sys.partitions part ON part.partition_id=@P5"));
-    assert!(call.sql.contains("OPTION(MAXDOP 1,LOOP JOIN)"));
+    assert!(call.sql.ends_with(NO_SPOOLS));
     for wildcard in ["NULL,NULL", "ORDER BY", "GROUP BY", "CROSS APPLY", "OUTER APPLY", "sys.dm_exec_query_stats"] {
         assert!(!call.sql.contains(wildcard), "{wildcard}");
     }

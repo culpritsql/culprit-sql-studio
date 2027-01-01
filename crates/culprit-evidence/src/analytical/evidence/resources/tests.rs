@@ -1,5 +1,5 @@
-use super::*;
-use culprit_protocol::{PublishedResourceRequest, PublishedResourceWindow};
+use super::{super::FleetResourceQuery, *};
+use culprit_protocol::{PublishedResourceRequest, PublishedResourceWindow, WarehouseFleetRequest};
 use serde_json::json;
 fn contract() -> Contract {
     Contract::new("pipeline".into(), "shard".into(), "test:warehouse".into(), "a".repeat(64)).unwrap()
@@ -14,6 +14,7 @@ fn request() -> PublishedResourceQuery {
         },
         recovery_store_id: "b".repeat(64),
         database: None,
+        servers: vec![],
         clock: PublishedResourceClock::Acquisition,
         content: PublishedResourceContent::All,
         rules: crate::analytical::test_support::reader_rules(),
@@ -21,12 +22,12 @@ fn request() -> PublishedResourceQuery {
 }
 fn values(n: u32) -> Map<String, Value> {
     json!({"ResourceId":format!("{n:064x}"),"SourceId":"c".repeat(64),"RangeId":"d".repeat(64),
-        "DatabaseSelector":null,"IntervalFrom":null,"IntervalUntil":null,"LogicalSourceId":"e".repeat(64),"ManifestSha256":"f".repeat(64),"ResourceKind":"database",
+        "DatabaseSelector":"a".repeat(64),"IntervalFrom":null,"IntervalUntil":null,"LogicalSourceId":"e".repeat(64),"ManifestSha256":"f".repeat(64),"ResourceKind":"database",
         "ContractId":contract().id().unwrap(),"SchemaDigest":contract().schema_digest(),"RecoveryStoreId":request().recovery_store_id,
         "CollectedFrom":"2026-11-22T10:00:00Z","CollectedUntil":"2026-11-22T10:00:01Z"}).as_object().unwrap().clone()
 }
 fn hint(n: u32) -> PublishedResourceHint {
-    PublishedResourceHint::from_values(&contract(), &request(), &values(n)).unwrap()
+    PublishedResourceHint::from_values(&contract(), &request(), request().targets(), &values(n)).unwrap()
 }
 #[test]
 fn resource_lookahead_cursor_keeps_original_last_returned_position_and_charges_all_candidates() {
@@ -72,8 +73,62 @@ fn publication_hints_refuse_foreign_non_database_future_unknown_clock_and_malfor
     ] {
         let mut candidate = values(1);
         candidate.insert(key.into(), value);
-        assert!(PublishedResourceHint::from_values(&contract(), &request(), &candidate).is_err(), "{key}");
+        assert!(
+            PublishedResourceHint::from_values(&contract(), &request(), request().targets(), &candidate).is_err(),
+            "{key}"
+        );
     }
+}
+#[test]
+fn a_list_has_only_databases_and_a_selector_also_finds_a_server() {
+    let mut server = values(1);
+    server.insert("ResourceKind".into(), json!("instance"));
+    let mut request = request();
+    let is_found = |request: &PublishedResourceQuery, row: &Map<String, Value>| {
+        PublishedResourceHint::from_values(&contract(), request, request.targets(), row).is_ok()
+    };
+    assert!(!is_found(&request, &server));
+    request.database = Some(IncidentDatabaseSelector::from_key(server["DatabaseSelector"].as_str().unwrap()).unwrap());
+    assert!(is_found(&request, &server));
+    server.insert("DatabaseSelector".into(), Value::Null);
+    assert!(!is_found(&request, &server), "nobody can tell whose it is");
+}
+#[test]
+fn an_overview_has_only_databases_and_a_name_also_finds_a_server() {
+    let mut server = values(1);
+    server.insert("ResourceKind".into(), json!("instance"));
+    let is_found = |name: Option<&str>, row: &Map<String, Value>| {
+        let query = FleetResourceQuery {
+            selection: WarehouseFleetRequest { as_of: request().selection.as_of, ..Default::default() },
+            recovery_store_id: request().recovery_store_id,
+            name: name.map(str::to_owned),
+            content: PublishedResourceContent::All,
+            rules: request().rules,
+        };
+        query.hint_from_values(&contract(), row).is_ok()
+    };
+    assert!(is_found(None, &values(1)));
+    assert!(!is_found(None, &server));
+    assert!(is_found(Some("shop-primary"), &values(1)));
+    assert!(is_found(Some("shop-primary"), &server));
+}
+#[test]
+fn the_servers_of_a_database_are_asked_for_with_it_and_at_most_eight() {
+    let selector = |n: usize| IncidentDatabaseSelector::from_key(&format!("{n:064x}")).unwrap();
+    let is_accepted = |database: Option<usize>, servers: usize| {
+        let query = PublishedResourceQuery {
+            database: database.map(selector),
+            servers: (1..=servers).map(selector).collect(),
+            ..request()
+        };
+        query.validate(&contract()).is_ok()
+    };
+    assert!(is_accepted(Some(0), 0));
+    assert!(is_accepted(Some(0), 1));
+    assert!(is_accepted(Some(0), 8));
+    assert!(!is_accepted(Some(0), 9));
+    assert!(is_accepted(None, 0));
+    assert!(!is_accepted(None, 1), "nobody said whose servers these are");
 }
 #[test]
 fn resource_page_reserves_lookahead_without_inventing_a_native_population() {
@@ -104,20 +159,20 @@ fn native_window_discovery_keeps_late_history_empty_analysis_and_unplaced_contex
     row.insert("IntervalFrom".into(), json!("2020-01-01T12:00:00Z"));
     row.insert("IntervalUntil".into(), json!("2020-01-01T13:00:00Z"));
     assert!(
-        PublishedResourceHint::from_values(&contract(), &request, &row).is_ok(),
+        PublishedResourceHint::from_values(&contract(), &request, request.targets(), &row).is_ok(),
         "acquired in2026, native interval2020"
     );
     request.clock = PublishedResourceClock::Acquisition;
-    assert!(PublishedResourceHint::from_values(&contract(), &request, &row).is_err());
+    assert!(PublishedResourceHint::from_values(&contract(), &request, request.targets(), &row).is_err());
     request.clock = PublishedResourceClock::NativeWindowCandidates;
     row.insert("IntervalFrom".into(), Value::Null);
     row.insert("IntervalUntil".into(), Value::Null);
     assert!(
-        PublishedResourceHint::from_values(&contract(), &request, &row).is_ok(),
+        PublishedResourceHint::from_values(&contract(), &request, request.targets(), &row).is_ok(),
         "empty Gold/unplaced context stays a candidate, not an evaluated native window"
     );
     row.insert("DatabaseSelector".into(), json!("b".repeat(64)));
-    assert!(PublishedResourceHint::from_values(&contract(), &request, &row).is_err());
+    assert!(PublishedResourceHint::from_values(&contract(), &request, request.targets(), &row).is_err());
 }
 #[test]
 fn native_selection_cursor_binds_database_and_clock_and_still_charges_lookahead() {
@@ -151,7 +206,7 @@ fn derived_header_selection_is_protocol_typed_and_cursor_bound_without_changing_
     assert!(!selected.content.accepts_publication(&values(1)));
     let mut derived = values(1);
     derived.insert("SourceDescription".into(), json!({"observation":{"kind":"derived-diagnosis"}}));
-    let candidate = PublishedResourceHint::from_values(&contract(), &selected, &derived).unwrap();
+    let candidate = PublishedResourceHint::from_values(&contract(), &selected, selected.targets(), &derived).unwrap();
     let at = |resource: u32| {
         let mut hint = candidate.clone();
         hint.position.resource_id = format!("{resource:064x}");
@@ -164,7 +219,7 @@ fn derived_header_selection_is_protocol_typed_and_cursor_bound_without_changing_
     assert!(foreign_content.validate(&contract()).is_err());
     let mut ordinary = derived.clone();
     ordinary["SourceDescription"] = json!({"observation":{"kind":"query-history"}});
-    assert!(PublishedResourceHint::from_values(&contract(), &selected, &ordinary).is_err());
+    assert!(PublishedResourceHint::from_values(&contract(), &selected, selected.targets(), &ordinary).is_err());
     assert!(request().content.accepts_publication(&ordinary));
 }
 
@@ -256,5 +311,59 @@ fn a_publication_hint_cannot_turn_an_observation_into_a_diagnosis() {
     for content in [PublishedResourceContent::DerivedDiagnosis, PublishedResourceContent::EarlyWarnings] {
         assert!(content.accepts_source(&derived));
         assert!(!content.accepts_source(&original));
+    }
+    let logged = StateSnapshotDescription { dataset: DatasetFields::NativeFailures, ..snapshot.clone() };
+    let logged = Publication(Observation::StateSnapshot(&logged));
+    let of_a_log = |source: &Publication<'_>| PublishedResourceContent::LoggedFailures.accepts_source(source);
+    assert_eq!([&original, &derived, &logged].map(of_a_log), [false, false, true]);
+
+    use culprit_model::{
+        StateSourceCoverage,
+        coverage::{UnreadFiles, UnreadLog},
+    };
+    let earlier = UnreadFiles { earlier_run: 1, ..UnreadFiles::default() };
+    let without_zone = UnreadFiles { without_zone: 2, ..earlier };
+    let unusable = Some(UnreadFiles { earlier_run: 0, ..without_zone });
+    for (failures, left_out, found, entries) in [
+        (0, None, false, None),
+        (0, Some(earlier), false, None),
+        (3, None, true, None),
+        (0, Some(without_zone), false, unusable),
+        (3, Some(without_zone), true, unusable),
+    ] {
+        let source = StateSourceCoverage::collected("native-failures".into(), failures);
+        let source = source.with_unread_log(left_out.map(UnreadLog::Files));
+        let read = StateSnapshotDescription {
+            dataset: DatasetFields::NativeFailures,
+            records: failures,
+            sources: vec![source],
+            ..snapshot.clone()
+        };
+        let of_kind = |kind: &str| {
+            let description = json!({"observation": {"kind": kind, "data": {"snapshot": &read}}});
+            json!({"SourceDescription": description}).as_object().unwrap().clone()
+        };
+        let (published, polled) = (of_kind("file-feed"), of_kind("snapshot"));
+        let original = Publication(Observation::StateSnapshot(&read));
+        for (content, is_wanted) in [
+            (PublishedResourceContent::LoggedFailures, true),
+            (PublishedResourceContent::FoundFailures, found),
+            (PublishedResourceContent::UnusableEntries, entries.is_some()),
+        ] {
+            assert_eq!(content.accepts_publication(&published), is_wanted, "{content:?} {left_out:?}");
+            assert_eq!(content.accepts_source(&original), is_wanted, "{content:?} {left_out:?}");
+            assert!(!content.accepts_publication(&polled), "a poll is no log");
+        }
+        let told = PublishedLogRead::of_publication(&published["SourceDescription"]);
+        assert_eq!(told, Some(PublishedLogRead { failures, unusable: entries }));
+        assert_eq!(PublishedLogRead::of_publication(&polled["SourceDescription"]), None);
+    }
+    let broken = json!({"SourceDescription": {"observation": {"kind": "file-feed"}}}).as_object().unwrap().clone();
+    assert!(PublishedResourceContent::LoggedFailures.accepts_publication(&broken));
+    for content in [PublishedResourceContent::FoundFailures, PublishedResourceContent::UnusableEntries] {
+        assert!(
+            !content.accepts_publication(&broken)
+                && !content.accepts_source(&Publication(Observation::StateSnapshot(&snapshot)))
+        );
     }
 }

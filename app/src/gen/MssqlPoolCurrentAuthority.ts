@@ -6,4 +6,8 @@ export type MssqlPoolCurrentAuthority = { before: MssqlPoolCurrentPoint, after: 
 /**
  * Present only for the explicit current operational pool profile. Wait-only reads do not acquire it.
  */
-native: MssqlPoolNativeAuthority | null, };
+native: MssqlPoolNativeAuthority | null, 
+/**
+ * The start of the process whose waits these are, if a readable copy answered. The primary's belong to the pool.
+ */
+process: string | null, };

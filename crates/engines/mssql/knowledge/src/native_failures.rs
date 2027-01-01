@@ -5,7 +5,7 @@ use culprit_check_kit::sections::failures::{FailureView, entry};
 use culprit_model::{i18n::ReportText, message};
 pub mod extended_events;
 
-use culprit_model::i18n::MessageValue;
+use culprit_model::i18n::{Message, MessageValue};
 
 use culprit_mssql_portable::plan::MssqlExtendedEventKind;
 
@@ -58,11 +58,20 @@ pub fn explanation(kind: &MssqlExtendedEventKind) -> (ReportText, ReportText, Re
             ReportText::from(message!("native_logs.mssql.error.explanation")),
             ReportText::from(message!("native_logs.mssql.error.investigation")),
         ),
-        MssqlExtendedEventKind::DeadlockReport { .. } => (
-            ReportText::from(message!("native_logs.mssql.deadlock.title")),
+        MssqlExtendedEventKind::DeadlockReport { graphs } => (
+            ReportText::from(deadlock_title(graphs)),
             ReportText::from(message!("native_logs.mssql.deadlock.explanation")),
             ReportText::from(message!("native_logs.mssql.deadlock.investigation")),
         ),
+    }
+}
+
+/// SQL Server writes one report for all deadlocks that it finds at once.
+fn deadlock_title(deadlocks: u32) -> Message {
+    if deadlocks > 1 {
+        message!("native_logs.mssql.deadlock.several.title", n = MessageValue::Count(deadlocks.into()))
+    } else {
+        message!("native_logs.mssql.deadlock.title")
     }
 }
 

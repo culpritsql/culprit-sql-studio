@@ -2,13 +2,13 @@
 //! database any more, or no read can show whether the trouble is over.
 use crate::views::incident_history::ReportedEpisode;
 use culprit_model::{
-    UtcInstant,
+    UnplacedAnswer, UtcInstant,
     i18n::{Message, MessageValue},
     message,
 };
 use culprit_protocol::{
     DiagnosisRefusal, DiagnosticLifecycle,
-    diagnostic_revision::{EarlierIncident, NotFollowed, ReadLacks, UnseenEnd},
+    diagnostic_revision::{EarlierIncident, NotFollowed, ReadLacks, RunGap, UnseenEnd},
 };
 use std::time::Duration;
 
@@ -35,9 +35,22 @@ pub fn stops(refused: u32, earlier: Option<&EarlierIncident>, now: &UtcInstant) 
     refused >= REFUSED_SAMPLES && !earlier.is_some_and(ended_so)
 }
 
-/// Why nobody knows whether the trouble is over, and what becomes of the incident. Empty if a read shows the trouble,
-/// or that it's over.
-pub fn open_end<Episode: ReportedEpisode>(episode: &Episode) -> Vec<Message> {
+/// What the reads of the incident leave open: whether the server was started again while it went on, whether the trouble is
+/// over, and what becomes of the incident then. Empty if the reads show all of it.
+pub fn left_open<Episode: ReportedEpisode>(episode: &Episode) -> Vec<Message> {
+    let history = episode.history();
+    let restart = history.hidden_run.as_ref().and_then(|run| may_have_restarted(&run.answer, run.gap.as_ref()?));
+    restart.into_iter().chain(open_end(episode)).collect()
+}
+
+/// The incident went on because the same thing was waited for, and nothing proved that it was the same run of the server.
+fn may_have_restarted(answer: &UnplacedAnswer, gap: &RunGap) -> Option<Message> {
+    let (from, until) = (time(&gap.from), time(&gap.until));
+    let right = answer.right.as_deref()?;
+    Some(message!("view.incident_history.may_have_restarted", from = from, until = until, right = right))
+}
+
+fn open_end<Episode: ReportedEpisode>(episode: &Episode) -> Vec<Message> {
     let history = episode.history();
     let last = &history.last_seen_at;
     if let Some(ended) = &history.not_followed {
@@ -162,6 +175,17 @@ mod tests {
     }
 
     #[test]
+    fn whoever_reads_of_a_possible_restart_learns_when_it_was_and_which_right_shows_it() {
+        let gap = RunGap { from: at(1), until: at(2) };
+        let hidden = UnplacedAnswer::new("started_at", None);
+        assert!(may_have_restarted(&hidden, &gap).is_none(), "a poll without the name of a right follows nothing");
+        let said = may_have_restarted(&hidden.needs("SEE THE START"), &gap).unwrap().render();
+        for part in ["SEE THE START", "01:00", "02:00", "restarted"] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+    }
+
+    #[test]
     fn whoever_reads_of_it_learns_the_rule_and_that_nobody_knows_the_end() {
         let stopped = NotFollowed { rule: Some("diagnostic.history.groups".into()), since: at(2) };
         let said = not_followed(&stopped, &at(1)).render();
@@ -178,5 +202,6 @@ mod tests {
         assert!(said.contains("PageWait") && said.contains("no room") && !said.contains("rule"), "{said}");
         let forgotten = DiagnosisRefusal::Forgotten { incident: "a".repeat(64), opened_by: "PageWait".into() };
         assert!(missing_step(&forgotten).is_none(), "it broke no rule, and its last state is in the archive");
+        assert!(missing_step(&DiagnosisRefusal::ServerForgotten).is_none(), "this is no incident");
     }
 }

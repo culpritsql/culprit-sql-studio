@@ -16,7 +16,7 @@ use culprit_evidence::{
     analytical::ranked_answers::AnalysisRules,
     reader_contract::archive::{ArchiveDomain, ArchiveSource, ArchivedRow, RetainedPlan, WindowReport},
 };
-use culprit_model::{Engine, Result, Roster, error_detail::DeliveryProblem, t};
+use culprit_model::{Engine, EngineId, Result, Roster, error_detail::DeliveryProblem, i18n::Message, t};
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::WarehouseAnalysisLimitations;
 use culprit_protocol::{
@@ -90,6 +90,10 @@ impl ArchiveDomain for NativeRange {
 
     fn ancestry(copy: &PublishedRevision) -> Result<Vec<DiagnosticAncestryReference<'_>>> {
         copy.referenced_evidence()
+    }
+
+    fn only_in_its_log(engine: &EngineId) -> Option<Message> {
+        crate::own_policies(engine).only_in_its_log.map(|says| says())
     }
 
     fn history<'a>(

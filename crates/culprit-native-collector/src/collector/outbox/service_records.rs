@@ -2,6 +2,7 @@
 //! analysis and whoever reports about them share it.
 use super::{
     Files,
+    lost_polls::SharedLostPolls,
     records::service,
     repository::{CaptureTx, Journal},
 };
@@ -9,15 +10,17 @@ use crate::collector::blocking_state::BlockingState;
 use culprit_collector::{
     ending::Ended,
     failing::{Failed, Failing, Fate, Piece, SharedFailing, Stage, stages},
+    health::Standstill,
     runs::{End, Runs},
     service::FailedWork,
 };
 use culprit_model::{Error, Result};
-use culprit_protocol::{FailedStage, RestingPool, UnreadDatabase};
+use culprit_protocol::{DiagnosisRefusal, FailedStage, RestingPool, UnreadDatabase};
 
 const FAILING: &str = "failing";
 const RUNS: &str = "runs";
 const UNREAD: &str = "unread";
+const LOST_POLLS: &str = "lost-polls";
 const RESTING_POOLS: &str = "resting-pools";
 /// More failures than this between two reports are the same thing again.
 const MAX_UNTOLD: usize = 256;
@@ -26,6 +29,7 @@ const MAX_UNTOLD: usize = 256;
 pub struct ServiceRecords {
     files: BlockingState<Files>,
     failing: SharedFailing,
+    lost_polls: SharedLostPolls,
     runs: std::sync::Arc<std::sync::Mutex<Runs>>,
     untold: tokio::sync::watch::Sender<Vec<FailedWork>>,
     /// How many connections the fleet reads. Until it says so, any three pieces in a row mean a broken stage.
@@ -35,20 +39,23 @@ pub struct ServiceRecords {
 /// Read before the files move to their worker.
 pub(super) struct SavedRecords {
     failing: SharedFailing,
+    lost_polls: SharedLostPolls,
     runs: Runs,
 }
 impl SavedRecords {
     pub fn read(files: &Files) -> Result<Self> {
         let read = |name| files.journal.with_conn(|conn| service::read(conn, name));
         let failing = saved_failures(&files.journal)?;
+        let lost_polls = SharedLostPolls::from_json(read(LOST_POLLS)?.as_deref().unwrap_or("{}"));
         // A damaged value only means that nobody knows about the runs before.
         let runs = read(RUNS)?.and_then(|saved| serde_json::from_str(&saved).ok()).unwrap_or_default();
-        Ok(Self { failing, runs })
+        Ok(Self { failing, lost_polls, runs })
     }
     pub fn beside(self, files: BlockingState<Files>) -> ServiceRecords {
         let runs = std::sync::Arc::new(std::sync::Mutex::new(self.runs));
         let connections = std::sync::Arc::new(1.into());
-        ServiceRecords { files, failing: self.failing, runs, untold: Default::default(), connections }
+        let Self { failing, lost_polls, .. } = self;
+        ServiceRecords { files, failing, lost_polls, runs, untold: Default::default(), connections }
     }
 }
 
@@ -100,16 +107,42 @@ impl ServiceRecords {
             (failing.knows(failed.stage, failed.piece), failing.failed(failed, error, now))
         };
         if !is_known || fate.is_given_up() {
-            let work = FailedWork::new(failed, error, fate);
-            self.untold.send_modify(|untold| untold.extend((untold.len() < MAX_UNTOLD).then_some(work)));
+            self.tell(FailedWork::new(failed, error, fate.is_given_up()));
         }
         self.save(FAILING, self.failing.to_json()).await?;
         Ok(fate)
     }
 
+    /// Somebody tried to finish it without a result, and `is_saved` says whether that worked.
+    pub(crate) async fn finished_without(&self, failed: Failed<'_>, error: &Error, is_saved: bool) -> Result<()> {
+        if self.failing.lock().finished_without(failed.stage, failed.piece, is_saved) {
+            self.tell(FailedWork::new(failed, error, true));
+        }
+        self.save(FAILING, self.failing.to_json()).await
+    }
+
+    fn tell(&self, work: FailedWork) {
+        self.untold.send_modify(|untold| untold.extend((untold.len() < MAX_UNTOLD).then_some(work)));
+    }
+
     pub async fn went_well(&self, stage: Stage, piece: &str) -> Result<()> {
         let is_news = self.failing.lock().went_well(stage, piece);
         if is_news { self.save(FAILING, self.failing.to_json()).await } else { Ok(()) }
+    }
+
+    /// This poll of the connection is done, and `lost` says why nothing of it was used. One that came back from the archive
+    /// has a digest in place of the connection, and nobody waits for it.
+    pub(crate) async fn poll_done(&self, connection: &str, lost: Option<&DiagnosisRefusal>) -> Result<()> {
+        if culprit_model::valid_digest(connection) {
+            return Ok(());
+        }
+        let is_news = self.lost_polls.lock().done(connection, lost, culprit_collector::clock::now().timestamp_millis());
+        if is_news { self.save(LOST_POLLS, self.lost_polls.to_json()).await } else { Ok(()) }
+    }
+
+    /// The databases whose incidents stand still, by connection.
+    pub fn standstills(&self) -> std::collections::BTreeMap<String, Standstill> {
+        self.lost_polls.standstills()
     }
 
     /// Every piece of this stage gets all its tries again, together with the change that is the reason for it.

@@ -34,9 +34,9 @@ class Codec:
 
 @dataclass(frozen=True)
 class Datasets:
-    """The types of the datasets and questions that only this engine has."""
+    """The types of the datasets and questions that only this engine has. Not every engine with datasets asks questions."""
     dataset: str
-    question: str
+    question: str | None = None
 
 
 @dataclass(frozen=True)
@@ -226,9 +226,9 @@ def parse_knowledge(tag: str, row: object) -> Knowledge:
     if any(not re.fullmatch(r"[A-Z][A-Za-z0-9]*", name) for name in row["over"]):
         raise ValueError(f"{tag}: over must name types of the host")
     datasets = row.get("datasets")
-    if "datasets" in row and (not isinstance(datasets, dict) or datasets.keys() != {"dataset", "question"}
+    if "datasets" in row and (not isinstance(datasets, dict) or not {"dataset"} <= datasets.keys() <= {"dataset", "question"}
                               or not all(isinstance(path, str) and TYPE_PATH.fullmatch(path) for path in datasets.values())):
-        raise ValueError(f"{tag}: datasets must be the paths of two Rust types, dataset and question")
+        raise ValueError(f"{tag}: datasets must be the path of a Rust type, dataset, and may have a question")
     incidents = row.get("incidents")
     if "incidents" in row and (not isinstance(incidents, dict) or not {"incident", "family"} <= incidents.keys() <= {"incident", "family", "verdict"}
                                or not all(isinstance(path, str) and TYPE_PATH.fullmatch(path) for path in incidents.values())):
@@ -340,6 +340,8 @@ def parse_manifest(data: dict) -> Manifest:
 
     recorded = {owner.tag for owner in owners if owner.knowledge.session}
     for owner in owners:
+        if owner.knowledge.conditions and "extents" not in owner.knowledge.answers:
+            raise ValueError(f"{owner.tag}: its rows open incidents, so its facts have to answer how far a trouble goes")
         for place, producer in owner.knowledge.kept_of.items():
             if not any(other.tag == producer and place in other.knowledge.kept for other in owners):
                 raise ValueError(f"{owner.tag}: kept_of.{place} must name an engine with a {place} type of its own")
@@ -1139,21 +1141,23 @@ def render_knowledge_union(manifest: Manifest) -> str:
         """The datasets and questions that only one engine has, and the full match over them. The answers are its owner's."""
         having = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}", unfilled(owner))
                   for owner in owners if owner.knowledge.datasets]
+        inquiring = [(owner.variant, f"$crate::{owner.tag.replace('-', '_')}", unfilled(owner))
+                     for owner in owners if owner.knowledge.datasets and owner.knowledge.datasets.question]
         asked = "::culprit_protocol::own_datasets"
         asks = "::culprit_protocol::own_followups"
         explains = "::culprit_protocol::own_explanations"
         words = "::culprit_model::i18n::Message"
         # A follow-up looks into the host's records, so its owner is the fact type with everything that the host fills in.
         asking = [(variant, module, f"<<$host as {asks}::FollowupHost>::Fact as ::culprit_protocol::own_rows::Holds<{facts}>>::Own")
-                  for variant, module, facts in having]
+                  for variant, module, facts in inquiring]
         host_type = f"<$host as {asks}::FollowupHost>"
 
         def dataset(head: str, call: str) -> list[str]:
             arms = " ".join(f"{gate(variant)} Self::{variant}(own) => <{facts} as {asked}::OwnDatasets>::{call}," for variant, _, facts in having)
             return [f"            {head} {{", f"                match self {{ {arms} }}", "            }"]
 
-        def owner_of(shared: str = "") -> list[str]:
-            arms = " ".join(f"{gate(variant)} Self::{variant}(_) => Some({module}::ID)," for variant, module, _ in having)
+        def owner_of(named: list[tuple[str, str, str]], shared: str = "") -> list[str]:
+            arms = " ".join(f"{gate(variant)} Self::{variant}(_) => Some({module}::ID)," for variant, module, _ in named)
             return ["            fn owner(&self) -> Option<::culprit_model::EngineId> {",
                     f"                match *self {{ {shared}{arms} }}", "            }"]
 
@@ -1163,7 +1167,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
 
         def lifted(kind: str) -> list[str]:
             """The compiler looks up no associated type in the head of an impl, so the list names both types."""
-            return [line for variant, _, _ in having for line in (
+            return [line for variant, _, _ in (having if kind == "dataset" else inquiring) for line in (
                 "",
                 f"        {gate(variant)}",
                 f"        impl From<{own_type(variant, kind)}> for $union {{",
@@ -1174,7 +1178,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             )]
 
         def lends(kind: str) -> list[str]:
-            return [line for variant, _, _ in having for line in (
+            return [line for variant, _, _ in inquiring for line in (
                 "",
                 f"        {gate(variant)}",
                 f"        impl ::culprit_protocol::own_rows::Lends<{own_type(variant, kind)}> for $union {{",
@@ -1185,14 +1189,14 @@ def render_knowledge_union(manifest: Manifest) -> str:
             )]
 
         def each(call: str) -> list[str]:
-            return [line for variant, _, facts in having for line in (
+            return [line for variant, _, facts in inquiring for line in (
                 f"                {gate(variant)}",
                 "                " + call.format(variant=variant, questions=f"<{facts} as {asked}::OwnQuestions>::QUESTIONS"),
             )]
 
         def question(own: str, shared: str | None = None) -> str:
             shared = shared or own.replace("(own)", "(())")
-            arms = " ".join(f"{gate(variant)} Self::{variant}(own) => <{facts} as {asked}::OwnQuestions>::{own.replace('{variant}', variant)}," for variant, _, facts in having)
+            arms = " ".join(f"{gate(variant)} Self::{variant}(own) => <{facts} as {asked}::OwnQuestions>::{own.replace('{variant}', variant)}," for variant, _, facts in inquiring)
             return f"                match self {{ $(Self::$shared => <$owner as {asked}::OwnQuestions>::{shared},)* {arms} }}"
 
         def earlier(proof: str, answer: str) -> str:
@@ -1242,11 +1246,11 @@ def render_knowledge_union(manifest: Manifest) -> str:
                 "",
                 f"        impl ${name}s {{",
                 "            fn owner(&self) -> Option<::culprit_model::EngineId> {",
-                f"                match self {{ $(Self::${name}(_) => None,)* " + " ".join(f"{gate(variant)} Self::{variant}(_) => Some({module}::ID)," for variant, module, _ in having) + " }",
+                f"                match self {{ $(Self::${name}(_) => None,)* " + " ".join(f"{gate(variant)} Self::{variant}(_) => Some({module}::ID)," for variant, module, _ in inquiring) + " }",
                 "            }",
                 "",
                 f"            fn own(&self) -> &dyn {says} {{",
-                f"                match self {{ $(Self::${name}(own) => own,)* " + " ".join(f"{gate(variant)} Self::{variant}(own) => own," for variant, _, _ in having) + " }",
+                f"                match self {{ $(Self::${name}(own) => own,)* " + " ".join(f"{gate(variant)} Self::{variant}(own) => own," for variant, _, _ in inquiring) + " }",
                 "            }",
                 "        }",
                 "",
@@ -1272,7 +1276,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "        }",
             "",
             "        impl $union {",
-            *owner_of(),
+            *owner_of(having),
             "",
             *dataset("$vis fn admits_incident_original(self) -> bool", "admits_incident_original(own)"),
             "",
@@ -1293,6 +1297,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *dataset("fn permits_plain_capture(self) -> bool", "permits_plain_capture(own)"),
             "",
             *dataset("fn retained_point_family(self) -> Option<::culprit_protocol::RetainedPointFamily>", "retained_point_family(own)"),
+            "",
+            *dataset("fn repeats_every(self) -> Option<u32>", "repeats_every(own)"),
             "        }",
             *lifted("dataset"),
             "",
@@ -1329,7 +1335,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "        $(#[$meta])*",
             "        $vis enum $union {",
             "            $($shared,)*",
-            *(f"            {gate(variant)}\n            {variant}({own_type(variant, 'question')})," for variant, _, facts in having),
+            *(f"            {gate(variant)}\n            {variant}({own_type(variant, 'question')})," for variant, _, facts in inquiring),
             "        }",
             "",
             "        impl $union {",
@@ -1345,7 +1351,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "                questions",
             "            }",
             "",
-            *owner_of("$(Self::$shared => None,)* "),
+            *owner_of(inquiring, "$(Self::$shared => None,)* "),
             "",
             "            fn definition(self) -> ::culprit_protocol::source_read::QuestionDefinition<::culprit_protocol::DatasetFields<$datasets>> {",
             question("definition(own).map_dataset(|dataset| dataset.map_native($datasets::from))"),
@@ -1375,14 +1381,6 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "    ) => {",
             *(line for union in ("Proof", "Answer") for line in owned_union(union)),
             "        impl $questions {",
-            "            /// The question of this engine that explains a trouble about which the host has none. `None` if the engine has",
-            "            /// none either.",
-            f"            fn explaining(cause: &{asks}::FollowupCause<'_>, engine: &::culprit_model::EngineId) -> Option<Self> {{",
-            f"                $(if let Some(()) = <$owner as {asks}::OwnFollowups<$host>>::questions_about(cause).first() {{ return Some(Self::$question) }})*",
-            *(f"                {gate(variant)}\n                if *engine == {module}::ID {{ return <{owner} as {asks}::OwnFollowups<$host>>::questions_about(cause).first().map(Self::{variant}) }}" for variant, module, owner in asking),
-            "                None",
-            "            }",
-            "",
             "            /// Whether its owner has this question about such a trouble.",
             f"            fn is_asked_about(self, cause: &{asks}::FollowupCause<'_>) -> bool {{",
             followup("questions_about(cause).includes({own})"),
@@ -1641,13 +1639,14 @@ def render_knowledge_union(manifest: Manifest) -> str:
             "            vec![",
         ]
         for owner in owners:
-            def own(union: str) -> str:
-                return f"|asked: {union}| match asked {{ {union}::{owner.variant}(own) => Some(own), _ => None }}" if owner.knowledge.datasets else "|_| None::<::std::convert::Infallible>"
+            def own(union: str, path: str | None) -> str:
+                return f"|asked: {union}| match asked {{ {union}::{owner.variant}(own) => Some(own), _ => None }}" if path else "|_| None::<::std::convert::Infallible>"
+            types = owner.knowledge.datasets
             rows.extend([
                 f"                {owner.gate}\n                ($crate::{owner.tag.replace('-', '_')}::ID, Box::new($place {{",
                 f"                    fact: {variant_of('$facts', owner.variant)},",
-                f"                    dataset: {own('$datasets')},",
-                f"                    question: {own('$questions')},",
+                f"                    dataset: {own('$datasets', types and types.dataset)},",
+                f"                    question: {own('$questions', types and types.question)},",
                 "                })),",
             ])
         return [*rows, "            ]", "        }", "    };", "}"]
@@ -1812,7 +1811,6 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *answer(f"name(&self) -> {contract}::SignalName", f"{contract}::OwnSignal::name(own)"),
             *answer(f"general_question(&self) -> {contract}::GeneralQuestion", f"{contract}::OwnSignal::general_question(own)"),
             *answer(f"seen_by_read(&self) -> ::std::option::Option<{OWN}::SeenByRead<'_>>", f"{contract}::OwnSignal::seen_by_read(own)"),
-            *answer("after_restart(&self) -> ::culprit_protocol::diagnostic_revision::AfterRestart", f"{contract}::OwnSignal::after_restart(own)"),
             *answer("fits_scope<Origin>(&self, scope: &::culprit_protocol::diagnostic_scope::DiagnosticScope<Origin>) -> bool", f"{contract}::OwnSignal::fits_scope(own, scope)"),
             *answer("unanswered<Details: ::culprit_protocol::activity::NativeSessionDetails, Lock: ::culprit_protocol::activity::ActivityLock, Origin>"
                     f"(&self, case: {contract}::Unexplained<'_>, seen: ::std::option::Option<{contract}::SeenInPoll<'_, Details, Lock, Origin>>) "
@@ -1830,9 +1828,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
                 "",
             )),
             f"        impl {trouble}::Trouble for $union {{",
-            *answer("responsible(&self) -> ::culprit_protocol::derived_diagnosis::responsibility::Responsibility", f"{trouble}::Trouble::responsible(own)"),
-            *answer("trigger(&self) -> ::culprit_protocol::recipes::Trigger", f"{trouble}::Trouble::trigger(own)"),
-            *answer(f"incident_limit(&self) -> ::std::option::Option<{trouble}::IncidentLimit>", f"{trouble}::Trouble::incident_limit(own)"),
+            *answer("declared(&self) -> ::culprit_check_kit::incident_limit::DeclaredTrouble", f"{trouble}::Trouble::declared(own)"),
             *answer("shared_trouble(&self) -> ::std::option::Option<::std::borrow::Cow<'_, str>>", f"{trouble}::Trouble::shared_trouble(own)"),
             *answer("contended(&self) -> ::std::option::Option<::culprit_protocol::blocking::Contended>",
                     f"{trouble}::Trouble::contended(own)"),
@@ -1945,6 +1941,8 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *answer(f"run_keys(&self, request: {form}::RunningRequest<'_>) -> Vec<{form}::RunKey>", "run_keys(own, request)"),
             *answer(f"query_memory(&self) -> ::std::option::Option<&[{form}::QueryMemory]>", "query_memory(own)"),
             *answer(f"transaction_log(&self) -> ::std::option::Option<{form}::TransactionLog>", "transaction_log(own)"),
+            *answer("works_for(&self) -> ::std::option::Option<(::culprit_model::derived_diagnosis::DerivedPartKind, ::culprit_protocol::derived_diagnosis::responsibility::PartName)>",
+                    "works_for(own)"),
             *answer("hide_for_sharing(&mut self)", "hide_for_sharing(own)"),
             "        }",
             *(line for variant, path, selected in having for line in (
@@ -2104,7 +2102,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *answer("minimum_growth(self) -> u64", f"{shared}::minimum_growth(own)"),
             *answer(f"change(self, subject: &str, before: u64, after: u64) -> {words}::Message", f"{shared}::change(own, subject, before, after)"),
             *answer(f"verification(self) -> {words}::Message", f"{shared}::verification(own)"),
-            *answer("responsible(self) -> ::culprit_protocol::derived_diagnosis::responsibility::Responsibility", f"{shared}::responsible(own)"),
+            *answer("missing(self) -> fn() -> ::culprit_model::i18n::Message", f"{shared}::missing(own)"),
             "        }",
             "",
             f"        impl {own} for $union {{",
@@ -2602,6 +2600,7 @@ def render_knowledge_union(manifest: Manifest) -> str:
             *answer(f"with_participants(self, others: {wire}::activity::AskedChain) -> Option<Self>", f"{question}::with_participants(own, others).map(Self::{{variant}})"),
             *answer("missing_right(&self) -> Option<::culprit_model::i18n::Message>", f"{question}::missing_right(own)"),
             *answer("finding(&self, found: Option<u32>) -> Option<::culprit_model::i18n::Message>", f"{question}::finding(own, found)"),
+            *answer("asks_about(&self, request: &::culprit_model::ActivityKey) -> bool", f"{question}::asks_about(own, request)"),
             *answer("is_asked_by(&self, incident: &$Incident) -> bool", f"{question}::is_asked_by(own, incident)"),
             *about_incident("next(engine: &::culprit_model::EngineId, incident: &$Incident) -> Vec<$Recipe>",
                             f"<{{path}} as {question}>::next(incident).into_iter().map($Recipe::{{variant}}).collect()", "Vec::new()"),

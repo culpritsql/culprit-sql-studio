@@ -10,7 +10,7 @@ use crate::capture_fixtures::mssql_test_ext::MssqlAnswer;
 use crate::collector::fleet::admission_state::FocusedJob;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::error_detail::CollectionStop;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{
     ActivityCondition, CollectionStatus, DiagnosisRefusal, DiagnosticLifecycle, OutboxCaptureState,

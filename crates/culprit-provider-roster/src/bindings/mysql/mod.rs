@@ -37,7 +37,6 @@ use culprit_mysql_host::MysqlHost;
 pub fn declaration() -> ProviderDeclaration {
     MysqlBinding::declaration(
         recipe_catalog(),
-        captures::mysql_profile_selectors(),
         Some(BuiltinSafety { component: component_version(), verifier: Arc::new(verify_builtin_safety) }),
         None,
     )
@@ -253,6 +252,9 @@ mod tests;
 
 #[cfg(test)]
 mod recipe_tests;
+
+#[cfg(test)]
+mod replay_tests;
 
 #[cfg(test)]
 mod archive_sources_tests {

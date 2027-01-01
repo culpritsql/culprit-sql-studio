@@ -5,7 +5,6 @@ use culprit_model::{i18n::ReportText, message};
 mod bindings;
 
 pub mod activity_point;
-pub mod approved_release;
 pub mod family_member;
 pub mod plan_labels;
 mod read_sql;
@@ -29,6 +28,7 @@ pub mod request_words;
 pub mod retained_catalog;
 pub mod rights;
 pub mod row_helpers;
+pub mod server_log;
 pub mod session;
 pub mod sql_lint;
 pub mod statement_family;

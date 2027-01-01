@@ -9,6 +9,7 @@ use crate::{
 };
 use culprit_model::{
     Coverage, Error, ErrorCode, NativeIdentity, Result, SharedResourceIdentity, SourceFailure, StateSourceCoverage,
+    coverage::{SourcePart, WhyPartial},
 };
 use culprit_protocol::SettledSession;
 use culprit_protocol::{CollectionBudget, CollectionStop};
@@ -32,17 +33,7 @@ pub fn budget() -> CollectionBudget {
 }
 
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
-    let native = budget();
-    CollectionBudget {
-        max_queries: requested.max_queries.min(native.max_queries),
-        max_snapshot_rows: requested.max_snapshot_rows.min(native.max_snapshot_rows),
-        page_rows: requested.page_rows.min(native.page_rows),
-        page_bytes: requested.page_bytes.min(native.page_bytes),
-        total_bytes: requested.total_bytes.min(native.total_bytes),
-        statement_timeout_ms: requested.statement_timeout_ms.min(native.statement_timeout_ms),
-        total_timeout_ms: requested.total_timeout_ms.min(native.total_timeout_ms),
-        ..requested.clone()
-    }
+    requested.intersection(&budget())
 }
 
 pub struct Capture {
@@ -59,13 +50,16 @@ impl Capture {
     }
 
     pub fn source_coverage(&self) -> StateSourceCoverage {
-        let complete = !self.truncated && self.contexts_available && !self.tracking_disabled();
-        StateSourceCoverage::observed(
-            sources::SESSION_MEMORY.name.into(),
-            self.snapshot.observations.len() as u32,
-            complete,
-        )
-        .with_failure(self.context_failure.as_ref().map(|error| SourceFailure::of(error, INSTRUMENTS)))
+        let part = if self.truncated {
+            Some(SourcePart::FirstRows { of: None })
+        } else {
+            let has_all = self.contexts_available && !self.tracking_disabled();
+            (!has_all).then_some(SourcePart::Because(WhyPartial::FilteredLog))
+        };
+        let count = self.snapshot.observations.len() as u32;
+        StateSourceCoverage::collected(sources::SESSION_MEMORY.name.into(), count)
+            .with_part(part)
+            .with_failure(self.context_failure.as_ref().map(|error| SourceFailure::of(error, INSTRUMENTS)))
     }
 }
 

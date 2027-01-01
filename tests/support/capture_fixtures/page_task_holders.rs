@@ -16,13 +16,13 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable},
     time::{ObservationBounds, SourceContinuity},
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::request_work::page_waits::holders::PageTaskHolderTargetCheck;
 use culprit_mssql::request_work::page_waits::{
     MssqlPageTaskWait, PageWaitRelation, PageWaitRequestState,
     holders::{MAX_PAGE_TASK_HOLDER_ROWS, MssqlPageTaskIdentity, PageTaskHolderRelation},
     writers::PageWriterTargetState,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 
 const PARENT_SEQUENCE: u64 = 830_001;
 const PAGE_SEQUENCE: u64 = 830_002;
@@ -269,7 +269,7 @@ fn focus(original: &PageWriterFixture, page: &PageWaitObservation, task: MssqlPa
             partition: original.activity_source.partition.clone(),
             database_writable: frame.database_writable,
             source: original.activity_source.source.clone(),
-            epoch: frame.epoch.clone().unwrap(),
+            epoch: frame.epoch.clone(),
             original_observed_at: frame.at.clone(),
             original: page.request.clone(),
             statement_identity: page.statement_identity.clone(),
@@ -277,7 +277,7 @@ fn focus(original: &PageWriterFixture, page: &PageWaitObservation, task: MssqlPa
         page: reference(&pages, &original.page_rows[0], 0),
         address: page.observed_address.unwrap(),
         task,
-        target: page.target.clone().unwrap(),
+        target: Some(page.target.clone().unwrap()),
         original_observed_until: page.observed_until.clone(),
     };
     assert!(focus.matches_page(&original.page_source, page, &focus.page));

@@ -1,35 +1,108 @@
 //! One explicit selected population shares the native counter decoder and held source; names alone grant nothing.
 use super::*;
+use crate::capture_recipes::{CaptureLimit, Reader, Selects};
+use crate::dataset::{MssqlDataset, PlainSubject, SAMPLES, Unscoped, UnscopedRead};
+use crate::local_point::database_counter_budget;
 use crate::local_source::Context;
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::reads::Answers;
+use crate::reads::{
+    Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, OnStandby, OwnRead, ReadId, Recipe, Repeats,
+    WithoutRights,
+};
 use crate::resources::COUNTER_COLUMNS;
 use crate::resources::performance::{
-    DATABASE_PERFORMANCE_COUNTER_PROFILE, DATABASE_PERFORMANCE_NAME_PROPERTY, PERFORMANCE_COUNTER_CLOCK_PROPERTY,
-    PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY, database_performance_name_is_admissible,
+    DATABASE_PERFORMANCE_COUNTER_PROFILE, DATABASE_PERFORMANCE_NAME_PROPERTY, DATABASE_PERFORMANCE_NAME_UNITS,
+    PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY,
+    database_performance_name_is_admissible,
 };
 use crate::row::NativeRow;
 use crate::row::{integer, optional_integer, optional_text, text};
+use crate::safety::{Admission, DeclaredSql, Owner};
 use crate::sql_parameter::SqlParameter;
 use crate::sql_time::native_time;
 use culprit_model::ObservationBounds;
+use culprit_model::derived_diagnosis::EvidenceUse;
 use culprit_model::native_counters::NativeCounterSet;
 use culprit_model::time::canonical_time;
+use culprit_protocol::{DatasetFields, RecipePurpose, recipes::RecipeSubject, saved_scan::ScanUse};
 use std::collections::BTreeMap;
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
 
+/// The performance counters of one database.
+pub struct DatabasePerformanceCounters;
+
+impl DeclaredRecipe for DatabasePerformanceCounters {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.database-performance-counters"),
+        version: 5,
+        purpose: RecipePurpose::Investigation,
+        subjects: &[RecipeSubject::Database],
+        editions: crate::platform::BOXED_EDITIONS,
+        rights: crate::rights::COUNTERS_BY_NAME,
+        without_rights: WithoutRights::Refused,
+        parts: &[],
+        limit: CaptureLimit::Inclusive(database_counter_budget),
+        cost: Cost::Unmeasured("not measured yet"),
+        repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::LocalDatabase]),
+            statements: |_, _| Ok(vec![query(PROFILE.database_field_ids.len() + 1)?]),
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        vec![vec![(&["sys.dm_os_performance_counters"], fixture::recorded())]]
+    }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({
+            "native_name": "Log Bytes Flushed/sec",
+            "native_object": "SQLServer:Databases",
+            "native_instance": "shop",
+        })
+    }
+}
+
+impl OwnRead for DatabasePerformanceCounters {
+    const SELECTS: Selects = Selects::Dataset(DatasetFields::Native(MssqlDataset::DatabasePerformanceCounters));
+    const SOURCES: &'static [&'static str] = &[crate::read_sources::resources::PERFORMANCE_COUNTERS.id];
+    const READER: Reader = Reader::LocalPoint;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
+}
+
+impl FillsDataset for DatabasePerformanceCounters {
+    const CAPTURES: Captures<Self> = Captures {
+        of: CapturesOf::THIS,
+        streams: SAMPLES,
+        plain_subject: PlainSubject::Any,
+        complete_without_scope: true,
+        unscoped: Unscoped::Always(UnscopedRead::Refused),
+        answered_by: None,
+        read_by: ScanUse::EvidenceOnly(EvidenceUse::Report),
+    };
+}
+
+/// The counters of two databases can be mixed up only if both names look the same as a counter writes them: without blanks
+/// at the end, and cut to what surely fits. `Shop_Archive` isn't one of the names that `Shop` can be mixed up with.
 pub fn query(limit: usize) -> Result<String> {
     let profile = &PROFILE;
+    let whole = DATABASE_PERFORMANCE_NAME_UNITS - 1;
     let counters =
         profile.database_fields().map(|field| format!("N'{}'", field.native_name)).collect::<Vec<_>>().join(",");
     Ok(format!(
         r#"DECLARE /* culprit */ @counter_observed_at datetime2(7)=SYSUTCDATETIME(),
  @selected_id int=DB_ID(),@selected_name sysname=DB_NAME(),
  @updateability nvarchar(60)=CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N'Updateability')),
- @catalog_visible int=HAS_PERMS_BY_NAME(NULL,NULL,N'ALTER ANY DATABASE'),@catalog_matches int;
+ @catalog_visible int=HAS_PERMS_BY_NAME(NULL,NULL,N'VIEW ANY DATABASE'),@catalog_matches int;
 SELECT /* culprit */ @catalog_matches=COUNT(*) FROM (
  SELECT TOP (2) d.database_id FROM sys.databases d
- WHERE SUBSTRING(CONVERT(varbinary(256),d.name),1,DATALENGTH(@selected_name))=CONVERT(varbinary(256),@selected_name)
+ WHERE CONVERT(varbinary(256),RTRIM(CONVERT(nvarchar({whole}),d.name)))=CONVERT(varbinary(256),@selected_name)
 ) AS possible_names;
 SELECT /* culprit */ @selected_id AS selected_database_id,@selected_name AS selected_database,
  @updateability AS updateability,@catalog_visible AS catalog_visible,@catalog_matches AS catalog_matches,
@@ -78,10 +151,8 @@ fn require_owner(owner: &Context) -> Result<()> {
             culprit_model::t!("collection.unsupported"),
         ));
     }
-    owner.require_server()?;
-    if !owner.is_qualified()
-        || owner.activity.writable != Some(true)
-        || owner.connection_generation().is_none_or(|generation| generation == 0)
+    owner.require_run()?;
+    if owner.connection_generation().is_none_or(|generation| generation == 0)
         || !database_performance_name_is_admissible(&owner.activity.database.database)
     {
         return Err(CollectionStop::SourceUnavailable.error());
@@ -164,6 +235,7 @@ pub(super) fn captured(
         native_rows: rows.len(),
         resource_governor: Vec::new(),
         resource_governor_complete: true,
+        resource_governor_left_out: 0,
     })
 }
 

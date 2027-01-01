@@ -17,10 +17,11 @@ const STORED: &str = "ContractId={contract:String} AND SchemaDigest={schema:Stri
 /// The query for their ranges. It takes the parameters of the search for publications, with a database and a window.
 ///
 /// A warning is gone when a newer analysis ran the same check with everything it needs and didn't find it again. Of several
-/// analyses of one read, those by the reader's own `rules` come first.
-pub(super) fn standing(store: &ClickHouseReadStore, rules: &AnalysisRules) -> Result<String> {
+/// analyses of one read, those by the reader's own `rules` come first. `databases` are the parameters with the database and
+/// its servers.
+pub(super) fn standing(store: &ClickHouseReadStore, rules: &AnalysisRules, databases: &str) -> Result<String> {
     let published = format!(
-        "(SELECT * FROM {} WHERE {STORED} AND RecoveryStoreId={{recovery:String}} AND DatabaseSelector={{database:String}} AND isNotNull(AnalysisId))",
+        "(SELECT * FROM {} WHERE {STORED} AND RecoveryStoreId={{recovery:String}} AND DatabaseSelector IN ({databases}) AND isNotNull(AnalysisId))",
         quote(store.catalog.publication().table()),
     );
     let analyses = Analyses { published: &published, is_configured: &is_made_by(rules), stored: STORED };
@@ -28,6 +29,7 @@ pub(super) fn standing(store: &ClickHouseReadStore, rules: &AnalysisRules) -> Re
         ("$OVERRULED_FINDINGS", analyses.overruled_findings()?),
         ("$PUBLISHED", published.clone()),
         ("$STORED", STORED.into()),
+        ("$DATABASES", databases.into()),
         ("$JUDGED_LAST_FIRST", JUDGED_LAST_FIRST.into()),
         ("$WINDOW_FROM", WINDOW_FROM.into()),
         ("$WINDOW_UNTIL", WINDOW_UNTIL.into()),

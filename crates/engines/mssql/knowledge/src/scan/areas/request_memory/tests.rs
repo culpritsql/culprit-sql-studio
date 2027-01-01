@@ -5,7 +5,7 @@ use crate::activity::reads::held::memory::fixture::{
 };
 use crate::activity::reads::held::{IdentityDetail, ReadOptions};
 use crate::request_work::memory::capture::fixture::{crowded, listed, native_row_of};
-use crate::row::{Val, replace};
+use crate::row::{NativeRow, Val, replace};
 use crate::session::scripted::FakeRead;
 use crate::sql_parameter::SqlParameter;
 use culprit_model::{Counter, SourceState};
@@ -67,7 +67,7 @@ async fn a_scan_of_a_long_queue_shows_the_most_memory_and_says_how_many_requests
     let outcomes = coverage.outcomes();
     let said = outcomes.iter().find_map(|outcome| outcome.reason_text()).unwrap();
     assert!(said.starts_with("300 requests had query memory or waited for it"), "{said}");
-    let SqlParameter::Text(asked) = &reader.session().calls[5].parameters[1] else { panic!("the chosen requests") };
+    let SqlParameter::Text(asked) = &reader.session().calls[5].parameters[2] else { panic!("the chosen requests") };
     assert!(asked.starts_with(",101:0,") && asked.ends_with(",300:0,"), "{asked}");
 }
 
@@ -81,9 +81,24 @@ async fn opt_in_spec_an_explicit_scan_stages_grants_through_identity_verificatio
     assert_eq!(closed(&reader), 1);
 }
 
+/// A copy has requests and memory of its own.
+#[tokio::test]
+async fn a_scan_of_a_readable_copy_shows_the_memory_of_its_requests() {
+    let on_a_copy = |row: NativeRow| replace(&row, &[("updateability", Val::Text("READ_ONLY".into()))]);
+    let platform = crate::plan_cache::reads::grants::fixture::platform();
+    let unassigned = replace(&row(), &[("request_generation", Val::Text("2020-01-01T08:00:00".into()))]);
+    let owner = || vec![on_a_copy(context())];
+    let answers = [vec![platform], owner(), columns(), vec![on_a_copy(unassigned)], owner()];
+    let mut reader = reader(answers.map(Ok).into());
+    let (rows, coverage) = collect_from(&mut reader).await;
+    assert_eq!(state(&coverage), SourceState::Partial, "{:?}", coverage.outcomes());
+    let rows = rows.unwrap();
+    assert_eq!((rows.observations.len(), rows.context.database_writable), (1, Some(false)));
+}
+
 #[tokio::test]
 async fn unassigned_grants_remain_visible_as_partial_evidence_without_a_database_measurement() {
-    let unassigned = replace(&row(), &[("request_generation", Val::Text("2020-01-01T07:59:00".into()))]);
+    let unassigned = replace(&row(), &[("request_generation", Val::Text("2020-01-01T08:00:00".into()))]);
     let mut reader = reader(vec![
         Ok(vec![crate::plan_cache::reads::grants::fixture::platform()]),
         Ok(vec![context()]),

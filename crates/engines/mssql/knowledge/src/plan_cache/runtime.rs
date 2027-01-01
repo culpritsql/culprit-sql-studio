@@ -1,6 +1,7 @@
 //! One original cache handle and the exact native counters it qualifies.
+use crate::reads::{ReadRow, Shared, Texts};
 use culprit_model::{
-    Counter,
+    Counter, MeasurementScope, Result,
     time::{valid_local_time, valid_reset},
     valid_digest,
     workload::StatementOrigin,
@@ -13,6 +14,7 @@ pub mod read;
 pub mod spills_report;
 
 pub use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
+use culprit_mssql_portable::reports::statements::RowName;
 pub use locator::CachedStatementLocator;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
@@ -134,7 +136,18 @@ impl CachedStatementRuntime {
     pub fn is_complete_scope(&self) -> bool {
         self.measured()
     }
-    pub fn is_valid(&self) -> bool {
+}
+
+impl ReadRow for CachedStatementRuntime {
+    const TEXTS: Texts<Self> = Texts::None;
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
+
+    fn key(&self) -> Result<String> {
+        self.context.identity.row_name().map(RowName::into_text)
+    }
+
+    fn is_valid(&self) -> bool {
         self.context.is_valid()
             && self.query_plan_hash.as_deref().is_none_or(native_query_hash)
             && self.executions.is_some() == self.measured()

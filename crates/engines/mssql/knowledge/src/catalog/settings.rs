@@ -2,7 +2,7 @@
 use crate::{query_store::options::OptionNature, read_sources, resources::pool::settings};
 use culprit_check_kit::own_settings::OwnSettings;
 use culprit_model::{
-    MeasurementScope, Platform,
+    MeasurementScope, Platform, SharedResourceKind,
     catalog::{MAX_NATIVE_SETTING_VALUE_BYTES, Setting},
     ids::valid_evidence_key,
     products::ProductDescriptor,
@@ -86,7 +86,8 @@ impl SettingsCatalog {
         matches!(option.value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes").then_some(true)
     }
 
-    /// The server catalog reports configured and effective values separately.
+    /// The server catalog reports configured and effective values separately. A scoped setting has an effective one only
+    /// on a readable replica.
     /// Pool measurements have their own context and cannot act as ordinary settings.
     pub fn application(
         self,
@@ -95,7 +96,11 @@ impl SettingsCatalog {
         effective: Option<&str>,
         default_value: Option<&str>,
     ) -> Option<Setting> {
-        let value = if self == Self::Server { effective? } else { configured? };
+        let value = match self {
+            Self::Server => effective?,
+            Self::Scoped => effective.or(configured)?,
+            Self::Database | Self::QueryStore | Self::Pool => configured?,
+        };
         let scope = self.application_scope()?;
         Some(Setting {
             name: if self == Self::QueryStore { format!("{QUERY_STORE_PREFIX}{name}") } else { name.to_owned() },
@@ -216,17 +221,15 @@ pub enum MssqlSettingsFormat {
 }
 
 impl MssqlSettingsFormat {
-    /// The saved major is a canonical integer. SQL Server supports 2016 through
-    /// 2025 in this format. Azure's own products also report major version 12.
+    /// The saved major is a canonical integer. SQL Server has this format since 2016, and nobody refuses a release that is
+    /// newer than this build of Culprit. Azure's own products call themselves version 12.
     fn normalize_version(self, raw: &str) -> Option<String> {
-        const SERVER: std::ops::RangeInclusive<u32> = 13..=17;
-        const AZURE: std::ops::RangeInclusive<u32> = 12..=17;
-        let supported = match self {
-            Self::Server => SERVER,
-            Self::ManagedInstance | Self::AzureSqlDatabase => AZURE,
+        let oldest = match self {
+            Self::Server => 13,
+            Self::ManagedInstance | Self::AzureSqlDatabase => 12,
         };
         let major = raw.parse::<u32>().ok()?;
-        (supported.contains(&major) && major.to_string() == raw).then(|| format!("{major}.0"))
+        (major >= oldest && major.to_string() == raw).then(|| format!("{major}.0"))
     }
 
     fn deployment(self) -> Option<crate::platform::Deployment> {
@@ -257,11 +260,16 @@ impl OwnSettings for MssqlSettingsFormat {
         self.deployment()?.display_platform()
     }
 
-    /// Azure SQL Database hides its instances, so its database speaks for itself.
+    /// Azure SQL Database hides its instances, so its database speaks for itself. A readable copy says which one it is.
     fn partition(self, read: &NativeReadContext) -> Option<&SourcePartition> {
         let is_owned = match self {
             Self::Server | Self::ManagedInstance => read.names_its_instance(),
-            Self::AzureSqlDatabase => read.names_only_its_database(),
+            Self::AzureSqlDatabase => {
+                let member = read.partition.member();
+                read.names_only_its_database()
+                    || member.is_some_and(|member| member.kind == SharedResourceKind::Node)
+                        && crate::operations::is_of_one_database(read)
+            }
         };
         is_owned.then_some(&read.partition)
     }
@@ -323,10 +331,11 @@ mod tests {
         assert_eq!(managed.normalize_version("12").as_deref(), Some("12.0"));
         assert!(server.normalize_version("12").is_none());
         for format in [server, managed] {
-            for major in [13, 17] {
+            // Nobody has built 18 yet.
+            for major in [13, 17, 18] {
                 assert_eq!(format.normalize_version(&major.to_string()), Some(format!("{major}.0")));
             }
-            for raw in ["", "11", "18", "013", "+13", "13.0", "16 ", "１２"] {
+            for raw in ["", "11", "013", "018", "+13", "13.0", "16 ", "１２"] {
                 assert!(format.normalize_version(raw).is_none());
             }
         }
@@ -370,6 +379,9 @@ mod tests {
             native: culprit_model::NativeIdentity::new("instance"),
         };
         let epoch = Some(culprit_model::plan::digest(b"recovery"));
+        let copy = SharedResourceIdentity { kind: SharedResourceKind::Node, ..instance.clone() };
+        let on_a_copy = SourcePartition::InstanceLocal { member: Some(copy), epoch: epoch.clone() };
+        let on_a_copy = NativeReadContext { database_writable: Some(false), ..read(Some("logical-guid"), on_a_copy) };
         let on_an_instance = read(None, SourcePartition::InstanceLocal { member: Some(instance), epoch });
         let on_its_own = read(Some("logical-guid"), SourcePartition::Target);
         let formats =
@@ -378,6 +390,7 @@ mod tests {
             let hides_them = format == MssqlSettingsFormat::AzureSqlDatabase;
             assert_eq!(format.partition(&on_an_instance).is_some(), !hides_them, "{format:?}");
             assert_eq!(format.partition(&on_its_own).is_some(), hides_them, "{format:?}");
+            assert_eq!(format.partition(&on_a_copy).is_some(), hides_them, "{format:?}");
             assert!(format.partition(&read(None, SourcePartition::Target)).is_none(), "nobody knows which database");
         }
     }

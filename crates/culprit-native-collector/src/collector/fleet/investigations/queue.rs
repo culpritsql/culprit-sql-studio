@@ -119,14 +119,14 @@ impl Investigations {
             if state.status.is_completed() {
                 continue;
             }
+            let episode = checkpoint.episodes.iter().find(|episode| episode.id == intent.episode_id);
             // Only what still owes something stays in the checkpoint. The poll saw the others end. A question that the
             // server refuses, whose last try failed, or that had its one chance makes room for the next one of its incident.
             let over = state.job.target == target.id
                 && (self.bindings.refusal(&state.job).is_some()
-                    || had_its_chance(&intent, &state)
+                    || self.why_not_again(owners.backend, owners.journal, &intent, &state, episode).await?.is_some()
                     || held_back(owners.storage.outbox, &intent, &state.job)?.is_some()
-                    || intent.focus.activity_participant().is_some()
-                        && !checkpoint.episodes.iter().any(|episode| episode.id == intent.episode_id));
+                    || intent.focus.activity_participant().is_some() && episode.is_none());
             let may_go = !round.stopped.is_cancelled() && !records.waits(Stage::AskedQuestions, &key);
             let has_left = if over && is_idle(&state) && may_go {
                 let cancelled = self.cancel_stale(owners, started, round, &intent, &state.job).await;
@@ -476,14 +476,12 @@ impl Investigations {
             (None, Some(episode)) => {
                 match self.metadata_issue(owners.backend, owners.storage.outbox, job, intent, episode)? {
                     Some(issue) => issue,
-                    None if owners
-                        .scheduler
-                        .focused_state(&job.key)
-                        .is_some_and(|state| had_its_chance(intent, &state)) =>
-                    {
-                        DiagnosticAnalysisIssue::EvidenceUnavailable
+                    None => {
+                        let Some(state) = owners.scheduler.focused_state(&job.key) else { return Ok(()) };
+                        let why = self.why_not_again(owners.backend, owners.journal, intent, &state, Some(episode));
+                        let Some(issue) = why.await? else { return Ok(()) };
+                        issue
                     }
-                    None => return Ok(()),
                 }
             }
         };
@@ -495,6 +493,37 @@ impl Investigations {
         }
         cancel(owners, started, &job.key, issue).await?;
         Ok(())
+    }
+
+    /// Why a settled attempt frees its slot, although its incident still has the question open. A lookup has one try. One of
+    /// the main read makes room for a lookup that has had no turn yet, because what that one asks for can be gone before the
+    /// next try. Then the main read comes up again. An uncertain cancellation still owns the slot and the source until the
+    /// server confirms the stop.
+    async fn why_not_again(
+        &self,
+        backend: &dyn FleetBackend<BuiltinCaptureFiles>,
+        journal: &FleetJournal,
+        intent: &DiagnosticInvestigationIntent,
+        state: &FocusedRuntimeState,
+        episode: Option<&DiagnosticEpisode>,
+    ) -> Result<Option<DiagnosticAnalysisIssue>> {
+        if state.status != FocusStatus::Pending || state.source_work != SourceWorkState::Quiescent {
+            return Ok(None);
+        }
+        if intent.focus.selector().is_preliminary() {
+            return Ok(Some(DiagnosticAnalysisIssue::EvidenceUnavailable));
+        }
+        if let Some(unproven) = unproven_answer(intent, episode) {
+            return Ok(Some(unproven));
+        }
+        let target = self.targets.iter().find(|target| target.id == state.job.target);
+        let (Some(target), Some(binding), Some(episode)) = (target, self.bindings.get(&state.job.target), episode)
+        else {
+            return Ok(None);
+        };
+        let owes = planning::owes_a_lookup(backend, journal, (target, binding), intent, episode).await?;
+        // The incident knows already what the try of its main question came to.
+        Ok(owes.then(|| episode.issue.clone().unwrap_or(DiagnosticAnalysisIssue::EvidenceUnavailable)))
     }
 
     fn metadata_issue(
@@ -690,12 +719,15 @@ enum Use {
     Impossible(DiagnosticAnalysisIssue),
 }
 
-/// A settled attempt frees the slot for the main read. An uncertain cancellation
-/// still owns the slot and the source until the server confirms the stop.
-fn had_its_chance(intent: &DiagnosticInvestigationIntent, state: &FocusedRuntimeState) -> bool {
-    intent.focus.selector().is_preliminary()
-        && state.status == FocusStatus::Pending
-        && state.source_work == SourceWorkState::Quiescent
+/// If nobody knows which run of the server an answer was from, the next question like it is about a later look at the trouble.
+fn unproven_answer(
+    intent: &DiagnosticInvestigationIntent,
+    episode: Option<&DiagnosticEpisode>,
+) -> Option<DiagnosticAnalysisIssue> {
+    let DiagnosticFocus::SourceRead { focus } = &intent.focus else { return None };
+    let dropped = episode?.source_reads.get_focus(focus)?.unproven_try()?;
+    let is_its_own = intent.native_execution()?.asks_about_no_later_look(dropped.waits_for_a_look_after()?);
+    is_its_own.then(|| dropped.clone())
 }
 
 /// A question is only about the record that raised it.
@@ -723,11 +755,18 @@ async fn came_too_late(
     intent: &DiagnosticInvestigationIntent,
 ) -> Result<Option<DiagnosticAnalysisIssue>> {
     // A shared question has a wider target than the incident that raised it.
-    let Some(asked_about) = intent.focus.activity_participant() else { return Ok(None) };
-    let checkpoint = outbox.diagnostic_checkpoint(&asked_about.target, DIAGNOSTIC_CONTROLLER_VERSION).await?;
+    let target = match (&intent.focus, intent.focus.activity_participant()) {
+        (DiagnosticFocus::SourceRead { focus }, _) => &focus.target,
+        (_, Some(asked_about)) => &asked_about.target,
+        (_, None) => return Ok(None),
+    };
+    let checkpoint = outbox.diagnostic_checkpoint(target, DIAGNOSTIC_CONTROLLER_VERSION).await?;
     let incidents = checkpoint.iter().flat_map(|checkpoint| &checkpoint.episodes);
     let mut own = incidents.filter(|incident| incident.id == intent.episode_id);
-    let is_open = own.any(DiagnosticEpisode::may_ask_again);
+    let is_open = own.any(|incident| match &intent.focus {
+        DiagnosticFocus::SourceRead { focus } => incident.may_ask_about_the_next(focus),
+        _ => incident.may_ask_again(),
+    });
     Ok(is_open.then_some(DiagnosticAnalysisIssue::NativeContextGone))
 }
 

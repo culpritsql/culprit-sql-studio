@@ -16,6 +16,9 @@ use culprit_protocol::{
 mod blocking;
 mod broken_parts;
 mod log_rate;
+mod logged_failure;
+mod slower_statement;
+mod thread_pool;
 
 fn opening(first: &NativeProjection<'_>) -> DiagnosticEpisode {
     let TelemetryRecord::Activity(actor) = &first.records()[0].row().record else { panic!("expected activity") };
@@ -186,6 +189,7 @@ async fn malformed_later_original_precedes_membership_and_any_explanation_builde
         last_statement_ms: None,
         unseen_owners: Default::default(),
         unnamed_waiters: None,
+        waiters: None,
     })));
     assert!(actor.is_valid());
     let later = ReadOnlyFixture::capture_selected_for_foreign_owner_refusal(
@@ -260,7 +264,7 @@ async fn a_page_wait_without_a_report_is_told_from_its_poll() {
     unobserved.lifecycle = DiagnosticLifecycle::NoLongerObserved;
     let last = IncidentExplanations::new(&[&poll]).for_episode_in(&unobserved, &roster).unwrap().explanation;
     let says_all_of = |explanation: &IncidentExplanation, episode: &DiagnosticEpisode| {
-        let said = culprit_checks::following::open_end(episode);
+        let said = culprit_checks::following::left_open(episode);
         assert!(!said.is_empty());
         said.iter().all(|sentence| explanation.limitations.contains(sentence))
     };

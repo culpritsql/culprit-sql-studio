@@ -2,7 +2,7 @@ use super::*;
 use crate::mssql::{EngineFact, MssqlFact, MssqlInvestigationSourceExt as _};
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::Counter;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql_portable::reports::focus::RequestMemoryMembership;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 
@@ -97,12 +97,22 @@ async fn empty_grant_membership_still_requires_the_original_member_and_role() {
         observed_from: focus.original_observed_at.clone(),
         observed_until: focus.original_observed_at.clone(),
     };
-    let bind = |context: &NativeReadContext| GrantParticipants::NotObserved.bind(&focus, context, &[]);
-    assert_eq!(bind(&context).unwrap().membership, RequestMemoryMembership::NotObserved);
+    let bind = |focus: &ActivityRequestFocus, context: &NativeReadContext| {
+        GrantParticipants::NotObserved.bind(focus, context, &[])
+    };
+    assert_eq!(bind(&focus, &context).unwrap().membership, RequestMemoryMembership::NotObserved);
+    // Both reads can hide when the server was started. One that says it isn't known to be the same.
+    let SourcePartition::InstanceLocal { member, .. } = &context.partition else { panic!("{:?}", context.partition) };
+    let partition = SourcePartition::InstanceLocal { member: member.clone(), epoch: None };
+    let hidden = NativeReadContext { partition: partition.clone(), ..context.clone() };
+    let of_hidden = ActivityRequestFocus { partition, epoch: None, ..focus.clone() };
+    assert_eq!(bind(&of_hidden, &hidden).unwrap().membership, RequestMemoryMembership::NotObserved);
+    assert_eq!(CollectionStop::from_error(&bind(&of_hidden, &context).unwrap_err()), CollectionStop::SourceChanged);
+
     let no_member = NativeReadContext { partition: SourcePartition::Target, ..context.clone() };
     let changed_role = NativeReadContext { database_writable: Some(!context.database_writable.unwrap()), ..context };
-    for changed in [no_member, changed_role] {
-        assert_eq!(CollectionStop::from_error(&bind(&changed).unwrap_err()), CollectionStop::SourceChanged);
+    for changed in [no_member, changed_role, hidden] {
+        assert_eq!(CollectionStop::from_error(&bind(&focus, &changed).unwrap_err()), CollectionStop::SourceChanged);
     }
 }
 

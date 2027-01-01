@@ -1,16 +1,31 @@
 //! Exact native member histories for MySQL Group Replication and MariaDB Galera.
-use culprit_model::{Counter, ObservationBounds, ids::valid_evidence_key as valid_key};
+use culprit_check_kit::{
+    declared_incident::{CaseKind, CaseWords, DeclaredCase, HappenedAt, IncidentCase, OtherTrouble},
+    incident_limit::{Extent, IncidentLimit},
+    named_parts::Names,
+};
+use culprit_model::{
+    Counter, NativeIdentity, ObservationBounds, derived_diagnosis::DerivedPartKind,
+    ids::valid_evidence_key as valid_key,
+};
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
 };
-use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity};
+use culprit_protocol::{
+    DiagnosticEvidenceRef, NativeRecordIdentity,
+    derived_diagnosis::responsibility::{PartEvidence, PartName},
+    diagnostic_revision::{IncidentRecovery, OldMoment, TroubleOf},
+    recipes::Asks,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
+    diagnostic_incident::MysqlDiagnosticIncident,
     galera::{MARIADB_GALERA_SOURCE, MariadbGaleraPoint},
     group_replication::{MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupStatistics, mysql_group_point_key},
+    incidents::MysqlIncidentFamily,
 };
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -62,6 +77,12 @@ pub enum ReplicationMemberCounters {
         certification_failures: Option<Counter>,
         applier_aborts: Option<Counter>,
         paused_nanoseconds: Option<Counter>,
+        /// How often this member asked the others to pause.
+        #[serde(deserialize_with = "Option::deserialize")]
+        pauses_sent: Option<Counter>,
+        /// What it had still to apply at the time of the read.
+        #[serde(deserialize_with = "Option::deserialize")]
+        receive_queue: Option<Counter>,
     },
     MysqlGroup {
         local_rollbacks: Counter,
@@ -72,7 +93,7 @@ impl ReplicationMemberCounters {
     fn valid_for(&self, member: &ReplicationMemberIdentity) -> bool {
         match (self, member) {
             (
-                Self::Galera { certification_failures, applier_aborts, paused_nanoseconds },
+                Self::Galera { certification_failures, applier_aborts, paused_nanoseconds, .. },
                 ReplicationMemberIdentity::Galera { .. },
             ) => [certification_failures, applier_aborts, paused_nanoseconds].into_iter().any(Option::is_some),
             (Self::MysqlGroup { .. }, ReplicationMemberIdentity::MysqlGroup { .. }) => true,
@@ -154,6 +175,10 @@ pub struct ReplicationMemberReading {
     pub observed_from: String,
     pub observed_until: String,
     pub member: ReplicationMemberIdentity,
+    /// What its configuration calls the member.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<String>,
     pub counters: ReplicationMemberCounters,
 }
 
@@ -162,6 +187,7 @@ impl ReplicationMemberReading {
         self.reference.is_valid()
             && self.member.valid_for(&self.reference.native_key)
             && self.counters.valid_for(&self.member)
+            && self.name.as_ref().is_none_or(|name| !name.is_empty())
             && ObservationBounds::new(&self.observed_from, &self.observed_until).is_some()
     }
 
@@ -211,6 +237,67 @@ pub struct ReplicationMemberInterval {
     pub after: ReplicationMemberReading,
 }
 
+// The server only counts these, so each is something that happened between two reads. Nothing else tells of it.
+const ONLY_COUNTED: IncidentRecovery<HappenedAt<ReplicationMemberInterval>> =
+    IncidentRecovery::Moment(OldMoment::OnlyInAnIncident);
+
+impl DeclaredCase for ReplicationMemberInterval {
+    const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Server,
+        opened_by: &[crate::questions::GROUP_REPLICATION, crate::questions::GALERA],
+        asks: Asks::Reads(&["mysql.conflict-losers"]),
+        limit: IncidentLimit::COUNTER,
+        responsible: crate::who::WRITE_CONFLICTS,
+        names: &[Names::Part {
+            kind: DerivedPartKind::Member,
+            shown_by: PartEvidence::EngineReported,
+            name: Self::slow_member,
+        }],
+        over: ONLY_COUNTED,
+        shown_by: |interval| interval.conflicts().map(Extent::times),
+        words: CaseWords { title: Self::title, next_step: Self::guidance, verify: Self::verification },
+    };
+    const OTHERS: &'static [OtherTrouble<Self>] = &[OtherTrouble {
+        limit: IncidentLimit::Decided("the cluster stopped writes for a part of the time"),
+        responsible: crate::who::FLOW_CONTROL,
+        over: ONLY_COUNTED,
+        shown_by: |interval| {
+            let paused = matches!(interval.increase()?, MemberImpact::FlowControl { .. });
+            paused.then(Extent::default)
+        },
+    }];
+}
+
+impl IncidentCase for ReplicationMemberInterval {
+    type Incident = MysqlDiagnosticIncident;
+
+    fn family(&self) -> MysqlIncidentFamily {
+        match self.after.member {
+            ReplicationMemberIdentity::Galera { .. } => MysqlIncidentFamily::Galera,
+            ReplicationMemberIdentity::MysqlGroup { .. } => MysqlIncidentFamily::Group,
+        }
+    }
+
+    fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+        self.after.reference.is_of(identity)
+    }
+
+    /// It names its row, and no other shows it.
+    fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
+        self.accepts_identity(identity)
+    }
+
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        Some(vec![self.condition.name(), self.after.member.name()])
+    }
+
+    fn recorded_details(&self) -> Vec<Message> {
+        let mut details = self.share_of_the_transactions();
+        details.extend(self.slowness());
+        details
+    }
+}
+
 impl ReplicationMemberInterval {
     pub fn between(
         condition: ReplicationMemberCondition,
@@ -249,8 +336,41 @@ impl ReplicationMemberInterval {
         self.increase().is_some()
     }
 
+    /// How often this member asked the cluster to pause. `None` if the others did.
+    fn pauses_sent(&self) -> Option<u64> {
+        let (ReplicationMemberCounters::Galera { pauses_sent: old, .. }, MemberImpact::FlowControl { .. }) =
+            (&self.before.counters, self.increase()?)
+        else {
+            return None;
+        };
+        let ReplicationMemberCounters::Galera { pauses_sent, .. } = &self.after.counters else { return None };
+        delta((*old)?, (*pauses_sent)?).filter(|times| *times > 0)
+    }
+
+    fn slow_member(&self) -> Option<PartName> {
+        self.pauses_sent()?;
+        let id = self.after.member.name();
+        Some(PartName::new(self.after.name.as_deref().unwrap_or(id)).identified(NativeIdentity::new(id)))
+    }
+
+    /// Why this member is the slow one.
+    fn slowness(&self) -> Vec<Message> {
+        let Some(times) = self.pauses_sent() else { return Vec::new() };
+        let mut said =
+            vec![message!("incident.galera.flow.sent", count = MessageValue::Digits(times.to_string()), n = times)];
+        if let ReplicationMemberCounters::Galera { receive_queue: Some(queue), .. } = &self.after.counters {
+            let queue = queue.get();
+            said.push(message!(
+                "incident.galera.flow.queue",
+                count = MessageValue::Digits(queue.to_string()),
+                n = queue
+            ));
+        }
+        said
+    }
+
     /// Transactions of this member that lost against another one's.
-    pub fn conflicts(&self) -> Option<u64> {
+    fn conflicts(&self) -> Option<u64> {
         match self.increase()? {
             MemberImpact::Galera { certification, aborts, .. } => Some(certification.saturating_add(aborts)),
             MemberImpact::Group { count, .. } => Some(count),
@@ -264,21 +384,21 @@ impl ReplicationMemberInterval {
 }
 
 impl ReplicationMemberInterval {
-    pub fn guidance(&self) -> Message {
+    fn guidance(&self) -> Message {
         match self.condition {
             ReplicationMemberCondition::WriteConflicts => message!("incident.group.writes.action"),
             ReplicationMemberCondition::FlowControl => message!("incident.galera.flow.action"),
         }
     }
 
-    pub fn verification(&self) -> Message {
+    fn verification(&self) -> Message {
         match self.condition {
             ReplicationMemberCondition::WriteConflicts => message!("incident.group.writes.verify"),
             ReplicationMemberCondition::FlowControl => message!("incident.galera.flow.verify"),
         }
     }
 
-    pub fn title(&self) -> Message {
+    fn title(&self) -> Message {
         let (from, until) = (&self.before.observed_from, &self.after.observed_until);
         match self.increase() {
             Some(MemberImpact::Galera { node, certification: n, .. }) if n > 0 => {
@@ -323,7 +443,7 @@ impl ReplicationMemberInterval {
         }
     }
 
-    pub fn recorded_details(&self) -> Vec<Message> {
+    fn share_of_the_transactions(&self) -> Vec<Message> {
         match self.increase() {
             Some(MemberImpact::Galera { certification, aborts, .. }) if certification > 0 && aborts > 0 => {
                 vec![message!(
@@ -348,10 +468,13 @@ pub(crate) fn galera_reading(
         &point.observed_from,
         &point.observed_until,
         ReplicationMemberIdentity::Galera { node: node.into(), cluster: cluster.into() },
+        point.node_name.clone(),
         ReplicationMemberCounters::Galera {
             paused_nanoseconds: point.paused_nanoseconds,
             certification_failures: point.certification_failures,
             applier_aborts: point.applier_aborts,
+            pauses_sent: point.pauses_sent,
+            receive_queue: point.receive_queue,
         },
     )
 }
@@ -370,6 +493,7 @@ pub(crate) fn group_reading(
             channel: stats.channel.clone(),
             view: stats.view_id.clone()?,
         },
+        None,
         ReplicationMemberCounters::MysqlGroup { local_rollbacks: stats.local_rollback? },
     )
 }
@@ -379,6 +503,7 @@ fn checked_reading(
     from: &str,
     until: &str,
     member: ReplicationMemberIdentity,
+    name: Option<String>,
     counters: ReplicationMemberCounters,
 ) -> Option<ReplicationMemberReading> {
     let reading = ReplicationMemberReading {
@@ -386,7 +511,54 @@ fn checked_reading(
         observed_from: from.into(),
         observed_until: until.into(),
         member,
+        name,
         counters,
     };
     reading.is_valid().then_some(reading)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_check_kit::named_parts::named_by;
+    use culprit_protocol::derived_diagnosis::responsibility::{Named, NamedPart};
+
+    /// All nodes count the pause, and only the slow one asks for it.
+    #[test]
+    fn only_a_node_that_asked_for_the_pause_is_the_slow_one() {
+        let saved = include_str!("diagnostic_incident/saved.jsonl").lines().find(|line| line.contains("flow-control"));
+        let saved: serde_json::Value = serde_json::from_str(saved.unwrap()).unwrap();
+        let paused: ReplicationMemberInterval = serde_json::from_value(saved["interval"].clone()).unwrap();
+        let named = |asked: [Option<u64>; 2], change: fn(&mut ReplicationMemberInterval)| {
+            let mut interval = paused.clone();
+            for (reading, asked) in [&mut interval.before, &mut interval.after].into_iter().zip(asked) {
+                let ReplicationMemberCounters::Galera { pauses_sent, .. } = &mut reading.counters else { panic!() };
+                *pauses_sent = asked.map(Counter::new);
+            }
+            change(&mut interval);
+            assert!(interval.is_valid());
+            let details: Vec<_> = interval.recorded_details().iter().map(Message::render).collect();
+            (named_by(ReplicationMemberInterval::KIND.names, &interval), details)
+        };
+        let id = paused.after.member.name();
+        let slow = |name: &str| {
+            let name = PartName::new(name).identified(NativeIdentity::new(id));
+            Named::Part(NamedPart { kind: DerivedPartKind::Member, shown_by: PartEvidence::EngineReported, name })
+        };
+        let nobody = (vec![], vec![]);
+        let asked = "This member asked the cluster at least 7 times to pause, because it applied the changes of the others \
+                     too slowly.";
+        let waiting = "At the end of that time, 230 write sets were waiting on it to be applied.";
+        assert_eq!(named([Some(4), Some(11)], |_| ()), (vec![slow("db-2")], vec![asked.into(), waiting.into()]));
+        assert_eq!(named([Some(4), Some(4)], |_| ()), nobody, "another node asked for it");
+        assert_eq!(named([None, Some(4)], |_| ()), nobody, "nobody knows how often it asked before");
+        let (names, _) = named([Some(4), Some(11)], |interval| interval.after.name = None);
+        assert_eq!(names, [slow(id)], "a node without a name has its number");
+        let unnamed = ReplicationMemberReading { name: Some(String::new()), ..paused.after.clone() };
+        assert!(paused.after.is_valid() && !unnamed.is_valid(), "an empty name would be shown as one");
+        let conflicts = |interval: &mut ReplicationMemberInterval| {
+            interval.condition = ReplicationMemberCondition::WriteConflicts;
+        };
+        assert_eq!(named([Some(4), Some(11)], conflicts), nobody, "a conflict has nothing to do with it");
+    }
 }

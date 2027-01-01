@@ -20,3 +20,5 @@ SELECT i, 1 + i % 2000, CASE WHEN i % 20 = 0 THEN 'pending' ELSE 'complete' END,
 FROM generate_series(1, 20000) i;
 ANALYZE customers;
 ANALYZE orders;
+-- Releases before 2026.1 keep no plans by default. This is what Culprit tells their administrators.
+ALTER ROLE ALL SET yb_pg_stat_plans_track='all';

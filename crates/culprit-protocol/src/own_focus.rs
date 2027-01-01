@@ -84,6 +84,8 @@ pub trait FocusedQuestion: Sized {
         seen: &Self::Request,
         poll: Option<&ActivityFrameEvidence<'_, Self::Request, Source>>,
     ) -> Result<FocusPlan<Self>>;
+    /// Whether its read looks at this request, too. An answer without the trouble of another one says nothing.
+    fn asks_about(&self, request: &ActivityKey) -> bool;
     /// Whether this incident may ask it. The host checks the incident itself.
     fn is_asked_by(&self, incident: &impl AskingIncident<Self::Request, Self::Signal, Self::Answer>) -> bool;
 

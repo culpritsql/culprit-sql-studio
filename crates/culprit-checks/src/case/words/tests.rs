@@ -9,7 +9,7 @@ use culprit_model::{
     identity::NativeActivityIdentity,
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     wait_resources::{ObservedWaitResource, WaitResourceKind},
-    workload::share::{ShareOf, WorkMeasure},
+    workload::share::{ShareOf, StorageUse, WorkMeasure},
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef, TransactionWaitOwner, UnknownWaitOwner,
@@ -198,6 +198,7 @@ fn a_statement_says_what_its_sql_may_be_used_for() {
         let support = vec![DerivedReason { why, relations: relations() }];
         said(&statement(&Statement::Supported { statement: ran.clone(), support }, &of))
     };
+    let used = |work| DerivedStatementSupport::UsedStorage { used: StorageUse { work, own: 2_048.0, listed: 4_096.0 } };
     let supports = [
         DerivedStatementSupport::WritesBlockedObject,
         DerivedStatementSupport::OwnTransaction,
@@ -212,10 +213,15 @@ fn a_statement_says_what_its_sql_may_be_used_for() {
         DerivedStatementSupport::OwnPlan,
         DerivedStatementSupport::MeasuredWork,
         DerivedStatementSupport::FoundByCheck,
+        used(StorageWork::PagesRead),
+        used(StorageWork::LogBytes),
     ];
     let supports = all_differ(supports.map(|reason| Message::from(supported(reason))));
     assert!(supports.iter().all(|text| text.starts_with("This statement may be responsible. ")), "{supports:#?}");
     assert!(supports[5].contains(AT));
+    let read = "It read 2.0K pages from storage in this time. All listed statements together read 4.1K.";
+    let wrote = "It wrote 2.0 KB to the log in this time. All listed statements together wrote 4.0 KB.";
+    assert!(supports[13].contains(read) && supports[14].contains(wrote), "{supports:#?}");
 
     let proven = |proof: DerivedStatementProof| {
         let identity = DerivedStatementIdentity::Native(NativeIdentity::new("0xab"));
@@ -230,6 +236,7 @@ fn a_statement_says_what_its_sql_may_be_used_for() {
         DerivedStatementProof::StatementReservation,
         DerivedStatementProof::StatementTransaction { basis: DerivedLockBasis::ServerListed },
         DerivedStatementProof::StatementTransaction { basis: DerivedLockBasis::ConcludedFromTransaction },
+        DerivedStatementProof::AskedForIt,
     ];
     let proofs = all_differ(proofs.map(|proof| Message::from(responsible(proof))));
     let [work, others @ ..] = &proofs[..] else { panic!("{proofs:?}") };
@@ -726,13 +733,26 @@ fn what_is_responsible_without_being_a_statement_is_named_with_its_proof() {
         DerivedPartKind::SchemaChange,
         DerivedPartKind::Maintenance,
         DerivedPartKind::ServiceLimit,
+        DerivedPartKind::Application,
+        DerivedPartKind::Login,
     ];
     let text = |part: &ResponsiblePart| said(&responsible_part(part, &case));
     let kinds = all_differ(kinds.map(|kind| Message::from(text(&part(kind, DerivedPartProof::EngineReported)))));
     assert!(kinds.iter().all(|text| text.contains("nightly")));
     let limit = part(DerivedPartKind::ServiceLimit, DerivedPartProof::ReachedLimit).at("100").unwrap();
-    assert!(text(&limit).contains("It was 100 at that time."), "{}", text(&limit));
+    let limit = limit.reached("104").unwrap();
+    assert!(text(&limit).contains("It was 100 at that time. 104 of it was in use."), "{}", text(&limit));
     assert!(text(&limit).ends_with("it had reached what it allows."), "{}", text(&limit));
+    let listed = text(&part(DerivedPartKind::Application, DerivedPartProof::Listed { at: AT.into() }));
+    assert!(
+        listed.starts_with("The application nightly is responsible. A list of the server showed it at "),
+        "{listed}"
+    );
+    let likely = |kind| text(&part(kind, DerivedPartProof::Likely));
+    assert_eq!(likely(DerivedPartKind::Login), "The login nightly likely had a part in it.");
+    assert_eq!(likely(DerivedPartKind::Application), "The application nightly likely had a part in it.");
+    assert_eq!(likely(DerivedPartKind::Setting), "Setting nightly likely had a part in it.");
+    assert_eq!(likely(DerivedPartKind::Job), "nightly likely had a part in it.");
     let job = DerivedPartProof::RanAsParticipant { participant: "61".into(), when: vec![DerivedWhen::look(AT)] };
     let job = part(DerivedPartKind::Job, job).on("sales.orders").unwrap();
     assert!(text(&job).ends_with("It concerned sales.orders. Session 61 worked for it."), "{}", text(&job));
@@ -777,4 +797,19 @@ fn a_share_says_what_is_missing_in_its_counts() {
     assert!(one.contains("One row has no usable number for this."), "{one}");
     assert!(three.contains("3 rows have no usable number for this."), "{three}");
     assert!(three.contains("the share can be smaller"), "{three}");
+}
+
+/// The object is what the others waited for, so whoever waited for it was there too. That says nothing about its part.
+#[test]
+fn only_a_contributor_can_have_been_no_more_than_near() {
+    let told = |role, held| {
+        let mut entry = seen(None, [role]);
+        entry.sightings.push(DerivedSighting::new(AT, None, receipt()));
+        said(&part_in_case(&entry.holding(held)))
+    };
+    let there = || DerivedHolding::OnAffectedObject;
+    let near = message!("view.case.role.at_affected_object").render();
+    assert_eq!(told(Role::Contributor, there()), near);
+    assert_eq!(told(Role::Contributor, DerivedHolding::NotMeasured), role_message(Role::Contributor).render());
+    assert_eq!(told(Role::Affected, there()), role_message(Role::Affected).render());
 }

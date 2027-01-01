@@ -98,7 +98,7 @@ async fn a_session_that_ended_keeps_saying_why() {
     ] {
         let server = Server::start(behavior).await;
         let profile = culprit_read::NativeProfileGuard::new(Arc::new(Approved));
-        let approved = culprit_mysql_knowledge::reads::capture::profile::measured::EVERY;
+        let approved = culprit_mysql_knowledge::reads::capture::profile::Approved::EVERY;
         let connector = Connector::new(&ConnectionSpec {
             engine: Some(culprit_mysql_knowledge::ID),
             host: "127.0.0.1".into(),
@@ -306,4 +306,90 @@ async fn a_first_statement_that_was_sent_and_never_answered_may_still_run() {
         assert!(connector.fence.start_work().is_err(), "nothing follows it");
         assert!(server.log().iter().any(|sql| sql.contains("VERSION()")), "{:?}", server.log());
     }
+}
+
+/// The mark only helps to count Culprit's own sessions, but the rest of its line keeps a session from waiting for locks.
+#[tokio::test]
+async fn a_server_that_refuses_the_mark_still_gets_the_limit_for_locks_and_the_read_goes_on() {
+    use crate::{
+        interruptions::{Behavior, TABLE},
+        scripted_server::Server,
+    };
+    let server = Server::start_except(culprit_mysql_knowledge::reads::session::OWN_SESSION, Behavior::Refuse).await;
+    let mut reader = ReadSession::new(connector_to(&server), CollectionBudget::default(), Scope::Server);
+    let rows = reader.read(&format!("SELECT id FROM {TABLE}"), vec![], 1).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    let log = server.log();
+    let limits: Vec<_> = log.iter().filter(|sql| sql.contains("SESSION lock_wait_timeout = 2")).collect();
+    let [marked, plain] = limits.as_slice() else { panic!("{log:?}") };
+    assert!(marked.contains("@culprit_session = 1") && !plain.contains("culprit_session"), "{limits:?}");
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+/// A read of a collector never runs without the lines that protect the server. A person's statement needs only some of them.
+#[tokio::test]
+async fn a_read_ends_at_every_line_of_its_setup_that_the_server_refuses_and_a_person_only_at_a_required_one() {
+    use crate::{
+        interruptions::{Behavior, TABLE},
+        scripted_server::Server,
+    };
+    let sql = format!("SELECT id FROM {TABLE}");
+    for (line, is_required) in [("SESSION TRANSACTION READ ONLY", true), ("innodb_lock_wait_timeout", false)] {
+        for person in [false, true] {
+            let server = Server::start_except(line, Behavior::Refuse).await;
+            let connector = connector_to(&server);
+            let answer = if person {
+                statement(connector, sql.clone(), 1, StatementKind::Read).await.map(drop)
+            } else {
+                ReadSession::new(connector, CollectionBudget::default(), Scope::Server)
+                    .read(&sql, vec![], 1)
+                    .await
+                    .map(drop)
+            };
+            let goes_on = person && !is_required;
+            assert_eq!(answer.is_ok(), goes_on, "{line}, person: {person}, {answer:?}");
+            let was_sent = server.log().iter().any(|sent| sent.contains(TABLE));
+            assert_eq!(was_sent, goes_on, "{line}, person: {person}, {:?}", server.log());
+        }
+    }
+}
+
+/// Only a refusal lets a session go on. After a stop or a time-out nobody waits for it any more, or the server has no time.
+#[tokio::test]
+async fn nothing_follows_a_line_of_the_setup_that_was_stopped_or_took_too_long() {
+    use crate::{
+        interruptions::{Behavior, TABLE},
+        scripted_server::Server,
+    };
+    let mark = culprit_mysql_knowledge::reads::session::OWN_SESSION;
+    for (behavior, stop) in
+        [(Behavior::TimeOut, CollectionStop::TimedOut), (Behavior::RunUntilStopped, CollectionStop::Cancelled)]
+    {
+        let server = Server::start_except(mark, behavior).await;
+        let read = statement(connector_to(&server), format!("SELECT id FROM {TABLE}"), 1, StatementKind::Read);
+        let ended = async {
+            match behavior {
+                Behavior::RunUntilStopped => server.statement_started().await,
+                _ => std::future::pending().await,
+            }
+        };
+        let answer = tokio::time::timeout(Duration::from_secs(5), culprit_read::stoppable(ended, read)).await.unwrap();
+        let error = answer.expect("the statement says itself how it ended").unwrap_err();
+        assert_eq!(CollectionStop::from_error(&error), stop, "{error:?}");
+        let log = server.log();
+        let marked = log.iter().position(|sent| sent.contains(mark)).unwrap();
+        assert!(
+            log[marked + 1..].iter().all(|sent| sent.contains("KILL QUERY") || sent.contains("PROCESSLIST")),
+            "{log:?}"
+        );
+    }
+}
+
+/// The scan asks for the mark by its name, and counts nobody if the sessions set another one.
+#[test]
+fn each_session_sets_the_mark_that_the_scan_counts() {
+    let mark = format!(", @{} = 1", culprit_mysql_knowledge::reads::session::OWN_SESSION);
+    let marked: Vec<_> = crate::connect::SESSION_SETUP.into_iter().filter(|line| line.sql.contains(&mark)).collect();
+    let [line] = marked.as_slice() else { panic!("one line has {mark}") };
+    assert_eq!(line.unmarked.map(str::to_owned), Some(line.sql.replace(&mark, "")));
 }

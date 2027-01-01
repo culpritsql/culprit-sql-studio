@@ -2,8 +2,8 @@
 //! The caller authenticates the page receipt and the original frame independently.
 use super::{PageCapture, holders::PageTaskHolderFocus, writers::PageWaitWriterFocus};
 use crate::request_work::page_waits::{PageWaitObservation, invalid, writers::PageWaitWriterRequest};
-use crate::rights;
-use culprit_model::{ActivityScopeBasis, ObservationBounds, Result, error::SourceRefusal};
+use crate::{request_work::participant::Place, rights};
+use culprit_model::{ObservationBounds, Result, error::SourceRefusal};
 use culprit_protocol::{
     DiagnosticEvidenceRef, SourcePartition,
     activity::{
@@ -27,7 +27,7 @@ where
         let Some(task) = &page.task_wait else { return Ok(FocusPlan::NotRequired) };
         if !page.supports_task_holders(source.target_partition().0) {
             return Ok(FocusPlan::Unavailable(if page.hides_task_page() {
-                Issue::Refused { refusal: SourceRefusal::missing_right(rights::PAGE_OWNER) }
+                Issue::Refused { refusal: SourceRefusal::missing_right(rights::PAGE_OWNER.named) }
             } else {
                 Issue::Unsupported
             }));
@@ -42,7 +42,7 @@ where
             page: reference.clone(),
             address: page.observed_address.ok_or_else(|| culprit_model::locate_error!(invalid()))?,
             task: task.clone(),
-            target: page.target.clone().ok_or_else(|| culprit_model::locate_error!(invalid()))?,
+            target: page.target_known_in(source.target_partition().0).cloned().map(Box::new),
             original_observed_until: page.observed_until.clone(),
         };
         if !focus.matches_page(source, page, reference) || !focus.matches_activity_frame(frame) {
@@ -74,7 +74,8 @@ where
         return Ok(part.unwrap_or(MissingIdentity::Member).into());
     }
     let role = source.observed_role()?;
-    if frame.native().database_writable.is_none() || role.is_none() {
+    // Only a database has a role.
+    if target.database().is_some() && (frame.native().database_writable.is_none() || role.is_none()) {
         return Ok(FocusPlan::Unavailable(Issue::EvidenceUnavailable));
     }
     if frame.context().target != *target
@@ -100,7 +101,7 @@ where
     let Some(page_statement) = page.waiting_statement() else {
         return Ok(MissingIdentity::Statement.into());
     };
-    if original.scope != ActivityScopeBasis::RequestDatabase || page_statement != statement {
+    if !Place::of(target).is_some_and(|place| place.is_of(original)) || page_statement != statement {
         return Err(culprit_model::locate_error!(invalid()));
     }
     Ok(match ActivityRequestFocus::from_original(frame.source(), original, parent)? {
@@ -133,7 +134,7 @@ where
             || frame.context().target != participant.target
             || frame.context().partition != participant.partition
             || frame.source_name() != participant.source
-            || frame.native().epoch.as_ref() != Some(&participant.epoch)
+            || frame.native().epoch != participant.epoch
             || frame.native().database_writable != participant.database_writable
             || frame.native().at != participant.original_observed_at
         {

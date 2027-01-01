@@ -13,6 +13,7 @@ use ts_rs::TS;
 pub mod list;
 mod object;
 mod own_lock;
+pub mod waited;
 pub use object::{
     MssqlLockTransaction, MssqlObjectLockAvailability, MssqlObjectLockBlocker, MssqlObjectLockMode,
     MssqlObjectLockPoint, MssqlObjectLockResource, MssqlObjectLockWaitEdge,

@@ -1,4 +1,4 @@
-use super::{has_room_for, of_finding, of_recorded_work};
+use super::{RowsOfFinding, has_room_for, of_a_record, of_finding, of_recorded_work};
 use crate::{
     blocking::made_up_engine::{self, ANYBODY},
     case::{CaseExplanation, JudgedExplanation, Originals, Role, Status, words},
@@ -6,6 +6,7 @@ use crate::{
     work_share::{WorkShareDiagnosis, room::make_room},
 };
 use culprit_check_kit::{
+    own_conditions::MeantStatement,
     share_score,
     test_support::{ScanFixture, findings, unworded_finding},
     who,
@@ -16,6 +17,7 @@ use culprit_model::{
     finding::{Confidence, Finding, FindingLockWait, QueryPart, Subject, SubjectKind},
     i18n::Message,
     plan::{DefinitionPayload, digest},
+    request_code::NameLookup,
     workload::{
         RecordedTotals, RecordedWaits,
         family::{FamilyBasis, RecordedWork, StatementFamily, WorkExtent},
@@ -110,7 +112,7 @@ fn hour() -> DerivedWhen {
 }
 
 fn judged(finding: &Finding, text: Option<DefinedQuery>) -> DerivedCase {
-    of_finding(finding, &finding.facts, text, Some(measured()), &hour(), ANYBODY, &[]).unwrap()
+    of_finding(finding, &finding.facts, RowsOfFinding::of_one(text, Some(measured())), &hour(), ANYBODY, &[]).unwrap()
 }
 
 fn only(case: &DerivedCase) -> (Vec<Role>, &Statement) {
@@ -168,6 +170,39 @@ fn a_statement_with_most_of_the_run_time_is_named_with_its_sql_its_queries_and_b
     }
 }
 
+#[test]
+fn a_statement_in_a_procedure_names_it_or_says_which_right_shows_its_name() {
+    let words = |change: fn(&mut StatementFamily)| {
+        let case = judged(&insert(change), Some(definition("41")));
+        said(&words::in_history(only(&case).1.statement().history.as_ref().unwrap()))
+    };
+    let named = words(|family| family.members[1].object = Some("app.add_order".into()));
+    assert!(named.contains(" It is in app.add_order.") && !named.contains("shows it"), "{named}");
+    let hidden = words(|family| {
+        for member in &mut family.members {
+            let command = format!("NAME OF {}", member.query.query_id);
+            member.object_lookup = Some(NameLookup { command, permission: "SEE NAMES".into() });
+        }
+    });
+    let once = "Query 41 is in a procedure or another module whose name wasn't read. \
+                NAME OF 41 shows it to a login with the right SEE NAMES.";
+    assert!(hidden.contains(once) && hidden.matches("shows it").count() == 1, "{hidden}");
+    assert!(!hidden.contains("It is in"), "{hidden}");
+    let neither = words(|_| ());
+    assert!(!neither.contains("It is in") && !neither.contains("shows it"), "{neither}");
+}
+
+#[test]
+fn the_log_of_a_server_can_show_who_asked_for_what_is_wrong() {
+    let identity = NativeQueryIdentity { query_id: "41".into(), qualifiers: Default::default() };
+    let text = Some((0, definition("41").sql));
+    let named = MeantStatement { identity, part: QueryPart::AskedForIt, text };
+    let asked = of_a_record(named, measured(), None, None, DerivedWhen::look("2026-01-02T03:04:05Z")).unwrap();
+    assert_eq!(asked.all_roles().into_iter().collect::<Vec<_>>(), [Role::Contributor]);
+    let [Statement::Responsible { statement }] = &asked.statements[..] else { panic!("{asked:?}") };
+    assert_eq!(statement.proof(), &DerivedStatementProof::AskedForIt);
+}
+
 /// Such a server has no history of its queries. It lists their texts in another read.
 #[test]
 fn a_statement_whose_server_only_counts_is_named_with_the_text_of_another_read() {
@@ -178,7 +213,7 @@ fn a_statement_whose_server_only_counts_is_named_with_the_text_of_another_read()
     let text = DefinedQuery { reference: listed.clone(), ..definition("41") };
     let judged = |text: Option<DefinedQuery>| {
         let measured = Some(measured.clone());
-        of_finding(&finding, &finding.facts, text, measured, &hour(), ANYBODY, &[]).unwrap()
+        of_finding(&finding, &finding.facts, RowsOfFinding::of_one(text, measured), &hour(), ANYBODY, &[]).unwrap()
     };
     let named = judged(Some(text));
     let (roles, statement) = only(&named);
@@ -319,6 +354,19 @@ fn a_statement_with_many_plans_lists_fewer_of_them_and_keeps_its_text() {
     assert_eq!(incident.explanation.participants, judged(&finding, Some(definition("41"))).participants);
 }
 
+/// Some servers have the text in the record itself. Then the incident lists that row once.
+#[test]
+fn a_recorded_statement_lists_the_row_of_its_text_beside_its_record() {
+    let evidence = |text_in: DiagnosticEvidenceRef| {
+        let DefinedQuery { identity, sql, .. } = definition("41");
+        let named = MeantStatement { identity, part: QueryPart::HadTheTrouble, text: Some((0, sql)) };
+        of_a_record(named, measured(), Some(text_in), None, hour()).unwrap().evidence
+    };
+    let another = definition("41").reference;
+    assert_eq!(evidence(another.clone()), [measured(), another]);
+    assert_eq!(evidence(measured()), [measured()]);
+}
+
 /// The lock-time check looks at the waits, whatever part of the time they are.
 #[test]
 fn a_finding_about_lock_waits_never_blames_the_statement_that_waited() {
@@ -369,7 +417,15 @@ fn a_query_that_a_check_names_for_something_else_than_its_work_is_only_what_the_
 fn a_query_whose_own_work_was_measured_is_confirmed_without_the_rest_of_its_statement() {
     let mut finding = about(SubjectKind::Query, "41");
     let judged_as = |finding: &Finding, measured: Option<DiagnosticEvidenceRef>| {
-        of_finding(finding, &finding.facts, Some(counted("41")), measured, &hour(), who::HEAVY_STATEMENT, &[]).unwrap()
+        of_finding(
+            finding,
+            &finding.facts,
+            RowsOfFinding::of_one(Some(counted("41")), measured),
+            &hour(),
+            who::HEAVY_STATEMENT,
+            &[],
+        )
+        .unwrap()
     };
     finding.facts.query_part = Some(QueryPart::DidTheWork { basis: FamilyBasis::VerifiedDefinition });
     let case = judged_as(&finding, Some(measured()));
@@ -404,17 +460,30 @@ fn a_query_whose_own_work_was_measured_is_confirmed_without_the_rest_of_its_stat
 fn a_statement_that_a_finding_about_something_else_names_is_shown_and_not_blamed() {
     for kind in [SubjectKind::Table, SubjectKind::Index, SubjectKind::Database, SubjectKind::Setting] {
         let finding = Finding { confidence: Confidence::High, ..about(kind, "app.orders") };
-        let case =
-            of_finding(&finding, &finding.facts, Some(counted("41")), Some(measured()), &hour(), ANYBODY, &[]).unwrap();
+        let case = of_finding(
+            &finding,
+            &finding.facts,
+            RowsOfFinding::of_one(Some(counted("41")), Some(measured())),
+            &hour(),
+            ANYBODY,
+            &[],
+        )
+        .unwrap();
         let (roles, known) = only(&case);
         assert_eq!((case.status, roles), (Status::Unestablished, vec![Role::Affected]), "{kind:?}");
         let Statement::Suffered { statement } = known else { panic!("{known:?}") };
         assert_eq!(statement.sql, counted("41").sql);
         assert_eq!(case.participants.entries[0].evidence, [counted("41").reference], "only the row that has its text");
         let of_its_subject = Responsibility::ItsSubject;
-        let case =
-            of_finding(&finding, &finding.facts, Some(counted("41")), Some(measured()), &hour(), of_its_subject, &[])
-                .unwrap();
+        let case = of_finding(
+            &finding,
+            &finding.facts,
+            RowsOfFinding::of_one(Some(counted("41")), Some(measured())),
+            &hour(),
+            of_its_subject,
+            &[],
+        )
+        .unwrap();
         assert!(case.confidence.reasons.is_empty(), "nobody asked who is responsible");
     }
 }
@@ -423,7 +492,7 @@ fn a_statement_that_a_finding_about_something_else_names_is_shown_and_not_blamed
 fn a_setting_is_responsible_only_by_its_own_row_and_with_high_confidence() {
     let setting = |confidence, read: DiagnosticEvidenceRef| {
         let finding = Finding { confidence, ..about(SubjectKind::Setting, "work_memory") };
-        of_finding(&finding, &finding.facts, None, Some(read), &hour(), ANYBODY, &[]).unwrap()
+        of_finding(&finding, &finding.facts, RowsOfFinding::of_one(None, Some(read)), &hour(), ANYBODY, &[]).unwrap()
     };
     let own = || {
         let key = NativeRecordIdentity::Setting {
@@ -440,7 +509,15 @@ fn a_setting_is_responsible_only_by_its_own_row_and_with_high_confidence() {
     assert!(setting(Confidence::Medium, own()).participants.is_empty());
     assert!(setting(Confidence::High, measured()).participants.is_empty());
     let finding = Finding { confidence: Confidence::High, ..about(SubjectKind::Setting, "work_memory") };
-    let slowed = of_finding(&finding, &finding.facts, Some(counted("41")), Some(own()), &hour(), ANYBODY, &[]).unwrap();
+    let slowed = of_finding(
+        &finding,
+        &finding.facts,
+        RowsOfFinding::of_one(Some(counted("41")), Some(own())),
+        &hour(),
+        ANYBODY,
+        &[],
+    )
+    .unwrap();
     assert_eq!(slowed.status, Status::PartConfirmed, "also if it says which statement had the trouble");
     assert!(matches!(only(&slowed), (_, Statement::Suffered { .. })));
 }
@@ -455,8 +532,36 @@ fn a_statement_without_its_text_is_still_named_by_its_hash_and_its_queries() {
         if family.members.len() == 2 && family.id.label() == "0A"));
     // Without any row that measured it, nothing can be shown as evidence.
     let finding = insert(|_| {});
-    let unlinked = of_finding(&finding, &finding.facts, Some(definition("41")), None, &hour(), ANYBODY, &[]).unwrap();
+    let unlinked = of_finding(
+        &finding,
+        &finding.facts,
+        RowsOfFinding::of_one(Some(definition("41")), None),
+        &hour(),
+        ANYBODY,
+        &[],
+    )
+    .unwrap();
     assert!(unlinked.participants.is_empty() && unlinked.impact.shares.len() == 1);
+}
+
+/// A log of finished queries has the text in the row with the numbers. A row of counters has none, so nothing takes one
+/// from it.
+#[test]
+fn a_statement_can_have_its_text_in_the_row_that_measured_it() {
+    let finding = insert(|_| {});
+    let text = counted("41");
+    let row = text.reference.clone();
+    let rows = RowsOfFinding::of_one(Some(text), Some(row.clone()));
+    let logged = of_finding(&finding, &finding.facts, rows, &hour(), ANYBODY, &[]).unwrap();
+    assert_eq!(logged.first_whole_sql(), Some(INSERT));
+    let (_, known) = only(&logged);
+    let Some(DerivedHistoryMatch::Recorded { evidence, .. }) = &known.statement().history else { panic!("{known:?}") };
+    assert_eq!(evidence.as_slice(), [row]);
+    let saved = serde_json::to_string(&logged).unwrap();
+    assert_eq!(serde_json::from_str::<DerivedCase>(&saved).unwrap(), logged);
+    let says_it = r#","has_its_text":true"#;
+    assert_eq!(saved.matches(says_it).count(), 1);
+    assert!(serde_json::from_str::<DerivedCase>(&saved.replace(says_it, "")).is_err(), "nothing defines the text");
 }
 
 #[test]

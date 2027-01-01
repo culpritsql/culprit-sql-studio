@@ -19,4 +19,8 @@ client: ActivityClient | null,
 /**
  * The event's captured sql_text action, not the statement that acquired a resource or caused this event.
  */
-statement: DefinitionPayload, };
+statement: DefinitionPayload, 
+/**
+ * Another record of the same deadlock opens the incident: its graph, or the deadlock history of the same server.
+ */
+is_told_elsewhere?: boolean, };

@@ -13,7 +13,7 @@ use culprit_protocol::SourceShutdown;
 #[tokio::test]
 async fn component_allocations_are_exact_shared_gauges_without_query_ownership_or_pointer_export() {
     let mut reader = FakeRead::new(vec![Ok(vec![row()])]);
-    let samples = read(&mut reader, 20).await.unwrap();
+    let samples = read(&mut reader, 20).await.unwrap().largest;
     let sample = &samples[0];
     assert_eq!(sample.identity.id, "CACHESTORE_SQLCP");
     assert_eq!(sample.properties["name"], "SQL Plans");
@@ -37,11 +37,14 @@ async fn component_allocations_are_exact_shared_gauges_without_query_ownership_o
     // The key of the table is the key of the groups, so the server has nothing to sort. This read also runs while query
     // memory is short.
     assert!(sql.contains("PRIMARY KEY(type_key,name_key,memory_node_id,clerk)"), "{sql}");
-    assert!(sql.contains("OPTION(MAXDOP 1,OPTIMIZE FOR(@every=1))"), "for more rows the server sorts what it inserts");
+    assert!(sql.contains("PRIMARY KEY(pages DESC,place)") && sql.contains("ORDER BY pages DESC,place"), "{sql}");
+    assert!(sql.contains("OPTION(ORDER GROUP,MAXDOP 1,OPTIMIZE FOR(@every=1))"), "a hash would take query memory");
+    let of_one_row = sql.matches("OPTIMIZE FOR(@every=1)").count();
+    assert_eq!(of_one_row, sql.matches("INSERT @").count(), "for more rows the server sorts what it inserts");
     assert!(
         !sql.contains("memory_clerk_address") && !sql.contains("sys.dm_os_memory_objects") && !sql.contains("DBCC")
     );
-    assert_eq!(reader.calls[0].limit, 21);
+    assert_eq!(reader.calls[0].limit, 20);
 }
 
 #[test]
@@ -91,16 +94,17 @@ async fn malformed_overflowed_and_permission_denied_reads_never_publish_partial_
         ("clerk_count", Val::Null),
         ("clerk_count", Val::Text("0".into())),
     ] {
-        let other = replace(&row(), &[("name", Val::Text("Another component".into()))]);
-        let mut reader = FakeRead::new(vec![Ok(vec![row(), replace(&other, &[change])])]);
+        let first = replace(&row(), &[("all_groups", Val::Int(2))]);
+        let other = replace(&first, &[("name", Val::Text("Another component".into()))]);
+        let mut reader = FakeRead::new(vec![Ok(vec![first, replace(&other, &[change])])]);
         assert!(read(&mut reader, 20).await.is_err());
         assert_eq!(reader.calls.len(), 1);
     }
-    let mut reader = FakeRead::new(vec![Ok(vec![row(), row()])]);
-    assert_eq!(CollectionStop::from_error(&read(&mut reader, 1).await.unwrap_err()), CollectionStop::RowLimit);
-    assert_eq!(reader.calls[0].limit, 2);
-    let mut reader = FakeRead::new(vec![Ok(vec![row(), row()])]);
-    assert!(read(&mut reader, 20).await.is_err(), "duplicate native groups cannot become separate owners");
+    for (all, wrong) in [(2, "duplicate native groups cannot become separate owners"), (0, "fewer than it shows")] {
+        let row = replace(&row(), &[("all_groups", Val::Int(all))]);
+        let mut reader = FakeRead::new(vec![Ok(vec![row.clone(); all.max(1) as usize])]);
+        assert!(read(&mut reader, 20).await.is_err(), "{wrong}");
+    }
     let mut reader = FakeRead::new(vec![Err(Error::new(ErrorCode::PermissionDenied, "fixture denied").into())]);
     assert_eq!(read(&mut reader, 20).await.unwrap_err().code, ErrorCode::PermissionDenied);
     assert_eq!(reader.calls.len(), 1);
@@ -115,6 +119,14 @@ async fn malformed_overflowed_and_permission_denied_reads_never_publish_partial_
         CollectionStop::SourceUnavailable,
         "a running engine must not publish an absent clerk view as healthy zero memory"
     );
+}
+
+#[tokio::test]
+async fn a_list_without_room_for_all_groups_has_the_largest_and_says_how_many_there_are() {
+    let largest = replace(&row(), &[("all_groups", Val::Int(600))]);
+    let mut reader = FakeRead::new(vec![Ok(vec![largest])]);
+    let clerks = read(&mut reader, 1).await.unwrap();
+    assert_eq!((clerks.largest.len(), clerks.all, reader.calls[0].limit), (1, 600, 1));
 }
 
 #[tokio::test]

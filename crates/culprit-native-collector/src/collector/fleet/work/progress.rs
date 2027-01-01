@@ -1,10 +1,12 @@
 //! Decide progress from the exact journaled request and a settled scheduled capture.
 //! Query history has its own discovery cursor and interval receipts.
 
-use super::{Checkpoint, Job, OtherDatabase, Outcome, Retained, parse_time, state_failed};
+use super::{CaptureResult, Checkpoint, Job, OtherDatabase, Outcome, Retained, parse_time, state_failed};
 use chrono::{DateTime, Utc};
 use culprit_core::telemetry::{CollectionManifest, CollectionRequest, CollectionSelection, TelemetryCollection};
-use culprit_model::{CaptureIdentity, Error, Result, error_detail::CollectionStop, locate_error, plan::digest};
+use culprit_model::{
+    CaptureIdentity, Error, Result, error::ErrorDiagnostic, error_detail::CollectionStop, locate_error, plan::digest,
+};
 use culprit_protocol::{CollectionStatus, FleetGap, FleetGapReason, TelemetryRange};
 
 pub(super) struct Progress {
@@ -57,8 +59,8 @@ enum Action {
 }
 
 impl Checkpoint {
-    /// A source that refused a read for its load has read nothing. So the window isn't bound to that request, and the next
-    /// one also covers the time since then. Says whether there was such a window.
+    /// A source that refused a read for its load, or that doesn't have what it asks for, has read nothing. So the window
+    /// isn't bound to that request, and the next one also covers the time since then. Says whether there was such a window.
     pub(super) fn reopen_window(&mut self) -> bool {
         let is_window = self.pending.as_ref().is_some_and(|request| history_window(request).is_some());
         if is_window {
@@ -70,9 +72,10 @@ impl Checkpoint {
     pub(super) fn after_capture(
         mut self,
         job: &Job,
-        manifest: &CollectionManifest,
+        capture: &CaptureResult,
         now: DateTime<Utc>,
     ) -> std::result::Result<Progress, Refusal> {
+        let manifest = &capture.manifest;
         let request = self.pending.clone().ok_or_else(|| Refusal::Checkpoint(locate_error!(state_failed())))?;
         let action = admit(&request, manifest).map_err(Refusal::Capture)?;
         if let Some(source) = &manifest.description
@@ -83,7 +86,7 @@ impl Checkpoint {
         let is_refused = matches!(
             manifest.status,
             CollectionStatus::Incomplete(CollectionStop::Pressure | CollectionStop::PressureUnavailable)
-        );
+        ) || capture.diagnostic.as_deref().is_some_and(ErrorDiagnostic::is_not_offered);
         if is_refused && self.reopen_window() {
             return Ok(Progress {
                 next: self,
@@ -119,11 +122,13 @@ impl Checkpoint {
                     Some(events) => events.retained_from.as_deref(),
                     None => retained.as_ref().map(|retained| retained.begins.as_str()),
                 };
+                // A gap is on the same clock as the events beside it.
+                let (from, end) = events.map_or((from, until), |events| (&events.from, &events.until));
                 let mut read_until = until.to_owned();
                 if action == Action::NativeRetention || events.is_some() && begins.is_some() {
                     // An event can reach its source late. So a part that was read before may still have lost some.
                     let read = if events.is_some() { None } else { self.last_until.as_deref() };
-                    let (start, end) = lost(from, until, read, begins).map_err(Refusal::Checkpoint)?;
+                    let (start, end) = lost(from, end, read, begins).map_err(Refusal::Checkpoint)?;
                     let end = end.to_rfc3339();
                     if start.to_rfc3339() != end {
                         let part = |from| TelemetryRange::TimeWindow { from, until: end.clone() };
@@ -141,9 +146,12 @@ impl Checkpoint {
                 }
                 if let Some(events) = events {
                     self.events = events.next.clone();
-                    if let Some(stopped) = &events.read_until {
-                        read_until = self.furthest(stopped).map_err(Refusal::Capture)?;
-                    }
+                    // The server can be ahead of this clock, or behind it. The next window begins at the earlier one of the two:
+                    // what comes twice then is known by its ID, and nothing is left out.
+                    let stopped = events.read_until.as_ref().unwrap_or(&events.until);
+                    let stopped = parse_time(stopped).map_err(Refusal::Capture)?;
+                    let asked = parse_time(until).map_err(Refusal::Checkpoint)?;
+                    read_until = self.furthest(stopped.min(asked)).map_err(Refusal::Capture)?;
                 }
                 self.last_until = Some(read_until);
                 self.retained = retained;
@@ -155,8 +163,7 @@ impl Checkpoint {
     }
 
     /// A window begins before the end of the last one, so a read that stopped early can end before it too.
-    fn furthest(&self, stopped: &str) -> Result<String> {
-        let mut read_until = parse_time(stopped)?;
+    fn furthest(&self, mut read_until: DateTime<Utc>) -> Result<String> {
         if let Some(before) = &self.last_until {
             read_until = read_until.max(parse_time(before)?);
         }

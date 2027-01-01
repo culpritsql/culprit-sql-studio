@@ -30,11 +30,24 @@ impl ReadSource {
     }
 }
 
+/// What the answer has to have in common with the report that it explains. It decides whether a server that hides its start
+/// can answer, because nobody knows then whether it was started again in between.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SameAs {
+    /// The run of the server. Its tasks, memory and counters begin again with the next one.
+    Run,
+    /// The request. No other run has its session again, with the same number and the same time of login.
+    Request,
+    /// The database. It keeps these rows when its server is started again.
+    Database,
+}
+
 #[derive(Clone, Copy)]
 pub struct ReadPolicy {
     /// Stable observation order on disk. A native preference can change admission order only.
     pub order: usize,
     pub authority: ReadAuthority,
+    pub needs_same: SameAs,
     pub source: ReadSource,
     pub needs_live_episode: bool,
     pub prompt: Option<fn() -> Message>,

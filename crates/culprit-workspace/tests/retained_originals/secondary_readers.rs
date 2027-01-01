@@ -20,7 +20,7 @@ fn one_original_reader_requires_a_matching_task_generation_inside_both_replica_c
     assert_eq!(readers[0].observed_from, point.before.as_ref().unwrap().observed_at);
     assert_eq!(readers[0].observed_until, point.after.as_ref().unwrap().observed_at);
 
-    for endpoint in [&mut point.before, &mut point.after] {
+    for endpoint in [&mut point.0.before, &mut point.0.after] {
         let requests = &mut endpoint.as_mut().unwrap().requests;
         let mut other = requests[0].clone();
         other.request_id += 1;

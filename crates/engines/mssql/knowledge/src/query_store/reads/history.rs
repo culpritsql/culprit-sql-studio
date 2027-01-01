@@ -8,21 +8,144 @@ pub mod discovery;
 pub mod fixture;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod state_fixture;
-use super::catalog_sql as sql;
+use super::{catalog_sql as sql, intervals, layout::NativeLayout, page_server::Availability, variants_sql};
+use crate::capture_recipes::{CaptureLimit, Reader, Selects};
 use crate::database_identity::acquisition::DatabaseAcquisition;
+use crate::dataset::PlainSubject;
+use crate::local_source::Detail;
+use crate::query_store::definitions::{LOOKUP_RIGHT, OBJECT_LOOKUP, OBJECT_NAME};
 use crate::query_store::fragment::QueryStoreFragment;
 use crate::query_store::history::{HistoryMetadata, HistoryPage, HistoryRecheck, HistoryRow, ObservedGroups};
+use crate::query_store::{QUERY_STORE, QueryStoreReadMode};
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::reads::Answers;
+use crate::reads::{
+    Cost, DeclaredRecipe, Hidden, Lacking, OnStandby, OwnRead, PartWithRights, ReadId, Recipe, Repeats, WithoutRights,
+};
+use crate::resources::{instance::pressure::instance_pressure_sql, reads::sql as resources};
+use crate::rights;
 use crate::row::{NativeRow, invalid_data as malformed};
+use crate::safety::{Admission, DeclaredSql};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use chrono::{DateTime, Utc};
 use culprit_model::Result;
 use culprit_protocol::query_definitions::hydration::HistoryDefinitions;
 use culprit_protocol::{
-    CollectionBudget, CollectionStop, SourceShutdown, TelemetryStream, wait_semantics::WaitCaptureState,
+    CollectionBudget, CollectionStop, RecipePurpose, SourceShutdown, TelemetryStream, recipes::RecipeSubject,
+    wait_semantics::WaitCaptureState,
 };
 use cursor::Cursor;
 pub use description::settings;
+
+/// What each plan of one interval did and waited for, with the texts of the queries and the plans.
+pub struct QueryHistory;
+
+impl DeclaredRecipe for QueryHistory {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.query-history"),
+        version: 12,
+        purpose: RecipePurpose::Baseline,
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        rights: rights::STATE,
+        without_rights: WithoutRights::Refused,
+        parts: &[PartWithRights {
+            rights: rights::DEFINITION,
+            hides: &[Hidden::Column(OBJECT_NAME)],
+            lacks: &[Lacking::Field(OBJECT_NAME), Lacking::Field(OBJECT_LOOKUP), Lacking::Field(LOOKUP_RIGHT)],
+        }],
+        limit: CaptureLimit::Inclusive(bounded_budget),
+        // An interval with more than 10,000 plans stays a gap: the read ends at its limit, and neither a heavy nor a failing
+        // statement opens an incident from it. The largest size of the measurement is such an interval.
+        cost: Cost::ApprovedUnmeasured(
+            "an interval with very many plans has no complete answer, so its cost isn't known",
+        ),
+        repeats: Repeats::AsForEveryEngine,
+        on_standby: OnStandby::Answers,
+        builtin_safety: true,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Authority),
+            statements: |_, _| Ok(statements()),
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        fixture::recorded::stores()
+    }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "key": { "kind": "duration" }, "average": 1000.0, "maximum": { "value": "1000" } })
+    }
+}
+
+impl OwnRead for QueryHistory {
+    const SELECTS: Selects = Selects::QueryHistory;
+    const SOURCES: &'static [&'static str] = &[QUERY_STORE.name];
+    const READER: Reader = Reader::QueryHistory;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
+}
+
+fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+    CollectionBudget {
+        page_rows: requested.page_rows.min(500),
+        page_bytes: requested.page_bytes.min(8 * 1024 * 1024),
+        total_bytes: requested.total_bytes.min(64 * 1024 * 1024),
+        max_queries: requested.max_queries.min(128),
+        max_pages: requested.max_pages.min(32),
+        max_sql_bytes: requested.max_sql_bytes.min(256 * 1024),
+        max_plan_bytes: requested.max_plan_bytes.min(2 * 1024 * 1024),
+        statement_timeout_ms: requested.statement_timeout_ms.min(1_500),
+        total_timeout_ms: requested.total_timeout_ms.min(15_000),
+        ..requested.clone()
+    }
+}
+
+/// The scheduler finds intervals and fetches definitions under the policy of the history, so their statements are here.
+fn statements() -> Vec<String> {
+    let mut statements = vec![
+        resources::DATABASE.latest(),
+        instance_pressure_sql(),
+        crate::query_store::intervals::CLOCK.to_owned(),
+        intervals::page_sql(false),
+        intervals::page_sql(true),
+        intervals::exact_sql(),
+        sql::options(),
+        sql::MAX_PLAN.to_owned(),
+        sql::REPLICAS.to_owned(),
+    ];
+    statements.extend(sql::definitions::templates());
+    for (partitioned, step) in [
+        (false, sql::HistoryStep::First),
+        (false, sql::HistoryStep::Continue),
+        (true, sql::HistoryStep::First),
+        (true, sql::HistoryStep::Continue),
+    ] {
+        let mut layout = NativeLayout {
+            edition: crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE,
+            tempdb: false,
+            log_bytes: false,
+            page_server_reads: Availability::Unknown,
+            waits: true,
+            variants: variants_sql::Availability::Readable,
+            mode: QueryStoreReadMode::ReadWrite,
+            partitioned,
+        };
+        statements.push(sql::waits(step, &layout));
+        for (tempdb, log_bytes) in [(false, false), (true, false), (false, true), (true, true)] {
+            layout.tempdb = tempdb;
+            layout.log_bytes = log_bytes;
+            for availability in
+                [Availability::Available, Availability::NotApplicable, Availability::Unavailable, Availability::Unknown]
+            {
+                layout.page_server_reads = availability;
+                statements.push(sql::runtime(step, &layout));
+            }
+        }
+    }
+    statements
+}
 
 async fn acquire(session: &mut impl SqlServerSession, host: &str, port: u16) -> Result<DatabaseAcquisition> {
     if let Some(guard) = session.read_binding() {
@@ -30,7 +153,7 @@ async fn acquire(session: &mut impl SqlServerSession, host: &str, port: u16) -> 
     }
     let acquisition = DatabaseAcquisition::read(session, host, port).await?;
     if let Some(guard) = session.read_binding() {
-        guard.bind_native(&acquisition.owner()?, session.connection_generation())?;
+        guard.bind_server(&acquisition.owner()?, acquisition.unplaced().as_ref(), session.connection_generation())?;
     }
     acquisition.admit(session).await?;
     Ok(acquisition)
@@ -45,7 +168,7 @@ async fn recheck_owner(
     let after = acquisition.recheck(session, host, port).await?;
     let completed = acquisition.completed(&after)?;
     if let Some(guard) = session.read_binding() {
-        guard.verify_final(&completed, session.connection_generation())?;
+        guard.verify_server(&completed, after.unplaced().as_ref(), session.connection_generation())?;
     }
     Ok(completed)
 }
@@ -288,9 +411,6 @@ mod description_tests;
 
 #[cfg(test)]
 mod discovery_tests;
-
-#[cfg(test)]
-mod hyperscale_log_components_tests;
 
 #[cfg(test)]
 mod database_counters_tests;

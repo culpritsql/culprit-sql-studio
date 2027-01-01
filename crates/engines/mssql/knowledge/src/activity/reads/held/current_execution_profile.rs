@@ -1,11 +1,14 @@
 //! One bounded request profile on the existing held Activity reader. Errors stop; no profiling is enabled.
 //! https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-exec-query-profiles-transact-sql
+mod declared;
+
 use super::participants::{Check, RequestState};
 use super::{ActivityReader, IdentityDetail, current_request_work as request_work};
 use crate::plan_capture::layout::{Availability, Layout};
 use crate::request_work::execution_profile::{
-    MAX_EXECUTION_PROFILE_ROWS, MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable, MssqlExecutionProfiles,
-    MssqlExecutionProfilesUnavailable, MssqlSelectedWorkers, NativeExecutionFocus, NativeExecutionPoint,
+    ExecutionProfileRead, MAX_EXECUTION_PROFILE_ROWS, MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable,
+    MssqlExecutionProfiles, MssqlExecutionProfilesUnavailable, MssqlSelectedWorkers, NativeExecutionFocus,
+    NativeExecutionPoint,
 };
 use crate::request_work::original::MssqlCurrentRequestWork;
 use crate::request_work::progress::reads as progress;
@@ -19,6 +22,8 @@ use culprit_protocol::request_work::RequestOrigin;
 
 use crate::request_work::execution_profile::projection;
 use crate::request_work::execution_profile::projection::OriginalCacheInputs;
+
+pub use declared::CurrentExecutionProfile;
 
 struct Detail {
     work: Box<MssqlCurrentRequestWork>,
@@ -39,23 +44,24 @@ impl<R: SqlServerSession> ActivityReader<R> {
     pub async fn read_current_execution_profile(
         &mut self,
         focus: &NativeExecutionFocus,
-    ) -> Result<Box<NativeExecutionPoint>> {
+    ) -> Result<ExecutionProfileRead> {
         if self.observed {
             return Err(invalid_data());
         }
         self.observed = true;
         let origin = focus.origin.as_origin();
         let before = Box::new(super::database_context::initial(self).await?);
-        request_work::admit(&before, origin)?;
+        let scope = request_work::admit(&before, origin)?;
         self.options.identity = IdentityDetail::for_native_edition(before.activity.edition);
         let first = Box::new(self.current_work_point(origin.actor, before.activity.writable).await?);
         let observed_at = first.check.at.clone();
         let selected = self.execution_profile_detail(origin, &before, first).await?;
         let after = Box::new(super::database_context::recheck(self, &before).await?);
-        let context = before.completed(&after)?;
-        if !before.same_source(&after) || self.io.connection_generation() != before.connection_generation() {
+        let context = scope.native_context(&before, &after)?;
+        if !before.same_sessions(&after) || self.io.connection_generation() != before.connection_generation() {
             return Err(CollectionStop::SourceChanged.error());
         }
+        let hidden = before.hides(&after, &[], &context.partition)?;
         let (work, statement, workers, profiles, original_inputs, request_query_hash) = match selected.detail {
             Some(detail) => (
                 Some(detail.work),
@@ -91,8 +97,13 @@ impl<R: SqlServerSession> ActivityReader<R> {
             profiles,
             relational_inputs: None,
         });
-        let (operators, inputs) =
-            projection::from_point(&point, request_query_hash.as_deref(), original_inputs, self.io.engine().grammar());
+        let (operators, inputs) = projection::from_point(
+            &point,
+            request_query_hash.as_deref(),
+            original_inputs,
+            &before.activity.database.database,
+            self.io.engine().grammar(),
+        );
         point.relational_inputs = inputs;
         if let MssqlExecutionProfiles::Observed { operators: selected, .. } = &mut point.profiles {
             *selected = operators;
@@ -100,7 +111,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if !point.is_valid() {
             return Err(invalid_data());
         }
-        Ok(point)
+        Ok(ExecutionProfileRead { point, hidden, unread_counts: self.unread_of_record() })
     }
     async fn execution_profile_detail(
         &mut self,
@@ -190,23 +201,21 @@ impl<R: SqlServerSession> ActivityReader<R> {
         self.unread.append(&mut first.unread);
         work.checked_until = after.check.at.clone();
         work.request_plan = first.check.identities(&after.check).and_then(|(_, plan)| plan);
-        let mut statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
-        let (current_plan, original_inputs) = request_work::qualify_cache_inputs(
-            cache_before,
-            cache_after,
-            work.request_plan.as_ref(),
-            &mut statement,
-            self.io.engine(),
-        )?;
-        work.current_plan = current_plan;
-        let original_inputs = original_inputs
-            .filter(|input| projection::original_context_matches(&input.context, first.check.query_hash()));
+        let caches = (cache_before, cache_after);
+        let cached = self.cached_work(caches, recorded, work.request_plan.as_ref()).await?;
+        let statement = cached.statement;
+        work.current_plan = cached.plan;
+        // What the tables and the parameters of a statement are called, only its own database says.
+        let original_inputs = cached.original.filter(|input| {
+            input.context.database_id == owner.database_id
+                && projection::original_context_matches(&input.context, first.check.query_hash())
+        });
         if let Some(original) = &original_inputs {
             let mut bindings = crate::plan_cache::reads::relational_inputs::Bindings::default();
             if !bindings.admit(&original.context)? {
                 return Err(invalid_data());
             }
-            // Independent plan→original SQL-token proof follows both selected payload endpoints.
+            // Independent plan→original SQL-token proof follows both selected payload endpoints and the finished runs.
             // An errored/unconfirmed read returns immediately; final native verification is never skipped.
             bindings.require_verified(&mut self.io).await?;
         }
@@ -241,7 +250,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         })
     }
 }
-pub(crate) fn profile_limit(budget: &culprit_protocol::CollectionBudget) -> usize {
+fn profile_limit(budget: &culprit_protocol::CollectionBudget) -> usize {
     (budget.max_snapshot_rows as usize / 2).min(MAX_EXECUTION_PROFILE_ROWS)
 }
 

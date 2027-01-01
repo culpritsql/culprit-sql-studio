@@ -19,6 +19,12 @@ impl AvailabilityReplicaSample {
         self.is_local.is_some() && self.progress.is_primary.is_some()
     }
 
+    /// Whether the catalog showed the group and the replica, and not only their state.
+    pub fn names_observed(&self) -> bool {
+        self.group.as_ref().is_some_and(|group| group.catalog_observed)
+            && self.replica.as_ref().is_some_and(|replica| replica.catalog_observed)
+    }
+
     pub fn is_local_secondary(&self) -> bool {
         self.is_local == Some(true) && self.progress.is_primary == Some(false)
     }
@@ -96,6 +102,13 @@ impl super::samples::OwnedSample {
             Self::Geo(row) => row.scan_summary(),
             Self::AzureLocal(row) => row.scan_summary(),
             Self::Hyperscale(_) => None,
+        }
+    }
+    /// Only an availability group has names in a catalog that a login may not see.
+    pub fn names_observed(&self) -> bool {
+        match self {
+            Self::Availability(row) => row.names_observed(),
+            Self::Geo(_) | Self::Hyperscale(_) | Self::AzureLocal(_) => true,
         }
     }
     pub fn direction_observed(&self) -> bool {

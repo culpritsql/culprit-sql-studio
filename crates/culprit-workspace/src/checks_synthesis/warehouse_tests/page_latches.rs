@@ -48,7 +48,7 @@ use culprit_model::{
     t,
     time::SourceContinuity,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 #[cfg(test)]
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
@@ -122,7 +122,7 @@ pub(in crate::checks_synthesis) async fn seal_diagnostics(episode: DiagnosticEpi
         input: parent.clone(),
         part: 0,
         parts: 1,
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: if revision.episode.retained_in_checkpoint() { vec![revision.episode.clone()] } else { vec![] },
@@ -389,7 +389,7 @@ async fn synthesize_page_with_waiters(
             partition: act_source.partition.clone(),
             database_writable: Some(true),
             source: act_source.source.clone(),
-            epoch,
+            epoch: Some(epoch),
             original_observed_at: original_at.clone(),
             original: page.request.clone(),
             statement_identity: page.request.statement_identity.clone(),
@@ -590,7 +590,7 @@ async fn synthesize_holders(case: PageTaskHolderCase, seq: u64) -> DerivedDiagno
         parent: Box::new(parent_ref.clone()),
         page: Box::new(page_ref.clone()),
         task: Box::new(focus_clone.task.clone()),
-        database_writable: focus_clone.participant.database_writable.unwrap(),
+        database_writable: focus_clone.participant.database_writable,
     }));
     let mut episode = DiagnosticEpisode::start(
         act_cap.source().diagnostic_scope().unwrap(),

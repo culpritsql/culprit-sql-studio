@@ -2,14 +2,16 @@
 use super::*;
 use crate::{
     CollectionTarget, SourcePartition,
+    blocking::{CaseLink, KnownBy},
     diagnostic_revision::HistoryOf,
+    replication_pressure::ReplicationPressurePoint,
     source_read::tests::{
         at,
-        episode::{Episode, Never, Signal, evidence},
+        episode::{Episode, Never, REQUEST, Signal, evidence},
         incident,
     },
 };
-use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_model::{Counter, Digest, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 
 /// One member of the database, in the run with this name.
 fn run(member: Option<&str>, epoch: &str) -> DiagnosticScope<Never> {
@@ -58,7 +60,9 @@ fn a_restart_ends_what_lived_in_the_process_when_the_server_started() {
     assert_eq!(ended(&disk, &next, Some(7)), None, "it is still there");
     assert!(disk.is_known_in(&next) && !waits.is_known_in(&next), "only this one can be seen again");
     assert!(!disk.is_known_in(&run(Some("two"), "next run")), "another server says nothing about it");
-    for moment in [Signal::OneCapture, Signal::Moment] {
+    let seen_by_read = seen_until(Signal::SeenByRead, 5);
+    assert_eq!(ended(&seen_by_read, &next, Some(7)), Some(at(7)), "its request lived there, too");
+    for moment in [Signal::Moment, Signal::LostMoment] {
         assert_eq!(ended(&seen_until(moment, 5), &next, Some(7)), None, "nothing goes on that could end: {moment:?}");
     }
 }
@@ -84,6 +88,35 @@ fn a_read_that_saw_the_trouble_cannot_prove_its_end() {
     for seen in [&waits.first, &waits.latest] {
         assert_eq!(waits.ended_by_new_process(&next, &seen.capture_ref(), &at(8), Some(&at(7))), None, "{seen:?}");
     }
+}
+
+/// The poll can't show the trouble, but it shows whether its request is still there. A read of the other kind can end it,
+/// too.
+#[test]
+fn what_only_a_later_read_shows_ends_with_a_poll_or_with_a_read_like_the_first() {
+    let open = seen_until(Signal::SeenByRead, 5);
+    assert_eq!(open.opened_in(), &*REQUEST);
+    let polled = |name: &str, number| DiagnosticCaptureRef {
+        source_scope_id: REQUEST.source_scope_id.clone(),
+        ..read(name, number).capture_ref()
+    };
+    let is_over = |capture| {
+        let mut over = open.clone();
+        let proof = DiagnosticRecoveryProof::CompleteScope { capture };
+        over.mark_absent(Miss::Over(proof), &at(20), |_, _| false).unwrap();
+        over.recovery_is_consistent()
+    };
+    assert!(is_over(polled("later poll", 3)) && is_over(read("later read", 3).capture_ref()));
+    assert!(!is_over(REQUEST.capture_ref()), "that poll shows the request");
+    assert!(!is_over(open.first.capture_ref()) && !is_over(open.latest.capture_ref()));
+    let of_another = Digest::sha256(b"another server").into_string();
+    assert!(!is_over(DiagnosticCaptureRef { source_scope_id: of_another, ..polled("later poll", 3) }));
+
+    let mut seen_again = open.clone();
+    seen_again.observe(&at(9), &read("again", 4)).unwrap();
+    assert_eq!((seen_again.lifecycle, seen_again.last_seen_at), (DiagnosticLifecycle::Uncertain, at(9)));
+    let waits = seen_until(Signal::Waits, 5);
+    assert_eq!((waits.opened_in(), waits.lifecycle), (&waits.first, DiagnosticLifecycle::Active));
 }
 
 /// One copy of the database, which says whether it's the only one that takes writes.
@@ -189,4 +222,72 @@ fn the_next_run_is_asked_only_about_what_outlives_the_one_before() {
     assert!(waits.can_ask_who_waits(&waits.scope, "another poll") && !waits.can_ask_who_waits(&next, poll));
     assert!(disk.can_ask_who_waits(&next, poll) && !disk.can_ask_who_waits(&other, poll));
     assert!(!disk.can_ask_who_waits(&next, "another poll"), "the new run hasn't shown it yet");
+}
+
+/// The question goes to the run that showed the trouble last. Without it, an incident about a full disk asks nothing more
+/// after a restart, and its page stays as it was before.
+#[test]
+fn an_incident_asks_about_a_request_of_its_own_poll_and_of_the_next_run_if_it_goes_on_there() {
+    let shown_by = |scope: &DiagnosticScope<Never>, row: &DiagnosticEvidenceRef, minute| ActivityRequestFocus {
+        parent: row.clone(),
+        target: scope.target.clone(),
+        partition: scope.partition.clone(),
+        database_writable: Some(true),
+        source: scope.source.clone(),
+        epoch: scope.native_epoch.clone(),
+        original_observed_at: at(minute).as_str().into(),
+        original: (),
+        statement_identity: None,
+    };
+    let next = run(Some("one"), "next run");
+    for (signal, goes_on) in [(Signal::Waits, false), (Signal::Listed, true)] {
+        let open = seen_until(signal, 5);
+        assert!(open.matches_request_source(&shown_by(&open.scope, &open.latest, 5)), "{signal:?}: its own poll");
+        let mut row = open.latest.clone();
+        row.source_scope_id = next.receipt_scope_id().unwrap();
+        let after = HistoryOf::<Episode> { latest: row.clone(), ..open.clone() };
+        assert_eq!(after.matches_request_source(&shown_by(&next, &row, 5)), goes_on, "{signal:?}: the next run's");
+    }
+}
+
+/// Until somebody reads the server itself, a database tells about its shortage. Then the server's own incident goes on with it.
+#[test]
+fn an_incident_goes_on_at_the_server_only_in_the_one_that_the_server_has() {
+    let ends = |signal: Signal, known_by: Option<KnownBy>, minute: u32| {
+        let other = known_by.map(|known_by| CaseLink { id: "a".repeat(64), first_seen_at: at(1), known_by });
+        let open = HistoryOf::<Episode> { goes_on_in: other, ..seen_until(signal, 5) };
+        let capture = DiagnosticCaptureRef {
+            source_scope_id: open.first.source_scope_id.clone(),
+            ..read("next", 3).capture_ref()
+        };
+        open.accepts_recovery(&DiagnosticRecoveryProof::GoesOnAtTheServer { capture, observed_at: at(minute) })
+    };
+    assert!(ends(Signal::Behind, Some(KnownBy::Server), 8));
+    assert!(!ends(Signal::Behind, Some(KnownBy::Server), 4), "it was seen in the database after that");
+    assert!(!ends(Signal::Behind, None, 8), "nobody knows where it goes on");
+    assert!(!ends(Signal::Behind, Some(KnownBy::Name), 8), "that one is about a lock");
+    assert!(
+        !ends(Signal::Waits, Some(KnownBy::Server), 8),
+        "the server has no incident about a trouble of this database"
+    );
+}
+
+#[test]
+fn a_replica_has_caught_up_when_a_later_read_of_the_same_run_shows_it_where_it_was() {
+    let behind = seen_until(Signal::Behind, 5);
+    let ends = |open: &HistoryOf<Episode>, value: u64, minute: u32| {
+        let reference = read("next", 3);
+        let reference = DiagnosticEvidenceRef { source_scope_id: open.first.source_scope_id.clone(), ..reference };
+        open.accepts_recovery(&DiagnosticRecoveryProof::ReplicationGaugeReturned {
+            capture: reference.capture_ref(),
+            observed_at: at(minute),
+            point: Box::new(ReplicationPressurePoint { reference, value: Counter::new(value) }),
+        })
+    };
+    assert!(ends(&behind, 10, 8));
+    assert!(!ends(&behind, 11, 8), "it's still behind");
+    assert!(!ends(&behind, 10, 4), "it was behind after that");
+    let mut unknown = behind;
+    unknown.scope.native_epoch = None;
+    assert!(!ends(&unknown, 10, 8), "nobody knows which run of the server this is");
 }

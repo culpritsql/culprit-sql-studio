@@ -1,5 +1,5 @@
 use crate::resources::pool::fixture::identity_row;
-use crate::row::{NativeRow, Val};
+use crate::row::{NativeRow, Val, replace};
 
 pub fn row(at: &str) -> NativeRow {
     NativeRow::of(&[
@@ -31,6 +31,28 @@ pub fn settings_member(at: &str) -> NativeRow {
             ("observed_at", Val::Text(at.into())),
         ],
     )
+}
+
+/// The load of a quiet pool, at one point.
+pub fn pressure(at: &str) -> NativeRow {
+    let quiet = ["avg_cpu_percent", "avg_instance_cpu_percent", "avg_data_io_percent", "avg_log_write_percent"];
+    let load = replace(&row(at), &quiet.map(|name| (name, Val::Float(10.0))));
+    let at = [("observed_at", Val::Text(at.into()))];
+    NativeRow::new(load.columns().map(|(name, value)| (name, value.clone())).chain(at))
+}
+
+/// The same with what a read of the pool's present state asks about its member.
+pub fn current_member(at: &str) -> NativeRow {
+    let row = settings_member(at);
+    let extra = [
+        ("selected_database_id", Val::Int(7)),
+        ("database_id", Val::Int(7)),
+        ("pool_engine_edition", Val::Int(5)),
+        ("native_tier", Val::Text("General Purpose".into())),
+        ("server_performance_state", Val::Int(1)),
+        ("metadata_visibility", Val::Int(1)),
+    ];
+    NativeRow::new(row.columns().map(|(name, value)| (name, value.clone())).chain(extra))
 }
 
 pub fn settings_point(at: &str) -> NativeRow {
@@ -67,5 +89,18 @@ pub fn settings_layout() -> Vec<NativeRow> {
 
 /// What SQL Server says about the start of the process that serves the pool, if the login may see it.
 pub fn process_start(visible: bool) -> NativeRow {
-    NativeRow::of(&crate::activity::reads::held::database_context::fixture::epoch_fields(visible))
+    let start = crate::activity::reads::held::database_context::fixture::epoch_fields(visible);
+    NativeRow::new(start.into_iter().chain([("replica_id", Val::Null)]))
+}
+
+/// The only database of the pool, which is the one of [`current_member`].
+pub fn members() -> Vec<NativeRow> {
+    vec![NativeRow::of(&[
+        ("database_id", Val::Int(7)),
+        ("database_name", Val::Text("fixture-db".into())),
+        ("server_name", Val::Text("fixture-server".into())),
+        ("logical_database_guid", Val::Text("11111111-1111-1111-1111-111111111111".into())),
+        ("physical_database_guid", Val::Text("22222222-2222-2222-2222-222222222222".into())),
+        ("primary_group_id", Val::Int(3)),
+    ])]
 }

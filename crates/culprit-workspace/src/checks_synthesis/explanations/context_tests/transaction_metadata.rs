@@ -15,9 +15,10 @@ use culprit_model::{
     t,
 };
 use culprit_postgres_knowledge::diagnostic_signal::PostgresDiagnosticSignal;
+use culprit_postgres_knowledge::source_question::PostgresAnswer;
 use culprit_postgres_knowledge::{
     retention::{CleanupHorizon, RetentionHorizon, RetentionObservation, RetentionTransactionContext},
-    transaction_metadata::{PostgresAnswer, PostgresTransactionMetadata, TransactionMetadataWait, report},
+    transaction_metadata::{PostgresTransactionMetadata, TransactionMetadataWait, report},
 };
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::{ActivityBlockingStatus, DiagnosticLifecycle, collector_fleet::ActivityPolicy};
@@ -781,7 +782,7 @@ async fn competing_prepared_slot_and_xmin_session_retainers_select_the_actual_ol
                 controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
                 target: answered.scope.target.clone(),
                 input: answered.latest.capture_ref(),
-                watch: None,
+                watches: Default::default(),
                 ended: vec![],
                 recorded: vec![],
                 episodes: vec![answered],

@@ -1,5 +1,5 @@
 //! SQL Server focused acquisition kinds and their execution requirements.
-use crate::{dataset::MssqlDataset, facts::MssqlFact};
+use crate::{dataset::MssqlDataset, facts::MssqlFact, reads::kinds_of_reads};
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
@@ -57,7 +57,7 @@ pub const fn rules(kind: MssqlFocusedRecipeKind) -> FocusedRules {
                 shared_execution: true,
                 whole_poll: Some(WholePoll::Latest),
             },
-            missing_right: None,
+            missing_right: Some(|| message!("view.page_waits.missing_right")),
         },
         MssqlFocusedRecipeKind::PageWaitTasks => FocusedRules {
             dataset: MssqlDataset::PageWaitTargets,
@@ -77,7 +77,7 @@ pub const fn rules(kind: MssqlFocusedRecipeKind) -> FocusedRules {
                 shared_execution: false,
                 whole_poll: None,
             },
-            missing_right: None,
+            missing_right: Some(|| message!("view.page_writers.missing_right")),
         },
         MssqlFocusedRecipeKind::PageTaskHolders => FocusedRules {
             dataset: MssqlDataset::PageTaskHolders,
@@ -97,7 +97,7 @@ pub const fn rules(kind: MssqlFocusedRecipeKind) -> FocusedRules {
                 shared_execution: false,
                 whole_poll: Some(WholePoll::Latest),
             },
-            missing_right: None,
+            missing_right: Some(|| message!("view.blocking_statements.missing_right")),
         },
         MssqlFocusedRecipeKind::RequestMemory => FocusedRules {
             dataset: MssqlDataset::CurrentRequestMemory,
@@ -107,7 +107,7 @@ pub const fn rules(kind: MssqlFocusedRecipeKind) -> FocusedRules {
                 shared_execution: false,
                 whole_poll: Some(WholePoll::Latest),
             },
-            missing_right: None,
+            missing_right: Some(|| message!("view.request_memory.missing_right")),
         },
         MssqlFocusedRecipeKind::CompilationAdmission => FocusedRules {
             dataset: MssqlDataset::CompilerAdmission,
@@ -117,7 +117,7 @@ pub const fn rules(kind: MssqlFocusedRecipeKind) -> FocusedRules {
                 shared_execution: true,
                 whole_poll: Some(WholePoll::Latest),
             },
-            missing_right: None,
+            missing_right: Some(|| message!("view.compiler_admission.missing_right")),
         },
         MssqlFocusedRecipeKind::CacheEntryMemory => FocusedRules {
             dataset: MssqlDataset::CacheEntryMemory,
@@ -129,28 +129,8 @@ pub const fn rules(kind: MssqlFocusedRecipeKind) -> FocusedRules {
             },
             missing_right: Some(|| message!("view.cache_entry_memory.missing_right")),
         },
-        MssqlFocusedRecipeKind::TableMemory => FocusedRules {
-            dataset: MssqlDataset::TableMemory,
-            recipe: RecipeRules {
-                role: QuestionRole::Primary,
-                cost_receipt: false,
-                shared_execution: false,
-                whole_poll: None,
-            },
-            missing_right: None,
-        },
-        MssqlFocusedRecipeKind::ColumnstoreRowgroups => FocusedRules {
-            dataset: MssqlDataset::ColumnstoreRowgroups,
-            recipe: RecipeRules {
-                role: QuestionRole::Primary,
-                cost_receipt: false,
-                shared_execution: false,
-                whole_poll: None,
-            },
-            missing_right: None,
-        },
-        MssqlFocusedRecipeKind::FullTextPopulations => FocusedRules {
-            dataset: MssqlDataset::FullTextPopulations,
+        kinds_of_reads!() => FocusedRules {
+            dataset: crate::reads::dataset_about(kind),
             recipe: RecipeRules {
                 role: QuestionRole::Primary,
                 cost_receipt: false,

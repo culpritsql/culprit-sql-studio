@@ -3,7 +3,7 @@
 use super::{
     ExecutionGrantObservation, MAX_REQUEST_MEMORY_OBSERVATIONS, NativeExecutionGrant, capture::GrantParticipants,
 };
-use crate::request_work::participant::RequestObservation;
+use crate::request_work::participant::{Place, RequestObservation};
 use culprit_model::{NativeIdentity, ObservationBounds, Result};
 use culprit_protocol::{CollectionStop, activity::RequestWork, request_work::RequestOrigin};
 use std::collections::BTreeSet;
@@ -63,14 +63,14 @@ impl GrantParticipants {
         if origin.target.engine() != crate::ID || grants.len() > MAX_REQUEST_MEMORY_OBSERVATIONS {
             return None;
         }
-        let database = &origin.target.database()?.database;
+        let place = Place::of(origin.target)?;
         let numeric_key = format!("{}:{}", origin.actor.session.id, origin.actor.request.as_ref()?.id);
         let mut selected = None;
         let mut unverified = false;
         for grant in grants.iter().filter(|row| row.identity.id == numeric_key) {
             if !original_request(origin, grant) {
                 unverified = true;
-            } else if grant.is_admission_participant(database) {
+            } else if grant.is_admission_participant(place) {
                 if selected.is_some() {
                     return None;
                 }
@@ -81,7 +81,7 @@ impl GrantParticipants {
             grants.clear();
             return Some(if unverified { Self::Unverified } else { Self::NotObserved });
         };
-        grants.retain(|row| row.identity == subject.identity || subject.shares_admission_resource(row, database));
+        grants.retain(|row| row.identity == subject.identity || subject.shares_admission_resource(row, place));
         let peers = u32::try_from(grants.len() - 1).ok()?;
         Some(Self::Observed { subject: subject.identity, resource: subject.resource, peers })
     }
@@ -91,25 +91,22 @@ impl GrantParticipants {
 /// and exact read window are independent of any textual representation of those identities.
 pub struct GrantPoint<'a> {
     origin: RequestOrigin<'a>,
+    place: Place<'a>,
     bounds: ObservationBounds,
     roster: Option<GrantRoster<'a>>,
 }
 
 impl<'a> GrantPoint<'a> {
     pub fn new(origin: RequestOrigin<'a>, from: &str, until: &str, roster: Option<GrantRoster<'a>>) -> Option<Self> {
-        if origin.target.engine() != crate::ID
-            || origin.target.database().is_none()
-            || roster.is_some_and(|roster| !roster.is_valid())
-        {
+        let place = Place::of(origin.target)?;
+        if roster.is_some_and(|roster| !roster.is_valid()) {
             return None;
         }
-        Some(Self { origin, bounds: ObservationBounds::new(from, until)?, roster })
+        Some(Self { origin, place, bounds: ObservationBounds::new(from, until)?, roster })
     }
 
     fn role<Request: RequestObservation>(&self, row: &ExecutionGrantObservation<Request>) -> Option<GrantRole> {
-        if !row.is_admission_participant(&self.origin.target.database()?.database)
-            || !self.bounds.contains(&row.observed_at)
-        {
+        if !row.is_admission_participant(self.place) || !self.bounds.contains(&row.observed_at) {
             return None;
         }
         if row.request.as_ref()?.key() != self.origin.actor {

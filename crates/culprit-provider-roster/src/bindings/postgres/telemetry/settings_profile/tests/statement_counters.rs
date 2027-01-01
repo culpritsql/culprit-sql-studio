@@ -4,7 +4,7 @@ use super::*;
 use culprit_model::{
     CaptureIdentity,
     coverage::UnreadAnswer,
-    error::ErrorCode,
+    error::{ErrorCode, SourceRefusal},
     error_detail::CollectionStop,
     plan::{DefinitionPayload, PayloadUnavailable},
     runtime_measurement::{MeasurementValue, RuntimeMetricKey},
@@ -12,8 +12,8 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 use culprit_protocol::{
-    CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, StatementCounterSample, TelemetryRange,
-    TelemetryStream, query_definitions::seen::SeenStatement,
+    CollectionBudget, CollectionSubject, RecipePurpose, SourcePartition, SourceShutdown, StatementCounterSample,
+    TelemetryRange, TelemetryStream, query_definitions::seen::SeenStatement,
 };
 
 const POINT: &str = "2026-11-15T10:00:00.015001Z";
@@ -121,6 +121,9 @@ async fn same_held_counter_reader_uses_six_charges_exact_native_entries_and_no_t
         let (first, second) = (first.clone(), second.clone());
         let completed = original.completed(source.finish().await.unwrap()).unwrap().unwrap();
         assert_eq!(source.query_count(), 6);
+        let questions = &culprit_postgres_provider::recipes::DECLARED_READS.questions;
+        let searched = crate::searched::is_searched_for_incidents(questions, "postgres.statement-counters", &completed);
+        assert_eq!(searched, Some(true), "a counter that jumps opens an incident");
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(source.reader().fixture_io().original.calls.len(), 5);
         assert_eq!(
@@ -243,30 +246,23 @@ async fn the_sql_that_sessions_have_shown_arrives_as_the_last_record_of_a_read_a
     }
 }
 
-/// What a collector in Standard uses. It keeps the server that the read finds first.
-fn builtin_profile(request: &CollectionRequest) -> culprit_read::NativeProfileGuard {
-    let recipe = declarations().into_iter().find(|recipe| recipe.id == "postgres.statement-counters").unwrap();
-    let RecipeAdmission::BuiltinSafety(policy) = recipe.admission else { panic!("the counters have a policy") };
-    let route = culprit_model::plan::digest(b"saved route");
-    let budget = request.budget.clone();
-    let admission = crate::SourceProfileAdmission::for_builtin(route, *policy, None, budget, || true).unwrap();
-    admission.open_guard(request).unwrap()
-}
 /// Every release that the read is approved for arrives under the built-in policy, also those that don't say since when
 /// they count an entry.
 #[tokio::test]
 async fn every_approved_release_gives_its_counters_and_an_older_one_no_start_of_an_entry() {
-    for (major, extension) in [("14", "1.9"), ("15", "1.10"), ("16", "1.10"), ("17", "1.11"), ("18", "1.12")] {
+    for (major, extension) in
+        [("14", "1.9"), ("15", "1.10"), ("16", "1.10"), ("17", "1.11"), ("18", "1.12"), ("19", "1.13"), ("20", "1.14")]
+    {
         let request = counter_request();
         let (mut reader, _) = counter_reader(&request, true).await;
-        let profile = builtin_profile(&request);
+        let profile = builtin_profile("postgres.statement-counters", &request);
         reader.fixture_io_mut().profile = profile.clone();
         reader.select_fixture(Recipe::Statements, Some(profile));
         let replies = &mut reader.fixture_io_mut().original.replies;
         for (at, time) in [(0, FROM), (3, FINAL_METADATA)] {
             replies[at] = Ok(vec![metadata_of(major, extension, true, time, Some("5000"))]);
         }
-        let starts = matches!(major, "17" | "18");
+        let starts = !matches!(major, "14" | "15" | "16");
         if !starts {
             let point = point("10", true);
             let names = ["userid", "dbid", "queryid", "toplevel", "observed_at", "calls", "rows", "total_exec_time"];
@@ -284,6 +280,25 @@ async fn every_approved_release_gives_its_counters_and_an_older_one_no_start_of_
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }
+
+#[tokio::test]
+async fn a_release_without_complete_counters_is_named_before_anything_is_read_from_it() {
+    let request = counter_request();
+    let (mut reader, _) = counter_reader(&request, true).await;
+    let profile = builtin_profile("postgres.statement-counters", &request);
+    reader.fixture_io_mut().profile = profile.clone();
+    reader.select_fixture(Recipe::Statements, Some(profile));
+    reader.fixture_io_mut().original.replies[0] = Ok(vec![metadata_of("13", "1.9", true, FROM, Some("5000"))]);
+    let mut source = bound_source(reader, &request).unwrap();
+    let refused = source.describe().await.unwrap_err();
+    let approved = ["14", "15", "16", "17", "18", "19"].map(|major| format!("PostgreSQL {major}"));
+    let refusal = SourceRefusal::unapproved_release("PostgreSQL 13", &approved.each_ref().map(String::as_str));
+    assert_eq!(refused.diagnostic().unwrap().refusal, Some(refusal));
+    assert!(refused.message.contains("PostgreSQL 13"), "{}", refused.message);
+    assert_eq!(source.reader().fixture_io().original.calls.len(), 1, "it asks only for the release");
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
+
 #[tokio::test]
 async fn native_entry_bound_not_a_small_database_limit_controls_admission_before_the_srf() {
     for maximum in [None, Some("0"), Some("100001"), Some("2147483647")] {
@@ -523,17 +538,12 @@ fn counter_recipe_bounds_intersect_every_caller_limit_and_never_make_definitions
     let recipes = crate::postgres::recipes::declarations();
     let counters = recipes.iter().find(|recipe| recipe.id == "postgres.statement-counters").unwrap();
     assert_eq!(counters.version, 5);
-    assert!(matches!(counters.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert!(!matches!(counters.admission, RecipeAdmission::Measured(_)));
-    assert!(
-        !crate::postgres::recipes::profile_selectors().contains(&RecipeSelector::Collection(
-            TelemetryCollection::Snapshot(SnapshotDataset::StatementDefinitions)
-        ))
+    assert!(counters.is_approved_baseline());
+    let definitions = recipes.iter().find(|recipe| recipe.id == "postgres.statement-definitions").unwrap();
+    assert_eq!(
+        (definitions.purpose, &definitions.admission),
+        (RecipePurpose::Investigation, &RecipeAdmission::Unqualified)
     );
-    assert!(matches!(
-        recipes.iter().find(|recipe| recipe.id == "postgres.statement-definitions").unwrap().admission,
-        RecipeAdmission::Unqualified
-    ));
 }
 
 #[tokio::test]

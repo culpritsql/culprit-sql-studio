@@ -16,7 +16,7 @@ fn state(coverage: &Coverage) -> SourceState {
 #[test]
 fn the_native_profile_preserves_the_scan_ceiling_and_stricter_caller_limits() {
     let scan = budget();
-    assert_eq!(scan.max_queries, 6);
+    assert_eq!(scan.max_queries, 8);
     assert_eq!(scan.max_snapshot_rows, 128);
     assert_eq!(scan.page_bytes, 8 * 1024 * 1024);
     assert_eq!(scan.statement_timeout_ms, 3000);
@@ -86,9 +86,24 @@ async fn opt_in_spec_a_verified_pool_snapshot_retains_duplicates_scope_and_no_in
     assert_eq!(reader.closed, 1);
     let budget = budget();
     budget.validate().unwrap();
-    assert_eq!(budget.max_queries, 6);
+    assert_eq!(budget.max_queries, 8);
     assert_eq!(reader.calls[2].limit, NATIVE_ROWS + 1);
     assert!(reader.calls.iter().all(|call| !call.sql.contains("dm_xe") && !call.sql.contains("sys.dm_exec_requests")));
+}
+
+/// A copy has a memory of its own, in a pool and outside of one.
+#[tokio::test]
+async fn a_scan_of_a_readable_copy_shows_its_memory_failures() {
+    let copy = replace(&identity_row(), &[("updateability", Val::Text("READ_ONLY".into()))]);
+    let alone = replace(&copy, &[("pool_name", Val::Null)]);
+    for (context, scope) in [(copy, MeasurementScope::Pool), (alone, MeasurementScope::Server)] {
+        let answers = [vec![context.clone()], vec![platform(5)], vec![row()], vec![context]];
+        let mut reader = FakeRead::new(answers.map(Ok).into());
+        let (snapshot, coverage) = collect_from(&mut reader, true, 5).await;
+        assert_eq!(state(&coverage), SourceState::Collected);
+        let snapshot = snapshot.unwrap();
+        assert_eq!((snapshot.scope, snapshot.observations.len()), (scope, 1));
+    }
 }
 
 #[tokio::test]
@@ -110,6 +125,22 @@ async fn unpooled_context_remains_unowned_but_its_physical_route_is_still_verifi
 }
 
 #[tokio::test]
+async fn a_list_that_is_too_long_is_never_complete_and_says_how_far_back_it_goes() {
+    let many = vec![row(); NATIVE_ROWS + 1];
+    let ends = || [Ok(vec![mi_metadata()]), Ok(vec![epoch(100)])];
+    let events = [Ok(vec![platform(8)]), Ok(many.clone()), Ok(many), Ok(vec![row(); NATIVE_ROWS])];
+    let mut reader = FakeRead::new(ends().into_iter().chain(events).chain(ends()).collect());
+    let (snapshot, coverage) = collect_from(&mut reader, true, 8).await;
+    assert_eq!(snapshot.unwrap().observations.len(), NATIVE_ROWS);
+    assert_eq!(reader.calls.len(), MAX_QUERIES as usize);
+    let outcomes = coverage.outcomes();
+    let outcome = outcomes.iter().find(|outcome| outcome.source == sources::MEMORY_FAILURES.name).unwrap();
+    assert_eq!(outcome.state, SourceState::Partial);
+    let words = outcome.reason_text().unwrap();
+    assert!(words.contains("was read back to 2026-11-13T05:13:01.003 on the server's clock"), "{words}");
+}
+
+#[tokio::test]
 async fn managed_instance_uses_its_instance_identity_and_epoch_with_the_same_native_reader() {
     let mut reader = FakeRead::new(vec![
         Ok(vec![mi_metadata()]),
@@ -124,7 +155,7 @@ async fn managed_instance_uses_its_instance_identity_and_epoch_with_the_same_nat
     assert_eq!(snapshot.scope, MeasurementScope::Server);
     assert_eq!(snapshot.resource.unwrap().kind, SharedResourceKind::Instance);
     assert_eq!(state(&coverage), SourceState::Collected);
-    assert_eq!(reader.calls.len(), MAX_QUERIES as usize);
+    assert_eq!(reader.calls.len(), MAX_QUERIES as usize - 2, "two more only for a list that is too long");
     assert_eq!(reader.closed, 1);
 }
 

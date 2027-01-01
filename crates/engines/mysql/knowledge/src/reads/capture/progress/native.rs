@@ -1,4 +1,5 @@
 //! Exact current event facts; stage names never establish temporary storage, statement identity or causality.
+use crate::names::Names;
 use crate::reads::session::Value;
 use crate::reads::{
     Flavor, native,
@@ -23,16 +24,18 @@ pub(super) enum StatementRead {
 pub(super) async fn statement<R: QueryRead>(
     reader: &mut R,
     session: u64,
-    database: &str,
+    names: Names<'_>,
     instrumented: bool,
     sql_bytes: usize,
     grammar: &culprit_model::dialect::GrammarProfile,
 ) -> Result<StatementRead> {
-    let sql = request_work::statement_query();
-    let rows = reader.read(&sql, vec![Value::UInt(sql_bytes as u64), Value::UInt(session), database.into()], 2).await?;
+    let sql = request_work::statement_query(names.flavor);
+    let parameters = vec![Value::UInt(sql_bytes as u64), Value::UInt(session), names.listed()?.into()];
+    let mut rows = reader.read(&sql, parameters, 2).await?;
+    names.as_in_the_catalog(&mut rows, native::activity::DATABASES)?;
     match rows.as_slice() {
         [] => Ok(StatementRead::NotObserved),
-        [row] => decode(row, database, instrumented, sql_bytes, grammar),
+        [row] => decode(row, names.database, instrumented, sql_bytes, grammar),
         _ => Err(native::invalid()),
     }
 }

@@ -10,12 +10,13 @@ fn inventory() -> serde_json::Value {
 }
 
 #[test]
-fn compact_standard_uses_the_existing_defaults_and_preserves_its_serialized_budget() {
+fn compact_standard_keeps_that_nobody_configured_a_budget() {
     let compact: MonitoringPolicy = serde_json::from_value(json!({"kind":"standard"})).unwrap();
     let expected = MonitoringPolicy::default();
     assert_eq!(serde_json::to_value(&compact).unwrap(), serde_json::to_value(&expected).unwrap());
+    assert_eq!(serde_json::to_value(&compact).unwrap(), json!({"kind":"standard"}));
     let MonitoringPolicy::Standard { budget } = compact else { panic!("standard policy") };
-    assert_eq!(budget, CollectionBudget::default());
+    assert_eq!(budget, None, "a standard budget would look like a limit that somebody chose");
     let inventory: FleetInventory = serde_json::from_value(inventory()).unwrap();
     assert!(inventory.targets[0].schedules.is_empty());
     expected.validate(&inventory, "pilot").unwrap();
@@ -47,7 +48,7 @@ fn a_shared_standard_override_remains_exact_and_zero_cannot_heal_to_defaults() {
     };
     let policy: MonitoringPolicy = serde_json::from_value(json!({"kind":"standard","budget":caller})).unwrap();
     let MonitoringPolicy::Standard { budget } = &policy else { panic!("standard policy") };
-    assert_eq!(budget, &caller);
+    assert_eq!(budget.as_ref(), Some(&caller));
     let assignment: FleetInventory = serde_json::from_value(inventory()).unwrap();
     policy.validate(&assignment, "pilot").unwrap();
     let mut invalid = serde_json::to_value(policy).unwrap();

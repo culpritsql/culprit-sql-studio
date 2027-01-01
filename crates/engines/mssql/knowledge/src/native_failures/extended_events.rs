@@ -1,17 +1,30 @@
 //! SQL Server's rows from Extended Events. A shared copy keeps the client and loses the values of the statement.
 
+use crate::{
+    dataset::IncidentFamily,
+    recorded_troubles::{RecordedAt, RecordedCase, RecordedKind, RecordedWords},
+};
 use culprit_check_kit::{
-    incident_limit::{FailureWeight, LoggedFailure, RepeatedFailure},
+    incident_limit::{Extent, FailureWeight, IncidentLimit, LoggedFailure, RepeatedFailure},
     sections::failures::{LockFailure, RecordedFailure},
 };
 #[cfg(test)]
 use culprit_model::SharedResourceIdentity;
 use culprit_model::{
     DatabaseIdentity, Result, UtcInstant,
-    coverage::{StateSourceCoverage, UnreadLog},
+    coverage::{SourcePart, StateSourceCoverage, UnreadLog, WhyPartial},
+    i18n::MessageValue,
+    ids::valid_evidence_key,
+    message,
 };
 pub use culprit_mssql_portable::plan::{MssqlExtendedEventKind, MssqlExtendedEventObservation};
-use culprit_protocol::{CollectionTarget, DiagnosticInputIneligibility, SourcePartition, diagnostic_revision::Moment};
+use culprit_protocol::{
+    CollectionTarget, DiagnosticInputIneligibility, SourcePartition,
+    diagnostic_revision::{IncidentRecovery, Moment, OldMoment, TroubleOf},
+    recipes::Asks,
+};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 pub const MSSQL_SYSTEM_HEALTH_EVENTS_SOURCE: &str = "mssql-system-health-events";
 pub const MSSQL_DATABASE_EVENTS_SOURCE: &str = "mssql-database-events";
@@ -48,8 +61,12 @@ pub fn permits_unidentified_member(target: &CollectionTarget, partition: &Source
 const FIRST_NUMBER_OF_AN_APPLICATION: u32 = 50_000;
 
 /// Whether this event is a trouble, and whether one of its kind is enough for an incident. `None` for an error that the
-/// application handled, and for one that says something about a statement and nothing about the server.
+/// application handled, for one that says something about a statement and nothing about the server, and for a deadlock that
+/// another record tells about.
 pub fn incident_weight(row: &MssqlExtendedEventObservation) -> Option<FailureWeight> {
+    if row.is_told_elsewhere {
+        return None;
+    }
     let (number, severity) = match row.kind {
         MssqlExtendedEventKind::DeadlockReport { .. } => return Some(deadlock(row)),
         // The client gave up: it was cancelled, or its own limit was over.
@@ -73,6 +90,45 @@ pub fn incident_weight(row: &MssqlExtendedEventObservation) -> Option<FailureWei
     })
 }
 
+/// An event that is a trouble even once. One that has to repeat is grouped by its error and its statement.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct LoggedEvent {
+    /// The number of the error.
+    pub error: String,
+    /// The mark of its moment, only if each one is a trouble of its own, as a deadlock is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub only_at: Option<String>,
+}
+
+impl RecordedCase for LoggedEvent {
+    type Seen = LoggedFailure;
+    const KIND: RecordedKind<Self> = RecordedKind {
+        of: TroubleOf::Database,
+        opened_by: crate::questions::FAILURES,
+        asks: Asks::OwnReport,
+        limit: IncidentLimit::Once("only events that count once become this condition"),
+        responsible: crate::who::RECORDED_EVENT,
+        names: &[],
+        over: IncidentRecovery::Moment(OldMoment::ShownElsewhere(RecordedAt::Logged)),
+        shown_by: |_| Some(Extent::times(1)),
+        words: RecordedWords::ItsReport {
+            title: |event| message!("native_logs.mssql.incident", error = MessageValue::name(event.error.as_str())),
+        },
+    };
+    const FAMILY: Option<IncidentFamily> = None;
+
+    fn is_valid(&self) -> bool {
+        valid_evidence_key(&self.error) && self.only_at.as_deref().is_none_or(valid_evidence_key)
+    }
+
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        Some([self.error.as_str()].into_iter().chain(self.only_at.as_deref()).collect())
+    }
+}
+
 fn once(why: &'static str, number: u32) -> FailureWeight {
     FailureWeight::Once(LoggedFailure { why, error: number.to_string(), only_at: None })
 }
@@ -83,6 +139,15 @@ fn deadlock(row: &MssqlExtendedEventObservation) -> FailureWeight {
         error: "1205".into(),
         only_at: Some(moment(row).mark),
     })
+}
+
+/// Each deadlock opens one incident. The deadlock history has the graph and names both sides, so it comes first. Then comes
+/// the graph in this log, and at last the error of the session that lost its work.
+pub fn mark_deadlocks(events: &mut [MssqlExtendedEventObservation], history_has_them: bool, log_has_graphs: bool) {
+    for event in events {
+        event.is_told_elsewhere = history_has_them && event.is_deadlock_graph()
+            || (history_has_them || log_has_graphs) && event.is_deadlock_error();
+    }
 }
 
 /// When the server recorded the event. Its place in a read is another one each time.
@@ -107,7 +172,8 @@ pub fn recorded_failure(row: &MssqlExtendedEventObservation) -> RecordedFailure<
     RecordedFailure {
         position: row.position,
         at: row.timestamp_utc.as_deref(),
-        database: row.database.as_deref(),
+        // The server's own monitor writes a deadlock report, and only its graph says which databases took part.
+        database: row.database.as_deref().filter(|_| !row.is_deadlock_graph()),
         session: row.session_id.as_deref(),
         lock,
         statement: Some(&row.statement),
@@ -122,7 +188,8 @@ pub struct ExtendedEventsFrame {
     pub partition: SourcePartition,
     pub observed_from: String,
     pub observed_until: String,
-    pub complete_scope: bool,
+    /// Why events can be missing between the oldest and the newest one.
+    pub why_partial: Option<WhyPartial>,
     pub unread: Option<UnreadLog>,
     pub observations: Vec<MssqlExtendedEventObservation>,
 }
@@ -140,7 +207,8 @@ impl ExtendedEventsFrame {
     /// Failures that weren't read back to the oldest never count as all of them.
     pub fn coverage(&self) -> StateSourceCoverage {
         let source = crate::read_sources::native_failures::NATIVE_FAILURES.id.into();
-        StateSourceCoverage::observed(source, self.observations.len() as u32, self.complete_scope)
+        StateSourceCoverage::collected(source, self.observations.len() as u32)
+            .with_part(self.why_partial.map(SourcePart::Because))
             .with_unread_log(self.unread.clone())
     }
 
@@ -161,8 +229,6 @@ pub fn decode_supplied<Job>(
 ) -> culprit_protocol::own_logs::LogRecords<Vec<MssqlExtendedEventObservation>, Job> {
     use culprit_model::{
         events::{ChangeEvent, EventKind, EventSource},
-        i18n::MessageValue,
-        message,
         plan::ImportedEventDeadlock,
     };
     use culprit_mssql_portable::plan::{
@@ -199,7 +265,7 @@ pub fn decode_supplied<Job>(
                             number = MessageValue::Digits(number.to_string()),
                             severity = MessageValue::Count(severity as f64)
                         ),
-                        MssqlExtendedEventKind::DeadlockReport { .. } => message!("native_logs.mssql.deadlock.title"),
+                        MssqlExtendedEventKind::DeadlockReport { graphs } => super::deadlock_title(graphs),
                     },
                 )
                 .detail(match format {
@@ -248,7 +314,7 @@ mod tests {
         for unread in [
             None,
             Some(UnreadLog::Before { time: "2026-10-11T12:00:00Z".into() }),
-            Some(UnreadLog::NewestFile { file: "/log/events_1.xel".into(), bytes: 1 << 20 }),
+            Some(UnreadLog::Newest { after: Some("2026-10-11T12:00:00Z".into()), before: None, not_by_time: false }),
         ] {
             let database = DatabaseIdentity::server(crate::ID, "app", "fixture.invalid", 1433, None);
             let coverage = ExtendedEventsFrame {
@@ -256,14 +322,14 @@ mod tests {
                 partition: SourcePartition::Target,
                 observed_from: "2026-10-11T12:01:00Z".into(),
                 observed_until: "2026-10-11T12:01:01Z".into(),
-                complete_scope: true,
+                why_partial: None,
                 unread: unread.clone(),
                 observations: Vec::new(),
             }
             .coverage();
             assert!(coverage.is_valid());
             assert_eq!(coverage.fully_observed(), unread.is_none());
-            assert_eq!(coverage.unread_log, unread);
+            assert_eq!(coverage.unread_log.as_deref(), unread.as_ref());
         }
     }
 
@@ -274,7 +340,7 @@ mod tests {
             partition: SourcePartition::Target,
             observed_from: "2026-01-01T00:00:00Z".into(),
             observed_until: "2026-01-01T00:01:00Z".into(),
-            complete_scope: true,
+            why_partial: None,
             unread: None,
             observations: vec![],
         };
@@ -307,6 +373,7 @@ mod tests {
             timestamp: Some("2026-10-25T03:30:00".into()),
             timestamp_utc: None,
             event_sequence: None,
+            is_told_elsewhere: false,
             session_id: Some("59".into()),
             request_id: Some("0".into()),
             transaction_id: None,
@@ -340,6 +407,24 @@ mod tests {
         );
         assert_eq!([2627, 3960, 701].map(|number| lock(error(number))), [None; 3]);
         assert_eq!(lock(MssqlExtendedEventKind::Attention { native_duration: None }), None, "the client gave up");
+    }
+
+    /// The report comes from the server's own monitor. Its database isn't one of those in the deadlock.
+    #[test]
+    fn a_deadlock_report_names_no_database_and_an_error_names_its_own() {
+        let error = MssqlExtendedEventKind::ErrorReported {
+            number: 1105,
+            severity: 17,
+            state: 2,
+            intercepted: None,
+            user_defined: None,
+        };
+        for (kind, database) in
+            [(error, Some("context-only")), (MssqlExtendedEventKind::DeadlockReport { graphs: 1 }, None)]
+        {
+            let row = MssqlExtendedEventObservation { kind, ..event_row() };
+            assert_eq!(recorded_failure(&row).database, database, "{:?}", row.kind);
+        }
     }
 
     #[test]
@@ -393,6 +478,30 @@ mod tests {
         }
         assert_eq!(weight(MssqlExtendedEventKind::DeadlockReport { graphs: 1 }), Some(true));
         assert_eq!(weight(MssqlExtendedEventKind::Attention { native_duration: None }), Some(false));
+    }
+
+    #[test]
+    fn a_deadlock_with_several_records_opens_one_incident() {
+        let error = MssqlExtendedEventKind::ErrorReported {
+            number: 1205,
+            severity: 13,
+            state: 51,
+            intercepted: None,
+            user_defined: None,
+        };
+        let kinds = [MssqlExtendedEventKind::DeadlockReport { graphs: 1 }, error];
+        let opens = |history_has_them, log_has_graphs| {
+            let mut events = kinds.clone().map(|kind| MssqlExtendedEventObservation { kind, ..event_row() });
+            mark_deadlocks(&mut events, history_has_them, log_has_graphs);
+            events.map(|event| incident_weight(&event).is_some())
+        };
+        assert_eq!(opens(true, true), [false, false], "the deadlock history opens it");
+        assert_eq!(opens(true, false), [false, false]);
+        assert_eq!(opens(false, true), [true, false], "the graph opens it");
+        assert_eq!(opens(false, false), [true, true], "nothing else tells about the error");
+        let mut others = [event_row()];
+        mark_deadlocks(&mut others, true, true);
+        assert!(incident_weight(&others[0]).is_some(), "only deadlocks have other records");
     }
 
     #[test]

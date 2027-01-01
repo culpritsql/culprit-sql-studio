@@ -30,7 +30,7 @@ pub(crate) fn approved_releases(policy: &BuiltinRecipeSafety) -> Result<Releases
 }
 #[cfg(test)]
 pub(crate) fn verify_native(policy: &BuiltinRecipeSafety, version: u32) -> Result<()> {
-    if !approved_releases(policy)?.contains(&(version / 10_000)) {
+    if !approved_releases(policy)?.covers(&[version / 10_000]) {
         return Err(CollectionStop::SourceChanged.error());
     }
     Ok(())

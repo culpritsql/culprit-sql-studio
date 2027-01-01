@@ -6,6 +6,10 @@ export type FileFeedPosition = { segment: number, file_id: string, offset: numbe
  */
 anchor: string, 
 /**
- * The rotation inventory declared this segment closed and the reader reached its exact EOF.
+ * Nothing more comes from this segment. The reader reached its end, or the rest of it is gone.
  */
-sealed: boolean, };
+sealed: boolean, 
+/**
+ * The time of the first record, for a file that the reader found in a folder. The next file begins later.
+ */
+began?: string, };

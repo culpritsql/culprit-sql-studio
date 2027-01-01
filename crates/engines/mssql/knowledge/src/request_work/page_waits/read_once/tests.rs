@@ -104,6 +104,18 @@ fn the_table_of_a_page_counts_for_two_minutes_after_the_poll_that_saw_the_wait()
 }
 
 #[test]
+fn nobody_looks_up_a_table_that_has_a_name() {
+    let lookup = crate::request_work::object_lookup(128, 5);
+    let named = read_at(READ_AT, Some(table("orders"))).or_lookup(Some(lookup.clone()));
+    assert_eq!(named, read_at(READ_AT, Some(table("orders"))));
+    let mut row = gone(None);
+    row.read_once = Some(read_at(READ_AT, None).or_lookup(Some(lookup.clone())));
+    assert!(row.is_valid());
+    row.read_once.as_mut().unwrap().object = Some(table("orders"));
+    assert!(!row.is_valid());
+}
+
+#[test]
 fn the_words_say_how_long_after_the_poll_the_page_was_read() {
     let row = gone(Some(table("orders")));
     let told = |row: &NativePageWait| {

@@ -4,7 +4,7 @@ use culprit_check_kit::wait_policy::{DashboardWaitPolicy, WaitPolicy};
 use culprit_protocol::wait_semantics::WaitRules;
 
 pub static RULES: WaitRules = WaitRules {
-    client_output: None,
+    client_output: crate::activity::CLIENT_WAIT_STATES,
     mechanism_for: |_| None,
     class_for: crate::activity::native_wait_class,
     commit_stage_for: |_| None,

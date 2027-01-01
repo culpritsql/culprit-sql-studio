@@ -1,5 +1,10 @@
 //! Settled interactive reads from native YSQL sessions.
-use crate::{maintenance_progress::decode_index_work, plan_capture::YugabytePlan, probe::timestamp};
+use crate::{
+    maintenance_progress::decode_index_work,
+    own_node::{OwnNode, view},
+    plan_capture::YugabytePlan,
+    probe::timestamp,
+};
 use culprit_model::{
     Engine, format,
     i18n::{Message, ReportText},
@@ -196,23 +201,19 @@ pub fn copy_step(
     (text, message!("provider.yugabyte.progress.copy_note"))
 }
 
-fn activity_relation(global: bool) -> &'static str {
-    if global { "pg_catalog.\"gv$pg_stat_activity\"" } else { "pg_catalog.pg_stat_activity" }
-}
-
-fn node_guard(global: bool, param_index: usize) -> String {
-    if global {
+/// `None` stands for the whole cluster, in every statement here.
+fn node_guard(own: Option<OwnNode>, param_index: usize) -> String {
+    let Some(own) = own else {
         // Keep the native UUID column bare so the global FDW prunes unrelated nodes during planning.
-        format!("a.server_uuid=(($1::text[])[{param_index}])::uuid")
-    } else {
-        format!("replace(yb_get_local_tserver_uuid()::text,'-','')=($1::text[])[{param_index}]")
-    }
+        return format!("a.server_uuid=(($1::text[])[{param_index}])::uuid");
+    };
+    format!("{}=($1::text[])[{param_index}]", own.text())
 }
 
 /// Bound `$1::text[]` carries `[backend_start, node]`.
-pub fn progress_activity_sql(global: bool, database_oid: u32, pid: i32) -> String {
-    let relation = activity_relation(global);
-    let guard = node_guard(global, 2);
+pub fn progress_activity_sql(own: Option<OwnNode>, database_oid: u32, pid: i32) -> String {
+    let relation = view("pg_stat_activity", own.is_none());
+    let guard = node_guard(own, 2);
     format!(
         "SELECT a.state::text AS state,a.query::text AS query,a.backend_type::text AS backend_type,\
          a.wait_event_type::text AS wait_event_type,a.wait_event::text AS wait_event,{} AS query_start,\
@@ -225,12 +226,11 @@ pub fn progress_activity_sql(global: bool, database_oid: u32, pid: i32) -> Strin
 }
 
 /// Bound `$1::text[]` carries `[backend_start, query_start, node]`.
-pub fn progress_phase_sql(command: ProgressCommand, global: bool, database_oid: u32, pid: i32) -> String {
-    let relation = activity_relation(global);
-    let view = command.view();
-    let command_relation = if global { format!("pg_catalog.\"gv${view}\"") } else { format!("pg_catalog.{view}") };
+pub fn progress_phase_sql(command: ProgressCommand, own: Option<OwnNode>, database_oid: u32, pid: i32) -> String {
+    let global = own.is_none();
+    let (relation, command_relation) = (view("pg_stat_activity", global), view(command.view(), global));
     let guard = if global { " AND server_uuid=(($1::text[])[3])::uuid" } else { "" };
-    let activity_guard = node_guard(global, 3);
+    let activity_guard = node_guard(own, 3);
     format!(
         "SELECT {} FROM {command_relation} WHERE pid={pid}{guard} AND datid={database_oid} AND EXISTS(\
          SELECT 1 FROM {relation} a WHERE a.datid={database_oid} AND a.pid={pid} \
@@ -323,12 +323,34 @@ mod tests {
 
     #[test]
     fn live_progress_queries_bind_generation_and_node_parameters() {
-        let activity = progress_activity_sql(false, 16384, 42);
+        let activity = progress_activity_sql(Some(OwnNode::Function), 16384, 42);
         assert!(activity.contains("a.backend_start=(($1::text[])[1])::timestamptz"));
         assert!(activity.contains("=($1::text[])[2]"));
-        let phase = progress_phase_sql(ProgressCommand::Copy, true, 16384, 42);
+        let phase = progress_phase_sql(ProgressCommand::Copy, None, 16384, 42);
         assert!(phase.contains(r#"pg_catalog."gv$pg_stat_progress_copy""#));
         assert!(phase.contains("a.query_start=(($1::text[])[2])::timestamptz"));
         assert!(phase.contains("server_uuid=(($1::text[])[3])::uuid"));
+    }
+
+    #[test]
+    fn one_node_is_asked_for_its_own_sessions_and_the_cluster_for_those_of_every_node() {
+        let statements = |own| {
+            let commands = [ProgressCommand::Index, ProgressCommand::Analyze, ProgressCommand::Copy];
+            let phases = commands.map(|command| progress_phase_sql(command, own, 16384, 42));
+            [vec![progress_activity_sql(own, 16384, 42)], phases.to_vec()].concat()
+        };
+        for release in crate::reads::recipes::RELEASES.iter().map(|release| release.name) {
+            let own = OwnNode::of(release);
+            for sql in statements(Some(own)) {
+                assert!(sql.contains("FROM pg_catalog.pg_stat_activity a WHERE"), "{release}: {sql}");
+                assert!(!sql.contains("gv$"), "{release} asks every node: {sql}");
+                assert!(sql.contains(&own.text()), "{release} doesn't check which node answers: {sql}");
+            }
+        }
+        for sql in statements(None) {
+            assert!(sql.contains(r#"FROM pg_catalog."gv$pg_stat_activity" a WHERE"#), "{sql}");
+            assert!(!sql.contains("pg_catalog.pg_stat_"), "the cluster asks only one node: {sql}");
+            assert!(sql.contains("a.server_uuid=(($1::text[])"), "{sql}");
+        }
     }
 }

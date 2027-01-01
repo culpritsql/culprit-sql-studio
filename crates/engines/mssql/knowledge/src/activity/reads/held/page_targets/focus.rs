@@ -1,11 +1,12 @@
 //! A focused followup admits only a still-observed original statement and wait before reading page metadata.
 use super::*;
 use crate::activity::reads::held::RequestLocator;
-use crate::activity::reads::held::participants::Check;
+use crate::activity::reads::held::participants::matches_owner;
 
 use crate::request_work::asked_texts::AskedTexts;
 use crate::request_work::page_waits::RequestPageEvidence;
 use crate::request_work::page_waits::capture::{PageWaitFocusCheck, PageWaitLookup};
+use culprit_protocol::boxed;
 
 /// What to do if the request can't be followed to its page.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -21,7 +22,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         lookup: &PageWaitLookup,
         resource: Option<(&SharedResourceIdentity, &SourcePartition)>,
     ) -> Result<(PageWaitCapture, PageWaitFocusCheck)> {
-        let (capture, mut check) = self.follow_page_wait(lookup, resource, Otherwise::ReadPage).await?;
+        let (capture, mut check) = boxed(|| self.follow_page_wait(lookup, resource, Otherwise::ReadPage)).await?;
         // The page has its whole answer here. What those ran who waited is only added to it.
         if let Some(ran) = &lookup.ran {
             let (answers, failed) = self.read_recorded_texts(ran).await?;
@@ -40,31 +41,26 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if !RequestLocator::accepts(origin.work()) {
             return Err(invalid_data());
         }
-        if origin.database_writable.is_none() {
+        self.select_census_scope(CensusScope::of_request(&origin)?);
+        if self.census_scope.is_database() != origin.database_writable.is_some() {
             return Err(CollectionStop::SourceUnavailable.error());
         }
         let initial = match resource {
             Some((resource, partition)) => context::initial_shared_focus(self, resource, partition).await?,
             None => context::initial(self).await?,
         };
+        initial.authority.require_run()?;
         let current = initial.capture_context()?;
-        if current.writable.is_none() {
+        if self.census_scope.is_database() && current.writable.is_none() {
             return Err(CollectionStop::SourceUnavailable.error());
         }
-        if current.database != *origin.target.database().ok_or_else(invalid_data)?
-            || current.epoch.as_deref() != Some(lookup.epoch.as_str())
-            || initial.authority.source_partition()? != *origin.partition
-            || current.writable != origin.database_writable
-            || !chronological(&[&canonical_time(origin.observed_at)?, &current.at])
-        {
-            return Err(CollectionStop::SourceChanged.error());
-        }
+        matches_owner(origin, lookup.epoch.as_deref(), &initial.authority)?;
         let session = native_id(&origin.actor.session.id)?;
         let request = native_id(&origin.actor.request.as_ref().ok_or_else(invalid_data)?.id)?;
         let frame = self
             .read_frame(
                 &sql::focused_observation(self.options.identity, self.request_page_server_read_capability),
-                vec![SqlParameter::Integer(1), SqlParameter::Integer(session), SqlParameter::Integer(request)],
+                [1, session, request, self.census_scope.native_parameter()].map(SqlParameter::Integer).to_vec(),
             )
             .await?;
         if !initial.matches_initial(&frame) || frame.records.len() > 1 {
@@ -86,18 +82,24 @@ impl<R: SqlServerSession> ActivityReader<R> {
         };
         let still_waits = result.permits_page_lookup(origin.observed_at);
         let address = PageAddress::parse(&lookup.resource.native.id);
-        // Everybody shares tempdb, so a request of another database can't be followed to its pages.
-        let elsewhere =
-            address.is_some_and(|address| shared_tempdb::Context::accepts(address) && !initial.accepts(address));
+        // Everybody shares tempdb, so a request of another database can't be followed to its pages. A request of a server can
+        // wait for a page of any database.
+        let elsewhere = address.is_some_and(|address| {
+            !initial.accepts(address) && (shared_tempdb::Context::accepts(address) || !self.census_scope.is_database())
+        });
         let capture = if still_waits && !elsewhere {
             // This focus is the original request/coordinator point, not permission to discover other tasks.
             let tasks = vec![None; frame.records.len()];
-            self.capture_selected_page_wait_targets(
-                task_waits::Population { frame, tasks, limited: false, unread: None, refusal: None },
-                initial,
-                LookupAdmission::OriginalFocus,
-            )
-            .await?
+            let population = task_waits::Population {
+                frame,
+                tasks,
+                limited: false,
+                unread: None,
+                refusal: None,
+                long_waits_failure: None,
+            };
+            boxed(|| self.capture_selected_page_wait_targets(population, initial, LookupAdmission::OriginalFocus))
+                .await?
         } else {
             let is_known = still_waits || request.ends_wait(wait);
             if let Some(address) = address.filter(|_| is_known && otherwise == Otherwise::ReadPage) {

@@ -39,7 +39,7 @@ fn saved() -> Read {
     let sources = [TIMESCALE_JOBS_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE];
     SavedRead {
         target: DatabaseIdentity::server(crate::ID, "demo", "db.example.test", 5432, None).into(),
-        partition: SourcePartition::Target,
+        partition: SourcePartition::InstanceLocal { member: None, epoch: Some("run-of-the-server".into()) },
         source: TIMESCALE_JOBS_SOURCE.into(),
         snapshot: StateSnapshotDescription {
             dataset: DatasetFields::Jobs,
@@ -65,6 +65,9 @@ fn a_read_of_the_jobs_answers_only_a_question_about_all_of_them() {
     let mut elsewhere = saved();
     elsewhere.source = "pg_stat_activity".into();
     assert!(!answers(&own, &elsewhere, Selected::Everything));
+    let mut nameless = saved();
+    nameless.partition = SourcePartition::Target;
+    assert!(!answers(&own, &nameless, Selected::Everything), "a job belongs to a run of the server");
 }
 
 #[test]

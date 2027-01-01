@@ -1,4 +1,4 @@
-use crate::resources::performance::{CounterRead, counter_query};
+use crate::resources::performance::{CounterRead, counter_query, rule_of};
 use crate::resources::reads::performance::fixture::performance_row as row;
 use crate::resources::reads::performance::{MAX_COUNTERS, application, read, sampled_rates};
 use crate::row::{NativeRow, Val, replace};
@@ -129,8 +129,9 @@ async fn native_profile_and_same_read_clock_are_required_without_a_probe_or_role
 fn exact_fixed_selector_adds_no_object_family_guess_limit_or_extra_query() {
     let sql = counter_query(CounterRead::Shared);
     assert_eq!(sql.matches("FROM sys.dm_os_performance_counters").count(), 1);
-    assert!(sql.contains("(N'RBPEX cache hit ratio',CONVERT(nvarchar(64),NULL),"));
-    assert!(sql.contains("(N'RBPEX cache hit ratio base',CONVERT(nvarchar(64),NULL),"));
+    for name in ["RBPEX cache hit ratio", "RBPEX cache hit ratio base"] {
+        assert_eq!(rule_of(&sql, name), "1=1", "{name}");
+    }
     assert!(!sql.contains("%RBPEX%"));
     assert!(sql.contains("DECLARE @counter_observed_at"));
     assert_eq!(MAX_COUNTERS, MAX_NATIVE_COUNTERS);

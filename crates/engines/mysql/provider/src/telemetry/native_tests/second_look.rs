@@ -56,6 +56,17 @@ impl QueryRead for LetsGo {
     }
 }
 
+/// What a poll says about each session, and whether it is complete.
+fn shown(frame: &ActivityFrame<MysqlActivityPoint>) -> String {
+    let rows: Vec<_> = frame
+        .rows
+        .iter()
+        .map(|row| format!("{} ({}, waits for a lock: {:?})", row.key.session.id, row.state, row.waiting_on_lock))
+        .collect();
+    let coverage = &frame.snapshot.coverage;
+    format!("{} of {} sessions, {coverage:?}: {rows:?}", rows.len(), frame.snapshot.native_rows)
+}
+
 #[tokio::test]
 #[ignore = "requires the owned MySQL/MariaDB fixture"]
 async fn a_row_that_is_let_go_between_the_two_looks_leaves_the_chain_incomplete() {
@@ -82,12 +93,15 @@ async fn a_row_that_is_let_go_between_the_two_looks_leaves_the_chain_incomplete(
         waiter.query_drop("DROP TABLE culprit_second_look").await.unwrap();
         waiter.disconnect().await.unwrap();
     });
+    // The session gives up on the row after 50 seconds, so a poll that hasn't shown it long before that never will.
+    let latest = Instant::now() + Duration::from_secs(20);
     let request = loop {
         let (frame, _) = activity(&provider).await;
         let waits = |row: &&MysqlActivityPoint| row.key.session.id == waiter_id && row.waiting_on_lock == Some(true);
         if let Some(asked) = frame.rows.iter().find(waits) {
             break question(&frame, asked);
         }
+        assert!(Instant::now() < latest, "session {waiter_id} waits for a row, and the poll shows {}", shown(&frame));
         tokio::time::sleep(Duration::from_millis(150)).await;
     };
     let budget = bounded_budget(&CollectionBudget::default());

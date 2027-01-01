@@ -66,6 +66,9 @@ pub(super) async fn list_table_locks(control: &mut Conn, enabled: &str) -> Strin
     before
 }
 
+/// The statement of whoever forgot the transaction. It names the database, so it works from any other one too.
+const ONLY_READS: &str = "SELECT COUNT(*) FROM culprit_smoke.culprit_queues";
+
 /// Why the change has to wait.
 #[derive(Clone, Copy, Debug)]
 enum InTheWay {
@@ -79,19 +82,19 @@ impl InTheWay {
     /// What that session ran, or runs.
     fn statement(self) -> &'static str {
         match self {
-            Self::ForgottenTransaction => "SELECT COUNT(*) FROM culprit_queues",
-            // It works all the time. It's killed at the end.
-            Self::LongSelect => "SELECT SUM(BENCHMARK(1000000000, MD5(n))) FROM culprit_queues",
+            Self::ForgottenTransaction => ONLY_READS,
+            // It works all the time. It's killed at the end. MySQL 9.7 has no `MD5()` by itself.
+            Self::LongSelect => "SELECT SUM(BENCHMARK(1000000000, SHA2(n, 256))) FROM culprit_queues",
         }
     }
 }
 
 impl Queue {
     /// Everybody behind a change, and who is responsible for it.
-    async fn behind(in_the_way: InTheWay, fixture: &OwnedServer, readers: usize) -> (Self, u32) {
+    async fn behind(in_the_way: InTheWay, works_in: WorksIn, fixture: &OwnedServer, readers: usize) -> (Self, u32) {
         match in_the_way {
             InTheWay::ForgottenTransaction => {
-                let line = Self::behind_a_change(fixture, readers).await;
+                let line = Self::behind_a_change(fixture, works_in, readers).await;
                 let holder = line.holder.id();
                 (line, holder)
             }
@@ -107,9 +110,9 @@ impl Queue {
     }
 
     /// Whoever forgot the transaction only read. The change is the first one that waits.
-    pub(super) async fn behind_a_change(fixture: &OwnedServer, readers: usize) -> Self {
-        let mut holder = fixture.control().await;
-        for sql in ["USE culprit_smoke", "START TRANSACTION", "SELECT COUNT(*) FROM culprit_queues"] {
+    pub(super) async fn behind_a_change(fixture: &OwnedServer, works_in: WorksIn, readers: usize) -> Self {
+        let mut holder = works_in.open(fixture).await;
+        for sql in ["START TRANSACTION", ONLY_READS] {
             holder.query_drop(sql).await.unwrap();
         }
         let mut line = Self { holder, waiters: Vec::new(), waiting: JoinSet::new() };
@@ -143,18 +146,20 @@ async fn everybody_behind_a_change_of_a_table_is_one_incident_that_names_who_for
     let mut control = fixture.control().await;
     let limit = let_connect(&mut control, 400).await;
     let list = list_table_locks(&mut control, "YES").await;
-    for (in_the_way, readers) in
-        [(InTheWay::ForgottenTransaction, 3), (InTheWay::ForgottenTransaction, 200), (InTheWay::LongSelect, 200)]
-    {
+    for (in_the_way, works_in, readers) in [
+        (InTheWay::ForgottenTransaction, WorksIn::None, 3),
+        (InTheWay::ForgottenTransaction, WorksIn::Another, 200),
+        (InTheWay::LongSelect, WorksIn::TheSame, 200),
+    ] {
         make_the_table(&mut control).await;
-        let (line, responsible) = Queue::behind(in_the_way, &fixture, readers).await;
+        let (line, responsible) = Queue::behind(in_the_way, works_in, &fixture, readers).await;
         let (holder, change) = (BTreeSet::from([responsible.to_string()]), line.waiters[0].to_string());
         let mut captures = OwnedCaptures::new().unwrap();
         let (mut checkpoint, mut first): (Option<DiagnosticCheckpoint>, Option<String>) = (None, None);
         let mut ran = BTreeSet::new();
         for sample in 1..=3 {
             tokio::time::sleep(if sample == 1 { WORTH_AN_INCIDENT } else { NEXT_POLL }).await;
-            let case = format!("{in_the_way:?}, {readers} readers, poll {sample}");
+            let case = format!("{in_the_way:?} in {works_in:?}, {readers} readers, poll {sample}");
             let (polled, _) = poll_while_all_wait(&fixture, &mut captures, "table-queues", &line.waiters).await;
             assert_eq!(waits_for(&polled, &change), holder, "{case}: the change");
             for reader in &line.waiters[1..] {
@@ -169,6 +174,9 @@ async fn everybody_behind_a_change_of_a_table_is_one_incident_that_names_who_for
             for (_, focus) in update.focuses {
                 let answer = fixture.capture_request(&mut captures, "table-queues", who_blocks_whom(focus)).await;
                 assert_eq!(waits_for(&answer, &change), holder, "{case}: the change is in the answer");
+                let (login, host) =
+                    client_of(&answer, &responsible.to_string()).expect("the answer has whoever is in the way");
+                assert!(login == login_of(&fixture) && !host.is_empty(), "{case}: {login} from {host}");
                 ran.extend(holder.iter().filter_map(|holder| statement_of(&answer, holder)));
             }
             checkpoint = Some(update.checkpoint);
@@ -198,7 +206,7 @@ async fn without_the_list_of_table_locks_everybody_is_in_one_incident_that_goes_
     let mut control = fixture.control().await;
     let list = list_table_locks(&mut control, "NO").await;
     make_the_table(&mut control).await;
-    let mut line = Queue::behind_a_change(&fixture, 20).await;
+    let mut line = Queue::behind_a_change(&fixture, WorksIn::TheSame, 20).await;
     let mut captures = OwnedCaptures::new().unwrap();
     let mut checkpoint: Option<DiagnosticCheckpoint> = None;
     let mut ids = BTreeSet::new();

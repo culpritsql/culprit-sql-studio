@@ -39,9 +39,14 @@ async fn member_routes_share_a_native_pool_identity_without_claiming_a_database_
 }
 
 #[tokio::test]
-async fn a_nonpooled_database_is_absent_and_invalid_or_secondary_metadata_is_never_guessed() {
+async fn a_nonpooled_database_is_absent_and_invalid_metadata_or_an_unknown_role_is_never_guessed() {
     let mut reader = FakeRead::new(vec![Ok(vec![replace(&identity_row(), &[("pool_name", Val::Null)])])]);
     assert!(identity(&mut reader).await.unwrap().0.pool.is_none());
+    for (role, writable) in [("READ_WRITE", true), ("READ_ONLY", false)] {
+        let row = replace(&identity_row(), &[("updateability", Val::Text(role.into()))]);
+        let (membership, _) = identity(&mut FakeRead::new(vec![Ok(vec![row])])).await.unwrap();
+        assert_eq!((membership.writable, membership.pool.is_some()), (writable, true), "{role}");
+    }
     for rows in [vec![], vec![identity_row(), identity_row()]] {
         let mut reader = FakeRead::new(vec![Ok(rows)]);
         assert!(
@@ -52,7 +57,7 @@ async fn a_nonpooled_database_is_absent_and_invalid_or_secondary_metadata_is_nev
     for changes in [
         vec![("pool_name", Val::Text("".into()))],
         vec![("server_name", Val::Null)],
-        vec![("updateability", Val::Text("READ_ONLY".into()))],
+        vec![("updateability", Val::Null)],
         vec![("cpu_limit", Val::Float(f64::NAN))],
     ] {
         let mut reader = FakeRead::new(vec![Ok(vec![replace(&identity_row(), &changes)])]);

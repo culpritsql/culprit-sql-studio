@@ -50,6 +50,7 @@ fn recompiles(compilations: u64, average_ms: f64) -> Vec<Finding> {
     let fixture = healthy().admit();
     let grammar = fixture.engine().grammar();
     let native = MssqlQueryCompilation {
+        query_ids: culprit_protocol::QueryIdGeneration::InTarget,
         identity: NativeQueryIdentity {
             query_id: "42".into(),
             qualifiers: [

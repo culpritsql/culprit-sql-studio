@@ -6,10 +6,10 @@ use culprit_protocol::NativeReadContext;
 #[cfg(feature = "native-test-support")]
 use std::collections::BTreeSet;
 
-// Two identical native observation flows: authority3 + exact PAGE locator1 + headers2 + final authority3.
-// The common collection constructor reserves the same client's one SET from this total19 allowance.
+// Two identical native observation flows: authority3 + exact PAGE locator1 + headers2 + final authority1.
+// The common collection constructor reserves the same client's one SET from this total15 allowance.
 #[cfg(feature = "native-test-support")]
-pub const REBUILD_READER_QUERIES: u32 = 18;
+pub const REBUILD_READER_QUERIES: u32 = 14;
 #[cfg(feature = "native-test-support")]
 pub const REBUILD_TOTAL_QUERIES: u32 = REBUILD_READER_QUERIES + crate::read::ReadSession::SESSION_SETUP_QUERIES;
 // Existing fixture: admin/setup/two gates' SET batches4, ownership1, database1, seed4,

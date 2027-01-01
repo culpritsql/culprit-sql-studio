@@ -80,7 +80,10 @@ impl FilePragmas {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{invalid, session::NativeRow};
+    use crate::{
+        invalid,
+        session::{FileSession, NativeRow},
+    };
     use culprit_model::SourceState;
 
     struct Script {
@@ -114,7 +117,9 @@ mod tests {
         fn read_whole_file(&mut self, _: &str, _: &[&str]) -> culprit_model::Result<Vec<NativeRow>> {
             panic!("the budget decision does not need a full file read")
         }
+    }
 
+    impl FileSession for Script {
         fn wal_bytes(&self) -> culprit_model::Result<Counter> {
             Ok(Counter::new(0))
         }

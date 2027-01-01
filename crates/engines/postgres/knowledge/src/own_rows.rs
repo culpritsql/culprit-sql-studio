@@ -49,6 +49,7 @@ where
             | Self::RetentionRead(_)
             | Self::MaintenanceProgressRead(_)
             | Self::PostgresTransactionMetadata(_)
+            | Self::SubscriptionWriters(_)
             | Self::PostgresLog(_)
             | Self::TimescaleJobState(_)
             | Self::TimescaleJobRun(_)
@@ -73,6 +74,11 @@ where
                 let Some(Self::PostgresTransactionMetadata(point)) = row.own else { return Ok(RowFits::No) };
                 let fits = |state| *target == answer.execution.target && point.matches_result(answer.execution, state);
                 answer.single.is_some_and(fits).into()
+            }
+            RowsOf::Question(PostgresQuestion::SubscriptionWriters, answer) => {
+                let Some(Self::SubscriptionWriters(writers)) = row.own else { return Ok(RowFits::No) };
+                let is_whole = answer.single.is_some();
+                (is_whole && *target == answer.execution.target && writers.matches_read(answer.execution)).into()
             }
             RowsOf::Dataset(dataset) => row.judge_own(|own| {
                 matches!(own, Self::Retention(_) | Self::RetentionCoverage(_))

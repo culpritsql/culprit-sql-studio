@@ -1,4 +1,5 @@
 //! Portable outbox limits, lifecycle, replay and recovery status.
+use crate::DiagnosisRefusal;
 use culprit_model::{
     CaptureIdentity,
     error::{DatabaseFailure, SourceRefusal},
@@ -175,6 +176,10 @@ pub struct FailedStage {
 #[ts(export)]
 pub struct FailedPiece {
     pub piece: String,
+    /// The database that it is about, and when its sample was read. None if it is about no sample, or if it is damaged and
+    /// doesn't say it.
+    pub connection: Option<String>,
+    pub read_at: Option<String>,
     /// The place in the code at which it failed last.
     pub rule: String,
 }
@@ -203,6 +208,9 @@ pub struct UnreadDatabase {
 pub enum MissingRead {
     /// Nothing at all has been read.
     Everything,
+    /// The reads are answered, but nothing of the last polls could be used. So its open incidents stand still, and no new
+    /// one opens.
+    Diagnoses,
     /// The read that looks for incidents. Another one was answered.
     Incidents,
     /// The server has more for these sources than one statement may go over, or it answers too slowly. Everything else is
@@ -244,6 +252,8 @@ pub enum UnreadCause {
         /// What went wrong in the database, if somebody could tell.
         failure: Option<DatabaseFailure>,
     },
+    /// Why nothing of the last poll was used.
+    Unused { why: DiagnosisRefusal },
 }
 
 /// A quarantined capture that an operator gave up.

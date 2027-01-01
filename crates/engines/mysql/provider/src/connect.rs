@@ -68,17 +68,43 @@ impl Bootstrap {
     }
 }
 
+/// One line of what a session sends first.
+pub(crate) struct SetupLine {
+    pub sql: &'static str,
+    /// Without it, a session that a person started doesn't go on either.
+    pub required: bool,
+    /// What goes out if the server refuses the line because of the mark in it. The mark only helps to count sessions, and the
+    /// rest of the line protects the server.
+    pub unmarked: Option<&'static str>,
+}
+
+impl SetupLine {
+    const fn required(sql: &'static str) -> Self {
+        Self { sql, required: true, unmarked: None }
+    }
+    const fn wanted(sql: &'static str) -> Self {
+        Self { sql, required: false, unmarked: None }
+    }
+}
+
 /// Every session is read-only, runs in UTC with standard backslash escaping, gives up on locks after two seconds,
 /// and never runs a statement for more than ten seconds. Settings a server refuses are skipped; read-only, UTC,
-/// and clearing `NO_BACKSLASH_ESCAPES` are required.
-pub(crate) const SESSION_SETUP: [(&str, bool); 4] = [
-    ("SET SESSION TRANSACTION READ ONLY", true),
-    (
+/// and clearing `NO_BACKSLASH_ESCAPES` are required. The mark says that the session is Culprit's own, see `OWN_SESSION`.
+///
+/// MySQL 8 keeps the sizes and next numbers of its tables for a day as soon as any session with default settings has asked
+/// for them. With an expiry of 0 a session gets what they are now, and keeps nothing for others. Any login may set it.
+/// Older servers and MariaDB take that part for a comment.
+pub(crate) const SESSION_SETUP: [SetupLine; 4] = [
+    SetupLine::required("SET SESSION TRANSACTION READ ONLY"),
+    SetupLine::required(
         "SET SESSION time_zone = '+00:00', sql_mode = TRIM(BOTH ',' FROM REPLACE(CONCAT(',', @@SESSION.sql_mode, ','), ',NO_BACKSLASH_ESCAPES,', ','))",
-        true,
     ),
-    ("SET SESSION lock_wait_timeout = 2", false),
-    ("SET SESSION innodb_lock_wait_timeout = 2", false),
+    SetupLine {
+        sql: "SET SESSION lock_wait_timeout = 2, @culprit_session = 1",
+        required: false,
+        unmarked: Some("SET SESSION lock_wait_timeout = 2"),
+    },
+    SetupLine::wanted("SET SESSION innodb_lock_wait_timeout = 2 /*!80000 , information_schema_stats_expiry = 0 */"),
 ];
 
 pub use culprit_mysql_knowledge::reads::Flavor;
@@ -310,8 +336,8 @@ impl Connector {
             .prefer_socket(false)
             .tcp_nodelay(true)
             .stmt_cache_size(0)
-            // Names Culprit's sessions (performance_schema.session_connect_attrs), so its own idle connections can be
-            // left out of what the application uses.
+            // Names Culprit's sessions to whoever looks at the server. Over an encrypted connection the name is lost, so
+            // Culprit counts its own by `OWN_SESSION`.
             .connect_attribute("program_name", "culprit");
         // mysql_async owns the exposed credential in the options retained by this connector.
         match spec.auth.as_str() {
@@ -427,7 +453,8 @@ impl Connector {
             }
         };
         let timeout = session_timeout_sql(flavor, DEFAULT_STATEMENT_TIMEOUT);
-        for (statement, required) in SESSION_SETUP.into_iter().chain([(timeout.as_str(), false)]) {
+        let setup = SESSION_SETUP.map(|line| (line.sql, line.required));
+        for (statement, required) in setup.into_iter().chain([(timeout.as_str(), false)]) {
             let result = conn.query_drop(format!("{statement} {TAG}")).await;
             if required {
                 result.map_err(map_error)?;
@@ -679,10 +706,21 @@ fn unknown_tls_issuer(io: &IoError) -> bool {
     matches!(tls, Some(rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer)))
 }
 
+/// `KILL QUERY` ended it (1317), or its time limit, on MySQL (3024) or on MariaDB (1969).
+pub(crate) fn is_ended_there(error: &Error) -> bool {
+    use culprit_model::error::DatabaseCode::Number;
+    let code = error.diagnostic().and_then(|diagnostic| diagnostic.native_code());
+    matches!(code, Some(Number(1317 | 1969 | 3024)))
+}
+
 fn map_error_with_certificate_hint(error: mysql_async::Error, certificate_hint: Option<&Message>) -> Error {
     use culprit_model::error::DatabaseFailure as Class;
     match error {
-        mysql_async::Error::Server(server) => {
+        mysql_async::Error::Server(mut server) => {
+            // `ER_FILSORT_ABORT`. While MySQL 5.7 sorts, only the text says that it was the time limit.
+            if server.code == 1028 && server.message.contains("maximum statement execution time exceeded") {
+                server.code = 3024;
+            }
             let (business_code, class, hint) = match server.code {
                 1045 => (ErrorCode::AuthFailed, Class::Permission, Some(t!("provider.mysql.error.auth_hint"))),
                 1044 | 1142 | 1143 | 1227 | 1370 => (
@@ -696,12 +734,11 @@ fn map_error_with_certificate_hint(error: mysql_async::Error, certificate_hint: 
                 1049 => (ErrorCode::NotFound, Class::MissingObject, Some(t!("provider.mysql.error.database_hint"))),
                 // The session forbids it, whatever rights the login has.
                 1792 => (ErrorCode::PermissionDenied, Class::Other, Some(t!("provider.mysql.error.read_only_hint"))),
-                1205 | 3024 | 1969 => {
-                    (ErrorCode::Timeout, Class::Timeout, Some(t!("provider.mysql.error.timeout_hint")))
-                }
+                1205 => (ErrorCode::Timeout, Class::Timeout, Some(t!("provider.mysql.error.lock_wait_hint"))),
+                3024 | 1969 => (ErrorCode::Timeout, Class::Timeout, Some(t!("provider.mysql.error.time_limit_hint"))),
                 1064 => (ErrorCode::QueryFailed, Class::Syntax, Some(t!("provider.mysql.error.syntax_hint"))),
                 1054 | 1146 | 1305 => (ErrorCode::QueryFailed, Class::MissingObject, None),
-                1317 => (ErrorCode::QueryFailed, Class::Cancelled, None),
+                1317 => (ErrorCode::QueryFailed, Class::Cancelled, Some(t!("provider.mysql.error.cancelled_hint"))),
                 1040 | 1053 => (ErrorCode::QueryFailed, Class::Unavailable, None),
                 _ => (ErrorCode::QueryFailed, Class::Other, None),
             };
@@ -1129,6 +1166,14 @@ mod tests {
         assert_eq!((refused.code, refused.hint), (ErrorCode::PermissionDenied, None), "the login itself is fine");
         assert_eq!(map_error(server(1142)).code, ErrorCode::PermissionDenied);
         assert_eq!(map_error(server(3024)).code, ErrorCode::Timeout);
+        // MySQL 5.7 while it sorts. Others stop a sort, too, for example if there's no room for it.
+        let while_sorting = |message: &str| {
+            let error = mysql_async::ServerError { code: 1028, message: message.into(), state: "HY000".into() };
+            map_error(mysql_async::Error::Server(error))
+        };
+        let limit = "Sort aborted: Query execution was interrupted, maximum statement execution time exceeded";
+        assert_eq!(while_sorting(limit).diagnostic(), map_error(server(3024)).diagnostic());
+        assert_eq!(while_sorting("Sort aborted: Out of memory").code, ErrorCode::QueryFailed);
         assert_eq!(map_error(server(1049)).code, ErrorCode::NotFound);
     }
 
@@ -1285,11 +1330,12 @@ mod tests {
         assert_eq!(named(1792), None, "no right of the login lets a read-only session write");
         assert_eq!(hint(1049).as_deref(), Some("Check the database name."));
         assert_eq!(hint(1792).as_deref(), Some("Culprit's sessions are read-only; this statement would write."));
-        for code in [1205, 3024, 1969] {
-            assert_eq!(
-                hint(code).as_deref(),
-                Some("The server stopped the statement after a lock wait or execution time limit was reached.")
-            );
+        let locked = "The statement waited for a lock until the server's limit for that. Find the session that holds the \
+                      lock, or try again when it has ended.";
+        let out_of_time = "The statement reached its time limit, and the server stopped it.";
+        let cancelled = "Somebody asked the server to stop the statement.";
+        for (code, expected) in [(1205, locked), (3024, out_of_time), (1969, out_of_time), (1317, cancelled)] {
+            assert_eq!(hint(code).as_deref(), Some(expected), "{code}");
         }
         assert_eq!(hint(1064).as_deref(), Some("Check the statement's syntax."));
         assert_eq!(server(1045).message, "Database operation failed: Permission denied (code 1045)");
@@ -1465,7 +1511,7 @@ mod tests {
 
     #[test]
     fn session_setup_clears_no_backslash_escapes() {
-        let clears = SESSION_SETUP.iter().find(|(sql, required)| {
+        let clears = SESSION_SETUP.iter().find(|SetupLine { sql, required, .. }| {
             *required && sql.contains("sql_mode") && sql.contains("NO_BACKSLASH_ESCAPES") && !sql.contains('\\')
         });
         assert!(

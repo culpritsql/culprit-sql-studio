@@ -17,6 +17,7 @@ use crate::telemetry::{
 use crate::telemetry::{ActivityWaitFocus, DiagnosticFocusPlan, DiagnosticFocusUpdate};
 use crate::telemetry::{DiagnosticOriginalRow, EngineDiagnosis};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::request_work::page_waits::{MappedPageTarget, PageTargetScope, focus};
 use culprit_mssql::request_work::page_waits::{
@@ -26,7 +27,6 @@ use culprit_mssql::request_work::page_waits::{
         PageWriterTargetState,
     },
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::page_waits::{
     PageHeaderFacts, PageTargetIdentityBasis, PageWaitObject, PageWaitTargetKind,
 };
@@ -195,6 +195,7 @@ fn mapped_page(original: &ActivityWaitFocus) -> PageWaitObservation {
                 name: "orders".into(),
                 index_name: Some("orders_id".into()),
             }),
+            object_lookup: None,
         })),
         index_operations: None,
         read_once: None,
@@ -613,7 +614,7 @@ fn a_focused_page_report_requires_its_single_exact_reopened_observation() {
 
 #[test]
 fn a_page_report_cannot_answer_a_grant_question_for_the_same_request() {
-    use crate::telemetry::{DiagnosticSignal, EngineSignal, MssqlDiagnosticSignal};
+    use crate::telemetry::{DiagnosticSignal, EngineSignal, MssqlDiagnosticSignal, WaitingRequest};
     let scenario = scenario(2);
     let mut episode = scenario.mapped.checkpoint.episodes[0].clone();
     assert!(episode.is_valid());
@@ -623,11 +624,11 @@ fn a_page_report_cannot_answer_a_grant_question_for_the_same_request() {
     let EngineSignal::Mssql(MssqlDiagnosticSignal::PageWait { key, statement_identity, .. }) = signal else {
         panic!("expected a page wait")
     };
-    let grant = EngineSignal::Mssql(MssqlDiagnosticSignal::RequestMemory {
+    let grant = EngineSignal::Mssql(MssqlDiagnosticSignal::RequestMemory(WaitingRequest {
         key: key.clone(),
         statement_identity: statement_identity.clone(),
         code: None,
-    });
+    }));
     assert!(!answer.answers(&grant));
     episode.signal = DiagnosticSignal::Engine(grant);
     assert!(!episode.is_valid());

@@ -12,9 +12,10 @@ use culprit_protocol::{
         AfterRestart, DiagnosticInvestigationOutcome, DiagnosticReferences, DiagnosticRevision, EpisodeHistory,
         FocusIntent, HistoryOf, InputPositions, OldMoment, OriginalSpan, PublishedAdmission, PublishedExecution,
         PublishedInvestigation, PublishedLineage, PublishedRevision, RecoveryBasis, ReportOrigin, RevisionEpisode,
-        RevisionEvidence, RevisionReport, RevisionSignal, WithheldPart,
+        RevisionEvidence, RevisionReport, RevisionSignal, TroubleOf, WithheldPart,
     },
     diagnostic_scope::{DiagnosticPeriod, DiagnosticPopulation, DiagnosticScope, DiagnosticSource},
+    own_focus::SeenByRead,
     replication_pressure::ReplicationMeasurement,
     source_read::{
         ObservationOrdinal, QuestionDefinition, ReadAnswer, ReadFocus, ReadQuestion, SelectedRead, SourceReadStages,
@@ -54,7 +55,7 @@ impl ReplicationMeasurement for Never {
     fn verification(self) -> Message {
         match self {}
     }
-    fn responsible(self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
+    fn missing(self) -> fn() -> Message {
         match self {}
     }
 }
@@ -116,6 +117,9 @@ impl ReadFocus<Never> for Never {
     fn shares_answer(&self, _: &Self, _: &Never) -> bool {
         match *self {}
     }
+    fn came_too_late(&self, _: &Never) -> bool {
+        match *self {}
+    }
     fn matches_prerequisite(&self, _: &Episode) -> bool {
         match *self {}
     }
@@ -144,6 +148,12 @@ impl RevisionSignal for Waits {
     fn after_restart(&self) -> Option<AfterRestart> {
         Some(AfterRestart::Over)
     }
+    fn seen_by_read(&self) -> Option<SeenByRead<'_>> {
+        None
+    }
+    fn follows_a_session(&self) -> bool {
+        true
+    }
     fn old_moment(&self) -> Option<OldMoment> {
         None
     }
@@ -164,6 +174,9 @@ impl RevisionSignal for Waits {
     }
     fn opened_by(&self) -> &'static str {
         "MadeUp"
+    }
+    fn trouble_of(&self) -> TroubleOf {
+        TroubleOf::Database
     }
     fn is_same_trouble(&self, other: &Self) -> bool {
         self == other
@@ -382,6 +395,7 @@ pub(super) fn opened_as(signal: Waits) -> Revision {
         measurement_scope: MeasurementScope::Database,
         native_epoch: Some("started".into()),
         only_writer: false,
+        hidden_start: None,
     };
     let history = EpisodeHistory::start(scope, signal, at(0), waiting_in("first")).unwrap();
     DiagnosticRevision::between(None, Episode(history), at(1).as_str()).unwrap().unwrap()

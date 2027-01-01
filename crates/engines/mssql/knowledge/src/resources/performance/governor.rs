@@ -7,6 +7,9 @@ pub const MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND: &str = "sql-server-resource-gove
 pub const MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE: &str = "sqlserver-resource-governor-counters-v1";
 pub const MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY: &str = "resource_governor_requested";
 
+/// How many groups one read takes at most, and as many pools. A server has 64 pools at most, and any number of groups.
+pub const MAX_GOVERNED_PLACES: usize = 64;
+
 pub use culprit_mssql_portable::reports::performance::MssqlResourceGovernorCounterKind;
 pub fn counter_object_family(kind: MssqlResourceGovernorCounterKind) -> &'static str {
     match kind {
@@ -38,7 +41,7 @@ pub fn resource_governor_requested_rows(sample: &NativeCounterSet) -> Result<Opt
     let rows = raw
         .parse::<u32>()
         .ok()
-        .filter(|rows| rows.to_string() == *raw && *rows as usize <= MAX_NATIVE_COUNTERS)
+        .filter(|rows| rows.to_string() == *raw && *rows as usize <= PROFILE.governed_rows(MAX_GOVERNED_PLACES))
         .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
     Ok(Some(rows))
 }
@@ -224,6 +227,32 @@ mod tests {
             ratio_gaps: vec![],
             properties: properties.map(|(key, value)| (key.into(), value.into())).into(),
         }
+    }
+
+    /// A server has 64 pools at most, and one read takes as many groups. A saved read with more rows, or with a number that
+    /// no server writes like this, isn't one of ours.
+    #[test]
+    fn a_saved_read_has_no_more_rows_than_one_read_can_bring() {
+        let rows = |value: String| {
+            let mut sample = group();
+            let kind = "sql-server-performance-counters";
+            sample.identity.qualifiers.insert("kind".into(), kind.into());
+            let start = digest(b"epoch");
+            sample.properties = [
+                (MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY, "true".to_owned()),
+                ("resource_governor_native_rows", value),
+                ("resource_governor_instance_id", digest(b"instance")),
+                ("resource_governor_instance_epoch", start),
+            ]
+            .map(|(name, value)| (name.to_owned(), value))
+            .into();
+            resource_governor_requested_rows(&sample)
+        };
+        let most = 64 * PROFILE.investigation_fields.len();
+        assert_eq!(rows(most.to_string()).unwrap(), Some(most as u32));
+        assert!(rows((most + 1).to_string()).is_err());
+        assert!(rows("007".into()).is_err() && rows("+7".into()).is_err());
+        assert_eq!(rows("7".into()).unwrap(), Some(7));
     }
 
     #[test]

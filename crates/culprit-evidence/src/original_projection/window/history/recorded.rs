@@ -8,7 +8,7 @@ use culprit_model::{
     runtime_measurement::{RuntimeMeasurement, StatementReferences, WaitMeasurement},
     workload::{
         StatementOrigin,
-        family::{RecordedInterval, RecordedPeriod, RecordedQuery, RecordedWork},
+        family::{RecordedInterval, RecordedPeriod, RecordedQuery, RecordedWork, UndescribedQuery},
     },
 };
 use culprit_protocol::query_definitions::QueryDefinition;
@@ -71,10 +71,11 @@ pub(super) fn recorded<'a, Pages: 'a>(
         let Some(work) = totals.and_then(|totals| totals.with_waits(waits(query.waits)).work()) else {
             return Ok(None);
         };
+        let identity = query.definition.map(|definition| &definition.identity);
         // Only a definition says that a query is the application's. The rest may be the source's own work.
         match query.definition.filter(|definition| definition.origin == StatementOrigin::Application) {
             Some(definition) => recorded.queries.push(described(definition, query.plans, work)),
-            None => recorded.undescribed.push(work),
+            None => recorded.undescribed.push(UndescribedQuery { query: identity, work, is_nested: false }),
         }
     }
     Ok(Some(recorded))

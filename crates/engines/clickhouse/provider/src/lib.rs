@@ -16,6 +16,8 @@ mod native_tests;
 mod safety;
 pub use safety::{DeclaredRecipe, RecipeKind, SAFETY_POLICY_VERSION, declared_recipes};
 pub mod sources;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod troubles;
 pub use culprit_clickhouse_knowledge::evidence::{CapturedFact, ClickHouseInvestigation};
 use culprit_clickhouse_knowledge::{
     evidence::{ClickHouseAcquisition, ClickHouseQueryResources},

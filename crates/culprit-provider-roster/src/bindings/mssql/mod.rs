@@ -9,6 +9,8 @@ mod builtin_safety;
 mod captures;
 mod declared;
 #[cfg(test)]
+mod hidden_start;
+#[cfg(test)]
 mod history_after_a_restart;
 #[cfg(test)]
 mod outbox_capture;
@@ -103,7 +105,6 @@ use culprit_mssql_host::MssqlHost;
 pub fn declaration() -> ProviderDeclaration {
     MssqlBinding::declaration(
         recipes::declarations(),
-        recipes::profile_selectors(),
         Some(BuiltinSafety { component: component_version(), verifier: Arc::new(builtin_safety::verify) }),
         Some(CostQualification {
             open: |spec, owner, request| {
@@ -231,6 +232,9 @@ impl TelemetryProvider for MssqlBinding {
     }
     fn journal_sessions(&self, journal: std::sync::Arc<dyn culprit_protocol::lost_read::SessionJournal>) {
         self.0.journal_sessions(journal);
+    }
+    fn next_read_when_busy(&self, when_busy: culprit_protocol::recipes::WhenBusy) {
+        self.0.next_read_when_busy(when_busy);
     }
     async fn check_lost_read(
         &self,

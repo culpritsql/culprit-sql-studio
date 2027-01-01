@@ -94,7 +94,7 @@ async fn local_blocking_uses_the_shared_reader_for_live_and_export_at_compatibil
     assert!(!key.session.generation.ends_with('Z'));
     let blocker_age = blocker_record.facts.transaction_age_ms.unwrap().get();
     assert!(blocker_age < 60_000, "native local time was incorrectly interpreted as UTC");
-    assert_eq!(reader.enrich(&mut frame, &keys, false, 16 * 1024).await.unwrap(), ActivityDetailStatus::Collected);
+    assert_eq!(reader.enrich(&mut frame, &keys, 16 * 1024).await.unwrap(), ActivityDetailStatus::Collected);
     let native_waiter = frame.records.iter().find(|record| record.facts.key.session.id == waiter_id).unwrap();
     assert_eq!(native_waiter.current_sql.text().unwrap().trim(), current);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);

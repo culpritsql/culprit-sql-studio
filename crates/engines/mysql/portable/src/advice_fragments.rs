@@ -79,7 +79,16 @@ culprit_model::declare_advice_fragments! {
     };
 }
 
-pub const ADVICE_FRAGMENTS: AdviceFragmentSet = AdviceFragmentSet::new(&[ENGINE_FRAGMENTS]);
+pub const ADVICE_FRAGMENTS: AdviceFragmentSet = AdviceFragmentSet::new(&[ENGINE_FRAGMENTS]).changing_no_data(&[
+    KILL,
+    DEADLOCK_FOR_UPDATE,
+    SET_PERSIST,
+    SET_GLOBAL,
+    ERROR_HISTORY,
+    ENABLE_DIGESTS,
+    RESTART_GUIDANCE,
+    RESET_DIGESTS,
+]);
 
 pub static TABLE_DDL_SYNTAX: TableDdlSyntax = TableDdlSyntax {
     create_table: CREATE_TABLE,

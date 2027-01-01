@@ -20,7 +20,7 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 use culprit_mssql::catalog::check_constraints::MssqlCheckConstraint;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_postgres_knowledge::settings::cohort::PostgresSettingsFormat;
 use culprit_protocol::query_definitions::{NativeDefinitionIdentity, PlanDefinition, QueryDefinition};
@@ -284,6 +284,13 @@ fn validation_precedence_export_rejects_foreign_stream_before_reading_row_instan
     assert_eq!(error.diagnostic().unwrap().locator_in_test(), Some("telemetry.export.stream_allowed"));
 }
 
+/// The digests here are those of rows in format 99. A later format can add something elsewhere, and then only its number
+/// changes in these rows, so everything else in them has to stay as it was.
+fn digest_in_format_99(record: &ExportedRecord) -> String {
+    let record = ExportedRecord { format_version: 99, ..record.clone() };
+    record.payload_sha256().unwrap()
+}
+
 #[test]
 fn export_refusals_distinguish_payload_identity_and_normalized_row() {
     let fixture_roster = culprit_portable_roster::builtin_roster();
@@ -365,7 +372,7 @@ fn export_refusals_distinguish_payload_identity_and_normalized_row() {
     let capture = CaptureIdentity { observation_id: "capture".into(), revision: None };
     for record in [TelemetryRecord::QueryDefinition(definition), TelemetryRecord::PlanDefinition(plan)] {
         let scoped = ExportedRecord::new_in(&source, &capture, record.clone(), owner).unwrap();
-        assert_eq!(culprit_model::plan::digest(&serde_json::to_vec(&scoped).unwrap()), expected.next().unwrap());
+        assert_eq!(digest_in_format_99(&scoped), expected.next().unwrap());
         assert!(ExportedRecord::new_in(&source, &capture, record, foreign).is_err());
     }
     let mut invalid_instants = runtime();
@@ -680,7 +687,7 @@ fn scoped_export_checks_the_dataset_and_record_owner_before_normalizing() {
     let capture = CaptureIdentity { observation_id: "capture".into(), revision: None };
     let matched = source(mssql, SnapshotDataset::CheckConstraints);
     let exported = ExportedRecord::new_in(&matched, &capture, native_row.clone(), mssql).unwrap();
-    assert_eq!(exported.payload_sha256().unwrap(), "4572e46c394a57964fd7091435c430823477a8cac2518ef4758fec440cc6d3f0");
+    assert_eq!(digest_in_format_99(&exported), "4572e46c394a57964fd7091435c430823477a8cac2518ef4758fec440cc6d3f0");
 
     for mut broken in [matched.clone(), source(pg, SnapshotDataset::CheckConstraints)] {
         broken.partition = SourcePartition::InstanceLocal { member: None, epoch: Some(String::new()) };

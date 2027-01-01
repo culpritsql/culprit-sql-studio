@@ -20,11 +20,12 @@ use culprit_evidence::delivery::{
     sign_in::SignIn,
 };
 use culprit_model::{
-    Error, ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind, coverage::StateSourceCoverage,
+    Error, ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
+    coverage::{SourceState, StateSourceCoverage},
     native_counters::NativeCounterSample,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::plan_cache::summary::PlanCacheSummary;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_native_collector::collector::analytical::test_support::{QualificationFixture, QualificationFixtureCase};
 use culprit_native_collector::collector::delivery::file_sink::FileTelemetrySink;
 use culprit_native_collector::collector::delivery::recovery::RecoveryStore as _;
@@ -32,7 +33,7 @@ use culprit_native_collector::collector::delivery::sink::{Publication, Submissio
 use culprit_native_collector::collector::service::ArchiveOutage;
 use culprit_native_collector::collector_service::OpenSink;
 use culprit_portable_roster::engine_ids;
-use culprit_protocol::{CollectionStatus, DiagnosisRefusal, HeldCaptures, QuarantinedCapture};
+use culprit_protocol::{CollectionStatus, DiagnosisRefusal, FleetWork, HeldCaptures, QuarantinedCapture};
 use culprit_protocol::{
     CollectionTarget, EventHistoryDescription, SampleHistoryDescription, SourcePartition, SourceShutdown,
     StateSnapshotDescription, TelemetryStream, collector_fleet::UNKNOWN_RUN_MS, source_observation::SourceObservation,
@@ -592,6 +593,9 @@ pub(super) fn schedule(id: impl Into<String>, every_seconds: u32, collection: Sc
     FleetSchedule { id: id.into(), every_seconds, jitter_seconds: 0, collection, budget }
 }
 
+/// What the name of a connection ends with if it asks for a readable copy of the database that it names before.
+pub(super) const COPY: &str = "-copy";
+
 /// Every database has the same schedules. The second name is the pool it shares with others.
 pub(super) fn config(root: &Path, databases: &[(&str, &str)], schedules: &[FleetSchedule]) -> CollectorConfig {
     let mut config = external_config(root);
@@ -601,7 +605,9 @@ pub(super) fn config(root: &Path, databases: &[(&str, &str)], schedules: &[Fleet
     config.source_credentials.clear();
     for (name, group) in databases {
         let mut connection = connections.store.get("fixture").unwrap();
-        (connection.id, connection.database) = (String::new(), Some((*name).into()));
+        let copy_of = name.strip_suffix(COPY);
+        connection.options.extend(copy_of.map(|_| ("applicationIntent".to_owned(), "ReadOnly".to_owned())));
+        (connection.id, connection.database) = (String::new(), Some(copy_of.unwrap_or(name).into()));
         connections.store.put(name, connection).unwrap();
         config.source_credentials.insert((*name).into(), "source".into());
         let mut target = fixture.clone();
@@ -633,6 +639,10 @@ pub(super) fn runtime(
 pub(super) trait Accepted: ServiceReporter {
     /// How many complete samples of a database there have been.
     fn accepted(&self, database: &str) -> usize;
+    /// Which reads weren't complete, and why.
+    fn incomplete(&self) -> Vec<String> {
+        vec![]
+    }
 }
 
 /// What the queue still has, and who still needs it.
@@ -698,22 +708,30 @@ pub(super) async fn during_at_most<T>(
     log: &impl Accepted,
     script: impl Future<Output = T>,
 ) -> T {
-    let accepted = || config.inventory.targets.iter().map(|target| log.accepted(&target.id)).collect::<Vec<_>>();
+    let accepted =
+        || config.inventory.targets.iter().map(|target| log.accepted(&target.connection)).collect::<Vec<_>>();
     let (cancellation, before) = (CancellationToken::new(), accepted());
-    let log = EveryAnalysis { log, shutdown: &cancellation };
-    let run = runtime.run(config, SourceMode::Collect, &cancellation, None, &log);
+    let analyses = EveryAnalysis { log, shutdown: &cancellation };
+    let run = runtime.run(config, SourceMode::Collect, &cancellation, None, &analyses);
     tokio::pin!(run);
     let result = tokio::select! {
         biased;
         result = &mut run => panic!("the collector stopped: {result:?}"),
         result = tokio::time::timeout(longest, script) => result,
     };
-    let Ok(result) = result else { panic!("the script has no end after {longest:?}; {}", still_queued(config).await) };
+    let Ok(result) = result else {
+        let (queued, incomplete) = (still_queued(config).await, log.incomplete().join("\n"));
+        panic!(
+            "the script has no end after {longest:?}: {before:?} samples, then {:?}; {queued}\n{incomplete}",
+            accepted()
+        );
+    };
     cancellation.cancel();
     run.await.unwrap();
     let after = accepted();
     let every = before.iter().zip(&after).all(|(before, after)| after > before);
-    assert!(every, "a database had no complete sample in this run: {before:?}, then {after:?}");
+    let why = || log.incomplete().join("\n");
+    assert!(every, "a database had no complete sample in this run: {before:?}, then {after:?}\n{}", why());
     result
 }
 
@@ -808,21 +826,54 @@ pub(super) fn found_no_slot(event: &FleetCollectionEvent) -> bool {
     rule == Some("outbox.room.captures")
 }
 
+/// When this read ended, how that went, and where its time went.
+#[cfg(feature = "mssql-native-tests")]
+fn timeline_of(event: &FleetCollectionEvent) -> String {
+    let parts = event.times.parts().map(|(part, ms)| format!("{part} {ms}")).collect::<Vec<_>>().join(", ");
+    let rest =
+        event.times.rested.map(|rest| format!(", rest for {:?}, {} ms postponed", rest.reason, rest.postponed_ms));
+    let refused = event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.pressure.as_ref());
+    format!(
+        "{} {} {:?} {:?}: ms {parts}{}{}",
+        Utc::now().format("%H:%M:%S%.3f"),
+        event.schedule,
+        event.work,
+        event.status,
+        rest.unwrap_or_default(),
+        refused.map(|load| format!(", {load:?}")).unwrap_or_default()
+    )
+}
+
 /// Every sample has to be complete.
 #[derive(Default)]
 pub(super) struct Samples {
     pub(super) taken: Mutex<BTreeMap<String, Vec<(Instant, String)>>>,
     /// The recipes of the reads of each database that have ended, also when the server refused one.
     ended: Mutex<BTreeMap<String, Vec<String>>>,
+    /// When each of them ended and where its time went. For a test on a real server.
+    #[cfg(feature = "mssql-native-tests")]
+    told: Mutex<Vec<(Instant, String, String)>>,
     pub(super) refused: Mutex<Vec<(String, DiagnosisRefusal, u64)>>,
     pub(super) quarantined: Mutex<Vec<QuarantinedCapture>>,
     /// Every message about the archive.
     pub(super) outages: Mutex<Vec<Option<ArchiveOutage>>>,
     /// The limit that new work waits for.
     pub(super) full: Mutex<Vec<OutboxProblem>>,
-    /// The right that each refused follow-up needs, for a test whose login lacks one. Without a list, every sample has
-    /// to be complete.
-    pub(super) missing_rights: Mutex<Option<Vec<String>>>,
+    /// The refused follow-ups, for a test whose login lacks a right. Without a list, every sample has to be complete.
+    pub(super) missing_rights: Mutex<Option<Vec<RefusedQuestion>>>,
+    /// The first time that each read didn't get everything, for a test that says all of them at its end. Without this
+    /// list, the first one ends the test.
+    incomplete: Mutex<Option<BTreeMap<String, String>>>,
+}
+
+/// A question that a server refused because the login lacks a right.
+#[derive(Clone, Debug)]
+pub(super) struct RefusedQuestion {
+    pub(super) recipe: String,
+    /// What a person reads about the refusal, with the name of the right.
+    pub(super) says: String,
+    /// And about what is known without the answer.
+    pub(super) known: Option<String>,
 }
 
 impl ServiceReporter for Samples {
@@ -831,18 +882,33 @@ impl ServiceReporter for Samples {
             return Ok(());
         }
         self.ended.lock().unwrap().entry(event.connection.clone()).or_default().push(event.schedule.clone());
+        #[cfg(feature = "mssql-native-tests")]
+        self.told.lock().unwrap().push((Instant::now(), event.schedule.clone(), timeline_of(event)));
         if let (Some(rights), Some(refused)) = (&mut *self.missing_rights.lock().unwrap(), &event.refused_followup) {
-            assert!(refused.missing_right.is_some());
-            rights.push(event.diagnostic.as_ref().unwrap().refusal.as_ref().unwrap().message().render());
+            let refusal = event.diagnostic.as_ref().unwrap().refusal.as_ref().unwrap();
+            let (recipe, says) = (event.schedule.clone(), refusal.message().render());
+            rights.push(RefusedQuestion { recipe, says, known: refused.missing_right.clone() });
             return Ok(());
         }
-        assert_eq!(event.status, CollectionStatus::Complete, "{}: {:?}", event.schedule, event.diagnostic);
-        let sample = (Instant::now(), event.capture.as_ref().unwrap().observation_id.clone());
+        if !self.is_complete(event) {
+            return Ok(());
+        }
+        // The first steps of a history only plan it, and nobody saves anything from a source that this server doesn't have.
+        let Some(capture) = event.capture.as_ref().filter(|_| event.work == FleetWork::Capture) else {
+            let is_not_there = event.native_coverage == Some(SourceState::NotApplicable);
+            assert!(event.work != FleetWork::Capture || is_not_there, "{event:?}");
+            return Ok(());
+        };
+        let sample = (Instant::now(), capture.observation_id.clone());
         self.taken.lock().unwrap().entry(event.connection.clone()).or_default().push(sample);
         Ok(())
     }
     fn source_notice(&self, notice: &SourceNotice) -> Result<()> {
-        panic!("collection has to wait: {notice:?}")
+        let Some(incomplete) = &mut *self.incomplete.lock().unwrap() else {
+            panic!("collection has to wait: {notice:?}")
+        };
+        incomplete.entry("collection has to wait".into()).or_insert_with(|| format!("{notice:?}"));
+        Ok(())
     }
     fn diagnosis_refused(&self, connection: &str, refusal: &DiagnosisRefusal, samples: u64) -> Result<()> {
         self.refused.lock().unwrap().push((connection.into(), refusal.clone(), samples));
@@ -870,12 +936,66 @@ impl Accepted for Samples {
     fn accepted(&self, database: &str) -> usize {
         self.taken.lock().unwrap().get(database).map_or(0, Vec::len)
     }
+    fn incomplete(&self) -> Vec<String> {
+        let incomplete = self.incomplete.lock().unwrap();
+        incomplete.iter().flatten().map(|(read, why)| format!("{read}, {why}")).collect()
+    }
 }
 
 impl Samples {
+    pub(super) fn with_all_incomplete() -> Self {
+        Self { incomplete: Mutex::new(Some(BTreeMap::new())), ..Self::default() }
+    }
+
+    pub(super) fn is_complete(&self, event: &FleetCollectionEvent) -> bool {
+        let is_complete = event.status == CollectionStatus::Complete;
+        let refusal = event.diagnostic.as_ref().and_then(|diagnostic| diagnostic.refusal.as_ref());
+        match (&mut *self.incomplete.lock().unwrap(), &mut *self.missing_rights.lock().unwrap(), refusal) {
+            // A report that the login can't have at all. The test says which right that may be.
+            (Some(_), Some(rights), Some(refusal)) if !is_complete => {
+                let (recipe, says) = (event.schedule.clone(), refusal.message().render());
+                rights.push(RefusedQuestion { recipe, says, known: None });
+            }
+            (Some(incomplete), ..) if !is_complete => {
+                let read = format!("{} of {}: {:?}", event.schedule, event.connection, event.status);
+                incomplete.entry(read).or_insert_with(|| format!("{:?}", event.diagnostic));
+            }
+            _ => assert!(is_complete, "{event:?}"),
+        }
+        is_complete
+    }
+
+    /// Everything that was incomplete since the list began.
+    pub(super) fn all_incomplete(&self) -> Vec<String> {
+        assert!(self.incomplete.lock().unwrap().is_some(), "the test began a list");
+        self.incomplete()
+    }
+
     /// How many reads of this database with one of these recipes have ended.
     pub(super) fn ended(&self, database: &str, is_one: impl Fn(&str) -> bool) -> usize {
         self.ended.lock().unwrap().get(database).map_or(0, |ended| ended.iter().filter(|recipe| is_one(recipe)).count())
+    }
+
+    /// A line about each read in the order in which they ended.
+    #[cfg(feature = "mssql-native-tests")]
+    pub(super) fn timeline(&self) -> String {
+        self.told.lock().unwrap().iter().map(|(_, _, line)| line.as_str()).collect::<Vec<_>>().join("\n")
+    }
+
+    /// How long ago the last read of this kind ended. `None` if there was none.
+    #[cfg(feature = "mssql-native-tests")]
+    pub(super) fn since_the_last(&self, recipe: &str) -> Option<Duration> {
+        let told = self.told.lock().unwrap();
+        told.iter().rev().find(|(_, ended, _)| ended == recipe).map(|(at, ..)| at.elapsed())
+    }
+
+    /// How long after the last poll before it the first read of this kind ended. `None` if there was none.
+    #[cfg(feature = "mssql-native-tests")]
+    pub(super) fn answered_after(&self, poll: &str, recipe: &str) -> Option<Duration> {
+        let told = self.told.lock().unwrap();
+        let first = told.iter().position(|(_, ended, _)| ended == recipe)?;
+        let polled = told[..first].iter().rev().find(|(_, ended, _)| ended == poll)?;
+        Some(told[first].0 - polled.0)
     }
 
     /// A poll is due every minute and may start this much later.

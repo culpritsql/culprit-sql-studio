@@ -17,7 +17,7 @@ use crate::{
             jobs,
             local_context::Context,
             readable_secondary_recovery::acquire as recovery,
-            transaction_metadata as transaction,
+            sequences, subscription_writers, transaction_metadata as transaction,
         },
         paged::PageRequest,
         progress::reader::{self as progress, Mode},
@@ -26,9 +26,9 @@ use crate::{
     retention::{self, RetentionCoverage},
     statements::shipped_catalog,
 };
-use culprit_model::{ActivityKey, NativeIdentity, UtcInstant, error::SourceRefusal};
+use culprit_model::{ActivityKey, NativeIdentity, UtcInstant, coverage::UnplacedAnswer, error::SourceRefusal};
 use culprit_protocol::{
-    CollectionSubject, CollectionTarget, LocalResourceReadScope, NativeReadContext, QueryAllowance,
+    CollectionStop, CollectionSubject, CollectionTarget, LocalResourceReadScope, NativeReadContext, QueryAllowance,
     list_parts::Took,
     query_definitions::seen::{SeenStatement, SeenStatements},
     request_work::RequestOrigin,
@@ -37,10 +37,11 @@ use culprit_protocol::{
 use std::collections::BTreeSet;
 
 mod blocking;
+mod measured_cost;
 
 const HOST: &str = "fixture.invalid";
 const PORT: u16 = 9;
-const VERSIONS: [u32; 7] = [120_000, 130_000, 140_000, 150_000, 160_000, 170_000, 180_000];
+const VERSIONS: [u32; 9] = [120_000, 130_000, 140_000, 150_000, 160_000, 170_000, 180_000, 190_000, 200_000];
 
 /// A server's role and two permissions or extension states, which no statement reads at once.
 #[derive(Clone, Copy)]
@@ -204,12 +205,43 @@ impl Session {
         Ok(())
     }
 
+    /// In the first state another session has a lock on what the first statement of this kind wants to lock.
+    fn refusal(&self, sql: &str) -> Option<culprit_model::Error> {
+        use culprit_model::{
+            Error, ErrorCode,
+            error::{DatabaseCode, DatabaseFailure},
+        };
+        let is_first = self.sent.iter().filter(|before| *before == sql).count() == 1;
+        let is_locked = self.host.first && is_first && sql.contains("lock_timeout");
+        is_locked.then(|| Error::database(ErrorCode::Timeout, DatabaseFailure::Other, DatabaseCode::sql_state("55P03")))
+    }
+
     fn answer(&self, sql: &str) -> Vec<Row> {
         let version = self.host.version;
         let is = |known: String| shape(&known) == shape(sql);
         let catalogs = [MetadataCatalogs::Activity, MetadataCatalogs::Statements, MetadataCatalogs::Operational];
         let coverage = |standby| serde_json::to_string(&retention::read::coverage(standby)).unwrap();
+        let [sequences, values, holders] = sequences::statements(version, 1);
         match sql {
+            _ if is(sequences) => vec![row(&[
+                ("sequence_oid", Some("17301")),
+                ("database_oid", Some("16384")),
+                ("name", Some("public.orders_id_seq")),
+                ("step", Some("1")),
+                ("min_value", Some("1")),
+                ("max_value", Some("2147483647")),
+                ("cycle", Some("f")),
+                ("all_rows", Some("1")),
+                ("free_places", (version < 180_000).then_some("6400")),
+                ("shows_locks", Some("true")),
+            ])],
+            _ if is(values) => vec![row(&[
+                ("sequence_oid", Some("17301")),
+                ("current_value", Some("7")),
+                ("free_places", (version < 180_000).then_some("6400")),
+            ])],
+            // By now it isn't locked any more.
+            _ if is(holders) => vec![],
             _ if sql.starts_with("SELECT k.oid::text AS table_oid") => {
                 self.host.tables(self.sent.iter().filter(|before| *before == sql).count() > 1)
             }
@@ -239,6 +271,9 @@ impl Session {
                 ("native_values", Some(&coverage(self.host.standby))),
             ])],
             _ if sql.contains("timescaledb_information") && sql.contains("view_oid") => self.host.job_views(),
+            _ if sql == crate::subscription_writers::query() => {
+                vec![crate::subscription_writers::tests::asked(Some("orders"))]
+            }
             _ if sql.contains("pg_recovery_process") => recovery_rows(version),
             _ if is(relation_locks::focused_locks_sql()) => {
                 vec![snapshot_lock(self.host.lock_at, self.host.lock_complete)]
@@ -371,10 +406,10 @@ impl ReadBinding for Admitted {
     fn check_connection(&self, _: Option<u64>) -> Result<()> {
         Ok(())
     }
-    fn bind_native(&self, _: &NativeReadContext, _: Option<u64>) -> Result<()> {
+    fn bind_server(&self, _: &NativeReadContext, _: Option<&UnplacedAnswer>, _: Option<u64>) -> Result<()> {
         Ok(())
     }
-    fn verify_final(&self, _: &NativeReadContext, _: Option<u64>) -> Result<()> {
+    fn verify_server(&self, _: &NativeReadContext, _: Option<&UnplacedAnswer>, _: Option<u64>) -> Result<()> {
         Ok(())
     }
 }
@@ -426,7 +461,9 @@ async fn run(read: &Registration, session: &mut Session, host: Host) -> Result<(
                 if matches!(read.route, Route::MaintenanceProgress) { Mode::Retained } else { Mode::CurrentWork };
             progress::capture(session, (HOST, PORT), 42, Some(seen.origin()), &budget, mode, grammar).await.map(drop)
         }
-        Route::Jobs => jobs::capture_with_objectives(session, HOST, PORT, &budget, &Default::default()).await.map(drop),
+        Route::Jobs => {
+            jobs::capture_with_objectives(session, HOST, PORT, &budget, &Default::default(), None, None).await.map(drop)
+        }
         Route::Blocking => {
             let selection = locks::BlockingSelection {
                 origin: seen.origin(),
@@ -452,9 +489,17 @@ async fn run(read: &Registration, session: &mut Session, host: Host) -> Result<(
             let endpoint = ReadEndpoint { host: HOST.into(), port: PORT, grammar, budget, approved: Ok(None) };
             Box::pin(transaction::capture(session, selection, &endpoint)).await.map(drop)
         }
+        Route::SubscriptionWriters => {
+            let selection = subscription_writers::SubscriptionSelection {
+                execution: &LocalResourceReadScope::from_context(&seen.context)?,
+                subscription: &crate::subscription_writers::tests::orders(),
+            };
+            let endpoint = ReadEndpoint { host: HOST.into(), port: PORT, grammar, budget, approved: Ok(None) };
+            Box::pin(subscription_writers::capture(session, selection, &endpoint)).await.map(drop)
+        }
         Route::Snapshot(recipe) => {
             let subject = match read.subject {
-                Database => CollectionSubject::Database,
+                Database | RecipeSubject::DatabaseWhenAsked => CollectionSubject::Database,
                 Shared(_) => CollectionSubject::Shared { resource: decode_instance(&member("127.0.0.1"))?.identity },
             };
             let owner = fixture_owner();
@@ -470,15 +515,20 @@ async fn run(read: &Registration, session: &mut Session, host: Host) -> Result<(
             };
             let metadata = request.metadata(session).await?;
             let (_, statement, mut observation) = request.describe(session, metadata, profile).await?;
-            let is_list = matches!(recipe, Tables | Indexes);
+            let is_list = matches!(recipe, Tables | Indexes | Sequences);
             let mut statement = Some(statement);
             while let Some(sent) = statement {
                 session.send(&sent.sql)?;
+                let time = std::time::Duration::from_millis(1);
+                let took = Took { statement: time, read: time };
+                if let Some(refusal) = session.refusal(&sent.sql) {
+                    statement = observation.after_refusal(&refusal, took).ok_or(refusal)?;
+                    continue;
+                }
                 if is_list {
                     observation.decode(&session.answer(&sent.sql), true)?;
                 }
-                let time = std::time::Duration::from_millis(1);
-                statement = observation.next_statement(Took { statement: time, read: time });
+                statement = observation.next_statement(took);
             }
             let after = observation.metadata(session).await?;
             observation.recheck(session, after).await.map(drop)
@@ -526,11 +576,30 @@ async fn every_read_sends_exactly_the_statements_of_its_row() {
                 let unsent: Vec<_> = declared.difference(&sent).collect();
                 assert!(unsent.is_empty(), "{} never sends {version} a statement of its row: {unsent:#?}", read.id);
             }
-            let approved = read.approved.contains(&(version / 10_000));
+            let approved = read.approved.covers(&[version / 10_000]);
             assert!(finished_here || !approved, "{} is approved for {version} and doesn't finish there", read.id);
             finished |= finished_here;
         }
         assert!(finished, "{} finishes on no server, so its row is not proven", read.id);
+    }
+}
+
+/// The server that answers has to be the one of the question and the one on which the request was seen.
+#[tokio::test]
+async fn a_question_about_a_standby_ends_on_another_server_before_it_looks_for_the_request() {
+    let host = Host::cases(180_000).find(|host| host.standby && host.first && host.second && !host.profiled).unwrap();
+    let here = Seen::on(host).await.unwrap();
+    let mut elsewhere = Seen::on(host).await.unwrap();
+    elsewhere.context.database_writable = Some(true);
+    for (asked, seen, answers) in [(&here, &here, true), (&here, &elsewhere, false), (&elsewhere, &here, false)] {
+        let mut session = Session { host, sent: vec![], allowance: QueryAllowance::of(u32::MAX) };
+        let execution = LocalResourceReadScope::from_context(&asked.context).unwrap();
+        let budget = CollectionBudget::default();
+        let selection = recovery::RecoverySelection { execution: &execution, original: seen.origin(), budget: &budget };
+        let read = Box::pin(recovery::capture(&mut session, HOST, PORT, selection, None, Ok(None))).await;
+        let refused = read.err().map(|error| error.code);
+        assert_eq!(refused, (!answers).then(|| CollectionStop::SourceChanged.error().code));
+        assert_eq!(session.sent.len() > 2, answers, "{:?}", session.sent);
     }
 }
 
@@ -547,12 +616,24 @@ fn each_capture_keeps_its_queries_and_its_deadline() {
                 assert_eq!((read.limit.statement_timeout_ms, read.limit.max_snapshot_rows), (1_000, 100_000));
                 continue;
             }
+            Route::Snapshot(Sequences) => {
+                assert_eq!((read.limit.max_queries, read.limit.total_timeout_ms), (115, 15_000));
+                assert_eq!((read.limit.statement_timeout_ms, read.limit.max_snapshot_rows), (5_000, 100_000));
+                continue;
+            }
             Route::Snapshot(Statements) => 7,
             Route::Activity | Route::CurrentRequestWork => 8,
-            Route::ReadableSecondaryRecovery | Route::Jobs => 9,
-            Route::MaintenanceProgress => 11,
+            Route::ReadableSecondaryRecovery => 9,
+            Route::MaintenanceProgress | Route::Jobs => 11,
             Route::TransactionMetadata => 12,
+            Route::SubscriptionWriters => 8,
             Route::Blocking => 27,
+            Route::Snapshot(Cleanup) => {
+                // One row says what the read covers.
+                assert_eq!(read.limit.max_snapshot_rows as usize, crate::retention::MAX_RETENTION_HOLDERS + 1);
+                8
+            }
+            Route::Snapshot(Operational | InstanceOperational | Replication) => 8,
             Route::Snapshot(_) => {
                 assert_eq!(read.limit, CollectionBudget::upper_limits());
                 continue;
@@ -567,15 +648,24 @@ fn each_capture_keeps_its_queries_and_its_deadline() {
 }
 
 #[test]
-fn only_an_approved_release_is_read_and_another_one_is_named() {
+fn a_read_refuses_only_a_release_that_it_cannot_go_to_and_names_it() {
     assert!(check_release(None, 150_004).is_ok());
-    for version in [160_000, 179_999] {
-        assert!(check_release(Some(&[16, 17]), version).is_ok(), "{version}");
+    for version in [130_000, 180_006, 190_000, 200_001] {
+        assert!(check_release(Some(Releases::Every), version).is_ok(), "{version}");
     }
-    for (version, found) in [(159_999, "PostgreSQL 15"), (180_006, "PostgreSQL 18")] {
-        let refused = check_release(Some(&[16, 17]), version).unwrap_err();
-        let expected = SourceRefusal::unapproved_release(found, &["PostgreSQL 16", "PostgreSQL 17"]);
-        assert_eq!(refused.diagnostic().unwrap().refusal, Some(expected));
+    for version in [160_000, 190_000, 200_001] {
+        assert!(check_release(Some(SINCE_16), version).is_ok(), "{version}");
+    }
+    let since_15 = &["PostgreSQL 15", "PostgreSQL 16", "PostgreSQL 17", "PostgreSQL 18", "PostgreSQL 19"][..];
+    const ONLY_18: Releases = Releases::Only(&[release("18", &[18])]);
+    for (approved, version, found, named) in [
+        (SINCE_15, 149_999, "PostgreSQL 14", since_15),
+        (SINCE_16, 159_999, "PostgreSQL 15", &since_15[1..]),
+        (ONLY_18, 170_006, "PostgreSQL 17", &["PostgreSQL 18"]),
+        (ONLY_18, 190_000, "PostgreSQL 19", &["PostgreSQL 18"]),
+    ] {
+        let refused = check_release(Some(approved), version).unwrap_err();
+        assert_eq!(refused.diagnostic().unwrap().refusal, Some(SourceRefusal::unapproved_release(found, named)));
     }
 }
 
@@ -598,9 +688,23 @@ fn a_row_names_the_right_that_opens_what_its_statements_read() {
 
 #[test]
 fn a_read_without_a_policy_is_approved_for_no_release() {
-    assert_eq!(approved("postgres.transaction-metadata"), &[16, 17, 18]);
-    for read in ["postgres.sequences", "postgres.unknown"] {
+    assert_eq!(approved("postgres.transaction-metadata"), SINCE_16);
+    for read in ["postgres.columns", "postgres.unknown"] {
         assert!(approved(read).is_empty(), "{read}");
+    }
+}
+
+/// Nobody has seen the next release yet. Its server gets the statements of the newest one that is known.
+#[test]
+fn a_later_release_gets_the_statements_of_the_newest_known_one() {
+    let newest = version_of(RELEASES.last().unwrap());
+    let sent = |read: &Registration, version: u32| {
+        let statements = read.statements(version).unwrap();
+        // Some rows say which server they come from.
+        statements.iter().map(|sql| sql.replace(&version.to_string(), "its version")).collect::<Vec<_>>()
+    };
+    for read in REGISTRATIONS {
+        assert_eq!(sent(read, newest + 10_000), sent(read, newest), "{}", read.id);
     }
 }
 
@@ -608,14 +712,16 @@ fn a_read_without_a_policy_is_approved_for_no_release() {
 #[test]
 fn the_docs_name_the_releases_that_each_read_is_approved_for() {
     let reads: Vec<_> = REGISTRATIONS.iter().filter(|read| read.is_guarded()).collect();
-    let releases: BTreeSet<u32> = reads.iter().flat_map(|read| read.approved).copied().collect();
     let line = |cells: Vec<String>| format!("| {} |\n", cells.join(" | "));
     let mut table = line(
-        std::iter::once("Read".to_owned()).chain(releases.iter().map(|major| format!("PostgreSQL {major}"))).collect(),
+        std::iter::once("Read".to_owned())
+            .chain(RELEASES.iter().map(|release| format!("PostgreSQL {}", release.name)))
+            .collect(),
     );
-    table.push_str(&format!("|---|{}\n", "---|".repeat(releases.len())));
+    table.push_str(&format!("|---|{}\n", "---|".repeat(RELEASES.len())));
     for read in reads {
-        let approved = releases.iter().map(|major| if read.approved.contains(major) { "yes" } else { "no" }.to_owned());
+        let covers = |release: &Release| if read.approved.covers(release.numbers) { "yes" } else { "no" };
+        let approved = RELEASES.iter().map(|release| covers(release).to_owned());
         table.push_str(&line(std::iter::once(format!("`{}`", read.id)).chain(approved).collect()));
     }
     let docs = include_str!("../../../../../../../docs/collector.md");

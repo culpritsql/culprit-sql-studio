@@ -5,6 +5,22 @@ use ts_rs::TS;
 
 pub const MAX_SPOKEN_FOR: usize = 64;
 
+/// Why a request counts as one that waits for the lock of an incident.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum KnownBy {
+    /// A poll saw it wait for this lock.
+    Name,
+    /// The server counted more statements that wait than it named, and this one can be among them.
+    Count,
+    /// So many requests waited for locks that the polls couldn't remember all of them, and this one can be among them.
+    Crowd,
+    /// It isn't about a lock: the whole server is short of what this request waits for, and that incident is the server's.
+    Server,
+}
+
 /// The incident of the polls that follows a lock, and what it has to do with one request.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -13,9 +29,7 @@ pub const MAX_SPOKEN_FOR: usize = 64;
 pub struct CaseLink {
     pub id: String,
     pub first_seen_at: UtcInstant,
-    /// A poll saw the request wait for this lock. If not, the server counted more statements that wait than it named, and
-    /// this request can be one of them.
-    pub is_named: bool,
+    pub known_by: KnownBy,
 }
 
 /// A request that polls saw wait while this case was open.
@@ -34,8 +48,8 @@ pub struct SpokenFor {
 /// Samples of another source that show the same request of a session in the same wait, the first of them and the last.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SampledWait {
-    /// The session as the polls name it.
-    pub session: String,
+    /// The session as the polls name it. `None` if the samples don't say it.
+    pub session: Option<String>,
     pub from: UtcInstant,
     pub until: UtcInstant,
     /// The server can count a wait of this kind without saying whose it is.
@@ -70,7 +84,7 @@ mod tests {
     }
 
     fn link(id: &str) -> CaseLink {
-        CaseLink { id: id.repeat(64), first_seen_at: at(0), is_named: true }
+        CaseLink { id: id.repeat(64), first_seen_at: at(0), known_by: KnownBy::Name }
     }
 
     fn waited() -> SpokenFor {
@@ -98,6 +112,8 @@ mod tests {
         }
         let watch = |spoken_for| PollWatch {
             scope_id: "a".repeat(64),
+            partition: crate::SourcePartition::Target,
+            hides_its_start: false,
             at: at(1),
             reached: WatchMark { polls: 1, covered_ms: Counter::new(0) },
             ended: vec![],

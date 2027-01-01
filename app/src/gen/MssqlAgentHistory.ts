@@ -3,6 +3,10 @@ import type { UtcInstant } from "./UtcInstant";
 
 export type MssqlAgentHistory = { observed_at: UtcInstant, job_id: string, instance_id: string, 
 /**
+ * The record that the Agent wrote before this one for the same job, if it's among those that the read looked through.
+ */
+record_before: string | null, 
+/**
  * Zero is the native job-summary row. Positive values name the recorded step, not its current definition.
  */
 step_id: string, stored_step_name: string | null, run_status: number, 

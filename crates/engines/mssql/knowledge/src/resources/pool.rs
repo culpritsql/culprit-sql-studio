@@ -70,10 +70,6 @@ pub enum MssqlPoolScopeQualification {
 }
 impl MssqlPoolCurrentPoint {
     pub fn is_valid(&self) -> bool {
-        self.database_writable && self.is_valid_for_operational()
-    }
-    /// The independent operational profile accepts either actual known role. Wait/history policies remain primary-only.
-    pub fn is_valid_for_operational(&self) -> bool {
         crate::platform::EngineEdition::from_native(self.engine_edition.into())
             .is_ok_and(crate::platform::EngineEdition::is_azure_database)
             && self.pool.is_valid()
@@ -114,11 +110,8 @@ impl MssqlPoolCurrentPoint {
         MssqlPoolScopeQualification::Qualified
     }
     pub fn same_membership(&self, other: &Self) -> bool {
-        self.is_valid() && other.is_valid() && self.same_operational_membership(other)
-    }
-    pub fn same_operational_membership(&self, other: &Self) -> bool {
-        self.is_valid_for_operational()
-            && other.is_valid_for_operational()
+        self.is_valid()
+            && other.is_valid()
             && self.pool == other.pool
             && self.member == other.member
             && self.database_id == other.database_id
@@ -139,6 +132,9 @@ pub struct MssqlPoolCurrentAuthority {
     /// Present only for the explicit current operational pool profile. Wait-only reads do not acquire it.
     #[serde(deserialize_with = "Option::deserialize")]
     pub native: Option<Box<MssqlPoolNativeAuthority>>,
+    /// The start of the process whose waits these are, if a readable copy answered. The primary's belong to the pool.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub process: Option<String>,
 }
 impl MssqlPoolCurrentAuthority {
     /// Whether the capture is the read of this pool.
@@ -188,7 +184,8 @@ impl MssqlPoolCurrentAuthority {
     }
 
     pub fn partition(&self) -> SourcePartition {
-        partition_of(&self.before.pool, self.native.as_ref().and_then(|native| native.before.start()))
+        let start = self.native.as_ref().and_then(|native| native.before.start());
+        partition_of(&self.before.pool, start.or(self.process.as_deref()))
     }
 
     pub fn matches_original(
@@ -213,13 +210,14 @@ impl MssqlPoolCurrentAuthority {
     }
 
     pub fn is_valid(&self) -> bool {
-        (if self.native.is_some() {
-            self.before.same_operational_membership(&self.after)
-        } else {
-            self.before.same_membership(&self.after)
-        }) && ObservationBounds::new(&self.before.observed_at, &self.after.observed_at).is_some()
-            && (self.native.is_some() || self.before.database_writable)
-            && self.native.as_deref().is_none_or(|native| native.is_valid_for(&self.before))
+        self.before.same_membership(&self.after)
+            && ObservationBounds::new(&self.before.observed_at, &self.after.observed_at).is_some()
+            && match (&self.native, &self.process) {
+                (Some(native), None) => native.is_valid_for(&self.before),
+                (None, Some(start)) => !self.before.database_writable && culprit_model::valid_digest(start),
+                (None, None) => self.before.database_writable,
+                (Some(_), Some(_)) => false,
+            }
     }
     pub fn accepts_sources(&self, sources: &[StateSourceCoverage]) -> bool {
         if let Some(native) = &self.native {
@@ -342,6 +340,40 @@ mod tests {
         }
         let hidden = fixture::of_process(FROM, UNTIL, None);
         assert_eq!(hidden.partition(), SourcePartition::Target, "nobody knows whose process it was");
+    }
+
+    /// Between the two looks the database can move to another server, or to another tier. Then nobody knows whose waits these
+    /// are.
+    #[test]
+    fn the_waits_of_a_pool_need_the_same_member_before_and_after() {
+        type Change = fn(&mut MssqlPoolCurrentAuthority);
+        let start = || Some(culprit_model::plan::digest(b"start"));
+        let valid = |change: Change| {
+            let mut authority = authority();
+            change(&mut authority);
+            authority.is_valid()
+        };
+        assert!(valid(|_| ()));
+        for (why, change) in [
+            ("another database", (|read| read.after.database_name = "another".into()) as Change),
+            ("another tier", |read| read.after.native_tier = Some("Business Critical".into())),
+            ("nobody knows the database", |read| read.after.database_id = 0),
+            ("the second look came first", |read| read.after.observed_at = "2025-12-31T23:59:59Z".into()),
+        ] {
+            assert!(!valid(change), "{why}");
+        }
+
+        // Each readable copy counts for itself, so it has to say which run of it counted. The primary counts for the pool.
+        let of_a_copy = |writable, process| {
+            let mut authority = authority();
+            authority.process = process;
+            (authority.before.database_writable, authority.after.database_writable) = (writable, writable);
+            authority.is_valid()
+        };
+        assert!(of_a_copy(false, start()) && of_a_copy(true, None));
+        for (writable, process) in [(true, start()), (false, None), (false, Some("no digest".into()))] {
+            assert!(!of_a_copy(writable, process.clone()), "{writable} {process:?}");
+        }
     }
 
     #[test]

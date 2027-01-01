@@ -8,11 +8,11 @@ use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown};
 mod profiles;
 mod selections;
-use crate::mssql::{MssqlBinding, saved::foreign_dataset};
+use crate::mssql::{MssqlBinding, saved::foreign_dataset, telemetry_routes::recorded::asked_after_a_server};
 use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_model::{NativeIdentity, SharedResourceKind};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql_host::native::MssqlProvider;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_portable_roster::engine_ids;
 use selections::{selection, source_read, worker_request};
@@ -25,7 +25,7 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
         .iter()
         .filter(|recipe| recipe.version != 1)
         .map(|recipe| {
-            let builtin = builtin_safety::BUILTIN_SAFETY_IDS.contains(&recipe.id.as_str());
+            let builtin = builtin_safety::builtin_safety_ids().contains(recipe.id.as_str());
             assert_eq!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)), builtin, "{}", recipe.id);
             (recipe.id.as_str(), recipe.version)
         })
@@ -36,65 +36,68 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.change-feed", 2),
             ("mssql.full-text-populations", 2),
             ("mssql.table-memory", 2),
-            ("mssql.database-performance-counters", 3),
-            ("mssql.suspect-pages", 5),
-            ("mssql.agent-jobs", 2),
+            ("mssql.database-performance-counters", 5),
+            ("mssql.suspect-pages", 6),
+            ("mssql.agent-jobs", 5),
             ("mssql.hyperscale-log-components", 5),
-            ("mssql.query-history", 11),
+            ("mssql.query-history", 12),
             ("mssql.resource-history", 4),
             ("mssql.managed-instance-resource-history", 2),
             ("mssql.pool-resource-history", 2),
-            ("mssql.deadlock-history", 4),
-            ("mssql.system-health-deadlocks", 4),
+            ("mssql.deadlock-history", 5),
+            ("mssql.system-health-deadlocks", 6),
             ("mssql.activity", 13),
-            ("mssql.blocking", 6),
-            ("mssql.page-wait-targets", 5),
-            ("mssql.page-wait-tasks", 7),
-            ("mssql.shared-tempdb-page-wait-targets", 6),
-            ("mssql.focused-page-wait", 6),
-            ("mssql.focused-page-task-holders", 6),
-            ("mssql.focused-page-wait-writers", 6),
-            ("mssql.focused-shared-tempdb-page-wait", 7),
-            ("mssql.focused-compiler-admission", 6),
-            ("mssql.focused-shared-compiler-admission", 6),
-            ("mssql.current-request-work", 3),
-            ("mssql.current-execution-profile", 5),
-            ("mssql.current-request-memory", 9),
-            ("mssql.focused-request-memory", 10),
+            ("mssql.blocking", 7),
+            ("mssql.page-wait-targets", 8),
+            ("mssql.page-wait-tasks", 9),
+            ("mssql.shared-tempdb-page-wait-targets", 8),
+            ("mssql.focused-page-wait", 7),
+            ("mssql.focused-page-task-holders", 9),
+            ("mssql.focused-page-wait-writers", 8),
+            ("mssql.focused-shared-tempdb-page-wait", 8),
+            ("mssql.focused-compiler-admission", 7),
+            ("mssql.focused-shared-compiler-admission", 7),
+            ("mssql.current-request-work", 4),
+            ("mssql.current-execution-profile", 6),
+            ("mssql.current-request-memory", 10),
+            ("mssql.focused-request-memory", 11),
             ("mssql.cache-entry-memory", 3),
-            ("mssql.task-space", 7),
+            ("mssql.task-space", 9),
             ("mssql.worker-starvation", 3),
             ("mssql.cleanup", 5),
             ("mssql.columnstore-rowgroups", 3),
             ("mssql.cdc", 3),
             ("mssql.backup-history", 3),
-            ("mssql.operational", 14),
-            ("mssql.shared-operational", 13),
-            ("mssql.pool-operational", 3),
-            ("mssql.memory-failures", 4),
-            ("mssql.native-failures", 2),
+            ("mssql.operational", 16),
+            ("mssql.shared-operational", 14),
+            ("mssql.pool-operational", 4),
+            ("mssql.memory-failures", 5),
+            ("mssql.native-failures", 4),
+            ("mssql.database-native-failures", 2),
             ("mssql.plan-cache-summary", 2),
             ("mssql.missing-indexes", 3),
-            ("mssql.tuning", 5),
+            ("mssql.tuning", 7),
             ("mssql.wait-counters", 3),
             ("mssql.instance-wait-counters", 2),
-            ("mssql.replication", 4),
-            ("mssql.settings", 8),
+            ("mssql.replication", 5),
+            ("mssql.readable-secondary-recovery", 3),
+            ("mssql.settings", 9),
             ("mssql.statement-grants", 3),
-            ("mssql.index-operations", 3),
+            ("mssql.index-operations", 4),
             ("mssql.tables", 11),
             ("mssql.foreign-keys", 4),
             ("mssql.columns", 3),
-            ("mssql.statistics", 3),
+            ("mssql.statistics", 4),
             ("mssql.indexes", 8),
             ("mssql.check-constraints", 4),
-            ("mssql.query-compilation", 7),
+            ("mssql.query-compilation", 9),
             ("mssql.cached-runtime", 4),
             ("mssql.objects", 4),
             ("mssql.triggers", 4),
             ("mssql.partitions", 4),
-            ("mssql.cached-definitions", 8),
-            ("mssql.retained-plans", 9),
+            ("mssql.cached-definitions", 9),
+            ("mssql.retained-plans", 11),
+            ("mssql.statement-definitions", 2),
         ])
     );
 }
@@ -111,7 +114,7 @@ fn every_recipe_of_sql_server_says_what_its_row_adds_to() {
 
 fn subject(kind: RecipeSubject) -> CollectionSubject {
     match kind {
-        RecipeSubject::Database => CollectionSubject::Database,
+        RecipeSubject::Database | RecipeSubject::DatabaseWhenAsked => CollectionSubject::Database,
         RecipeSubject::Shared(SharedResourceKind::Pool) => {
             CollectionSubject::Shared { resource: selections::waiting_pool().0.target.shared().unwrap().clone() }
         }
@@ -156,8 +159,8 @@ fn unused_provider(host: &str) -> MssqlBinding {
     )
 }
 
-#[test]
-fn every_declared_recipe_uses_exactly_one_actual_constructor_without_native_work() {
+#[tokio::test]
+async fn every_declared_recipe_uses_exactly_one_actual_constructor_without_native_work() {
     let declarations = declarations();
     assert!(!declarations.is_empty());
     let mut ids = BTreeSet::new();
@@ -168,12 +171,17 @@ fn every_declared_recipe_uses_exactly_one_actual_constructor_without_native_work
         assert!(!matches!(descriptor.admission, RecipeAdmission::Measured(_)));
         assert_eq!(descriptor.version, registration.read.version);
         for &kind in registration.read.subjects {
-            let mut selection = selection(descriptor.selector.clone());
-            let subject = selected_subject(&descriptor.id, kind, &mut selection);
-            if descriptor.selector == SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).selector() {
-                selection = worker_request(&subject).selection;
-            }
-            let request = CollectionRequest { subject, selection, budget: descriptor.budget.clone() };
+            let request = match asked_after_a_server(descriptor, kind).await {
+                Some(request) => request,
+                None => {
+                    let mut selection = selection(descriptor.selector.clone());
+                    let subject = selected_subject(&descriptor.id, kind, &mut selection);
+                    if descriptor.selector == SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).selector() {
+                        selection = worker_request(&subject).selection;
+                    }
+                    CollectionRequest { subject, selection, budget: descriptor.budget.clone() }
+                }
+            };
             assert!(descriptor.accepts(&request));
             assert_eq!(registrations().filter(|entry| entry.accepts(&request)).count(), 1, "{}", descriptor.id);
             let source = match unused_provider("fixture.invalid").telemetry_source(TelemetryRequest::Ordinary(&request))
@@ -269,7 +277,10 @@ fn configured_system_health_declares_bounded_shared_baseline_safety_with_finite_
     assert_eq!(recipe.subjects, [RecipeSubject::Shared(SharedResourceKind::Instance)]);
     assert_eq!(recipe.purpose, RecipePurpose::Baseline);
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
-    assert_eq!(recipe.budget.max_queries, 9, "seven reader queries, the load check and one session SET batch");
+    assert_eq!(
+        recipe.budget.max_queries, 26,
+        "16 steps in the files, nine queries beside them and one session SET batch, so it still counts as a poll"
+    );
     assert_eq!(recipe.budget.max_snapshot_rows, 50);
     assert_eq!(recipe.budget.statement_timeout_ms, 1000);
     assert_eq!(recipe.budget.total_timeout_ms, 15000);
@@ -298,7 +309,7 @@ fn specialized_descriptors_take_their_envelopes_from_native_profile_owners() {
     let activity = declarations().into_iter().find(|descriptor| descriptor.id == "mssql.activity").unwrap();
     assert_eq!(activity.budget, budgets::bounded("mssql.activity", &CollectionBudget::upper_limits()));
     let oom = declarations().into_iter().find(|descriptor| descriptor.id == "mssql.memory-failures").unwrap();
-    assert_eq!(oom.budget.max_queries, 9, "six native phases, two snapshot clocks and one possible session SET");
+    assert_eq!(oom.budget.max_queries, 11, "eight native phases, two snapshot clocks and one possible session SET");
 }
 
 #[test]
@@ -382,6 +393,9 @@ async fn native_resource_discovery_derives_its_routes_from_registrations_and_obs
             TelemetryCollection::DeadlockHistory,
             TelemetryCollection::Activity,
             TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets))),
+            TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+                MssqlDataset::CurrentRequestMemory,
+            ))),
             TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes))),
             TelemetryCollection::Snapshot(SnapshotDataset::Operational),
         ];
@@ -421,7 +435,7 @@ async fn native_resource_discovery_derives_its_routes_from_registrations_and_obs
                 budget: CollectionBudget::default(),
             };
             let registration = registrations().find(|entry| entry.accepts(&request)).unwrap();
-            let builtin = builtin_safety::BUILTIN_SAFETY_IDS.contains(&registration.read.id);
+            let builtin = builtin_safety::builtin_safety_ids().contains(registration.read.id);
             assert_eq!(matches!(registration.descriptor().admission, RecipeAdmission::BuiltinSafety(_)), builtin);
             let mut source = unused_provider("never-connect.fixture.invalid")
                 .telemetry_source(TelemetryRequest::Ordinary(&request))
@@ -570,7 +584,7 @@ fn settings_local_profile_advertises_only_the_existing_native_budget_without_cos
 #[test]
 fn selected_database_performance_counters_are_manual_unqualified_and_bounded_independently_of_shared_total() {
     let recipe = declarations().into_iter().find(|recipe| recipe.id == "mssql.database-performance-counters").unwrap();
-    assert_eq!(recipe.version, 3);
+    assert_eq!(recipe.version, 5);
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
     assert_eq!(recipe.subjects, [RecipeSubject::Database]);
@@ -606,11 +620,11 @@ fn shared_memory_failures_select_the_native_counter_reader() {
 }
 
 #[test]
-fn suspect_page_history_is_one_explicit_unqualified_local_point_without_operational_expansion() {
+fn suspect_page_history_is_one_local_point_without_operational_expansion() {
     let recipe = declarations().into_iter().find(|recipe| recipe.id == "mssql.suspect-pages").unwrap();
-    assert_eq!(recipe.version, 5);
-    assert_eq!(recipe.purpose, RecipePurpose::Investigation);
-    assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
+    assert_eq!(recipe.version, 6);
+    assert_eq!(recipe.purpose, RecipePurpose::Baseline);
+    assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!(recipe.subjects, [RecipeSubject::Database]);
     assert_eq!(
         recipe.selector,
@@ -680,8 +694,8 @@ fn pool_governance_settings_are_one_closed_investigation_recipe_with_a_total_inc
     assert_eq!(recipe.selector, crate::mssql::selections::resource_pool_settings_selector());
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
-    assert_eq!(recipe.budget.max_queries, 9);
-    assert_eq!(budgets::after_setup(recipe.budget.clone()).unwrap().max_queries, 8);
+    assert_eq!(recipe.budget.max_queries, 10, "a readable copy also says when its process started");
+    assert_eq!(budgets::after_setup(recipe.budget.clone()).unwrap().max_queries, 9);
     let original =
         CollectionBudget { max_queries: 7, total_timeout_ms: 1500, statement_timeout_ms: 500, ..Default::default() };
     let bounded = culprit_mssql::resources::pool::settings::bounded_budget(&original);
@@ -767,7 +781,7 @@ fn pool_current_wait_baseline_is_bounded_and_distinct_from_database_waits() {
     assert_eq!(recipe.purpose, RecipePurpose::Baseline);
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!(recipe.subjects, vec![RecipeSubject::Shared(SharedResourceKind::Pool)]);
-    assert_eq!(recipe.budget.max_queries, 8);
+    assert_eq!(recipe.budget.max_queries, 9, "a readable copy also says when its process started");
     assert_eq!(recipe.budget.max_snapshot_rows, 500);
     assert_eq!(recipe.budget.statement_timeout_ms, 1000);
     assert_eq!(recipe.budget.total_timeout_ms, 15000);
@@ -869,8 +883,8 @@ fn local_file_census_registration_keeps_ordinary_bounds_and_unqualified_admissio
     assert_eq!(descriptor.purpose, RecipePurpose::Baseline);
     assert!(matches!(descriptor.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!(descriptor.budget, budgets::bounded("mssql.operational", &CollectionBudget::upper_limits()));
-    assert_eq!(descriptor.version, 14);
-    for max_queries in [1, 7, 21, 22, 64] {
+    assert_eq!(descriptor.version, 16);
+    for max_queries in [1, 7, 23, 24, 64] {
         let request = CollectionRequest {
             subject: CollectionSubject::Database,
             selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
@@ -882,15 +896,22 @@ fn local_file_census_registration_keeps_ordinary_bounds_and_unqualified_admissio
 
 #[test]
 fn a_list_and_a_single_catalog_read_each_have_a_limit_and_a_stricter_caller_keeps_his() {
-    use culprit_mssql::dataset::LocalResourceRead;
+    use culprit_mssql::{capture_recipes::CaptureLimit, dataset::LocalResourceRead, reads::DeclaredRead};
     const MIB: u32 = 1024 * 1024;
+    // A list comes in parts, and each statement counts with the question about the load before it.
+    let is_list = |read: &CaptureRead| matches!(read.limit, CaptureLimit::List(_));
     let catalogs = registrations()
         .filter(|registration| {
             matches!(registration.selector, RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset))
-            if dataset.try_map_native(Option::<culprit_mssql_portable::capture::MssqlDataset>::from).and_then(LocalResourceRead::for_dataset) == Some(LocalResourceRead::Catalog))
+            if dataset.try_map_native(Option::<culprit_mssql::dataset::MssqlDataset>::from).and_then(LocalResourceRead::for_dataset) == Some(LocalResourceRead::Catalog))
         })
         .collect::<Vec<_>>();
-    assert_eq!(catalogs.len(), 11);
+    let lists = catalogs.iter().filter(|catalog| is_list(catalog.read)).count();
+    assert_eq!(lists, 9);
+    let of_a_catalog =
+        |read: &&DeclaredRead| LocalResourceRead::for_dataset(read.dataset()) == Some(LocalResourceRead::Catalog);
+    assert_eq!(catalogs.len(), DeclaredRead::ALL.iter().filter(of_a_catalog).count());
+    assert!(catalogs.len() > lists);
     for catalog in catalogs {
         let declaration = catalog.descriptor();
         assert!(matches!(declaration.admission, RecipeAdmission::BuiltinSafety(_)), "{}", declaration.id);
@@ -898,9 +919,12 @@ fn a_list_and_a_single_catalog_read_each_have_a_limit_and_a_stricter_caller_keep
         assert_eq!(declaration.subjects, [RecipeSubject::Database]);
         assert_eq!(catalog.read.editions, [2, 3, 4, 5, 8]);
         let RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset)) = catalog.selector else { panic!() };
-        // A list comes in parts, and each statement counts with the question about the load before it.
-        let is_list = !matches!(declaration.id.as_str(), "mssql.index-operations" | "mssql.missing-indexes");
-        let (queries, bytes) = if is_list { (232, 128 * MIB) } else { (13, 32 * MIB) };
+        // Index operations also ask twice whether the login sees every index.
+        let (queries, bytes) = match declaration.id.as_str() {
+            _ if is_list(catalog.read) => (232, 128 * MIB),
+            "mssql.index-operations" => (15, 32 * MIB),
+            _ => (13, 32 * MIB),
+        };
         assert_eq!(declaration.budget.max_queries, queries, "{}", declaration.id);
         assert_eq!(declaration.budget.total_bytes, bytes, "{}", declaration.id);
         assert_eq!(declaration.budget.statement_timeout_ms, 1_000, "{}", declaration.id);
@@ -920,7 +944,7 @@ fn a_list_and_a_single_catalog_read_each_have_a_limit_and_a_stricter_caller_keep
 }
 
 #[test]
-fn catalog_baseline_purpose_does_not_reclassify_any_existing_focused_or_source_read_recipe() {
+fn only_the_read_of_the_tasks_space_is_a_question_and_also_repeated_by_itself() {
     let declarations = declarations();
     let focused = declarations
         .iter()
@@ -933,8 +957,12 @@ fn catalog_baseline_purpose_does_not_reclassify_any_existing_focused_or_source_r
         .collect::<Vec<_>>();
     assert!(!focused.is_empty());
     for recipe in focused {
-        assert_eq!(recipe.purpose, RecipePurpose::Investigation, "{}", recipe.id);
-        let builtin = builtin_safety::BUILTIN_SAFETY_IDS.contains(&recipe.id.as_str());
+        let purpose = match recipe.id.as_str() {
+            "mssql.task-space" => RecipePurpose::Both,
+            _ => RecipePurpose::Investigation,
+        };
+        assert_eq!(recipe.purpose, purpose, "{}", recipe.id);
+        let builtin = builtin_safety::builtin_safety_ids().contains(recipe.id.as_str());
         assert_eq!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)), builtin, "{}", recipe.id);
     }
 }
@@ -949,10 +977,10 @@ fn instance_activity_declares_only_closed_native_routes_and_keeps_original_datab
     assert_eq!(instance.purpose, RecipePurpose::Baseline);
     assert_eq!(instance.version, 1);
     assert!(catalog.iter().all(|recipe| recipe.id != "mssql.managed-instance-activity"));
-    assert_eq!(instance.admission, RecipeAdmission::Unqualified);
+    assert!(matches!(instance.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!(instance.budget, original.budget);
     assert_eq!(instance.budget.max_queries, 10, "nine of the poll and the setup of its session");
-    assert_eq!(instance.budget.max_snapshot_rows, 500);
+    assert_eq!(instance.budget.max_snapshot_rows, culprit_protocol::activity::MOST_SESSIONS);
     let request = CollectionRequest {
         subject: subject(RecipeSubject::Shared(SharedResourceKind::Instance)),
         selection: CollectionSelection::plain_activity(),
@@ -976,7 +1004,7 @@ fn instance_waits_are_explicit_unqualified_and_share_the_original_pool_envelope_
     assert!(matches!(instance.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!(instance.version, 2);
     assert_eq!(instance.budget, pool.budget, "the shared envelope retains every existing pool ceiling");
-    assert_eq!(instance.budget.max_queries, 8);
+    assert_eq!(instance.budget.max_queries, 9);
     assert_eq!(instance.budget.max_snapshot_rows, 500);
     assert_eq!(database.subjects, [RecipeSubject::Database]);
     assert!(matches!(database.admission, RecipeAdmission::BuiltinSafety(_)));

@@ -18,7 +18,7 @@ async fn prove(fixture: &mut BlockingFixture) {
     let directory = owned::automatic_directory().unwrap();
     let (config, workspace, plan) = configured(&fixture.specification, &directory);
     let inventory = plan.inventory.as_ref().unwrap();
-    assert_eq!(inventory.targets[0].schedules.len(), BASELINES.len());
+    assert_each_read_once(inventory.targets[0].schedules.iter().map(|schedule| schedule.id.as_str()));
     for schedule in &inventory.targets[0].schedules {
         assert_eq!(schedule.every_seconds, default_period(&schedule.id), "{}", schedule.id);
     }
@@ -31,13 +31,11 @@ async fn prove(fixture: &mut BlockingFixture) {
     let mut events = Vec::new();
     {
         let mut runner = FleetRunner::new(&backend, inventory, &config.shard, &journal, &mut outbox).unwrap();
-        for _ in BASELINES {
+        for _ in baselines() {
             Box::pin(step(&mut runner, &fixture.cancellation, &mut events, Completion::Focused)).await;
         }
     }
-    let mut schedules = events.iter().map(|event| event.schedule.as_str()).collect::<Vec<_>>();
-    schedules.sort_unstable();
-    assert_eq!(schedules, BASELINES);
+    assert_each_read_once(events.iter().map(|event| event.schedule.as_str()));
     let selected = events.iter().find(|event| event.schedule == "mysql.settings").unwrap().capture.as_ref().unwrap();
     let mut source_queries = 0u32;
     for event in &events {

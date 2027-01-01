@@ -12,9 +12,11 @@ fn history_limit() -> Error {
 }
 
 impl<Event> State<Event> {
-    fn history_counts(&self) -> [usize; 5] {
+    fn history_counts(&self) -> [usize; 7] {
         [
             self.episodes.len(),
+            self.moments.len(),
+            self.troubles.len(),
             record_count(&self.findings),
             record_count(&self.regressions),
             self.availability.len(),
@@ -91,7 +93,7 @@ impl DeduplicationState {
         if counts.into_iter().all(|count| count <= MAX_TRACKED_KEYS) {
             return Ok(());
         }
-        let [episodes, findings, regressions, availability, assessments] = counts;
+        let [episodes, moments, troubles, findings, regressions, availability, assessments] = counts;
         let pending = self.pending_deliveries.iter().filter(|d| !d.opening_ended).map(|d| (d.route.as_str(), &d.event));
         // A standalone evaluator hands every emitted event to its caller, independently of configured routes.
         let returned = emitted.iter().map(|event| ("", event));
@@ -105,6 +107,11 @@ impl DeduplicationState {
                 let protected = record.delivered || pending(&|| id.dedup_key());
                 (protected, parse_utc(&record.updated_at))
             }),
+        )?;
+        let moments = Evictions::plan(moments, self.moments.values().map(|seen| (false, parse_utc(&seen.until))))?;
+        let troubles = Evictions::plan(
+            troubles,
+            self.troubles.iter().map(|(key, trouble)| (queued.contains(key.as_str()), parse_utc(&trouble.until))),
         )?;
         let findings = Evictions::plan(
             findings,
@@ -129,6 +136,8 @@ impl DeduplicationState {
         let assessments = Evictions::plan(assessments, self.assessed_until.values().map(|time| (false, Ok(*time))))?;
 
         episodes.apply(&mut self.episodes);
+        moments.apply(&mut self.moments);
+        troubles.apply(&mut self.troubles);
         findings.apply_scoped(&mut self.findings);
         regressions.apply_scoped(&mut self.regressions);
         availability.apply(&mut self.availability);

@@ -1,10 +1,15 @@
 //! Each native question selects its own evidence and final identity witness.
 use super::native::{
-    activity::blocking::capture as blocking, readable_secondary_recovery::acquire as recovery,
+    activity::blocking::capture as blocking, readable_secondary_recovery::acquire as recovery, subscription_writers,
     transaction_metadata as transaction,
 };
 use super::recipes::Releases;
-use crate::{backend_activity::BlockingRead, secondary_recovery::RecoveryRead, transaction_metadata::TransactionRead};
+use crate::{
+    backend_activity::BlockingRead,
+    secondary_recovery::RecoveryRead,
+    subscription_writers::{StoppedSubscription, SubscriptionWritersRead},
+    transaction_metadata::TransactionRead,
+};
 use culprit_model::{ActivityKey, GrammarProfile, NativeIdentity, Result};
 use culprit_protocol::{
     CollectionBudget, LocalResourceReadScope, NativeReadContext,
@@ -26,6 +31,11 @@ pub struct TransactionRequest {
     pub key: ActivityKey,
     pub statement: NativeIdentity,
     pub continuation: Option<(String, ActivityWaitClass)>,
+}
+/// Who else writes to the tables of this subscription.
+pub struct SubscriptionRequest {
+    pub execution: LocalResourceReadScope,
+    pub subscription: StoppedSubscription,
 }
 
 pub struct ReadEndpoint {
@@ -113,6 +123,26 @@ impl FocusedQuestion for TransactionRequest {
         transaction::capture(io, selection, endpoint).await
     }
     fn context(frame: &TransactionRead) -> &NativeReadContext {
+        &frame.context
+    }
+}
+#[async_trait::async_trait]
+impl FocusedQuestion for SubscriptionRequest {
+    type Frame = SubscriptionWritersRead;
+    const REQUIRE_GENERATION: bool = true;
+    async fn read<R: MeteredQuery>(
+        &self,
+        io: &mut R,
+        endpoint: &ReadEndpoint,
+        _profile: Option<&dyn ReadBinding>,
+    ) -> Result<SubscriptionWritersRead> {
+        let selection = subscription_writers::SubscriptionSelection {
+            execution: &self.execution,
+            subscription: &self.subscription,
+        };
+        subscription_writers::capture(io, selection, endpoint).await
+    }
+    fn context(frame: &SubscriptionWritersRead) -> &NativeReadContext {
         &frame.context
     }
 }

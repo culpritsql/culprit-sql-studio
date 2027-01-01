@@ -2,7 +2,7 @@
 //! recorded query can be the statement.
 use super::*;
 use culprit_check_kit::recorded_statement::{FoundQueries, RecordedName, RecordedStatements, SeenRunning};
-use culprit_model::{UtcInstant, sql::without_parameter_list};
+use culprit_model::{NativeQueryIdentity, UtcInstant, sql::without_parameter_list};
 use culprit_protocol::{
     derived_diagnosis::participants::DerivedStatementIdentity,
     query_definitions::{QueryDefinition, RecordedDefinitions},
@@ -20,22 +20,11 @@ pub fn find_in_history(
     statement: &DerivedStatement,
     recorded: &RecordedDefinitions<'_>,
 ) -> Option<FoundStatement> {
-    let seen_at = statement.observed_at.as_deref()?;
-    let sighting = participant.sightings.iter().find(|sighting| sighting.observed_at == seen_at)?;
-    if sighting.database.as_deref() != Some(recorded.database) {
+    let (at, database) = where_it_ran(participant, statement)?;
+    if database != recorded.database {
         return None;
     }
-    let at = UtcInstant::parse(seen_at).ok()?;
-    let seen = SeenRunning {
-        at: &at,
-        database: recorded.database,
-        history_name: statement.history_name.as_ref(),
-        code: match &statement.identity {
-            Some(DerivedStatementIdentity::Native(code)) => Some(code),
-            _ => None,
-        },
-        query_hash: statement.query_hash.as_deref(),
-    };
+    let seen = seen_running(statement, &at, database);
     let names =
         recorded.queries.iter().map(|(query, _)| RecordedName { query: &query.identity, context: &query.context });
     let several = |places: Vec<usize>| {
@@ -63,6 +52,42 @@ pub fn find_in_history(
         FoundQueries::Unknown => return None,
     };
     Some(FoundStatement { history, text })
+}
+
+/// Whether this is the statement that the server counts under this name.
+pub(in crate::case) fn is_counted_as(
+    counted: &NativeQueryIdentity,
+    engine: &dyn RecordedStatements,
+    participant: &DerivedParticipant,
+    statement: &DerivedStatement,
+) -> bool {
+    let Some((at, database)) = where_it_ran(participant, statement) else { return false };
+    let name = RecordedName { query: counted, context: &Default::default() };
+    // The server counts others as well.
+    engine.find(&seen_running(statement, &at, database), &[name], false) == FoundQueries::Exact(0)
+}
+
+/// The moment and the database in which a poll saw somebody run it.
+fn where_it_ran<'p>(
+    participant: &'p DerivedParticipant,
+    statement: &DerivedStatement,
+) -> Option<(UtcInstant, &'p str)> {
+    let seen_at = statement.observed_at.as_deref()?;
+    let sighting = participant.sightings.iter().find(|sighting| sighting.observed_at == seen_at)?;
+    Some((UtcInstant::parse(seen_at).ok()?, sighting.database.as_deref()?))
+}
+
+fn seen_running<'s>(statement: &'s DerivedStatement, at: &'s UtcInstant, database: &'s str) -> SeenRunning<'s> {
+    SeenRunning {
+        at,
+        database,
+        history_name: statement.history_name.as_ref(),
+        code: match &statement.identity {
+            Some(DerivedStatementIdentity::Native(code)) => Some(code),
+            _ => None,
+        },
+        query_hash: statement.query_hash.as_deref(),
+    }
 }
 
 /// The text that all of them have. Masking has taken out the constants in which they can differ, and a server that lists the

@@ -183,9 +183,9 @@ pub fn replication_evidence(case: ReplicationCase) -> (CollectionDescription, Ve
             SourcePartition::Target
         },
         source: match engine.as_str() {
-            "postgres" => "postgres-replication",
-            "mysql" => "mysql-replication",
-            _ => "mssql-replication",
+            "postgres" => culprit_postgres_knowledge::paged_capture::POSTGRES_REPLICATION_SOURCE,
+            "mysql" => culprit_mysql_knowledge::replication_trends::CHANNEL_CAPTURE,
+            _ => culprit_mssql::replication::MSSQL_REPLICATION_STATE_SOURCE,
         }
         .into(),
         continuity: SourceContinuity::Unverified,
@@ -198,7 +198,6 @@ pub fn replication_evidence(case: ReplicationCase) -> (CollectionDescription, Ve
         }),
     };
     if matches!(case, MySqlPurgedGtids) {
-        source.source = "mysql-replication-channels".into();
         source.partition = SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
                 engine,
@@ -818,8 +817,7 @@ mod tests {
     #[test]
     fn every_case_seals_through_original_capture_and_native_receipts_without_changing_facts() {
         // Compact receipt JSON uses input order, sequence 200000 + case index and one-based ordinals.
-        // Setting only format_version back to 97 and recomputing each payload digest reproduces
-        // all 23 previous receipt digests. The five empty batches have no payloads to change.
+        // A receipt covers the name of its source and the version of the format, so it changes with either of them.
         let expected = include_str!("replication_receipts.sha256").lines().collect::<Vec<_>>();
         assert_eq!(expected.len(), ReplicationCase::ALL.len());
         let catalog = culprit_evidence::analytical::catalog::LogicalCatalog::new().unwrap();

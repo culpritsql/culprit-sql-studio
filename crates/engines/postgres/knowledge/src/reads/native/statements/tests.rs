@@ -171,9 +171,9 @@ fn invalid_native_temp_values_fail_instead_of_disappearing_or_becoming_zero() {
     }
 }
 
-/// The versions 1.9 to 1.12 of the extension, each on a server that brings it, with the number of their columns.
-const EXTENSIONS: [(u32, &str, usize); 4] =
-    [(140_000, "1.9", 33), (160_000, "1.10", 43), (170_000, "1.11", 49), (180_006, "1.12", 52)];
+/// The versions 1.9 to 1.13 of the extension, each on a server that brings it, with the number of their columns.
+const EXTENSIONS: [(u32, &str, usize); 5] =
+    [(140_000, "1.9", 33), (160_000, "1.10", 43), (170_000, "1.11", 49), (180_006, "1.12", 52), (190_000, "1.13", 54)];
 
 #[test]
 fn guarded_counters_require_a_known_native_entry_bound_and_the_complete_layout_of_the_extension() {
@@ -193,7 +193,7 @@ fn guarded_counters_require_a_known_native_entry_bound_and_the_complete_layout_o
             invalid.statements.as_mut().unwrap().columns.remove(missing);
             assert!(validate_guarded_counters(&invalid, 5000).is_err(), "{extension} {missing}");
         }
-        for other in [None, Some("1.8"), Some("1.13"), Some("2.12"), Some("1.x")] {
+        for other in [None, Some("1.8"), Some("2.12"), Some("1.x")] {
             let mut invalid = meta.clone();
             invalid.statements.as_mut().unwrap().extension_version = other.map(str::to_owned);
             assert_eq!(validate_guarded_counters(&invalid, 5000).unwrap_err().code, ErrorCode::Unsupported);
@@ -215,6 +215,22 @@ fn a_server_before_14_has_a_layout_that_no_profile_admits() {
         let mut meta = metadata(version);
         meta.statements = Some(StatementCatalog { max_entries: Some(5000), ..shipped });
         assert_eq!(validate_guarded_counters(&meta, 5000).unwrap_err().code, ErrorCode::Unsupported);
+    }
+}
+
+/// The makers add columns and rarely rename one. Whether a new version still has those that a read needs says the server.
+#[test]
+fn a_later_version_of_the_extension_is_read_as_long_as_it_has_every_known_column() {
+    let mut later = StatementCatalog { max_entries: Some(5000), ..shipped_catalog(190_000) };
+    later.extension_version = Some("1.14".into());
+    later.columns.insert("came_with_1_14".into());
+    let mut meta = metadata(200_000);
+    meta.statements = Some(later);
+    assert!(validate_guarded_counters(&meta, 5000).is_ok());
+    for renamed in guarded_columns("1.13").unwrap() {
+        let mut without = meta.clone();
+        without.statements.as_mut().unwrap().columns.remove(renamed);
+        assert_eq!(validate_guarded_counters(&without, 5000).unwrap_err().code, ErrorCode::Unsupported, "{renamed}");
     }
 }
 

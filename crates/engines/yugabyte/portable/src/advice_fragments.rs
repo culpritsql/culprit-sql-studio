@@ -16,11 +16,16 @@ culprit_model::declare_advice_fragments! {
         ATTACH_ONLY_VALID => "-- Attach a part only if its build ended without an error. An attached part can't be dropped or built again on its own.",
         TERMINATE_SESSION_PREFIX => "SELECT pg_catalog.pg_terminate_backend(a.pid) FROM pg_catalog.pg_stat_activity a\nWHERE a.pid = ",
         TERMINATE_SESSION_MID => " AND a.datname = pg_catalog.current_database()\n  AND a.backend_type = 'client backend' AND a.pid <> pg_catalog.pg_backend_pid()\n  AND COALESCE(a.application_name, '') <> 'culprit' AND a.backend_start = ",
-        TERMINATE_SESSION_NODE => "::timestamptz\n  AND pg_catalog.replace(pg_catalog.yb_get_local_tserver_uuid()::text, '-', '') = ",
+        // Releases before 2026.1 have no function that says which node this is. So the cluster's list has to show the node at
+        // an address or name of this server. The port says nothing behind the connection manager. A list without this
+        // server, as in Kubernetes, forbids nothing: the process and its start have to fit in any case.
+        TERMINATE_SESSION_NODE => "::timestamptz\n  AND COALESCE((SELECT pg_catalog.bool_or(pg_catalog.replace(s.uuid::text, '-', '') = ",
+        TERMINATE_SESSION_ADDRESS => ")\n    FROM pg_catalog.yb_servers() s WHERE s.host = ANY (pg_catalog.string_to_array(pg_catalog.concat_ws(',',\n      pg_catalog.host(pg_catalog.inet_server_addr()), pg_catalog.replace(pg_catalog.current_setting('listen_addresses'), ' ', '')), ','))), true)",
     };
 }
 
-pub const ADVICE_FRAGMENTS: AdviceFragmentSet = AdviceFragmentSet::new(&[family::SHARED_FRAGMENTS, ENGINE_FRAGMENTS]);
+pub const ADVICE_FRAGMENTS: AdviceFragmentSet = AdviceFragmentSet::new(&[family::SHARED_FRAGMENTS, ENGINE_FRAGMENTS])
+    .changing_no_data(&[TERMINATE_SESSION_PREFIX, family::DEADLOCK_FOR_UPDATE, family::INSPECT_SLOT]);
 
 pub static ADVICE_SYNTAX: AdviceSyntax = AdviceSyntax {
     dot: family::DOT,

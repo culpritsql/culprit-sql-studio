@@ -1,0 +1,6 @@
+{"kind":"ysql-storage-wait","node":"11111111111111111111111111111111"}
+{"kind":"ysql-lock-wait","node":"11111111111111111111111111111111"}
+{"kind":"tserver-memory-limit","node":"11111111111111111111111111111111","used":"4310695936","limit":"4294967296"}
+{"kind":"temp-file-limit","node":"11111111111111111111111111111111"}
+{"kind":"ysql-termination","node":"11111111111111111111111111111111","reason":"sigkill","ended_at":"2026-01-02T03:04:00Z"}
+{"kind":"ysql-termination","node":"11111111111111111111111111111111","reason":"sigsegv","ended_at":"2026-01-02T03:04:00Z"}

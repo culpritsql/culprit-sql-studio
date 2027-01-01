@@ -6,8 +6,11 @@ use culprit_protocol::{
     CollectionStop, CollectionTarget, DiagnosticInputIneligibility, QueryIdGeneration, QueryIdOwner, SourcePartition,
 };
 
-use crate::local_source::Context;
-use crate::row::{NativeRow, integer, text};
+use crate::{
+    dataset::is_about_the_database,
+    local_source::Context,
+    row::{NativeRow, integer, text},
+};
 use culprit_protocol::query_definitions::{DefinitionSource, StatementReferencesExt};
 
 /// Query Store binds signed 64-bit native identifiers. Signs, separators and
@@ -111,13 +114,21 @@ pub fn query_id_generation(context: &Context) -> Result<QueryIdGeneration> {
     Ok(QueryIdGeneration::Known { id: digest(&id) })
 }
 
+/// What the target alone says about its query IDs, for a read that doesn't ask for the state of the database.
+pub fn query_ids_of_target(target: &CollectionTarget) -> QueryIdGeneration {
+    match target.database().is_some_and(|database| database.incarnation.is_some()) {
+        true => QueryIdGeneration::InTarget,
+        false => QueryIdGeneration::Unknown { refusal: None },
+    }
+}
+
 /// Whose Query Store it is. `None` when the name of the database is all that is known.
 pub fn query_store_owner(
     target: &CollectionTarget,
     partition: &SourcePartition,
     query_ids: &QueryIdGeneration,
 ) -> Option<QueryIdOwner> {
-    (*partition == SourcePartition::Target && target.engine() == crate::ID).then(|| query_ids.owner(target)).flatten()
+    is_about_the_database(target, partition).then(|| query_ids.owner(target)).flatten()
 }
 
 /// Query Store's logical namespace needs no invented acquisition context from a runtime interval.

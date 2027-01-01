@@ -7,7 +7,8 @@ use culprit_protocol::request_work::NativeRequestOrigin;
 
 pub struct BlockingLookup {
     pub origin: NativeRequestOrigin,
-    pub epoch: String,
+    /// `None` if the server hid it from the poll.
+    pub epoch: Option<String>,
     pub query_hash: Option<String>,
     /// Without a lock there is no chain to follow. The question is then only about what the poll had recorded.
     pub waits_for_lock: bool,

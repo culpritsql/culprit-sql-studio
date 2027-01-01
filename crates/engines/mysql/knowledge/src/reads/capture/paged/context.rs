@@ -1,5 +1,5 @@
 //! The same observed member, native connection and layout must survive the entire read.
-use super::{CONTEXT_QUERIES, DigestRead, MysqlSettingsFrame, MysqlSnapshotKind, PagedRead, Recipe};
+use super::{DigestRead, MysqlSettingsFrame, MysqlSnapshotKind, PagedRead, Recipe};
 use crate::read_request::ReadKind;
 use crate::reads::{
     capture::{
@@ -28,48 +28,13 @@ impl PagedRead {
         ReadKind::Snapshot(self.kind).declared().is_guarded()
     }
 
-    fn binds_instance_owner(&self) -> bool {
-        // Beside the context, one query reads the channels. Digest captures also recheck their Performance Schema layout,
-        // look at all digests before and after, and can have to choose among them. Smaller budgets can still return raw
-        // observations.
-        const CHANNEL_QUERIES: u32 = CONTEXT_QUERIES + 1;
-        const DIGEST_QUERIES: u32 = CONTEXT_QUERIES + 9;
-        let required = match self.declared.as_ref() {
-            [Recipe::Replication] => CHANNEL_QUERIES,
-            [Recipe::Statements | Recipe::Definitions] => DIGEST_QUERIES,
-            _ => return false,
-        };
-        self.budget.max_queries >= required
-    }
-    pub(super) async fn read_metadata(
-        &self,
-        reader: &mut impl QueryRead,
-        target: Target<'_>,
-        acquired: bool,
-    ) -> Result<Metadata> {
-        let before = self.metadata.as_ref();
-        if acquired {
-            metadata::settings(reader, target, before).await
-        } else if self
-            .declared
-            .iter()
-            .any(|recipe| matches!(recipe, Recipe::Operational(native::operational::Kind::Status)))
-        {
-            metadata::operational(reader, target, before).await
-        } else if self.binds_instance_owner() && before.is_none_or(|before| before.member.is_some()) {
-            metadata::instance_snapshot(reader, target, before).await
-        } else {
-            metadata::read(reader, target, before).await
-        }
+    pub(super) async fn read_metadata(&self, reader: &mut impl QueryRead, target: Target<'_>) -> Result<Metadata> {
+        metadata::process(reader, target, self.metadata.as_ref()).await
     }
 
-    /// Only a capture of the settings says which product's settings they are.
-    pub(super) fn settings_frame(
-        &self,
-        profile: Option<&dyn CaptureProfile>,
-        meta: &Metadata,
-    ) -> Option<MysqlSettingsFrame> {
-        profile.filter(|_| self.kind == MysqlSnapshotKind::Settings).map(|_| MysqlSettingsFrame::from(meta))
+    /// Which product's settings they are. Only a capture of the settings that names its server says it.
+    pub(super) fn settings_frame(&self, meta: &Metadata) -> Option<MysqlSettingsFrame> {
+        (self.kind == MysqlSnapshotKind::Settings && self.generation.is_some()).then(|| MysqlSettingsFrame::from(meta))
     }
 
     /// The driver can still see the held generation while a streaming task owns its connection.
@@ -93,7 +58,7 @@ impl PagedRead {
             }
             let approved = ReadKind::Snapshot(self.kind).declared().approved;
             settings_profile::verify_metadata(meta, approved, Some(profile))?;
-        } else if !self.binds_instance_owner() || meta.member.is_none() || current.is_none() {
+        } else if meta.member.is_none() || current.is_none() {
             return Ok(None);
         }
         let generation =
@@ -139,7 +104,7 @@ impl PagedRead {
     /// Whether the digests are still the ones that this read has listed, and what the list lacks.
     async fn close_digests(&mut self, reader: &mut impl QueryRead) -> Result<(bool, Option<SourcePart>)> {
         let Some((layout, digests)) = self.layout.as_ref().zip(self.digests.as_mut()) else { return Ok((true, None)) };
-        let database = &self.metadata.as_ref().ok_or_else(native::invalid)?.connection.database_name;
+        let database = self.metadata.as_ref().ok_or_else(native::invalid)?.connection.names().of_statements()?;
         let closing = match self.generation {
             Some(generation) => layout.overview(&mut SameConnection::new(reader, generation)?, database).await?,
             None => layout.overview(reader, database).await?,
@@ -149,15 +114,9 @@ impl PagedRead {
 
     async fn final_metadata(&self, reader: &mut impl QueryRead, host: &impl CaptureHost) -> Result<Metadata> {
         let target = host.target();
-        let acquired = host.profile().is_some();
-        if acquired != (self.is_guarded() && self.generation.is_some()) {
-            return Err(CollectionStop::SourceChanged.error());
-        }
         match self.generation {
-            Some(generation) => {
-                self.read_metadata(&mut SameConnection::new(reader, generation)?, target, acquired).await
-            }
-            None => self.read_metadata(reader, target, acquired).await,
+            Some(generation) => self.read_metadata(&mut SameConnection::new(reader, generation)?, target).await,
+            None => self.read_metadata(reader, target).await,
         }
     }
 
@@ -171,6 +130,7 @@ impl PagedRead {
         let after = self.final_metadata(reader, host).await?;
         host.check_profile()?;
         let before = self.metadata()?;
+        // A read with a profile has a session, because `bind_owner` refuses one without.
         let execution = if self.generation.is_some() {
             let context = before.activity_context(&after)?;
             if let Some(profile) = host.profile() {
@@ -186,41 +146,20 @@ impl PagedRead {
             unchanged &= *layout == final_layout;
             let (same_digests, lacks) = self.close_digests(reader).await?;
             unchanged &= same_digests;
+            let without_texts = self.digests.as_ref().and_then(|digests| digests.texts.unread());
             for scope in &mut scopes {
-                if let SnapshotScope::Available { complete, part, .. } = scope {
-                    *complete &= !lacks.as_ref().is_some_and(SourcePart::leaves_something_out);
+                if let SnapshotScope::Available { part, unread_texts, .. } = scope {
                     part.clone_from(&lacks);
+                    *unread_texts = without_texts.cloned();
                 }
             }
         }
         Ok(SnapshotRecheck {
-            settings_context: self.settings_frame(host.profile(), &after),
+            settings_context: self.settings_frame(&after),
             execution,
             unchanged,
             observed_until: after.connection.at,
             scopes,
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{MysqlSnapshotKind, PagedRead};
-    use culprit_protocol::CollectionBudget;
-
-    #[test]
-    fn a_read_names_its_server_only_if_its_budget_has_room_for_every_query_that_this_takes() {
-        let names = |kind, max_queries| {
-            let budget = CollectionBudget { max_queries, ..Default::default() };
-            PagedRead::new(kind, &budget).binds_instance_owner()
-        };
-        for (kind, queries) in [
-            (MysqlSnapshotKind::Replication, 16),
-            (MysqlSnapshotKind::StatementCounters, 24),
-            (MysqlSnapshotKind::StatementDefinitions, 24),
-        ] {
-            assert!(names(kind, queries) && !names(kind, queries - 1), "{queries}");
-        }
-        assert!(!names(MysqlSnapshotKind::Settings, 128));
     }
 }

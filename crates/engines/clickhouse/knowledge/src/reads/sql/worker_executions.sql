@@ -10,7 +10,7 @@ PREWHERE event_date BETWEEN toDate({since:DateTime64(6, 'UTC')}, timezone()) AND
     AND event_time_microseconds >= {since:DateTime64(6, 'UTC')} AND event_time_microseconds < {until:DateTime64(6, 'UTC')}
     AND is_initial_query = 0
     AND type IN ('QueryFinish','ExceptionWhileProcessing','ExceptionBeforeStart')
-WHERE databases = [currentDatabase()] AND notEmpty(initial_query_id)
+WHERE has(databases, currentDatabase()) AND length(databases) = 1 + has(databases, '_table_function') AND notEmpty(initial_query_id)
     AND NOT match(initial_query_id, {culprit_id_pattern:String}) AND NOT startsWith(query, '/* culprit */')
 ORDER BY exception_code != 0 DESC, query_duration_ms DESC, event_time_microseconds DESC, query_id
 LIMIT {row_limit:UInt32}

@@ -3,7 +3,11 @@ import type { Counter } from "./Counter";
 import type { MssqlCurrentRequestPlan } from "./MssqlCurrentRequestPlan";
 import type { NativeIdentity } from "./NativeIdentity";
 
-export type MssqlCurrentRequestWork = { native_database_id: number, checked_until: string, 
+export type MssqlCurrentRequestWork = { native_database_id: number, 
+/**
+ * Whether that database takes writes. SQL Server names no role for a database that the login can't see.
+ */
+database_writable: boolean | null, checked_until: string, 
 /**
  * Native signed int milliseconds. A negative value is retained but is not a duration estimate.
  */

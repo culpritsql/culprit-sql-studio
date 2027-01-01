@@ -37,6 +37,30 @@ fn a_dotted_name_keeps_every_part_beside_a_masked_literal() {
     }
 }
 
+/// A server's own text of a statement has it for a list of values. Without this, nobody could read any such statement.
+#[test]
+fn a_list_that_the_server_left_out_hides_nothing_else() {
+    for engine in super::all_engines() {
+        for (sql, shown) in [
+            ("SELECT id FROM orders WHERE state IN (...) AND total > ?", None),
+            ("INSERT INTO orders ( id , state ) VALUES (...)", None),
+            ("INSERT INTO orders VALUES (...) /* , ... */", Some("INSERT INTO orders VALUES (...) /* … */")),
+            (
+                "SELECT id FROM orders WHERE id IN ( ... ) AND note = 'CANARY'",
+                Some("SELECT id FROM orders WHERE id IN ( ... ) AND note = '?'"),
+            ),
+            ("DELETE FROM orders WHERE id IN (/* CANARY */ ...)", Some("DELETE FROM orders WHERE id IN (/* … */ ...)")),
+            ("DELETE FROM orders WHERE id IN (... /* CANARY */)", Some("DELETE FROM orders WHERE id IN (... /* … */)")),
+            ("SELECT id FROM orders WHERE id IN (...CANARY)", Some("…")),
+            ("SELECT id FROM orders WHERE id IN (CANARY...)", Some("…")),
+            ("SELECT id FROM orders WHERE id = ... AND note = CANARY", Some("…")),
+        ] {
+            assert_eq!(assert_sql_clean(&engine, sql, &["CANARY"]), shown.unwrap_or(sql), "{engine:?}");
+        }
+        assert_eq!(assert_expr_clean(&engine, "state IN (...)", &[]), "state IN (...)", "{engine:?}");
+    }
+}
+
 #[test]
 fn schema_changes_and_writes_keep_the_whole_target() {
     for (engine, sql) in [

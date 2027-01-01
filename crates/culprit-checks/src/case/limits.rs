@@ -90,7 +90,9 @@ impl Case {
                     | Statement::InLine { .. }
             )
         }) || !entry.narrowed.is_empty();
-        let is_end = [Role::HeadBlocker, Role::LastKnownBlocker, Role::Holder].iter().any(|role| entry.is(*role));
+        let is_end = [Role::HeadBlocker, Role::LastKnownBlocker, Role::Holder, Role::Retainer]
+            .iter()
+            .any(|role| entry.is(*role));
         let waited_longest = longest.is_some_and(|longest| longest.id() == entry.id());
         let group = if is_end || waited_longest {
             0

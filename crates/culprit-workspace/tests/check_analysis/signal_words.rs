@@ -351,10 +351,10 @@ verify: Compare two scans over a stated interval: new errors or waits should sto
 
 id: operational-errors:subscription-sync:sub_items
 title: Logical replication synchronization errors: 5 recorded in the source's history
-summary: sub_items: initial table synchronization failed. A retained error count does not establish that the table is still unsynchronized. Its statistics period is unknown. No comparable counter interval inside the requested period establishes new failures; this is historical information.
+summary: sub_items: the first synchronization of a table or sequence failed. A retained error count does not establish that it is still unsynchronized. Its statistics period is unknown. No comparable counter interval inside the requested period establishes new failures; this is historical information.
 impact: Historical counter
 metric: Source total
-fix: Inspect subscription relation states and the worker's server-log error. Repair permissions, schema or capacity as indicated, then verify affected tables finish synchronization.
+fix: Inspect subscription relation states and the worker's server-log error. Repair permissions, schema or capacity as indicated, then verify that the affected tables and sequences finish synchronization.
 verify: Compare two scans over a stated interval: new errors or waits should stop increasing, and the relevant worker/archive or application operations should succeed. Lifetime totals need not return to zero.
 
 id: operational-errors:standby-conflicts:demo
@@ -2190,6 +2190,7 @@ fix: Compare recent operations with the volume’s IOPS and throughput limits an
 verify: Compare two readings after the change with the same source and reset period: divide the additional read time by the additional operation count. Measure during representative load; the cumulative average includes older operations.
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
+caveat: Nobody is named here, because the numbers of the statements can begin before these file statistics. Only numbers from the same time can show who used this storage.
 
 id: slow-storage:bd0518bd39b0e13db78ec285837e2de11b4f039daa5c90ae3ee458fed166ad38
 title: Recorded reads from reports's data files averaged 30 ms and 500 KB per operation
@@ -2203,6 +2204,7 @@ fix: Compare recent operations with the volume’s IOPS and throughput limits an
 verify: Compare two readings after the change with the same source and reset period: divide the additional read time by the additional operation count. Measure during representative load; the cumulative average includes older operations.
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
+caveat: Nobody is named here, because this report only has the statements of culprit_demo, and these files aren’t its own.
 
 id: slow-storage:a91a87a4b574d10ad6b88606616f32666067efaef0517ca6d9a252c2605a1056
 title: Recorded reads from tempdb averaged 30 ms
@@ -2216,6 +2218,7 @@ fix: Compare recent operations with the volume’s IOPS and throughput limits an
 verify: Compare two readings after the change with the same source and reset period: divide the additional read time by the additional operation count. Measure during representative load; the cumulative average includes older operations.
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
+caveat: Nobody is named here, because Query Store doesn’t say how much each statement read from these files.
 
 id: slow-storage:e85b7d43805b1ee4ae4ce4883a8a895fa267cf04ccc61776583bef00a49c879a
 title: Recorded log writes to culprit_demo's log averaged 20 ms
@@ -2228,6 +2231,7 @@ fix: Compare recent operations with the volume’s IOPS and throughput limits an
 verify: Compare two readings after the change with the same source and reset period: divide the additional write time by the additional operation count. Measure during representative load; the cumulative average includes older operations.
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
+caveat: Nobody is named here, because Query Store doesn’t say how much each statement wrote to these files.
 
 id: slow-storage:a85b16a3c0614e4c04f7de3d7019eeb527ccba156ed887d899c2ad5c68cf0367
 title: Recorded log flushes to culprit_demo's log averaged 20 ms
@@ -2240,6 +2244,7 @@ fix: Compare recent storage-operation timing with the database’s I/O limits, q
 verify: Compare two readings after the change with the same source and reset period: divide the additional flush time by the additional operation count. Measure during representative load; the cumulative average includes older operations.
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
+caveat: Nobody is named here, because Query Store doesn’t say how much each statement wrote to these files.
 
 id: slow-storage:a85b16a3c0614e4c04f7de3d7019eeb527ccba156ed887d899c2ad5c68cf0367
 title: Recorded log flushes to culprit_demo's log averaged 20 ms
@@ -2251,7 +2256,8 @@ metric: File = shop_log
 fix: Compare recent operations with the instance’s actual storage tier, file limits and competing load. Verify the applicable file-size and IOPS policy before changing allocation or provisioning. Sample Where time goes → Right now during representative load and investigate the queries that issue the work.
 verify: Compare two readings after the change with the same source and reset period: divide the additional flush time by the additional operation count. Measure during representative load; the cumulative average includes older operations.
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
-caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits."#,
+caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
+caveat: Nobody is named here, because Query Store doesn’t say how much each statement wrote to these files."#,
     );
 }
 
@@ -2322,6 +2328,7 @@ fix: Compare recent operations with the volume’s IOPS and throughput limits an
 verify: Compare two readings after the change with the same source and reset period: divide the additional read time by the additional operation count. Measure during representative load; the cumulative average includes older operations.
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
+caveat: Nobody is named here, because pg_stat_statements doesn’t say how much each statement read from these files.
 
 id: slow-storage:5789ce3737d0465827ed421b391560a424257fce0c68d0fecb09900a70625f0d
 title: Recorded log writes to WAL averaged 30 ms
@@ -2334,6 +2341,7 @@ fix: Compare recent operations with the volume’s IOPS and throughput limits an
 verify: Compare two readings after the change with the same source and reset period: divide the additional write time by the additional operation count. Measure during representative load; the cumulative average includes older operations.
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
+caveat: Nobody is named here, because pg_stat_statements doesn’t say how much each statement wrote to these files.
 
 id: slow-storage:987e89e910794048179b43ae2b8fc3889120aed956704b45e65e82c0c6180400
 title: Recorded reads from ./shop/orders.ibd averaged 30 ms
@@ -2347,6 +2355,7 @@ fix: Compare recent operations with the volume’s IOPS and throughput limits an
 verify: Compare two readings after the change with the same source and reset period: divide the additional read time by the additional operation count. Measure during representative load; the cumulative average includes older operations.
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
+caveat: Nobody is named here, because performance_schema doesn’t say how much each statement read from these files.
 
 id: slow-storage:011283cbbe0d9bd4bf0687aa72ad0474b37db95431287537569b20da74b18c3c
 title: Recorded reads from temporary files averaged 30 ms
@@ -2360,6 +2369,7 @@ fix: Compare recent operations with the volume’s IOPS and throughput limits an
 verify: Compare two readings after the change with the same source and reset period: divide the additional read time by the additional operation count. Measure during representative load; the cumulative average includes older operations.
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
+caveat: Nobody is named here, because performance_schema doesn’t say how much each statement read from these files.
 
 id: slow-storage:55bc5889696e3972fdd136ede34e0f6071119bc2bdd300176050138d203a452d
 title: Recorded log writes to the log files averaged 30 ms
@@ -2371,7 +2381,8 @@ metric: Files = ./ib_logfile0, ./ib_logfile1
 fix: Compare recent operations with the volume’s IOPS and throughput limits and other load on that resource. Check for throttling or competing work before changing storage or query access paths. Sample Where time goes → Right now during representative load; an old cumulative average does not establish the current cause.
 verify: Compare two readings after the change with the same source and reset period: divide the additional write time by the additional operation count. Measure during representative load; the cumulative average includes older operations.
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
-caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits."#,
+caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
+caveat: Nobody is named here, because performance_schema doesn’t say how much each statement wrote to these files."#,
     );
 }
 
@@ -2412,6 +2423,7 @@ fix: Compare recent operations with the volume’s IOPS and throughput limits an
 verify: Compare two readings after the change with the same source and reset period: divide the additional read time by the additional operation count. Measure during representative load; the cumulative average includes older operations.
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
+caveat: Nobody is named here, because performance_schema doesn’t say how much each statement read from these files.
 
 id: slow-storage:cc7ae4f7e879e496f7d3fbd2add422c4d7549bbe09e935d0ed2ab7bbdd3b9098
 title: Recorded log flushes to ./binlog.000001 averaged 30 ms
@@ -2424,6 +2436,7 @@ fix: Compare recent operations with the volume’s IOPS and throughput limits an
 verify: Compare two readings after the change with the same source and reset period: divide the additional flush time by the additional operation count. Measure during representative load; the cumulative average includes older operations.
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
+caveat: Nobody is named here, because performance_schema doesn’t say how much each statement wrote to these files.
 
 id: slow-storage:55bc5889696e3972fdd136ede34e0f6071119bc2bdd300176050138d203a452d
 title: Recorded log writes to ./undo_001 averaged 30 ms
@@ -2435,7 +2448,8 @@ metric: File = ./undo_001
 fix: Compare recent operations with the volume’s IOPS and throughput limits and other load on that resource. Check for throttling or competing work before changing storage or query access paths. Sample Where time goes → Right now during representative load; an old cumulative average does not establish the current cause.
 verify: Compare two readings after the change with the same source and reset period: divide the additional write time by the additional operation count. Measure during representative load; the cumulative average includes older operations.
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
-caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits."#,
+caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
+caveat: Nobody is named here, because performance_schema doesn’t say how much each statement wrote to these files."#,
     );
 }
 

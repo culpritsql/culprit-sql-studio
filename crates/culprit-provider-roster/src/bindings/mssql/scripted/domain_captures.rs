@@ -1,7 +1,7 @@
 //! Exercise native failure, operational, processor-topology, and wait-counter captures through `MssqlBinding`.
 
 use culprit_core::telemetry::NativeDataset;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use super::{
     query_store::{azure_pressure_row, clock_row, database_properties_row, drain_stream},
@@ -24,7 +24,7 @@ use culprit_model::{
 use culprit_model::{MeasurementScope, coverage::SourceState, time::ResetMarker};
 use culprit_mssql::{
     native_failures::extended_events::MssqlExtendedEventKind,
-    operations::queues::QueueKind,
+    operations::{queues::QueueKind, reads::fixture::sequence_row},
     resources::{processor::MssqlProcessCpuPoint, schedulers::MSSQL_SCHEDULER_FIELDS},
 };
 use culprit_portable_roster::engine_ids;
@@ -125,16 +125,6 @@ fn operational_database_replies(storage_io_rows: Vec<NativeRow>, queue_counts: [
             ("selected_database", Val::Text("sample".into())),
         ],
     );
-    let sequence_row = NativeRow::of(&[
-        ("native_id", Val::Text("identity:123:1".into())),
-        ("name", Val::Text("dbo.items.id".into())),
-        ("table_name", Val::Text("dbo.items".into())),
-        ("current_value", Val::Text("9007199254740993".into())),
-        ("step", Val::Text("1".into())),
-        ("min_value", Val::Text("1".into())),
-        ("max_value", Val::Text(i64::MAX.to_string())),
-        ("cycles", Val::Int(0)),
-    ]);
     let queue_row = |count: i64| {
         NativeRow::of(&[
             ("confirmed_count", Val::Int(count)),
@@ -167,6 +157,7 @@ fn operational_database_replies(storage_io_rows: Vec<NativeRow>, queue_counts: [
     vec![
         Ok(vec![NativeRow::of(&[("edition", Val::Int(5)), ("configured_log_rate_capability", Val::Int(0))])]),
         Ok(vec![azure_identity_row()]),
+        Ok(vec![answering_server(&azure_identity_row(), "2020-01-01T06:02:00Z")]),
         Ok(vec![props]),
         // LogCapacity, FileCapacity, Sequences (Temp and SuspectPages are skipped on Azure Database)
         Ok(vec![azure_pressure_row()]),
@@ -174,7 +165,7 @@ fn operational_database_replies(storage_io_rows: Vec<NativeRow>, queue_counts: [
         Ok(vec![azure_pressure_row()]),
         Ok(vec![space_row(), file_row()]),
         Ok(vec![azure_pressure_row()]),
-        Ok(vec![sequence_row]),
+        Ok(vec![sequence_row()]),
         // FileIo
         Ok(vec![azure_pressure_row()]),
         Ok(storage_io_rows),
@@ -196,9 +187,10 @@ fn operational_database_replies(storage_io_rows: Vec<NativeRow>, queue_counts: [
         Ok(vec![pvs_layout]),
         Ok(vec![NativeRow::of(&[("adr", Val::Int(1))])]),
         Ok(vec![pvs_row]),
-        // Closing clock and final identity recheck
+        // Its elastic pool, the closing clock and the server that still answers
+        Ok(vec![outside_a_pool()]),
         Ok(vec![clock_row(true, "2020-01-01T06:02:01Z")]),
-        Ok(vec![azure_identity_row()]),
+        Ok(vec![answering_server(&azure_identity_row(), "2020-01-01T06:02:02Z")]),
     ]
 }
 
@@ -242,6 +234,7 @@ fn instance_operational_replies(processor_row: NativeRow) -> Replies {
         ("shared_memory_committed_kb", Val::Text("0".into())),
         ("minimum_page_size_in_bytes", Val::Text("8192".into())),
         ("maximum_page_size_in_bytes", Val::Text("65536".into())),
+        ("all_groups", Val::Int(1)),
     ]);
     let tempdb_meta_layout = NativeRow::of(&[
         ("metadata_enabled", Val::Int(1)),
@@ -312,6 +305,7 @@ fn instance_operational_replies(processor_row: NativeRow) -> Replies {
         ("rg_pool_id", Val::Null),
         ("rg_name", Val::Null),
         ("rg_statistics_started_without_offset", Val::Null),
+        ("rg_left_out", Val::Int(0)),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_owned(), v))
@@ -335,18 +329,18 @@ fn instance_operational_replies(processor_row: NativeRow) -> Replies {
         Ok(vec![instance_metadata()]),
         Ok(vec![instance_epoch(100)]),
         Ok(vec![clock_row(false, "2020-01-01T06:02:00Z")]),
+        Ok(scheduler_cols),
+        Ok(vec![scheduler_row]),
         Ok(vec![temp_space]),
         Ok(vec![temp_log_layout]),
         Ok(vec![temp_log]),
-        Ok(vec![memory_clerk]),
         Ok(vec![tempdb_meta_layout]),
         Ok(vec![tempdb_meta_row]),
         Ok(vec![replace(&instance_pressure(), &[("observed_at", Val::Text("2020-01-01T06:02:00.5Z".into()))])]),
-        Ok(scheduler_cols),
-        Ok(vec![scheduler_row]),
-        Ok(vec![perf_row]),
         Ok(vec![processor_row]),
         Ok(vec![gateway_row]),
+        Ok(vec![perf_row]),
+        Ok(vec![memory_clerk]),
         Ok(vec![clock_row(false, "2020-01-01T06:02:01Z")]),
         Ok(vec![instance_metadata()]),
         Ok(vec![instance_epoch(100)]),

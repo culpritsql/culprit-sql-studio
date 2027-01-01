@@ -259,6 +259,7 @@ fn history() -> MssqlAgentHistory {
         observed_at: culprit_model::UtcInstant::parse(UNTIL).unwrap(),
         job_id: JOB.into(),
         instance_id: "2147483647".into(),
+        record_before: None,
         step_id: "1".into(),
         stored_step_name: Some("Original recorded step".into()),
         run_status: 0,

@@ -444,6 +444,9 @@ impl SqlServerSession for MeasuredRead {
     fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
         self.owner.declared_use()
     }
+    fn when_busy(&self) -> culprit_protocol::recipes::WhenBusy {
+        self.owner.when_busy()
+    }
     fn engine(&self) -> culprit_model::Engine {
         self.owner.engine()
     }
@@ -640,6 +643,8 @@ fn parameter_values(parameters: &[Parameter]) -> Value {
                 Parameter::Integer(value) => json!({"integer":value.to_string()}),
                 Parameter::Text(value) => json!({"text":value}),
                 Parameter::Binary8(value) => json!({"binary8":crate::value::hex(value)}),
+                Parameter::NullInteger => json!({"integer":null}),
+                Parameter::NullText => json!({"text":null}),
             })
             .collect(),
     )

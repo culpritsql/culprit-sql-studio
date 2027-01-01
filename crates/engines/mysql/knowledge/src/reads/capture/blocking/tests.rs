@@ -474,6 +474,27 @@ fn somebody_whom_a_cut_list_lacks_is_named_by_the_lock_and_the_answer_says_that_
     assert_eq!(ended.missing(None), [], "it has its lock by now, and the list is whole");
 }
 
+/// Everybody ahead in the queue is in the way of the last one, and the answer has room for 64 of them.
+#[test]
+fn a_long_queue_says_how_many_transactions_it_leaves_out() {
+    let ahead = |counted: Value| {
+        let edge = move |session: u64| {
+            row_edge(session, 100 + session).with_fields(&[
+                ("blocking_transaction_id", (1_940 + session).into()),
+                ("waits_too", u64::from(session > 2).into()),
+                ("transactions_ahead", counted.clone()),
+            ])
+        };
+        let sessions = || std::iter::once(updating()).chain((2..=65).map(|id| row(id, "Query", true))).collect();
+        let seen = waits_for_a_row(|| (2..=66).map(&edge).collect(), sessions, vec![vec![]]);
+        assert!(seen.status.is_limited(), "{:?}", seen.status);
+        assert_eq!(seen.frame.rows.len(), 65);
+        seen.left_out
+    };
+    assert_eq!(ahead(1_199u64.into()), 1_199 - 64);
+    assert_eq!(ahead(Value::Null), 0, "MariaDB and MySQL 5.7 don't count them");
+}
+
 #[test]
 fn a_question_that_did_without_the_list_says_that_nobody_knows_who_has_the_row() {
     let reason = MissingReason::LongQueue { waiting: 1_001 };
@@ -488,6 +509,28 @@ fn a_question_that_did_without_the_list_says_that_nobody_knows_who_has_the_row()
     let (table, failed) = observed(waiter(), true, look().into_iter().chain(look()).collect()).unwrap();
     let unlisted = MissingPart { part: AnswerPart::Locks, reason: MissingReason::UnlistedHolder };
     assert_eq!(table.missing(failed), [unlisted, part(AnswerPart::Transactions)]);
+}
+
+/// With 181 to 200 in the queue, MariaDB and MySQL 5.7 still give the list and say that they may have done without. The
+/// server's text knows only who is at the head, so it may not take the place of the list.
+#[test]
+fn a_list_that_the_server_gave_counts_even_if_it_says_that_it_may_have_done_without() {
+    let in_doubt = |row: Rec| row.with_fields(&[("row_waits_now", 200u64.into()), ("row_waits_listed", Value::Null)]);
+    let first = || {
+        row_edge(3u64, 103u64).with_fields(&[("waits_too", 1u64.into()), ("blocking_transaction_id", 1950u64.into())])
+    };
+    let queue = || vec![in_doubt(row_edge(2u64, 102u64)), in_doubt(first())];
+    let sessions =
+        || vec![updating(), row(2, "Sleep", false), row(3, "Query", true).with_fields(&[("state", "updating".into())])];
+    let last = vec![vec![text(2, 3, "UPDATE shop.items SET price = 2"), text(3, 3, "UPDATE shop.items SET price = 3")]];
+    let seen = waits_for_a_row(queue, sessions, last);
+    assert_eq!((seen.gap_of_locks, seen.missing(None)), (None, vec![]));
+    assert_eq!(seen.frame.rows.len(), 3);
+    let in_front = |row: &MysqlActivityPoint| {
+        let owners = row.wait.iter().flat_map(|wait| &wait.owners);
+        owners.filter_map(|owner| owner.session().map(|session| session.id)).collect::<Vec<_>>()
+    };
+    assert_eq!(in_front(&seen.frame.rows[0]), ["2", "3"]);
 }
 
 /// What the server answers if nobody is in front of the session.

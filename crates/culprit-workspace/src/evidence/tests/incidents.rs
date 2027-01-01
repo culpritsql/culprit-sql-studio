@@ -37,6 +37,8 @@ use tokio_util::sync::CancellationToken;
 
 mod exact_window;
 mod questions;
+mod unread_log;
+mod whole_server;
 
 pub(super) struct Scenario {
     pub(super) fixture: Fixture,
@@ -113,10 +115,11 @@ fn incident(
     DerivedIncident {
         analysis_id: description.analysis_id.clone(),
         engine: target.engine(),
-        database: target.database().map(|database| IncidentDatabaseSelector::from_route(database).unwrap()),
+        database: IncidentDatabaseSelector::of(target).unwrap(),
         display: description.display.clone(),
         entry: entry.clone(),
         original_interval: None,
+        trouble: None,
         revision_reference: entry.original.clone().unwrap(),
         victim_summary: entry.title.to_string(),
         earlier: None,
@@ -306,7 +309,7 @@ fn capture_of_revision(
         input: parent.clone(),
         part: 0,
         parts: 1,
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: revision.episode.retained_in_checkpoint().then(|| revision.episode.clone()).into_iter().collect(),

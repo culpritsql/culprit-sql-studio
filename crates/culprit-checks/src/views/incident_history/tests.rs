@@ -11,8 +11,11 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DiagnosticRecoveryProof, TelemetryStream,
+    blocking::{CaseLink, KnownBy},
     collector_fleet::DiagnosticAttemptReceipt,
-    diagnostic_revision::{DiagnosticInvestigationEvent, Moment, Moments, NotFollowed, ReadLacks, UnseenEnd},
+    diagnostic_revision::{
+        DiagnosticInvestigationEvent, Moment, Moments, NotFollowed, ReadLacks, TroubleOf, UnseenEnd,
+    },
 };
 use episode::{Published, Question, Report, Waits, after, at, opened, opened_as, published, reference, waiting_in};
 
@@ -101,14 +104,16 @@ fn a_saved_entry_belongs_to_one_revision() {
     assert!(matches(&copy, &original, &entry()));
     let other = digest(b"other");
     let once = Moment::at(&at(0));
-    let over_at_once = Moments { times: 1, first: once.clone(), last: once, has_gap: false, before: None };
-    let changes: [(&str, Change); 23] = [
+    let over_at_once =
+        Moments { times: 1, first: once.clone(), last: once, has_gap: false, read_back_to: None, before: None };
+    let changes: [(&str, Change); 25] = [
         ("original", &|entry| entry.original = None),
         ("controller", &|entry| entry.controller_version += 1),
         ("revision ID", &|entry| entry.revision_id.clone_from(&other)),
         ("episode", &|entry| entry.episode_id.clone_from(&other)),
         ("target", &|entry| entry.target_id.clone_from(&other)),
         ("target scope", &|entry| entry.target_scope = MeasurementScope::Cluster),
+        ("whose trouble", &|entry| entry.trouble_of = TroubleOf::Server),
         ("scope ID", &|entry| entry.scope_id.clone_from(&other)),
         ("source", &|entry| entry.source = "waits".into()),
         ("scope", &|entry| entry.scope = MeasurementScope::Server),
@@ -120,6 +125,10 @@ fn a_saved_entry_belongs_to_one_revision() {
         ("moments", &|entry| entry.moments = Some(over_at_once.clone())),
         ("first seen", &|entry| entry.first_seen_at = at(9)),
         ("last seen", &|entry| entry.last_seen_at = at(9)),
+        ("where it goes on", &|entry| {
+            let (id, first_seen_at) = ("another".into(), at(0));
+            entry.goes_on_in = Some(CaseLink { id, first_seen_at, known_by: KnownBy::Server });
+        }),
         ("recorded", &|entry| entry.recorded_at = at(9)),
         ("inputs", &|entry| entry.input_references += 1),
         ("recipe", &|entry| entry.followup_recipe = None),

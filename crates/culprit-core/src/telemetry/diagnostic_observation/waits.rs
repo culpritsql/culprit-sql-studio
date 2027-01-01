@@ -1,16 +1,18 @@
 //! Keeps each group of waits as one episode. `culprit_checks::blocking` decides which of them goes on.
-use crate::telemetry::{ActivityFrameEvidence, ActivityObservation, DiagnosticEpisode, DiagnosticSignal};
+use crate::telemetry::{
+    ActivityFrameEvidence, ActivityObservation, DiagnosticEpisode, DiagnosticSignal, SourceReadFocus, SourceReadStage,
+};
 use culprit_check_kit::incident_limit::Trouble;
 use culprit_checks::blocking::{
     Candidate, ListedSessions, OpenCase, OpenRuns, SameWork, SharedWait, TwoPolls, WaitCase, Waiting, Waits,
-    asks_about_another_run, asks_again, is_same_trouble, may_ask_again, names_the_first, nobody_waits_for, same_work,
-    seen_again, shared_waits, too_long_again, worth_opening,
+    asks_about_another_run, asks_again, is_same_trouble, is_time_to_ask_again, may_ask_again, names_the_first,
+    nobody_waits_for, same_work, seen_again, shared_waits, too_long_again, worth_opening,
 };
 use culprit_model::{ActivityKey, MeasurementScope, UtcInstant};
 use culprit_protocol::{
     DiagnosticAnalysisStatus, NativeRecordIdentity,
     activity::SessionKind,
-    blocking::{CaseLink, LongRequest, PollWatch, SeenQueue},
+    blocking::{CaseLink, KnownBy, LongRequest, PollWatch, SeenQueue},
     diagnostic_revision::Recurrence,
 };
 use std::collections::BTreeSet;
@@ -45,7 +47,7 @@ impl<'e> UnnamedQueues<'e> {
         let link = |(episode, signal): &(&'e DiagnosticEpisode, DiagnosticSignal)| {
             let other = ongoing.iter().find(|other| other.signal == *signal)?;
             let (id, first_seen_at) = (other.id.clone(), other.first_seen_at.clone());
-            Some((*episode, CaseLink { id, first_seen_at, is_named: true }))
+            Some((*episode, CaseLink { id, first_seen_at, known_by: KnownBy::Name }))
         };
         self.joined.iter().filter_map(link).collect()
     }
@@ -79,8 +81,16 @@ pub(super) fn of_requests<'a>(
     long: &[LongRequest],
     ongoing: &[&DiagnosticEpisode],
 ) -> Vec<Seen<'a>> {
+    // A poll that can't name the client of a request says less about the same one, so its incident goes on.
+    let is_known = |(signal, row): (DiagnosticSignal, &'a ActivityObservation)| {
+        let mut of_clients = ongoing.iter().filter(|episode| episode.signal.waits_for_client());
+        match of_clients.find(|episode| episode.is_shown_by(&row.key)) {
+            Some(episode) => (signal.with_client_of(&episode.signal), row),
+            None => (signal, row),
+        }
+    };
     let (contended, others): (Vec<_>, Vec<_>) =
-        signals.into_iter().partition(|(signal, _)| signal.contended().is_some());
+        signals.into_iter().map(is_known).partition(|(signal, _)| signal.contended().is_some());
     let (slow, own): (Vec<_>, Vec<_>) = others.into_iter().partition(|(signal, _)| signal.is_only_slow());
     let shared = shared_waits(contended, polls).into_iter().map(|shared| {
         let contended = shared.wait.contended();
@@ -123,18 +133,22 @@ fn slow_work<'a>(
 /// show that many still wait.
 pub(super) fn points_worth_a_case<T>(
     points: Vec<(DiagnosticEpisode, T)>,
-    is_open: impl Fn(&str) -> bool,
+    is_open: impl Fn(&DiagnosticEpisode) -> bool,
 ) -> impl Iterator<Item = (DiagnosticEpisode, T)> {
     let candidates = points.iter().map(|(point, _)| {
         let seen = point.signal.seen_by_read();
         let waiting = seen.map(|seen| Waiting::one(seen.key, seen.waited)).unwrap_or_default();
-        Candidate { wait: &point.signal, waiting, is_open: is_open(&point.id) }
+        Candidate { wait: &point.signal, waiting, is_open: is_open(point) }
     });
     let worth = worth_opening(&candidates.collect::<Vec<_>>(), &BTreeSet::new());
     points.into_iter().enumerate().filter(move |(at, _)| worth.cases.contains(at)).map(|(_, point)| point)
 }
 
 impl DiagnosticEpisode {
+    pub(super) fn is_shown_by(&self, request: &ActivityKey) -> bool {
+        self.last_shown_by() == Some(request)
+    }
+
     /// The request that the last poll of the incident showed it by.
     fn last_shown_by(&self) -> Option<&ActivityKey> {
         match &self.latest.native_key {
@@ -163,7 +177,14 @@ impl DiagnosticEpisode {
     }
 
     /// One more poll saw somebody wait for the same as this case, or a request that this case is about take too long.
-    pub(super) fn count_sample(&mut self, seen: &[&ActivityObservation], long: &[LongRequest], watch: &PollWatch) {
+    /// `already` is how many polls before saw it without a case.
+    pub(super) fn count_sample(
+        &mut self,
+        seen: &[&ActivityObservation],
+        long: &[LongRequest],
+        already: u32,
+        watch: &PollWatch,
+    ) {
         if self.signal.is_only_slow() {
             let case = too_long_again(self.long_runs(), seen, long, watch);
             if asks_about_another_run(self.long_runs(), &case, self.has_answer(), self.issue.as_ref()) {
@@ -177,7 +198,7 @@ impl DiagnosticEpisode {
         }
         let Some(contended) = self.signal.contended() else { return };
         let waiters = u32::try_from(seen.len()).unwrap_or(u32::MAX);
-        let case = seen_again(self.seen_waits(), contended, waiters, watch);
+        let case = seen_again(self.seen_waits(), contended, waiters, already, watch);
         if self.signal.asks_about_its_request() && asks_again(&case, self.has_answer(), self.issue.as_ref()) {
             (self.analysis, self.issue) = (DiagnosticAnalysisStatus::Pending, None);
         }
@@ -189,6 +210,19 @@ impl DiagnosticEpisode {
         let comes_back = self.seen_waits().is_some() || self.long_runs().is_some_and(|runs| !runs.keys.is_empty());
         let has_question = self.signal.asks_about_its_request();
         comes_back && has_question && may_ask_again(self.has_answer(), self.analysis.needs_work(), self.issue.as_ref())
+    }
+
+    /// The same for one of its further questions: it came too late, and a later poll can see others wait.
+    pub fn may_ask_about_the_next(&self, question: &SourceReadFocus) -> bool {
+        self.seen_waits().is_some() && self.source_reads.came_too_late(question)
+    }
+}
+
+impl SourceReadFocus {
+    /// Whether it may be asked now. Only some of the polls ask again what came too late about an earlier request.
+    pub(in crate::telemetry) fn has_its_turn(&self, episode: &DiagnosticEpisode) -> bool {
+        let came_too_late = |stage: &SourceReadStage| stage.focus.question == self.question && stage.came_too_late();
+        !episode.source_reads.iter().any(came_too_late) || episode.seen_waits().is_some_and(is_time_to_ask_again)
     }
 }
 

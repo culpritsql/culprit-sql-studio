@@ -5,11 +5,11 @@ use culprit_model::{
 use culprit_protocol::{CollectionStop, captured_snapshot::CapturedSnapshotRead};
 
 use super::MssqlIndexConfiguration;
+use crate::dataset::MssqlDataset;
 use crate::{
     catalog::{MssqlCatalogAvailability, interpretation::CatalogOriginal},
     facts::snapshot::OwnSource,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.index_configuration.title"));

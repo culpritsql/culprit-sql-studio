@@ -102,7 +102,8 @@ where
     {
         return Err(locate_error!(invalid()));
     }
-    let limitations = limitations(observation.is_some(), source);
+    let mut limitations = limitations(observation.is_some(), source);
+    limitations.extend(super::known_by_numbers(&focus.target, observation.map(|row| row.target_state)));
     culprit_model::engine_access::EngineAccess::admitted(owner).require_owner(context.target.engine())?;
     let disqualified = ActivityIndex::with_authority(
         observation
@@ -120,7 +121,7 @@ where
             render(case, owner, hotspot)
         })
         .collect::<Vec<_>>();
-    let writers = entries.iter().filter(|entry| entry.relation == PageWriterRelation::TargetObjectWrite).count();
+    let summary = summary(observation.map(|row| row.target_state), &entries);
     Ok(PageWaitWriterReport {
         source_state: super::follow_up_state(observation.is_some(), source),
         source_reason: source.and_then(|source| source.reason_text().map(str::to_owned)),
@@ -129,7 +130,7 @@ where
         focus_key: focus.key()?,
         target_state: observation.map(|row| row.target_state),
         title: ReportText::from(message!("view.page_writers.title")),
-        summary: summary(observation.map(|row| row.target_state), writers, entries.len()),
+        summary,
         limitations,
         entries,
     })
@@ -201,20 +202,25 @@ fn limitations(has_observation: bool, source: Option<&SourceOutcome>) -> Vec<Rep
     limitations
 }
 
-fn summary(target: Option<PageWriterTargetState>, writers: usize, candidates: usize) -> ReportText {
+fn summary(target: Option<PageWriterTargetState>, entries: &[PageWaitWriterExplanation]) -> ReportText {
+    let of = |relation| entries.iter().filter(|entry| entry.relation == relation).count();
+    let candidates = MessageValue::Digits(entries.len().to_string());
+    let found = match of(PageWriterRelation::UnnamedTarget) {
+        0 => message!(
+            "view.page_writers.summary.observed",
+            count = MessageValue::Digits(of(PageWriterRelation::TargetObjectWrite).to_string()),
+            candidates = candidates
+        ),
+        unnamed => message!(
+            "view.page_writers.summary.unnamed",
+            count = MessageValue::Digits(unnamed.to_string()),
+            candidates = candidates
+        ),
+    };
     target
         .map_or_else(
             || message!("view.page_writers.summary.unavailable"),
-            |state| {
-                Message::paragraph(vec![
-                    target_state(state),
-                    message!(
-                        "view.page_writers.summary.observed",
-                        count = MessageValue::Digits(writers.to_string()),
-                        candidates = MessageValue::Digits(candidates.to_string())
-                    ),
-                ])
-            },
+            |state| Message::paragraph(vec![target_state(state), found]),
         )
         .into()
 }
@@ -245,6 +251,9 @@ fn entry_words(
             }
             PageWriterRelation::OtherTarget => {
                 (message!("view.page_writers.relation.other"), message!("view.page_writers.investigate.other"))
+            }
+            PageWriterRelation::UnnamedTarget => {
+                (message!("view.page_writers.relation.unnamed"), message!("view.page_writers.investigate.unnamed"))
             }
             PageWriterRelation::Unsupported => (
                 message!("view.page_writers.relation.unsupported"),
@@ -292,6 +301,8 @@ fn target_state(state: PageWriterTargetState) -> Message {
         PageWriterTargetState::CurrentMapped => message!("view.page_writers.target.current"),
         PageWriterTargetState::NoLongerObserved => message!("view.page_writers.target.gone"),
         PageWriterTargetState::ChangedTarget => message!("view.page_writers.target.changed"),
-        PageWriterTargetState::Unavailable => message!("view.page_writers.target.unavailable"),
+        PageWriterTargetState::NotCompared | PageWriterTargetState::Unavailable => {
+            message!("view.page_writers.target.unavailable")
+        }
     }
 }

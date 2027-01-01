@@ -5,7 +5,7 @@ use culprit_model::{
     SectionHeader, SectionProvenance, SectionReason, SectionSource, SectionStatus, SourceId, SourceOutcome,
     SourceState, StateSourceCoverage,
     coverage::source_outcome,
-    i18n::{CatalogKey, Message},
+    i18n::{CatalogKey, Message, MessageValue},
 };
 use culprit_model::{i18n::ReportText, message};
 
@@ -51,7 +51,16 @@ impl SectionTitle {
     }
 }
 
-pub fn unclassified_failure_texts() -> (ReportText, ReportText, ReportText) {
+/// What a report says about an entry of a server's log that Culprit has no words of its own for. Its code is what a person
+/// looks up, so its digits stay in a report. An entry without a code has only its columns.
+pub fn unclassified_failure_texts(code: Option<&str>) -> (ReportText, ReportText, ReportText) {
+    if let Some(code) = code.map(MessageValue::name) {
+        return (
+            message!("view.native_failures.cause.unknown.code_title", code = code.clone()).into(),
+            message!("view.native_failures.cause.unknown.code_explanation", code = code.clone()).into(),
+            message!("view.native_failures.cause.unknown.code_investigation", code = code.clone()).into(),
+        );
+    }
     (
         ReportText::from(message!("view.native_failures.cause.unknown.title")),
         ReportText::from(message!("view.native_failures.cause.unknown.explanation")),

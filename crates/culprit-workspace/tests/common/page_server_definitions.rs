@@ -34,6 +34,11 @@ pub(crate) fn query_store_statement_evidence_cases() -> Vec<QueryStoreStatementC
                 .unwrap();
             original.source.target = case.current.0.target.clone();
             original.source.source = "original-page-server-runtime".into();
+            let culprit_core::telemetry::SourceObservation::QueryHistory(history) = &mut original.source.observation
+            else {
+                panic!()
+            };
+            history.query_ids = native.query_ids.clone();
             let mut plan_identity = None;
             for record in &mut original.records {
                 match record {

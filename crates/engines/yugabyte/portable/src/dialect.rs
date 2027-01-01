@@ -181,6 +181,7 @@ impl Dialect for Yugabyte {
             .shown_value(started, AdviceLiteralStyle::String)
             .fragment(frag::TERMINATE_SESSION_NODE)
             .identifier(node, AdviceIdentifierQuote::StringLiteral)
+            .fragment(frag::TERMINATE_SESSION_ADDRESS)
             .fragment(fam::SEMICOLON);
         Some(b.build())
     }

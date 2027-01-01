@@ -4,6 +4,7 @@ pub(crate) fn schema() -> MssqlCurrentTypeSchema {
     MssqlCurrentTypeSchema {
         observed_at: "2026-11-19T12:00:00.1234567Z".into(),
         status: MssqlCurrentTypeSchemaStatus::Available,
+        missing_right: None,
         module: Some(MssqlCurrentTypeModule {
             identity: MssqlObjectIdentity {
                 database_id: 7,
@@ -102,6 +103,19 @@ fn only_schema_fields_that_satisfy_their_public_role_survive_redaction() {
         assert!(candidate.is_valid(), "native receipt validation is independent of projection");
         assert!(!candidate.may_publish(grammar));
     }
+}
+
+#[test]
+fn only_restricted_metadata_names_a_right_and_nothing_else() {
+    let restricted = MssqlCurrentTypeSchema::restricted(schema().observed_at, "VIEW DEFINITION");
+    assert!(restricted.is_valid());
+    for name in ["", "view definition", "VIEW DEFINITION; host=prod.internal"] {
+        assert!(
+            !MssqlCurrentTypeSchema { missing_right: Some(name.into()), ..restricted.clone() }.is_valid(),
+            "{name}"
+        );
+    }
+    assert!(!MssqlCurrentTypeSchema { missing_right: restricted.missing_right, ..schema() }.is_valid());
 }
 
 #[test]

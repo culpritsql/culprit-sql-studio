@@ -197,7 +197,7 @@ fn participant_candidate(capture: &Captured) -> ActivityRequestFocus {
         partition: capture.source.partition.clone(),
         database_writable: frame.database_writable,
         source: capture.source.source.clone(),
-        epoch: frame.epoch.clone().unwrap(),
+        epoch: frame.epoch.clone(),
         original_observed_at: frame.at.clone(),
         original: row.as_ref().clone(),
         statement_identity: row.statement_identity.clone(),
@@ -455,15 +455,16 @@ async fn an_explicit_new_qualified_parent_gives_only_the_fresh_owner_a_native_ge
 }
 
 #[tokio::test]
-async fn a_known_native_phase_cannot_create_a_blocking_focus_when_original_activity_did_not_report_a_lock_wait() {
+async fn a_known_native_phase_makes_no_waiter_of_a_session_whose_activity_did_not_report_a_lock_wait() {
     let (_directory, mut outbox) = outbox();
     let original = original(&mut outbox, false).await;
     let focus = participant(&original);
     let progress = maintenance(&mut outbox, &focus).await;
     assert!(native_progress(&progress).postgres_index_wait().is_some());
     assert!(focus.is_valid());
-    assert!(!focus.is_blocking_focus());
-    assert_eq!(CollectionStop::from_error(&request(focus).validate().unwrap_err()), CollectionStop::InvalidPage);
+    assert!(!focus.is_blocking_focus() && !focus.has_others_to_ask_about(), "it waits for nobody, so it names nobody");
+    // The read of the chain is the only one that brings a statement. So it may be asked, but only about this session's own.
+    request(focus).validate().unwrap();
 }
 
 #[tokio::test]

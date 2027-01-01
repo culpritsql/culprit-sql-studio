@@ -30,7 +30,7 @@
       },
       "epoch": "native-cache-epoch-a"
     },
-    "source": "object-definition-capture",
+    "source": "retained-plans-state",
     "observation": {
       "kind": "snapshot",
       "data": {
@@ -41,7 +41,7 @@
           "records": 1,
           "sources": [
             {
-              "source": "native-object-definitions",
+              "source": "retained_plans",
               "state": "collected",
               "records": 1,
               "complete_scope": true,
@@ -58,7 +58,7 @@
     {
       "stream": "object-definitions",
       "data": {
-        "source": "native-object-definitions",
+        "source": "retained_plans",
         "key": "1300602a17e401c3e06e246f0b039d42480813f56338d5950dac9fab3e8794ea",
         "version": "cb185fb12f8e08415bc959123f972ef97e17d965fa9dff28c83baf6d81742454",
         "fact": {

@@ -10,6 +10,7 @@ use culprit_check_kit::{
 use culprit_model::{
     CaptureIdentity, Counter, SourceContinuity, StateSourceCoverage, coverage::SourceState, engine_access::EngineAccess,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::{
     own_reports::{MssqlReport, MssqlReportKind},
     plan_cache::runtime::{
@@ -18,8 +19,9 @@ use culprit_mssql::{
         spills_report::CompletedSpillReport,
     },
     plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
+    read_sources::query_store::PLAN_CACHE,
 };
-use culprit_mssql_portable::{capture::MssqlDataset, reports::statements::CachedStatementIdentity};
+use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use culprit_protocol::CollectionTarget;
 
 fn runtime_read(spilled: u64) -> CachedRuntimeRead {
@@ -72,7 +74,7 @@ fn runtime_read(spilled: u64) -> CachedRuntimeRead {
             observed_from: context.observed_from,
             observed_until: context.observed_until,
             records: 1,
-            sources: vec![StateSourceCoverage::observed("native-plan-cache".into(), 1, true)],
+            sources: vec![StateSourceCoverage::observed(PLAN_CACHE.id.into(), 1, true)],
         }),
     };
     CachedRuntimeRead {
@@ -84,7 +86,7 @@ fn runtime_read(spilled: u64) -> CachedRuntimeRead {
         statements: Default::default(),
         description,
         observations: vec![crate::Observation::sample(
-            "native-plan-cache",
+            PLAN_CACHE.id,
             runtime.context.identity.row_name().unwrap().into_text(),
             crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::MssqlCachedRuntime(Box::new(runtime)),

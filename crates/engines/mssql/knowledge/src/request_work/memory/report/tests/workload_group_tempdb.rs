@@ -34,6 +34,7 @@ fn row(id: &str) -> NativeExecutionGrant {
             fixed_mebibytes: Some("0.5".into()),
             percent: Some("10.25".into()),
         }),
+        limits_need: None,
     });
     assert!(row.is_valid());
     row
@@ -101,6 +102,25 @@ fn zero_unknown_lifetime_and_stored_null_or_unavailable_are_explicit_without_eff
             _ => assert!(text.contains(&t!("view.request_memory.tempdb.fixed", value = "0"))),
         }
     }
+}
+
+#[test]
+fn a_login_that_cannot_see_the_limits_of_a_group_reads_which_right_shows_them() {
+    let mut row = row("one");
+    let group = row.workload_group_tempdb.as_mut().unwrap();
+    group.stored_limits = None;
+    group.limits_need = Some("VIEW ANY DEFINITION".into());
+    assert!(row.is_valid());
+    let shown = &report(&[&row]).entries[0].explanation;
+    assert!(
+        shown.contains(
+            "Stored group limits are unavailable. The login doesn't have the right VIEW ANY DEFINITION, which this read needs."
+        ),
+        "{shown}"
+    );
+    row.workload_group_tempdb.as_mut().unwrap().stored_limits =
+        Some(MssqlStoredTempdbDataLimits { fixed_mebibytes: None, percent: None });
+    assert!(!row.is_valid(), "somebody who saw the limits lacks nothing");
 }
 
 #[test]

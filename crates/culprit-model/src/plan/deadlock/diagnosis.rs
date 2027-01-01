@@ -1,9 +1,11 @@
 //! Classify the observed participants and resources before selecting messages or advice.
 
-use super::{Deadlock, DeadlockPattern, DeadlockResource};
+use super::{Deadlock, DeadlockPattern, DeadlockProcess, DeadlockResource};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod advice;
+#[cfg(test)]
+mod tests;
 mod wording;
 
 /// Lookup advice needs a specific object with multiple measured indexes.
@@ -46,6 +48,26 @@ pub(super) fn detect(graph: &Deadlock) -> Cause<'_> {
     } else {
         Cause::Cycle
     }
+}
+
+/// The processes that hold and want none of the locks, although the report has locks of others. The threads of a session
+/// belong together, so one with a lock speaks for all of them.
+pub(super) fn unplaced(graph: &Deadlock) -> impl Iterator<Item = &DeadlockProcess> {
+    let locks = graph.resources.iter().flat_map(|lock| lock.holders.iter().chain(&lock.waiters));
+    let named: BTreeSet<_> = locks.map(|lock| lock.process.as_str()).collect();
+    let placed = || graph.processes.iter().filter(|process| named.contains(process.id.as_str()));
+    let sessions: BTreeSet<_> = placed().filter_map(|process| process.session.as_deref()).collect();
+    let has_placed = placed().next().is_some();
+    graph.processes.iter().filter(move |process| {
+        let has_lock = named.contains(process.id.as_str());
+        has_placed && !has_lock && process.session.as_deref().is_none_or(|session| !sessions.contains(session))
+    })
+}
+
+/// Those that the locks tell something about.
+pub(super) fn placed(graph: &Deadlock) -> Vec<&DeadlockProcess> {
+    let unplaced: BTreeSet<_> = unplaced(graph).map(|process| process.id.as_str()).collect();
+    graph.processes.iter().filter(|process| !unplaced.contains(process.id.as_str())).collect()
 }
 
 fn one_session(graph: &Deadlock) -> bool {

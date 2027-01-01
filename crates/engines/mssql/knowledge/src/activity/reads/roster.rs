@@ -7,7 +7,7 @@ use super::idle_connections::{self, IdleConnections};
 use super::transactions::{self, OpenTransactions};
 use super::{IdentityDetail, query_memory, text_list};
 use crate::activity::session_context::{MssqlIdleSessionConnection, MssqlSessionContext, MssqlSessionTransaction};
-use crate::activity::waits::is_execution_grant_wait;
+use crate::activity::waits::{is_execution_grant_wait, is_lock_wait_type};
 use crate::row::{NativeRow, boolean, integer, invalid_data, text};
 use crate::sql_time::native_time;
 use culprit_model::{ActivityScopeBasis, Result, coverage::UnreadAnswer};
@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod chosen;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
-pub use chosen::Chosen;
+pub use chosen::{Chosen, named_in_a_parameter};
 
 /// SQL Server numbers its sessions from 1 to 32,767.
 pub type SessionNumber = u16;
@@ -82,8 +82,49 @@ struct SeenSession {
     number: SessionNumber,
     database: i64,
     open_transactions: i64,
-    login: String,
+    /// `None` for a session of SQL Server itself. The list has only those of users.
+    login: Option<String>,
     state: String,
+}
+
+/// Whom a request waits for, from the number that SQL Server has for it. No session has the number 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Blocker {
+    /// The workers of a parallel request wait for each other, and that isn't somebody else.
+    Nobody,
+    Session(SessionNumber),
+    /// SQL Server has negative numbers for somebody without a session, or if it doesn't know who it is.
+    WithoutASession(i64),
+}
+
+impl Blocker {
+    fn of(session: SessionNumber, native: i64) -> Self {
+        match SessionNumber::try_from(native) {
+            Ok(number) if number == 0 || number == session => Self::Nobody,
+            Ok(number) => Self::Session(number),
+            Err(_) => Self::WithoutASession(native),
+        }
+    }
+
+    fn session(self) -> Option<SessionNumber> {
+        match self {
+            Self::Session(number) => Some(number),
+            Self::Nobody | Self::WithoutASession(_) => None,
+        }
+    }
+
+    fn native(self) -> i64 {
+        match self {
+            Self::Nobody => 0,
+            Self::Session(number) => number.into(),
+            Self::WithoutASession(native) => native,
+        }
+    }
+
+    /// Whether a request with this wait needs somebody else to go on.
+    fn holds_up(self, wait: Option<&str>) -> bool {
+        self != Self::Nobody || wait.is_some_and(is_lock_wait_type)
+    }
 }
 
 #[derive(Debug)]
@@ -91,9 +132,7 @@ struct SeenRequest {
     session: SessionNumber,
     id: i64,
     database: i64,
-    /// Whoever it waits for. SQL Server has negative numbers for somebody without a session. The workers of a parallel
-    /// request wait for each other, and that isn't somebody else, so it's zero then.
-    waits_for: i64,
+    waits_for: Blocker,
     wait: Option<String>,
     wait_ms: i64,
     elapsed_ms: i64,
@@ -111,14 +150,20 @@ impl SeenSession {
             number: number.parse().ok()?,
             database: database.parse().ok()?,
             open_transactions: open_transactions.parse().ok()?,
-            login: native_time(login).ok()?,
+            login: Some(native_time(login).ok()?),
             state: state.into(),
         })
     }
 
+    /// The session of SQL Server itself that runs this request.
+    fn of_the_server(request: &SeenRequest) -> Self {
+        let (number, database, state) = (request.session, request.database, request.state.clone());
+        Self { number, database, open_transactions: 0, login: None, state }
+    }
+
     fn is_signed_in(&self) -> bool {
         let lifecycle = MssqlSessionContext::lifecycle_from_native_state(&self.state);
-        MssqlSessionContext::login_is_established(&self.login, lifecycle)
+        self.login.as_ref().is_some_and(|login| MssqlSessionContext::login_is_established(login, lifecycle))
     }
 }
 
@@ -127,12 +172,11 @@ impl SeenRequest {
         let [session, id, database, waits_for, wait, wait_ms, elapsed_ms, started, state, reserved_pages, group] =
             entry;
         let session: SessionNumber = session.parse().ok()?;
-        let waits_for: i64 = waits_for.parse().ok()?;
         Some(Self {
             session,
             id: id.parse().ok()?,
             database: database.parse().ok()?,
-            waits_for: if waits_for == i64::from(session) { 0 } else { waits_for },
+            waits_for: Blocker::of(session, waits_for.parse().ok()?),
             wait: (!wait.is_empty()).then(|| wait.into()),
             wait_ms: wait_ms.parse().ok()?,
             elapsed_ms: elapsed_ms.parse().ok()?,
@@ -150,8 +194,12 @@ impl SeenRequest {
         Some(query_memory::Reservation::of_request(&self.started, self.group.as_ref(), &queries))
     }
 
+    fn waits_for_somebody(&self) -> bool {
+        self.waits_for.holds_up(self.wait.as_deref())
+    }
+
     fn waits(&self) -> bool {
-        self.wait.is_some() || self.waits_for != 0
+        self.wait.is_some() || self.waits_for != Blocker::Nobody
     }
 }
 
@@ -165,8 +213,8 @@ pub struct Presence {
     pub connection: Option<MssqlIdleSessionConnection>,
     /// The session or its request was over before its details were read.
     pub moved_on: bool,
-    /// The session has begun a request that this poll doesn't show, and that one waits for somebody. So nobody may say that
-    /// the session itself waits for nobody.
+    /// The session has a request that this poll doesn't show, and that one waits for somebody. So nobody may say that the
+    /// session itself waits for nobody.
     pub waits_unseen: bool,
 }
 
@@ -176,6 +224,7 @@ impl Presence {
         let scope = match integer(row, "scope_basis")? {
             1 => ActivityScopeBasis::RequestDatabase,
             5 => ActivityScopeBasis::OtherDatabase,
+            6 => ActivityScopeBasis::InstanceMember,
             _ => return Err(invalid_data()),
         };
         let has_request = !boolean(row, "no_current_request")?;
@@ -192,6 +241,9 @@ pub struct Roster {
     /// The one that the poll looks at. `None` if it looks at the whole instance.
     database: Option<i64>,
     sessions: BTreeMap<SessionNumber, SeenSession>,
+    /// Those without an entry in that list that wait for the lock of somebody who has one. On a replica, whoever reads a
+    /// table can hold up the changes that come from the primary.
+    held_up_by_users: BTreeMap<SessionNumber, SeenSession>,
     requests: BTreeMap<SessionNumber, Vec<SeenRequest>>,
     /// A list reached its limit, so somebody is missing who can matter more than those that are there.
     is_cut_off: bool,
@@ -215,6 +267,14 @@ impl Roster {
         if numbers.len() < sessions.len() || running.len() < requests.len() {
             return Err(invalid_data());
         }
+        let waits_for_a_user = |request: &&SeenRequest| {
+            !numbers.contains(&request.session)
+                && request.wait.as_deref().is_some_and(is_lock_wait_type)
+                && request.waits_for.session().is_some_and(|blocker| numbers.contains(&blocker))
+        };
+        let held_up_by_users = requests.iter().filter(waits_for_a_user);
+        let held_up_by_users =
+            held_up_by_users.map(|request| (request.session, SeenSession::of_the_server(request))).collect();
         let mut by_session = BTreeMap::<_, Vec<_>>::new();
         for request in requests {
             by_session.entry(request.session).or_default().push(request);
@@ -225,6 +285,7 @@ impl Roster {
             own_database,
             database: of_database.then_some(own_database),
             sessions: sessions.into_iter().map(|session| (session.number, session)).collect(),
+            held_up_by_users,
             requests: by_session,
             is_cut_off,
             transactions: OpenTransactions::read(answer),

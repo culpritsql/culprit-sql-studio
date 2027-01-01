@@ -4,8 +4,8 @@ use culprit_model::Counter;
 use culprit_model::SharedResourceKind;
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::{CaptureIdentity, NativeIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::request_work::memory::{self, MssqlStoredTempdbDataLimits, MssqlWorkloadGroupTempdbObservation};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::NativeReadContext;
 use culprit_protocol::SourcePartition;
 
@@ -21,6 +21,7 @@ fn group() -> MssqlWorkloadGroupTempdbObservation {
             fixed_mebibytes: Some("0.5".into()),
             percent: Some("10.25".into()),
         }),
+        limits_need: None,
     }
 }
 fn grant() -> ExecutionGrantObservation {

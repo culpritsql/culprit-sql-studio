@@ -2,14 +2,15 @@
 
 use crate::facts::PostgresFact;
 use culprit_check_kit::{
-    incident_limit::{LoggedFailure, RecordedTrouble},
-    own_conditions::{ConditionTitle, KnownCondition, OwnCondition, OwnConditions, RecordedMeaning},
+    incident_limit::{DeclaredTrouble, LoggedFailure},
+    own_conditions::{KnownCondition, OwnCondition, OwnConditions, RecordedMeaning},
     own_incidents::IncidentRead,
 };
-use culprit_model::{MeasurementScope, Result, ids::valid_evidence_key};
+use culprit_model::{MeasurementScope, Result, i18n::Message, ids::valid_evidence_key};
 use culprit_protocol::{
     CollectionTarget,
-    diagnostic_revision::{IncidentRecovery, Moment, OldMoment},
+    derived_diagnosis::responsibility::Named,
+    diagnostic_revision::Moment,
     own_rows::{OwnRows, RowView},
 };
 use serde::{Deserialize, Serialize};
@@ -38,12 +39,12 @@ impl KnownCondition for PostgresOriginalCondition {
         valid_evidence_key(error) && only_at.as_deref().is_none_or(valid_evidence_key)
     }
 
-    fn declared(&self) -> RecordedTrouble {
-        RecordedTrouble::LOGGED_FAILURE
+    fn declared(&self) -> DeclaredTrouble {
+        LoggedFailure::INCIDENT.trouble()
     }
 
-    fn title(&self) -> ConditionTitle {
-        ConditionTitle::Failure
+    fn title(&self) -> Message {
+        LoggedFailure::INCIDENT.title()
     }
 
     fn group_namespace(&self) -> Option<&'static str> {
@@ -53,11 +54,6 @@ impl KnownCondition for PostgresOriginalCondition {
     fn happens_to(&self) -> Option<Vec<&str>> {
         let Self::Failure { error, only_at } = self;
         Some([error.as_str()].into_iter().chain(only_at.as_deref()).collect())
-    }
-
-    /// One entry of the log is the whole trouble, and nothing else says whether it goes on. The report lists the entries.
-    fn recovery_policy(&self) -> IncidentRecovery {
-        IncidentRecovery::Moment(OldMoment::ShownElsewhere)
     }
 
     fn fits_measurement(&self, _: MeasurementScope) -> bool {
@@ -134,9 +130,14 @@ where
         <Self as OwnConditions<Source, Row>>::logged_at(row)
     }
 
+    /// An entry of the log says it as a failure.
+    fn names(_: &PostgresOriginalCondition, _: &RowView<'_, Self, Row>) -> Vec<Named> {
+        Vec::new()
+    }
+
     fn logged_at(row: &RowView<'_, Self, Row>) -> Option<Moment> {
         let PostgresFact::PostgresLog(entry) = row.own? else { return None };
-        Some(crate::native_failures::moment(entry))
+        Some(crate::family::server_log::words::moment(entry))
     }
 
     fn execution_lookup(

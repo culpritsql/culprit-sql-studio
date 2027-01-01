@@ -7,8 +7,8 @@ use culprit_model::{coverage::SourceState, error::ErrorCode};
 use culprit_mssql::backup_history::backup_history_roster_is_unique;
 use culprit_mssql::backup_history::{self, MssqlBackupHistoryObservation};
 use culprit_mssql::backup_history::{MAX_ROWS as MAX_MSSQL_BACKUP_HISTORY_ROWS, SOURCE as MSSQL_BACKUP_HISTORY_SOURCE};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::test_support::backup_history::{DATABASE, point};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::backup::{
     MssqlAzureSqlBackup, MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupRecord, MssqlBackupType,
 };

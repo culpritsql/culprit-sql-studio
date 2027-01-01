@@ -1,4 +1,4 @@
-use super::fixture;
+use super::{Fixture, fixture, fixture_in_tempdb, fixture_of_a_server};
 use crate::telemetry::EngineFocus;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
@@ -8,9 +8,11 @@ use crate::telemetry::{
 use crate::telemetry::{CollectionDescription, PageWaitObservation, SnapshotDataset};
 use culprit_model::error::Result;
 use culprit_model::wait_resources::WaitResourceKind;
-use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity, SourceContinuity, StateSourceCoverage};
+use culprit_model::{
+    CaptureIdentity, CaptureRevision, MeasurementScope, NativeIdentity, SourceContinuity, StateSourceCoverage,
+};
 use culprit_model::{identity::SessionLifecycle, plan::digest};
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::{dataset::MssqlDataset, request_work::page_waits::PageWaitResolution};
 use culprit_protocol::collector_fleet::MissingIdentity;
 use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription, collector_fleet::DiagnosticAnalysisIssue};
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourcePartition};
@@ -28,30 +30,62 @@ struct Scenario {
 
 impl Scenario {
     fn new() -> Self {
-        let (focus, _, value) = fixture();
+        Self::of(fixture())
+    }
+
+    /// The same after a poll of a whole server.
+    fn of_a_server() -> Self {
+        Self::of(fixture_of_a_server())
+    }
+
+    /// The task waits for a page of tempdb, which belongs to no database.
+    fn in_tempdb() -> Self {
+        Self::of(fixture_in_tempdb())
+    }
+
+    /// Nobody could look at the page, so nothing was checked again either.
+    fn hiding_the_page(mut self, resolution: PageWaitResolution) -> Self {
+        let page = &mut self.page;
+        (page.resolution, page.target, page.read_once) = (resolution, None, None);
+        (page.statement_identity, page.plan_identity, page.index_operations) = (None, None, None);
+        (page.before_check, page.after_check) = (None, None);
+        self.rebind_page();
+        assert!(self.page.is_valid());
+        self
+    }
+
+    fn of((focus, context, value): Fixture) -> Self {
         let mut page = *value.page.unwrap();
         page.observed_from = focus.task.observed_at.clone();
         page.observed_until = focus.original_observed_until.clone();
         page.task_wait = Some(focus.task.clone());
         page.before_check.as_mut().unwrap().observed_at = "2026-11-13T10:00:00.3Z".into();
         page.after_check.as_mut().unwrap().observed_at = "2026-11-13T10:00:00.7Z".into();
+        if let Some(read) = &mut page.read_once {
+            (read.wait_seen_at, read.observed_at) =
+                (page.observed_from.clone(), page.after_check.as_ref().unwrap().observed_at.clone());
+        }
         let mut original = focus.participant.original;
         original.wait.as_mut().unwrap().native_type = Some("CXCONSUMER".into());
         original.wait.as_mut().unwrap().identified_resources.clear();
         page.request = original.clone();
+        let (scope, population) = match context.database_writable {
+            Some(_) => (MeasurementScope::Database, ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers),
+            None => (MeasurementScope::Server, ActivityPopulation::UserSessionsCurrentRequestsAndBlockers),
+        };
         let source = CollectionDescription {
             target: focus.participant.target.clone(),
             partition: focus.participant.partition.clone(),
             source: focus.participant.source.clone(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
-                epoch: Some(focus.participant.epoch.clone()),
-                database_writable: Some(true),
+                epoch: focus.participant.epoch.clone(),
+                database_writable: context.database_writable,
                 observed_from: focus.participant.original_observed_at.clone(),
                 at: focus.participant.original_observed_at,
                 observed_until: "2026-11-13T09:59:59.1Z".into(),
-                scope: culprit_model::MeasurementScope::Database,
-                population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
+                scope,
+                population,
                 native_rows: 1,
                 counted: Default::default(),
                 observations: 1,
@@ -72,7 +106,7 @@ impl Scenario {
                     sources: vec![StateSourceCoverage::observed(page.source.clone(), 1, false)],
                 },
                 crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
-                    database_writable: Some(true),
+                    database_writable: context.database_writable,
                     original_activity: None,
                 }),
             ),
@@ -82,6 +116,19 @@ impl Scenario {
         let mut value = Self { source, page_source, page, page_ref: focus.page, rows, refs };
         value.rebind_page();
         value
+    }
+
+    /// Another read for the same poll, so many seconds after the first one.
+    fn read_at_second(second: u32, change: impl FnOnce(&mut PageWaitObservation)) -> Self {
+        fn later<T: serde::Serialize + serde::de::DeserializeOwned>(read: &T, second: u32) -> T {
+            let text = serde_json::to_string(read).unwrap();
+            serde_json::from_str(&text.replace("T10:00:00.", &format!("T10:00:{second}."))).unwrap()
+        }
+        let mut read = Self::new();
+        change(&mut read.page);
+        (read.page, read.page_source) = (later(&read.page, second), later(&read.page_source, second));
+        read.rebind_page_as(&format!("read of second {second}"));
+        read
     }
 
     fn page_record(&self) -> TelemetryRecord {

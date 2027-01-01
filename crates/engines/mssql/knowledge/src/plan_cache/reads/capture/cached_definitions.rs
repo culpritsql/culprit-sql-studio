@@ -1,20 +1,40 @@
 //! The texts and plans of the plan cache. The statements that cost the server the most come first, and the capture ends
 //! with what it has when the time, the pages or the bytes run out, or when the server comes under load.
 use super::CacheRecipe;
+use crate::capture_recipes::{CaptureLimit, Reader, Selects};
 use crate::capture_room::{CaptureRoom, PageRoom};
+use crate::dataset::{MssqlDataset, PlainSubject, Unscoped, UnscopedRead};
+use crate::local_source::Detail;
 use crate::plan_cache::definitions::MAX_MSSQL_RELATIONAL_INPUT_PROOF_BYTES;
 use crate::plan_cache::reads::cached_definitions::{
     self,
     listed::{self, Ranking, STATEMENTS_PER_LIST},
 };
+use crate::plan_cache::runtime::CachedStatementIdentity;
 use crate::plan_cache::runtime::CachedStatementLocator;
 use crate::plan_capture::PlanInputOrigin;
 use crate::plan_capture::cache::{CacheRead, CacheRow, CacheSelection};
+use crate::read_sources::query_store::PLAN_CACHE;
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::reads::Answers;
+use crate::reads::{
+    Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, Lacking, OnStandby, OwnRead, PartWithRights, ReadId,
+    Recipe, Repeats, WithoutRights,
+};
+use crate::rights;
 use crate::row::{NativeRow, RowError, invalid_data};
+use crate::safety::{Admission, DeclaredSql, streams};
 use crate::session::{ReadError, SqlServerSession, StreamQuery, StreamTime};
 use crate::sql_parameter::limit_parameter;
-use culprit_model::{Result, coverage::CostliestPart, serialization::json_size};
-use culprit_protocol::CollectionBudget;
+use culprit_model::{
+    Result,
+    coverage::{CostliestPart, SourcePart},
+    derived_diagnosis::EvidenceUse,
+    serialization::json_size,
+};
+use culprit_protocol::{
+    CollectionBudget, DatasetFields, RecipePurpose, TelemetryStream, recipes::RecipeSubject, saved_scan::ScanUse,
+};
 
 /// The source is identified before the first list and once more after the last.
 const AUTHORITY_AND_RECHECK: u32 = 10;
@@ -22,6 +42,63 @@ const AUTHORITY_AND_RECHECK: u32 = 10;
 const RECORD_BYTES: usize = 1_024;
 
 pub struct CachedDefinitions;
+
+impl DeclaredRecipe for CachedDefinitions {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.cached-definitions"),
+        version: 9,
+        purpose: RecipePurpose::Investigation,
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        rights: rights::SERVER_STATE,
+        without_rights: WithoutRights::Refused,
+        // The statement asks whether the login has it. Without it, nobody learns which columns a table type has.
+        parts: &[PartWithRights {
+            rights: rights::DEFINITION,
+            hides: &[],
+            lacks: &[Lacking::Field("current_type_schema")],
+        }],
+        limit: CaptureLimit::Inclusive(Clone::clone),
+        cost: Cost::Unmeasured("not measured yet"),
+        repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::EndpointOrAzure(Detail::Authority),
+            statements: |_, budget| streams::cached_definitions(budget),
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        use cached_definitions::fixture::{ranked, recorded};
+        let statement = recorded();
+        vec![vec![(&["AS statements"], vec![ranked(&statement, 1)]), (&["JOIN @bodies b"], vec![statement])]]
+    }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "query_plan_hash": "0x0000000000000009", "context": { "source_text_bytes": "232" } })
+    }
+}
+
+impl OwnRead for CachedDefinitions {
+    const SELECTS: Selects = Selects::Dataset(DatasetFields::Native(MssqlDataset::CachedDefinitions));
+    const SOURCES: &'static [&'static str] = &[PLAN_CACHE.id];
+    const READER: Reader = Reader::Cache(CacheRead::Definitions);
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
+}
+
+impl FillsDataset for CachedDefinitions {
+    const CAPTURES: Captures<Self> = Captures {
+        of: CapturesOf::THIS,
+        streams: &[TelemetryStream::ObjectDefinitions],
+        plain_subject: PlainSubject::Any,
+        complete_without_scope: true,
+        unscoped: Unscoped::Always(UnscopedRead::Standard),
+        answered_by: None,
+        read_by: ScanUse::EvidenceOnly(EvidenceUse::OtherCaptures),
+    };
+}
 
 pub struct Layout {
     limits: cached_definitions::Limits,
@@ -45,7 +122,8 @@ impl Layout {
 #[async_trait::async_trait]
 impl CacheRecipe for CachedDefinitions {
     type Layout = Layout;
-    const READ: CacheRead = CacheRead::Definitions;
+    type Row = CacheRow;
+    const SOURCE: &'static str = CacheRead::Definitions.source();
     fn require_platform(&self, context: &crate::local_source::Context) -> Result<()> {
         super::require_type_schema(context)
     }
@@ -95,6 +173,12 @@ impl CacheRecipe for CachedDefinitions {
         let read = cached_definitions::original(row, &layout.limits, Some(origin), layout.engine)?;
         Ok(CacheRow::Definition(Box::new(read)))
     }
+    fn records_role() -> bool {
+        CacheRead::Definitions.records_role()
+    }
+    fn counted_statement(row: &mut CacheRow) -> Option<&mut CachedStatementIdentity> {
+        row.counted_statement()
+    }
     fn observe_batch(&self, _: &[NativeRow], layout: &mut Self::Layout) -> Result<()> {
         layout.pages.begin_batch();
         Ok(())
@@ -119,12 +203,10 @@ impl CacheRecipe for CachedDefinitions {
         layout.lists_left = layout.lists_left.saturating_sub(1);
         goes_on
     }
-    fn is_whole(&self, layout: &Self::Layout) -> bool {
+    fn part(&self, layout: &Self::Layout) -> Option<SourcePart> {
         let Ranking { statements, of } = &layout.ranking;
-        layout.asked == statements.len() && statements.len() as u64 == *of && !layout.room.is_cut_short()
-    }
-    fn part(&self, layout: &Self::Layout) -> Option<CostliestPart> {
-        (!self.is_whole(layout)).then_some(CostliestPart { read: layout.kept, of: layout.ranking.of })
+        let has_all = layout.asked == statements.len() && statements.len() as u64 == *of && !layout.room.is_cut_short();
+        (!has_all).then_some(SourcePart::Costliest(CostliestPart { read: layout.kept, of: *of }))
     }
 }
 

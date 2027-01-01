@@ -3,12 +3,9 @@ use super::{
     CollectionDescription, CollectionRequest, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent,
     RecipeCostScope, Result, SourceReadExecutionScope, invalid,
 };
-use crate::telemetry::{
-    ActivityCaptureHeader, CollectionSelection, ExportedRecord, RecordedExecutionFocus, SourceObservation,
-    TelemetryCollection, TelemetryRecord,
-};
+use crate::telemetry::{CollectionSelection, ExportedRecord, RecordedExecutionFocus, TelemetryRecord};
 use culprit_protocol::{
-    CollectionSubject, DiagnosticEvidenceRef, NativeRecordIdentity, SourcePartition, TelemetryStream,
+    CollectionSubject, DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream,
     diagnostic_revision::RevisionEpisode,
 };
 
@@ -131,8 +128,9 @@ impl DiagnosticInvestigationIntent {
             }
     }
 
-    /// A paired population may add independently authenticated task-point episodes from the same exact original
-    /// frame. This is structural permission only; its actual raw page receipt and original row must still join.
+    /// A read of a whole poll may open incidents about what only such a read shows, and go on with those that an earlier
+    /// one opened, if it looked at their requests. This is structural permission only: the rows of this read and of the
+    /// polls must still join.
     pub fn permits_result_episode(&self, episode: &DiagnosticEpisode) -> bool {
         if self.matches_episode(episode) {
             return true;
@@ -146,7 +144,9 @@ impl DiagnosticInvestigationIntent {
         self.is_valid()
             && episode.is_valid()
             && episode.scope.same_scope(scope)
-            && episode.signal.seen_by_read().is_some_and(|seen| seen.request.belongs_to(&focus.parent.capture_ref()))
+            && episode.signal.seen_by_read().is_some_and(|seen| {
+                seen.request.belongs_to(&focus.parent.capture_ref()) || self.focus.asks_about(seen.key)
+            })
     }
 
     /// Native result facts must retain this exact question and the separately admitted execution generation.
@@ -167,22 +167,8 @@ impl DiagnosticInvestigationIntent {
 
     fn matches_result_owner(&self, source: &CollectionDescription) -> bool {
         match self.qualification.scope() {
-            RecipeCostScope::NativeRead(execution) => {
-                execution.matches_target(&source.target)
-                    && (if matches!(
-                        &source.observation,
-                        SourceObservation::Activity { header: Some(ActivityCaptureHeader::SourceRead(_)), .. }
-                    ) {
-                        matches!(
-                            &self.focus,
-                            DiagnosticFocus::SourceRead { focus }
-                                if focus.question.collection() == TelemetryCollection::Activity && source.observation.source_read_question() == Some(focus.question)
-                        ) && &source.partition == execution.partition()
-                    } else {
-                        source.partition == SourcePartition::Target
-                    })
-                    && source.observation.execution_context().is_some_and(|context| execution.matches_context(context))
-            }
+            // The match of the request checks the owner of an answer to a source question, down to the run and the role.
+            RecipeCostScope::NativeRead(_) => true,
             scope => source.target == scope.target() && source.partition == *scope.partition(),
         }
     }

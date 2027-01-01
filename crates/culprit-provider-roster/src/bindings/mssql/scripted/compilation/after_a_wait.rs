@@ -25,7 +25,7 @@ async fn answer(recorded: i64, query_store: &'static str) -> Result<RecentCompil
         panic!("one page")
     };
     assert!(next_cursor.is_none());
-    let call = &trace.calls()[5];
+    let call = &trace.calls()[4];
     assert_eq!((call.sql.as_str(), call.limit), (compilation::heaviest_sql().as_str(), 21));
     assert!(call.parameters.is_empty());
     let finished = source.finish().await;
@@ -34,7 +34,7 @@ async fn answer(recorded: i64, query_store: &'static str) -> Result<RecentCompil
     }
     let completed = initial.completed(finished?).unwrap().unwrap();
     completed.matches_request(&request).unwrap();
-    assert_eq!(source.query_count(), 9);
+    assert_eq!(source.query_count(), 7);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     match stored_answer((&original.source, &original.row), &request, &completed, records) {
         MssqlAnswer::RecentCompilations(answer) => Ok(*answer),

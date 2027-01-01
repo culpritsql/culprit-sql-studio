@@ -23,7 +23,7 @@ pub fn lookup(row: &NativeRow) -> PageWaitLookup {
             code: original.code.as_ref().map(|code| &code.identity),
         }
         .into_owned(),
-        epoch: context.epoch.unwrap(),
+        epoch: Some(context.epoch.unwrap()),
         query_hash: original.query_hash.clone(),
         wait_type: wait.native_type.clone().unwrap(),
         resource,
@@ -54,7 +54,7 @@ pub fn lookup_with(
             code: None,
         }
         .into_owned(),
-        epoch: epoch.unwrap_or_else(|| base.epoch.clone()),
+        epoch: epoch.or_else(|| base.epoch.clone()),
         query_hash: base.query_hash.clone(),
         wait_type: base.wait_type.clone(),
         resource: base.resource.clone(),

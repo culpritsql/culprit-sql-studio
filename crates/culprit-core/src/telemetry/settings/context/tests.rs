@@ -181,6 +181,16 @@ fn retained_settings_preserve_original_product() {
             "16.0",
             "16.0",
         ),
+        // A release that is newer than this build of Culprit.
+        (
+            NativeSettingsFormat::Mssql(MssqlSettingsFormat::Server),
+            culprit_portable_roster::engine_ids::MSSQL,
+            "18",
+            DatabaseProduct::from_static("mssql"),
+            "SQL Server 18.0",
+            "18.0",
+            "018",
+        ),
         (
             NativeSettingsFormat::Mssql(MssqlSettingsFormat::ManagedInstance),
             culprit_portable_roster::engine_ids::MSSQL,

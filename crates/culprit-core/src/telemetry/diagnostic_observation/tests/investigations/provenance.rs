@@ -168,9 +168,9 @@ fn event_relation_requires_the_original_native_focus_scope_and_monotonic_episode
             "episode" => other.intent.episode_id = digest(b"other-episode"),
             "future-revision" => other.intent.episode_revision = "4".parse().unwrap(),
             "epoch" => {
-                other.intent.focus.activity_participant_mut().unwrap().epoch = "another-generation".into();
+                other.intent.focus.activity_participant_mut().unwrap().epoch = Some("another-generation".into());
                 activity_scope(other.intent.qualification.measured_mut().unwrap()).native_epoch =
-                    Some(other.intent.focus.activity_participant().unwrap().epoch.clone());
+                    other.intent.focus.activity_participant().unwrap().epoch.clone();
             }
             "source" => {
                 other.intent.focus.activity_participant_mut().unwrap().source = "other-native-source".into();
@@ -323,7 +323,7 @@ fn recovered_lifecycle_and_first_native_recovery_proof_survive_owner_events() {
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: scenario.episode.scope.target.clone(),
         input: scenario.episode.first.capture_ref(),
-        watch: observe(&frame(1, vec![actor()], true), None).checkpoint.watch,
+        watches: observe(&frame(1, vec![actor()], true), None).checkpoint.watches,
         ended: vec![],
         recorded: vec![],
         episodes: vec![collecting],

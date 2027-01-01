@@ -415,6 +415,7 @@ mod tests {
             measurement_scope: MeasurementScope::Database,
             native_epoch: None,
             only_writer: false,
+            hidden_start: None,
         };
         AdjacentCounters::new(&Arc::new(scope), sample(start, end).observation_bounds().unwrap(), start.to_owned())
     }

@@ -85,7 +85,7 @@ impl<Identity> DerivedChange<Identity> {
             EventKind::JobExecution => description.matches_job_change(&self.inputs),
             EventKind::Replication => {
                 event.source == EventSource::Scans
-                    && self.database.is_none()
+                    && self.database.is_some()
                     && description.matches_replication_change(event.after.as_deref(), &event.at, &self.inputs)
             }
             EventKind::Setting => description.matches_settings_change(event, &self.inputs),

@@ -50,11 +50,13 @@ impl MssqlAgentHistory {
         self.elapsed_seconds().map(|seconds| seconds.to_string())
     }
 
+    /// `None` while the step is running. What the Agent writes then is no duration, also where it looks like one.
     pub(super) fn elapsed_seconds(&self) -> Option<u64> {
+        if self.execution_status() == JobExecutionStatus::InProgress {
+            return None;
+        }
         let raw = self.run_duration.parse::<u64>().ok()?;
-        raw.checked_div(10000)?
-            .checked_mul(3600)?
-            .checked_add((raw / 100 % 100).checked_mul(60)?)?
-            .checked_add(raw % 100)
+        let (hours, minutes, seconds) = (raw / 10000, raw / 100 % 100, raw % 100);
+        (minutes <= 59 && seconds <= 59).then(|| hours * 3600 + minutes * 60 + seconds)
     }
 }

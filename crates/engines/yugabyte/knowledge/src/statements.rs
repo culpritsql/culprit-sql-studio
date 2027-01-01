@@ -357,7 +357,9 @@ impl StatementLayout {
     /// None if the node has no more statements than the read may list.
     pub fn selection(&self, survey: &impl NativeRow, listed: u32) -> Result<Option<Selection>> {
         let mut metrics = point_metrics(self, Instruments::default());
-        metrics.retain(|metric| self.sums().contains(&metric.column));
+        // The sum over no statement is NULL, not 0. A node that has just started has none of this database yet.
+        let has_sum = |column| survey.value(column).flatten().is_some();
+        metrics.retain(|metric| self.sums().contains(&metric.column) && has_sum(metric.column));
         self.selected_work().selection(survey, listed, totals(survey, metrics)?)
     }
 }

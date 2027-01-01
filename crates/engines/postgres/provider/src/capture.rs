@@ -21,7 +21,7 @@ use culprit_read::NativeProfileGuard;
 
 pub use crate::native::activity::blocking::capture::pid as blocking_pid;
 pub use culprit_postgres_knowledge::reads::focused::{
-    BlockingRequest, ReadEndpoint, RecoveryRequest, TransactionRequest,
+    BlockingRequest, ReadEndpoint, RecoveryRequest, SubscriptionRequest, TransactionRequest,
 };
 
 impl PostgresProvider {
@@ -55,8 +55,13 @@ impl PostgresProvider {
     ) -> Result<ProgressReader> {
         ProgressReader::new(self.connector.clone(), mode, origin, budget, guard, approved)
     }
-    pub fn read_jobs(&self, budget: CollectionBudget) -> JobReader {
-        jobs::JobReader::new(self.connector.clone(), budget, self.freshness.clone())
+    pub fn read_jobs(
+        &self,
+        budget: CollectionBudget,
+        guard: Option<NativeProfileGuard>,
+        approved: Option<Releases>,
+    ) -> JobReader {
+        jobs::JobReader::new(self.connector.clone(), budget, self.freshness.clone(), guard, approved)
     }
     pub fn read_focused<Q>(
         &self,

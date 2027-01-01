@@ -23,7 +23,10 @@ use culprit_model::{
 };
 
 use super::{counted_for, profile};
-use crate::{Contributed, Contributions, Scan, SharedCheck, engine_policy::AnalysisPolicies, outlook::EarlierLevels};
+use crate::{
+    Contributed, Contributions, Scan, SharedCheck, captured::Captured, engine_policy::AnalysisPolicies,
+    outlook::EarlierLevels, statements_beside::StatementsBeside,
+};
 
 /// Where every table lives unless a test says otherwise.
 pub(super) const SCHEMA: &str = "app";
@@ -270,6 +273,7 @@ impl ScanFixture {
         let member = |(id, work): &(&str, RecordedWork)| FamilyMember {
             query: NativeQueryIdentity { query_id: (*id).into(), qualifiers: BTreeMap::new() },
             object: None,
+            object_lookup: None,
             plans: Vec::new(),
             periods: vec![recorded_hour(work.clone())],
         };
@@ -409,6 +413,17 @@ impl FixtureScan {
     /// All of the evidence is about this server, not about one database.
     pub fn about_server(mut self, server: SharedResourceIdentity) -> Self {
         self.contributions.whole_server = Some(server);
+        self
+    }
+
+    /// It's what a saved capture of this source brought.
+    pub fn saved_from(mut self, source: &'static str) -> Self {
+        self.contributions.captured = Some(Captured::new(&[source], [], None));
+        self
+    }
+
+    pub fn with_statements_beside(mut self, statements: StatementsBeside) -> Self {
+        self.contributions.statements_beside = Some(statements);
         self
     }
 

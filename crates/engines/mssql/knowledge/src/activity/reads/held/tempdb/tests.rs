@@ -1,13 +1,15 @@
 use super::fixture::{context, reader, replies, task};
 use super::*;
+use crate::activity::reads::held::fixture::{details, without_statement};
 use crate::activity::reads::held::page_targets::fixture::participant;
 use crate::row::{Val, replace};
-use crate::session::ReadError;
 use crate::session::scripted::refusal;
+use crate::session::{ReadError, ReadResult};
 use crate::source_read::named_statement::NamedStatement;
 use culprit_model::Counter;
 use culprit_model::ErrorCode;
 use culprit_model::plan::DefinitionPayload;
+use std::collections::BTreeSet;
 
 fn without_the_right() -> NativeRow {
     replace(&context(), &[("task_space_permission", Val::Int(0))])
@@ -63,6 +65,7 @@ async fn a_negative_page_count_is_missing_from_its_task_and_named_in_the_coverag
     let released = captured.snapshot.observations.iter().map(|row| row.user_deallocated_pages).collect::<Vec<_>>();
     assert_eq!(released, [Some(Counter::new(0)), None]);
     let read = crate::request_work::task_space::TaskSpaceRead {
+        hidden: Default::default(),
         context: culprit_protocol::NativeReadContext {
             target: captured.context.activity.database.clone().into(),
             partition: captured.context.source_partition().unwrap(),
@@ -72,7 +75,7 @@ async fn a_negative_page_count_is_missing_from_its_task_and_named_in_the_coverag
         },
         snapshot: captured.snapshot,
         unread_counts: captured.unread_counts,
-        complete_scope: true,
+        part: None,
         failure: None,
     };
     let coverage = read.coverage().unwrap();
@@ -103,34 +106,103 @@ async fn changed_missing_or_recycled_request_checks_keep_native_counts_without_s
     }
 }
 
+/// The list saw one request before its first statement, or between two. That refused the tasks of every other request too.
 #[tokio::test]
-async fn a_regular_read_without_the_right_stops_before_the_tasks_and_names_the_right() {
-    let mut reader = reader(vec![Ok(vec![without_the_right()])]);
-    let error = reader.capture_task_space_telemetry().await.err().unwrap();
-    assert_eq!(error.code, ErrorCode::PermissionDenied);
-    assert!(error.hint.unwrap().contains("##MS_ServerStateReader##"));
-    assert_eq!(reader.query_count(), 1);
-    assert!(reader.session().calls.iter().all(|call| !call.sql.contains("FROM sys.dm_db_task_space_usage")));
-    assert!(reader.session().calls[0].sql.contains("'Basic','S0','S1','ElasticPool','System'"));
+async fn a_request_that_begins_a_statement_after_the_list_keeps_its_task_and_those_of_the_others() {
+    let other = replace(&task(0), &[("session_id", Val::Int(43)), ("task_session_id", Val::Int(43))]);
+    let listed = without_statement(&task(0));
+    for (before, after) in [(&listed, &listed), (&listed, &task(0)), (&task(0), &task(0))] {
+        let mut sequence = replies(vec![listed.clone(), other.clone()]);
+        let sql = "SELECT value FROM dbo.orders WHERE id=42";
+        sequence[2] = Ok(vec![participant(0, before), participant(1, &other)]);
+        sequence[3] = Ok(vec![details(0, sql), details(1, sql)]);
+        sequence[4] = Ok(vec![participant(0, after), participant(1, &other)]);
+        let captured = reader(sequence).capture_task_space().await.unwrap();
+        assert!(captured.context_complete);
+        let [row, other] = captured.snapshot.observations.as_slice() else { panic!("the tasks of both") };
+        assert_eq!(row.user_allocated_pages, Some(Counter::new(9_223_372_036_854_775_807)));
+        assert_eq!(row.request_context(), TaskRequestContext::CheckedAtBounds);
+        assert!(row.statement_identity.is_none() && row.plan_identity.is_none());
+        let request = row.request.as_ref().unwrap();
+        assert!(!request.statement.is_available());
+        assert!(request.code.as_ref().and_then(|code| code.batch()).is_some_and(DefinitionPayload::is_available));
+        assert!(other.statement_identity.is_some() && other.request.as_ref().unwrap().statement.is_available());
+    }
 }
 
-/// A person or an incident asked for these tasks, so SQL Server decides whether it shows them.
+/// One request went on to its next statement between the rows of its two tasks. That refused the tasks of every other
+/// request too.
 #[tokio::test]
-async fn tasks_asked_for_without_the_right_are_kept_as_a_part_and_never_read_as_none() {
-    let mut answered = replies(vec![task(0)]);
-    answered[0] = Ok(vec![without_the_right()]);
-    let captured = reader(answered).capture_task_space().await.unwrap();
-    assert_eq!(captured.snapshot.observations.len(), 1);
-    assert!(captured.partly_visible && !captured.limited);
-    assert!(!reader(replies(vec![task(0)])).capture_task_space().await.unwrap().partly_visible);
+async fn a_request_that_goes_on_while_its_tasks_are_listed_keeps_them_and_names_no_statement() {
+    let other = replace(&task(0), &[("session_id", Val::Int(43)), ("task_session_id", Val::Int(43))]);
+    for next in [("sql_handle", Val::Text("EF".repeat(64))), ("statement_start", Val::Int(8))] {
+        let next = replace(&task(1), &[next]);
+        let mut sequence = replies(vec![task(0), next.clone(), other.clone()]);
+        for check in [2, 4] {
+            sequence[check] = Ok(vec![participant(0, &next), participant(1, &other)]);
+        }
+        let mut reader = reader(sequence);
+        let captured = reader.capture_task_space().await.unwrap();
+        assert!(!captured.context_complete, "the coverage says that a request went on");
+        let [first, second, other] = captured.snapshot.observations.as_slice() else { panic!("the tasks of both") };
+        for (row, execution) in [(first, "0"), (second, "1")] {
+            assert_eq!((&*row.task.session_id, &*row.task.execution_context_id), ("42", execution));
+            assert_eq!(row.user_allocated_pages, Some(Counter::new(9_223_372_036_854_775_807)));
+            assert_eq!(row.request_context(), TaskRequestContext::Unverified);
+            assert!(row.statement_identity.is_none() && row.plan_identity.is_none());
+            let request = row.request.as_ref().unwrap();
+            assert_eq!(request.key.session.id, "42");
+            assert!(request.statement_identity.is_none() && request.code.is_none());
+            assert!(!request.statement.is_available());
+        }
+        assert_eq!(other.request_context(), TaskRequestContext::CheckedAtBounds);
+        assert!(other.statement_identity.is_some() && other.request.as_ref().unwrap().statement.is_available());
+        assert_eq!(reader.session().calls[3].limit, 1, "nobody asks for the text of the one that went on");
+    }
+}
 
-    let nothing = replace(&task(0), &[("task_session_id", Val::Null)]);
-    for answer in [Ok(vec![nothing]), Err(refusal(ErrorCode::PermissionDenied, 300))] {
-        let mut reader = reader(vec![Ok(vec![without_the_right()]), answer]);
-        let error = reader.capture_task_space().await.err().unwrap();
-        assert_eq!(error.code, ErrorCode::PermissionDenied);
-        assert!(error.hint.unwrap().contains("##MS_ServerStateReader##"));
-        assert_eq!(reader.query_count(), 2);
+/// SQL Server decides whether it shows them, also to a regular read. An incident can open from the tasks that it shows.
+#[tokio::test]
+async fn tasks_that_come_without_the_right_are_kept_as_a_part_and_never_read_as_none() {
+    for is_regular in [false, true] {
+        let answer = async |answers| {
+            let mut reader = reader(answers);
+            let captured = match is_regular {
+                true => reader.capture_task_space_telemetry().await,
+                false => reader.capture_task_space().await,
+            };
+            (captured, reader)
+        };
+        let mut answered = replies(vec![task(0)]);
+        answered[0] = Ok(vec![without_the_right()]);
+        let (captured, reader) = answer(answered).await;
+        let captured = captured.unwrap();
+        assert_eq!(captured.snapshot.observations.len(), 1);
+        assert!(captured.partly_visible && !captured.limited);
+        let missing = format!("{:?}", captured.failure.unwrap());
+        assert!(missing.contains("##MS_ServerStateReader##"), "{missing}");
+        assert!(reader.session().calls[0].sql.contains("'Basic','S0','S1','ElasticPool','System'"));
+        assert!(!answer(replies(vec![task(0)])).await.0.unwrap().partly_visible);
+
+        let nothing = || Ok(vec![super::fixture::no_task()]);
+        let mut unanswered = vec![Err(refusal(ErrorCode::PermissionDenied, 300))];
+        if is_regular {
+            // A quiet database is no refusal. That would let the next read wait for longer, and it can be the one that matters.
+            let without = || Ok(vec![without_the_right()]);
+            let (captured, _) = answer(vec![without(), nothing(), without()]).await;
+            let captured = captured.unwrap();
+            assert!(captured.snapshot.observations.is_empty() && captured.partly_visible);
+            assert!(format!("{:?}", captured.failure).contains("##MS_ServerStateReader##"));
+        } else {
+            unanswered.push(nothing());
+        }
+        for refused in unanswered {
+            let (captured, reader) = answer(vec![Ok(vec![without_the_right()]), refused]).await;
+            let error = captured.err().unwrap();
+            assert_eq!(error.code, ErrorCode::PermissionDenied);
+            assert!(error.hint.unwrap().contains("##MS_ServerStateReader##"));
+            assert_eq!(reader.query_count(), 2);
+        }
     }
 }
 
@@ -146,15 +218,78 @@ async fn native_rows_without_current_request_stay_unowned_without_sql_enrichment
     assert_eq!(reader.query_count(), 3);
 }
 
+/// The server has one task more than fits, and `large` is what it says about those that hold much.
+fn cut(large: ReadResult<Vec<NativeRow>>) -> Vec<ReadResult<Vec<NativeRow>>> {
+    let mut cut = replies((0..=MAX_NATIVE_ROWS as i64).map(task).collect());
+    cut.insert(2, large);
+    cut
+}
+
 #[tokio::test]
 async fn task_limit_retains_a_bounded_partial_prefix_and_never_silently_truncates_to_empty() {
-    let tasks = (0..=MAX_NATIVE_ROWS).map(|at| task(at as i64)).collect();
-    let mut reader = reader(replies(tasks));
+    let mut reader = reader(cut(Ok(vec![super::fixture::no_task()])));
     let captured = reader.capture_task_space().await.unwrap();
-    assert!(captured.limited);
+    assert!(captured.limited && captured.failure.is_none());
     assert_eq!(captured.snapshot.observations.len(), MAX_NATIVE_ROWS);
-    assert_eq!(reader.query_count(), 6);
+    assert_eq!(reader.query_count(), 7);
     assert_eq!(reader.session().calls[1].limit, 201);
+}
+
+/// The server names the tasks in no order, so the one that fills tempdb can be the one that didn't fit.
+#[tokio::test]
+async fn a_cut_list_begins_with_the_tasks_that_hold_much_and_names_each_task_once() {
+    let mut reader = reader(cut(Ok(vec![task(500), task(3)])));
+    let captured = reader.capture_task_space().await.unwrap();
+    let tasks = captured.snapshot.observations.iter().map(|row| row.task.execution_context_id.as_str());
+    let tasks: Vec<_> = tasks.collect();
+    assert_eq!((captured.limited, tasks.len(), &tasks[..4]), (true, MAX_NATIVE_ROWS, &["500", "3", "0", "1"][..]));
+    assert_eq!(tasks.iter().collect::<BTreeSet<_>>().len(), MAX_NATIVE_ROWS);
+    let asked = &reader.session().calls[2];
+    let gibibyte_in_pages = 131_072;
+    assert!(
+        matches!(asked.parameters[..], [SqlParameter::Integer(200), SqlParameter::Integer(pages)] if pages == gibibyte_in_pages)
+    );
+    assert!(asked.sql.contains(">=@P2") && !asked.sql.contains("ORDER BY") && !asked.sql.contains("GROUP BY"));
+}
+
+#[tokio::test]
+async fn a_cut_list_stays_an_answer_if_only_the_question_about_the_large_tasks_fails() {
+    let refused = || Err(refusal(ErrorCode::PermissionDenied, 300));
+    let captured = reader(cut(refused())).capture_task_space().await.unwrap();
+    assert_eq!((captured.limited, captured.snapshot.observations.len()), (true, MAX_NATIVE_ROWS));
+    assert_eq!(captured.failure, Some(SourceFailure::missing(crate::rights::SERVER_STATE.named)));
+
+    let stopped = Err(ReadError::Stopped(CollectionStop::TimedOut));
+    let error = reader(cut(stopped)).capture_task_space().await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
+}
+
+/// It could be from the server before a restart, or from another copy, and then its tasks aren't those of the list.
+#[tokio::test]
+async fn a_second_list_from_another_server_or_from_before_the_first_one_is_no_answer() {
+    let after = async |change: (&'static str, Val)| {
+        let captured = reader(cut(Ok(vec![replace(&task(500), &[change])]))).capture_task_space().await;
+        captured.map(|captured| captured.snapshot.observations.len())
+    };
+    assert_eq!(after(("user_allocated_pages", Val::Int(131_072))).await.unwrap(), MAX_NATIVE_ROWS);
+    for change in
+        [("updateability", Val::Text("READ_ONLY".into())), ("observed_at", Val::Text("2020-01-01T05:59:59Z".into()))]
+    {
+        let name = change.0;
+        let error = after(change).await.expect_err(name);
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged, "{name}");
+    }
+}
+
+/// Both statements see the same request, a moment apart.
+#[tokio::test]
+async fn a_request_that_went_on_after_a_cut_list_keeps_only_the_task_that_holds_much() {
+    let next = replace(&task(500), &[("sql_handle", Val::Text("EF".repeat(64)))]);
+    let mut answers = cut(Ok(vec![next]));
+    assert!(answers.remove(4).is_ok(), "the request went on once more, so nobody asks for its text");
+    let captured = reader(answers).capture_task_space().await.unwrap();
+    let tasks: Vec<_> = captured.snapshot.observations.iter().map(|row| &*row.task.execution_context_id).collect();
+    assert_eq!(tasks, ["500"]);
 }
 
 #[tokio::test]
@@ -193,7 +328,7 @@ async fn a_request_detail_permission_gap_retains_native_counts_but_malformed_evi
     assert!(sequence.remove(3).is_ok()); // A failed before check admits no guarded SQL query.
     sequence[2] = Err(refusal(culprit_model::ErrorCode::PermissionDenied, 300));
     let captured = reader(sequence).capture_task_space().await.unwrap();
-    assert_eq!(captured.failure, Some(culprit_model::SourceFailure::missing(crate::rights::STATE)));
+    assert_eq!(captured.failure, Some(culprit_model::SourceFailure::missing(crate::rights::STATE.named)));
     assert!(!captured.context_complete);
     let row = &captured.snapshot.observations[0];
     assert_eq!(row.user_allocated_pages, Some(Counter::new(9_223_372_036_854_775_807)));
@@ -204,4 +339,21 @@ async fn a_request_detail_permission_gap_retains_native_counts_but_malformed_evi
     let mut reader = reader(sequence);
     assert!(reader.capture_task_space().await.is_err());
     assert_eq!(reader.query_count(), 3, "malformed proof is not an optional permission gap");
+}
+
+/// The tasks are read once more after them, so the same server has to answer, and later than it gave the rows.
+#[tokio::test]
+async fn the_tasks_count_only_if_their_server_answers_again_after_them() {
+    let another = replace(&context(), &[("physical_incarnation", Val::Text("another".into()))]);
+    for (last, until, counts) in
+        [(context(), None, true), (context(), Some("2100-01-01T00:00:00Z"), false), (another, None, false)]
+    {
+        let mut replies = replies(vec![task(0)]);
+        replies.push(Ok(vec![last]));
+        let mut reader = reader(replies);
+        let captured = reader.capture_task_space().await.unwrap();
+        let until = until.unwrap_or(&captured.snapshot.observed_until);
+        let verified = reader.verify_task_space_context(&captured.context, until).await;
+        assert_eq!(verified.unwrap_or(false), counts, "{until}");
+    }
 }

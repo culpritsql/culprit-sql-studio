@@ -1,5 +1,7 @@
 //! Compose settled SQLite file reads using the admitted host interfaces.
 mod capture;
+#[cfg(test)]
+mod played;
 mod recipes;
 mod snapshot;
 #[cfg(test)]
@@ -12,7 +14,7 @@ use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_sqlite_host::SqliteHost;
 
 pub fn declaration() -> ProviderDeclaration {
-    SqliteBinding::declaration(recipes::declarations(), Vec::new(), None, None)
+    SqliteBinding::declaration(recipes::declarations(), None, None)
 }
 
 impl crate::adapter::Projection for SqliteHost {

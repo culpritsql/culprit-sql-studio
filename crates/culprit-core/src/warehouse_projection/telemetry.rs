@@ -131,10 +131,11 @@ pub(super) fn project(
             telemetry.resources.push(resources);
         }
 
-        if capture.families().contains(&EvidenceFamily::ActivityObservations) && source.observation.activity().is_some()
+        if capture.families().contains(&EvidenceFamily::ActivityObservations)
+            && let Some(poll) = source.observation.activity()
         {
             let rows = capture.records().iter().filter_map(|record| record.row().record.activity_observation());
-            let frame = ActivityIndex::with_authority(rows, |row| {
+            let frame = ActivityIndex::of_population(rows, poll.population, |row| {
                 row.has_session_generation_authority_for_profile(owner.spec())
             })?;
             telemetry.activity.push(culprit_evidence::original_projection::activity::window(
@@ -149,10 +150,8 @@ pub(super) fn project(
         if source.observation.collection() == TelemetryCollection::DeadlockHistory {
             for record in capture.records() {
                 if let TelemetryRecord::Deadlock(event) = &record.row().record {
-                    let deadlock = source.retained_deadlocks(owner)?.graph(event)?;
-                    if seen_deadlocks.insert(deadlock.id.clone()) {
-                        telemetry.deadlocks.push(deadlock);
-                    }
+                    let deadlocks = source.retained_deadlocks(owner)?.deadlocks(event)?.into_iter();
+                    telemetry.deadlocks.extend(deadlocks.filter(|deadlock| seen_deadlocks.insert(deadlock.id.clone())));
                 }
             }
         }

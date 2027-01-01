@@ -2,7 +2,10 @@ use super::harness::{binding, compose, denied, route_probe, scan_options};
 use crate::ScanSource;
 use crate::mssql::{EngineFact, MssqlFact, telemetry::ReplicationFact};
 use culprit_model::{coverage::SourceState, error::ErrorCode, error_detail::CollectionStop};
-use culprit_mssql::row::{NativeRow, Val};
+use culprit_mssql::{
+    replication::reads::fixture::without_names,
+    row::{NativeRow, Val},
+};
 use culprit_mssql_provider::{
     native_test_support::scripted::{self, replace},
     sources,
@@ -15,6 +18,7 @@ const ID: &str = "11111111-2222-3333-4444-555555555555";
 fn replication_rows(edition: i64) -> (NativeRow, NativeRow, NativeRow) {
     let layout = NativeRow::of(&[
         ("hadr_enabled", if edition == 8 { Val::Null } else { Val::Int(1) }),
+        ("names_visible", Val::Int(1)),
         ("lag_column", Val::Int(1)),
         ("primary_column", Val::Int(1)),
         ("distributed_column", Val::Int(1)),
@@ -139,6 +143,8 @@ fn replication_rows(edition: i64) -> (NativeRow, NativeRow, NativeRow) {
 #[derive(Clone, Copy)]
 enum ReplicationMode {
     Normal,
+    /// The login may not see the group and the replica in the catalog.
+    WithoutNames,
     AllUnavailable,
     Unconfirmed,
 }
@@ -147,7 +153,11 @@ async fn acquire_replication(
     edition: i64,
     mode: ReplicationMode,
 ) -> (culprit_model::error::Result<culprit_core::SnapshotDraft>, SourceShutdown) {
-    let (layout, primary, secondary) = replication_rows(edition);
+    let (mut layout, mut primary, mut secondary) = replication_rows(edition);
+    if matches!(mode, ReplicationMode::WithoutNames) {
+        layout = replace(&layout, &[("names_visible", Val::Int(0))]);
+        (primary, secondary) = (without_names(&primary), without_names(&secondary));
+    }
     let unavailable = NativeRow::of(&[("replication_source_error", Val::Int(229))]);
     let handler: scripted::ScanHandler = Arc::new(move |sql, _params, _limit| {
         if let Some(reply) = route_probe(sql, edition, "shop") {
@@ -155,7 +165,7 @@ async fn acquire_replication(
         }
         if sql.contains("IsHadrEnabled") {
             return match mode {
-                ReplicationMode::Normal => (Ok(vec![layout.clone()]), None),
+                ReplicationMode::Normal | ReplicationMode::WithoutNames => (Ok(vec![layout.clone()]), None),
                 ReplicationMode::AllUnavailable | ReplicationMode::Unconfirmed => (Ok(vec![unavailable.clone()]), None),
             };
         }
@@ -196,6 +206,13 @@ async fn bound_replication_pressure_validates_facts_round_trip_and_registered_ou
     let facts: Vec<ReplicationFact> = raw.observations.iter().map(|obs| obs.fact.clone()).collect();
     let encoded = serde_json::to_vec(&facts).unwrap();
     assert_eq!(serde_json::from_slice::<Vec<ReplicationFact>>(&encoded).unwrap(), facts);
+
+    let (nameless, _) = acquire_replication(3, ReplicationMode::WithoutNames).await;
+    let nameless = nameless.unwrap();
+    let raw = nameless.pressure.as_ref().unwrap().native.replication.as_ref().unwrap();
+    assert_eq!((raw.observations.len(), raw.sources[0].state), (2, SourceState::Partial));
+    let said = nameless.sources.iter().find(|source| source.source == sources::REPLICATION.name).unwrap();
+    assert!(format!("{said:?}").contains("VIEW ANY DEFINITION"), "{said:?}");
 
     let (mi, shutdown) = acquire_replication(8, ReplicationMode::Normal).await;
     assert_eq!(shutdown, SourceShutdown::Quiescent);

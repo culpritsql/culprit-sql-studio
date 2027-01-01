@@ -136,7 +136,12 @@ impl Snapshot {
         let guard = guard.ok_or_else(invalid)?;
         let at = canonical_time(&text(guard, "observed_at")?)?;
         let visible = boolean(guard, "population_visible")?;
-        let entries: Vec<NativeEntry> = serde_json::from_str(&text(guard, "lock_payload")?).map_err(|_| invalid())?;
+        // SQL Server makes NULL of a list without a row. The other columns say why it's empty.
+        let payload = optional_text(guard, "lock_payload")?;
+        let mut entries: Vec<NativeEntry> =
+            payload.map_or(Ok(vec![]), |payload| serde_json::from_str(&payload).map_err(|_| invalid()))?;
+        // SQL Server would reserve memory to put them in order.
+        entries.sort_by(|one, other| one.place().cmp(&other.place()));
         if entries.len() > limit as usize + 1
             || (!visible && (!entries.is_empty() || !actors.is_empty()))
             || visible && actors.len() != frame.records.len()
@@ -155,8 +160,6 @@ impl Snapshot {
         match self.list {
             _ if !self.visible => MssqlObjectLockAvailability::PermissionDenied,
             LockList::Refused => MssqlObjectLockAvailability::PermissionDenied,
-            LockList::TooLong { .. } => MssqlObjectLockAvailability::TooManyLocks,
-            LockList::Unknown => MssqlObjectLockAvailability::Unavailable,
             LockList::Read if self.entries.len() > self.limit as usize => MssqlObjectLockAvailability::Limited,
             LockList::Read => MssqlObjectLockAvailability::Observed,
         }
@@ -194,6 +197,13 @@ impl Snapshot {
     }
 }
 impl NativeEntry {
+    fn place(&self) -> (bool, i32, Option<&str>) {
+        match self {
+            Self::Lock(lock) => (false, lock.session_id, lock.owner_address.as_deref()),
+            Self::Task(task) => (true, task.session_id, task.owner_address.as_deref()),
+        }
+    }
+
     fn is_valid(&self) -> bool {
         match self {
             Self::Lock(lock) => {

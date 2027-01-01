@@ -1,7 +1,8 @@
 use std::collections::BTreeSet;
 
 use super::{AgentPoint, CONTEXT, HISTORY, JOBS, MssqlAgentJobsMetadata, MssqlAgentObject, STEPS};
-use culprit_model::{Result, UtcInstant, plan::digest};
+use crate::reads::{ReadRow, Shared, Texts};
+use culprit_model::{MeasurementScope, Result, UtcInstant, plan::digest};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -112,11 +113,15 @@ pub struct MssqlAgentHistory {
     pub observed_at: UtcInstant,
     pub job_id: String,
     pub instance_id: String,
+    /// The record that the Agent wrote before this one for the same job, if it's among those that the read looked through.
+    pub record_before: Option<String>,
     /// Zero is the native job-summary row. Positive values name the recorded step, not its current definition.
     pub step_id: String,
     pub stored_step_name: Option<String>,
     pub run_status: i32,
     /// Native integer date/time/duration encodings. Zero is preserved without interpreting it as missing or success.
+    // One that stands for no time or duration stays too, because the record still says how the run ended. SQL Server itself
+    // writes some: `191` as the duration of the step that captures changes and never ends.
     pub run_date: String,
     pub run_time: String,
     pub run_duration: String,
@@ -153,18 +158,15 @@ impl MssqlAgentHistory {
 
     pub fn is_valid(&self) -> bool {
         Self::valid_run(&self.job_id, &self.instance_id)
+            && self.record_before.as_ref().is_none_or(|before| {
+                positive_i32(before) && before.parse::<i32>().ok() < self.instance_id.parse::<i32>().ok()
+            })
             && nonnegative_i32(&self.step_id)
             && self.stored_step_name.as_ref().is_none_or(|value| native_text(value, MAX_LABEL_BYTES))
-            && [self.run_date.as_str(), &self.run_time, &self.run_duration, &self.retries_attempted]
+            && [&self.run_date, &self.run_time, &self.run_duration, &self.retries_attempted]
                 .into_iter()
-                .all(nonnegative_i32)
-            && signed_i32(&self.sql_message_id)
-            && signed_i32(&self.sql_severity)
-            && self
-                .run_time
-                .parse::<u32>()
-                .is_ok_and(|value| value / 10000 <= 23 && value / 100 % 100 <= 59 && value % 100 <= 59)
-            && self.run_duration.parse::<u32>().is_ok_and(|value| value / 100 % 100 <= 59 && value % 100 <= 59)
+                .chain([&self.sql_message_id, &self.sql_severity])
+                .all(|number| signed_i32(number))
             && self.reported_server.as_ref().is_none_or(|value| native_text(value, MAX_LABEL_BYTES))
     }
 }
@@ -258,6 +260,23 @@ fn positive_i32(value: &str) -> bool {
 fn native_local_time(value: &str) -> bool {
     native_datetime(value, "0001", 7)
 }
+
+macro_rules! rows_of_the_server {
+    ($($row:ty),*) => {
+        $(impl ReadRow for $row {
+            const TEXTS: Texts<Self> = Texts::None;
+            const SHARED: Shared = Shared::Never;
+            const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Server;
+            fn key(&self) -> Result<String> {
+                self.key()
+            }
+            fn is_valid(&self) -> bool {
+                self.is_valid()
+            }
+        })*
+    };
+}
+rows_of_the_server!(MssqlAgentJob, MssqlAgentStep, MssqlAgentHistory, MssqlAgentContext);
 
 impl AgentPoint for MssqlAgentJob {
     fn source(&self) -> &'static str {

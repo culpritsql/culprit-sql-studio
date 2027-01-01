@@ -36,6 +36,8 @@ struct Read {
     generation: u64,
     setup_charged: bool,
     batches: VecDeque<Result<ReadBatch<Row>>>,
+    /// Which numbers each statement of the list binds, in their order. Most bind none.
+    numbers: VecDeque<Vec<i64>>,
     page_rows: usize,
     late_failure: bool,
     hold_batch: bool,
@@ -105,15 +107,22 @@ impl SnapshotIo for Read {
         limit: usize,
         parameter: Option<culprit_pgwire_host::ArrayParameter>,
     ) -> Result<()> {
-        if sql.contains("FROM pg_catalog.pg_settings") {
-            let Some(culprit_pgwire_host::ArrayParameter::Text(names)) = parameter else {
-                panic!("settings must bind their allowlist");
-            };
+        use culprit_pgwire_host::ArrayParameter::{Signed, Text};
+        let expected = self.numbers.pop_front().expect("every statement of the list is declared");
+        let numbers = if sql.contains("FROM pg_catalog.pg_settings") {
+            let Some(Text(names)) = parameter else { panic!("settings must bind their allowlist") };
             assert!(sql.contains("name=ANY($1::text[])"));
             assert_eq!(names.len() as u32, inspection::settings::capture_rows());
+            vec![]
         } else {
-            assert!(parameter.is_none(), "non-settings reads do not bind a settings allowlist");
-        }
+            assert_eq!(sql.contains("$1"), parameter.is_some(), "{sql}");
+            match parameter {
+                Some(Signed(numbers)) => numbers,
+                Some(Text(names)) => panic!("only the settings bind names: {names:?} in {sql}"),
+                None => vec![],
+            }
+        };
+        assert_eq!(numbers, expected, "{sql}");
         let rows = self.query(sql, limit).await?;
         if rows.is_empty() {
             self.batches.push_back(Ok(ReadBatch { rows: vec![], complete: !self.late_failure }));
@@ -213,6 +222,7 @@ fn reader_for(
                 generation: 1,
                 setup_charged: false,
                 batches: VecDeque::new(),
+                numbers: [vec![]].into(),
                 page_rows: request.budget.page_rows as usize,
                 late_failure: false,
                 hold_batch: false,
@@ -224,6 +234,15 @@ fn reader_for(
         ),
         active,
     )
+}
+/// What a collector in Standard uses. It keeps the server that the read finds first.
+fn builtin_profile(read: &str, request: &CollectionRequest) -> culprit_read::NativeProfileGuard {
+    let recipe = declarations().into_iter().find(|recipe| recipe.id == read).unwrap();
+    let RecipeAdmission::BuiltinSafety(policy) = recipe.admission else { panic!("{read} has no policy") };
+    let route = culprit_model::plan::digest(b"saved route");
+    let budget = request.budget.clone();
+    let admission = crate::SourceProfileAdmission::for_builtin(route, *policy, None, budget, || true).unwrap();
+    admission.open_guard(request).unwrap()
 }
 async fn read_all(source: &mut impl CaptureSource<BuiltinCaptureFiles>) -> Result<Vec<TelemetryRecord>> {
     read_stream(source, TelemetryStream::SettingObservations).await
@@ -511,17 +530,7 @@ fn declared_caps_preserve_every_stricter_caller_dimension_and_never_approve_nati
     assert_eq!(recipe.version, 3);
     assert_eq!(recipe.budget, bounded);
     assert!(!matches!(recipe.admission, RecipeAdmission::Measured(_)));
-    assert_eq!(
-        crate::postgres::recipes::profile_selectors(),
-        [
-            TelemetryCollection::Activity,
-            TelemetryCollection::Snapshot(SnapshotDataset::StatementCounters),
-            TelemetryCollection::Snapshot(SnapshotDataset::Settings),
-            TelemetryCollection::Snapshot(SnapshotDataset::Tables),
-            TelemetryCollection::Snapshot(SnapshotDataset::Indexes),
-        ]
-        .map(RecipeSelector::Collection)
-    );
+    assert!(recipe.is_approved_baseline());
 }
 
 #[tokio::test]
@@ -541,6 +550,7 @@ async fn a_tighter_row_cap_never_passes_the_first_settings_off_as_all_of_them() 
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
+mod scheduled_lists;
 mod statement_counters;
 mod stream;
 

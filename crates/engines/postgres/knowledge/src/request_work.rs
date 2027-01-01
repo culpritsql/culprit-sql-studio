@@ -117,6 +117,8 @@ impl PostgresCopyProgress {
 impl<Row, Focus, Actor, Original, Conflicts, Replay> OwnRequestWork
     for PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay>
 {
+    const ONLY: Option<&'static str> = Some("COPY");
+
     fn request_source() -> &'static str {
         copy::COPY_SOURCE
     }

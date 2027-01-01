@@ -6,6 +6,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     ObservedSample, ObservedSourceId, SourcePartition, StateSnapshotDescription, own_rows::test_support::SavedRead,
+    saved_scan::EarlierCapture,
 };
 
 const AT: &str = "2026-01-02T03:04:00Z";
@@ -43,7 +44,12 @@ fn scan(rows: &[Counted]) -> ScanParts<Infallible, Infallible> {
         let own = rows.iter().filter(|row| row.0.as_str() == source).count() as u32;
         StateSourceCoverage::collected(source.into(), own)
     };
-    let source = SavedRead::<MysqlCaptureDataset> {
+    let source = saved([GLOBAL_STATUS, INNODB_METRICS, WAITS].map(read).into(), rows.len());
+    operational(&capture(&source, rows, None)).unwrap()
+}
+
+fn saved(sources: Vec<StateSourceCoverage>, records: usize) -> SavedRead<MysqlCaptureDataset> {
+    SavedRead {
         target: DatabaseIdentity::server(crate::ID, "shop", "db.example.test", 3306, None).into(),
         partition: SourcePartition::Target,
         source: "fixture".into(),
@@ -51,24 +57,58 @@ fn scan(rows: &[Counted]) -> ScanParts<Infallible, Infallible> {
             dataset: Operational,
             observed_from: AT.into(),
             observed_until: AT.into(),
-            records: rows.len() as u32,
-            sources: [GLOBAL_STATUS, INNODB_METRICS, WAITS].map(read).into(),
+            records: records as u32,
+            sources,
         },
         continuity: SourceContinuity::Unverified,
         bare: true,
-    };
-    let identity = CaptureIdentity { observation_id: "fixture".into(), revision: None };
-    let capture = SavedCapture {
-        identity: &identity,
-        source: &source,
+    }
+}
+
+fn capture<'a, Own, Row>(
+    source: &'a SavedRead<MysqlCaptureDataset>,
+    rows: &'a [Row],
+    before: Option<EarlierCapture<'a, Row>>,
+) -> SavedCapture<'a, Own, SavedRead<MysqlCaptureDataset>, Row> {
+    static IDENTITY: CaptureIdentity = CaptureIdentity { observation_id: String::new(), revision: None };
+    SavedCapture {
+        identity: &IDENTITY,
+        source,
         scope: None,
         settings: &[],
         statements: None,
-        before: None,
+        before,
         rows: rows.iter().enumerate().collect(),
         complete: true,
+    }
+}
+
+#[test]
+fn a_finding_about_a_group_rests_on_the_members_that_failed_or_on_all_of_a_small_group() {
+    let member = |(id, state): (usize, &&str)| {
+        let member = MysqlGroupMember {
+            group_id: "group".into(),
+            member_id: id.to_string(),
+            address: None,
+            channel: "group_replication_applier".into(),
+            observed_at: AT.into(),
+            state: state.to_string(),
+            role: None,
+            version: None,
+        };
+        let point = MysqlGroupReplicationPoint::Member(Box::new(member));
+        MysqlFact::<Infallible, Infallible, Infallible>::MysqlGroupReplication(Box::new(point))
     };
-    operational(&capture).unwrap()
+    let rests_on = |states: &[&str]| {
+        let rows: Vec<_> = states.iter().enumerate().map(member).collect();
+        let read = StateSourceCoverage::collected(MYSQL_GROUP_MEMBERS_SOURCE.into(), rows.len() as u32);
+        let source = saved(vec![read], rows.len());
+        let before = EarlierCapture { rows: rows.iter().collect(), complete: true };
+        group::<_, _, _, _, Counted>(&capture(&source, &rows, Some(before))).unwrap().about_the_server
+    };
+    assert_eq!(rests_on(&["ONLINE", "ERROR", "ONLINE"]), [1]);
+    assert!(rests_on(&["ONLINE", "ONLINE", "ONLINE"]).is_empty());
+    assert_eq!(rests_on(&["ONLINE", "ONLINE"]), [0, 1], "it can't lose one");
 }
 
 /// None of these findings is about a table or a file that would lead to its rows.

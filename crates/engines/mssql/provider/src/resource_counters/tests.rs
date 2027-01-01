@@ -15,7 +15,7 @@ async fn opt_in_spec_explicitly_requested_facts_are_staged_through_confirmed_clo
     assert_eq!(state(&coverage, sources::SCHEDULERS.name), SourceState::Collected);
     assert_eq!(reader.closed, 1);
     assert_eq!(reader.calls.len(), 3);
-    assert_eq!(reader.calls[0].limit, MAX_ROWS_PER_SOURCE + 1);
+    assert_eq!(reader.calls[0].limit, MAX_ROWS_PER_SOURCE);
     assert_eq!(reader.calls[2].limit, MAX_ROWS_PER_SOURCE + 1);
     let budget = crate::execution::resource_counter_budget();
     budget.validate().unwrap();

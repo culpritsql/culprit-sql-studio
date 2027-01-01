@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    evidence::YSQL_ASH_SOURCE,
     operational::{OperationalRow, SampledWindow, sampled_window},
     operational_fixture::{FROM, NODE, OTHER, Row, source},
 };

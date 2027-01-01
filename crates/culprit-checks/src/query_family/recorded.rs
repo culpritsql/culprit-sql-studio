@@ -60,7 +60,12 @@ pub fn families(
     let mut by_hash = BTreeMap::<StatementHash<'_>, Vec<Record<'_, '_>>>::new();
     for (at, query) in queries.iter().enumerate() {
         let Some(identity) = engine.identify(query) else { continue };
-        let text = identity.text.map(text_digest);
+        let text = match (identity.text_key, identity.hash) {
+            (TextKey::IsTheHash, StatementHash::OfTables(hash) | StatementHash::OfText { hash, .. }) => {
+                Some(text_digest(hash))
+            }
+            _ => identity.text.map(text_digest),
+        };
         by_hash.entry(identity.hash).or_default().push(Record { at, query, identity, text });
     }
     let mut recognized = Recognized { families: Vec::new(), ids: vec![None; queries.len()] };
@@ -81,7 +86,7 @@ pub fn families(
 }
 
 /// `text` is `None` when it isn't known which text the queries have, or which tables its names mean.
-fn statement_id(hash: StatementHash<'_>, text: Option<&str>) -> Option<StatementId> {
+pub(crate) fn statement_id(hash: StatementHash<'_>, text: Option<&str>) -> Option<StatementId> {
     let (hash, schema) = match hash {
         StatementHash::OfTables(hash) => (hash, None),
         StatementHash::OfText { hash, schema } => (hash, schema),
@@ -149,6 +154,7 @@ fn family(
             .map(|record| FamilyMember {
                 query: record.query.query.clone(),
                 object: record.identity.object.map(str::to_owned),
+                object_lookup: record.identity.object_lookup.clone(),
                 plans: record.query.plans.iter().map(|plan| (*plan).clone()).collect(),
                 periods: vec![RecordedPeriod::one(interval.clone(), record.query.work.clone())],
             })

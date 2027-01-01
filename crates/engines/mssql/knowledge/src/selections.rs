@@ -1,11 +1,10 @@
 //! SQL Server telemetry capture scope and selection-target constructors.
 
 use crate::{
-    columnstore_rowgroups::MssqlColumnstoreTarget,
     dataset::MssqlDataset,
     facts::MssqlFact,
-    operations::full_text_populations::MssqlFullTextPopulationTarget,
     plan_cache::memory::CacheEntryMemoryFocus,
+    reads::SelectedRead,
     request_work::{
         memory::focused::ActivityRequestMemoryFocusResult,
         page_waits::{
@@ -15,7 +14,6 @@ use crate::{
     },
     resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
 };
-use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::{
     DatasetFields, DiagnosticCaptureRef, NativeReadContext, StateSnapshotDescription,
     collection_selection::CollectionSelection, own_rows::Holds, source_observation::SourceObservation,
@@ -23,9 +21,8 @@ use culprit_protocol::{
 
 /// Construct SQL Server selection and scope facts inside any host fact union that holds [`MssqlFact`].
 pub trait MssqlSelectionEnvelope<Request> {
-    fn table_memory_selection(target: Box<MssqlObjectIdentity>) -> Self;
-    fn columnstore_rowgroups_selection(target: Box<MssqlColumnstoreTarget>) -> Self;
-    fn full_text_populations_selection(target: Box<MssqlFullTextPopulationTarget>) -> Self;
+    /// Asks a selected read about its object.
+    fn about<R: SelectedRead>(target: R::Target) -> Self;
     fn cache_entry_memory_selection(focus: Box<CacheEntryMemoryFocus>) -> Self;
     fn page_wait_tasks_selection(
         activity: DiagnosticCaptureRef,
@@ -38,16 +35,8 @@ pub trait MssqlSelectionEnvelope<Request> {
 }
 
 impl<Request, Source, Row> MssqlSelectionEnvelope<Request> for MssqlFact<Request, Source, Row> {
-    fn table_memory_selection(target: Box<MssqlObjectIdentity>) -> Self {
-        Self::TableMemorySelection(target)
-    }
-
-    fn columnstore_rowgroups_selection(target: Box<MssqlColumnstoreTarget>) -> Self {
-        Self::ColumnstoreRowgroupsSelection(target)
-    }
-
-    fn full_text_populations_selection(target: Box<MssqlFullTextPopulationTarget>) -> Self {
-        Self::FullTextPopulationsSelection(target)
+    fn about<R: SelectedRead>(target: R::Target) -> Self {
+        R::into_selection(Box::new(target))
     }
 
     fn cache_entry_memory_selection(focus: Box<CacheEntryMemoryFocus>) -> Self {
@@ -75,8 +64,9 @@ impl<Request, Source, Row> MssqlSelectionEnvelope<Request> for MssqlFact<Request
     }
 }
 
-pub fn table_memory_selection<D, Request, Target, Focus, Execution>(
-    target: impl Into<Box<MssqlObjectIdentity>>,
+/// The request for a selected read about this object.
+pub fn about<R: SelectedRead, D, Request, Target, Focus, Execution>(
+    target: R::Target,
 ) -> CollectionSelection<D, Request, Target, Focus, Execution>
 where
     D: From<MssqlDataset>,
@@ -84,40 +74,7 @@ where
     Target::Own: MssqlSelectionEnvelope<Request>,
     Target: From<Target::Own>,
 {
-    CollectionSelection::target_snapshot(
-        DatasetFields::Native(MssqlDataset::TableMemory.into()),
-        Target::Own::table_memory_selection(target.into()),
-    )
-}
-
-pub fn columnstore_rowgroups_selection<D, Request, Target, Focus, Execution>(
-    target: impl Into<Box<MssqlColumnstoreTarget>>,
-) -> CollectionSelection<D, Request, Target, Focus, Execution>
-where
-    D: From<MssqlDataset>,
-    Target: Holds<MssqlFact<(), (), ()>>,
-    Target::Own: MssqlSelectionEnvelope<Request>,
-    Target: From<Target::Own>,
-{
-    CollectionSelection::target_snapshot(
-        DatasetFields::Native(MssqlDataset::ColumnstoreRowgroups.into()),
-        Target::Own::columnstore_rowgroups_selection(target.into()),
-    )
-}
-
-pub fn full_text_populations_selection<D, Request, Target, Focus, Execution>(
-    target: impl Into<Box<MssqlFullTextPopulationTarget>>,
-) -> CollectionSelection<D, Request, Target, Focus, Execution>
-where
-    D: From<MssqlDataset>,
-    Target: Holds<MssqlFact<(), (), ()>>,
-    Target::Own: MssqlSelectionEnvelope<Request>,
-    Target: From<Target::Own>,
-{
-    CollectionSelection::target_snapshot(
-        DatasetFields::Native(MssqlDataset::FullTextPopulations.into()),
-        Target::Own::full_text_populations_selection(target.into()),
-    )
+    CollectionSelection::target_snapshot(R::DATASET.map_native(Into::into), Target::Own::about::<R>(target))
 }
 
 pub fn cache_entry_memory_selection<D, Request, Target, Focus, Execution>(

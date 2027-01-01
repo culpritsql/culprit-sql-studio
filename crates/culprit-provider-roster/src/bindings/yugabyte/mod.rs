@@ -12,7 +12,6 @@ use culprit_yugabyte_host::YugabyteHost;
 pub fn declaration() -> ProviderDeclaration {
     YugabyteBinding::declaration(
         recipes::declarations(),
-        recipes::profile_selectors(),
         Some(BuiltinSafety { component: component_version(), verifier: Arc::new(builtin_safety::verify) }),
         None,
     )
@@ -74,6 +73,12 @@ impl crate::Provider for YugabyteBinding {
     }
 }
 
+/// For the tests of other packages. The boundary guard keeps it out of every program.
+#[cfg(feature = "test-support")]
+pub mod test_support {
+    pub use crate::yugabyte::captures::bind_yugabyte_activity;
+}
+
 mod builtin_safety;
 mod captures;
 mod interactive;
@@ -108,6 +113,8 @@ mod focus_fixture;
 mod idle_blocker;
 #[cfg(test)]
 mod maintenance_progress;
+#[cfg(test)]
+mod node_work_tests;
 #[cfg(test)]
 mod progress_source;
 #[cfg(test)]

@@ -14,6 +14,7 @@ use culprit_protocol::{
 
 mod found;
 pub use found::find_in_history;
+pub(super) use found::is_counted_as;
 
 /// What a read of the history says about one statement.
 #[derive(Clone, Debug, PartialEq)]

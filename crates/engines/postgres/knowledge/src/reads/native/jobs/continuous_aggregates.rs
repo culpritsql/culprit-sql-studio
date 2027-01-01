@@ -2,6 +2,7 @@
 use super::*;
 use crate::timescale::jobs;
 use culprit_model::{ErrorCode, SourceFailure};
+use culprit_protocol::text_query::ArrayParameter;
 
 pub(super) struct MaterializationRead<'a> {
     pub available: bool,
@@ -32,8 +33,11 @@ pub(super) async fn read<R: QueryRead>(
     } else {
         config_sql.clone()
     };
-    let result = match reader.query(&query, max_rows).await {
-        Err(error) if materialization.available && missing_catalog(&error) => reader.query(&config_sql, max_rows).await,
+    let with_objective = || ArrayParameter::Text(materialization.objectives.views());
+    let result = match reader.query_array_rows(&query, with_objective(), max_rows).await {
+        Err(error) if materialization.available && missing_catalog(&error) => {
+            reader.query_array_rows(&config_sql, with_objective(), max_rows).await
+        }
         result => result,
     };
     let mut rows = match result {
@@ -47,8 +51,7 @@ pub(super) async fn read<R: QueryRead>(
         }
         Err(error) => return Err(error),
     };
-    let truncated = rows.len() > limit as usize;
-    rows.truncate(limit as usize);
+    let part = first_rows(&mut rows, limit);
     let extension = catalog.extension_key()?;
     let points = rows
         .iter()
@@ -75,13 +78,9 @@ pub(super) async fn read<R: QueryRead>(
             JobRow::new(JobValue::Aggregate(Box::new(point)))
         })
         .collect::<Result<Vec<_>>>()?;
-    let mut coverage =
-        StateSourceCoverage::observed(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(), points.len() as u32, !truncated);
-    if truncated {
-        coverage.stopped = Some(CollectionStop::RowLimit);
-    }
+    let coverage = StateSourceCoverage::collected(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(), points.len() as u32);
     output.extend(points);
-    Ok(coverage)
+    Ok(coverage.with_part(part))
 }
 
 fn missing_catalog(error: &culprit_model::Error) -> bool {
@@ -89,4 +88,4 @@ fn missing_catalog(error: &culprit_model::Error) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

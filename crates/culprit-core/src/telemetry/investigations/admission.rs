@@ -18,7 +18,10 @@ impl DiagnosticInvestigationIntent {
         // An incident that outlived a restart keeps the scope of the run that opened it. The question goes to the run whose
         // poll it starts from, and `matches_episode` decides whether that one can be asked.
         let scope = match focus.activity_participant() {
-            Some(asked) => episode.scope.in_the_run_of(asked),
+            Some(asked) => {
+                let hidden = episode.hidden_run.as_ref().map(|run| &run.answer);
+                episode.scope.in_the_run_of(asked, hidden)
+            }
             None => episode.scope.clone(),
         };
         let scope = RecipeCostScope::from_diagnostic(&scope, &recipe.selector);
@@ -28,6 +31,8 @@ impl DiagnosticInvestigationIntent {
 
     /// Native execution approval is independent of the logical compilation dataset namespace. The caller
     /// authenticates the original basis and selected registration's cost artifact before any live work.
+    /// The question is about what the newest report of the trouble showed. So an answer of a server that hides its start has
+    /// to be from the run of that report.
     pub fn new_source_read(
         episode: &DiagnosticEpisode,
         recipe: &RecipeDescriptor,
@@ -36,8 +41,9 @@ impl DiagnosticInvestigationIntent {
         component: &ComponentVersion,
         caller_budget: &CollectionBudget,
     ) -> Result<Self> {
-        let qualification =
-            RecipeExecutionAdmission::for_scope(recipe, RecipeCostScope::NativeRead(execution.into()), caller_budget)?;
+        let before = episode.source_reads.get_focus(&focus).and_then(|stage| stage.unproven_try());
+        let scope = RecipeCostScope::NativeRead(execution.into().since(&episode.last_seen_at, before));
+        let qualification = RecipeExecutionAdmission::for_scope(recipe, scope, caller_budget)?;
         Self::admitted(
             episode,
             recipe,

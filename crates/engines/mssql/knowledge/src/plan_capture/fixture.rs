@@ -185,7 +185,7 @@ pub fn event(at: &str) -> String {
 
 pub fn event_of(at: &str, graph: &str) -> String {
     format!(
-        r#"<event name="xml_deadlock_report" timestamp="{at}"><data name="xml_report"><value>{graph}</value></data></event>"#
+        r#"<event name="xml_deadlock_report" package="sqlserver" timestamp="{at}"><data name="xml_report"><value>{graph}</value></data></event>"#
     )
 }
 

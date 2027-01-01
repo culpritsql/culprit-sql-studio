@@ -11,7 +11,7 @@ pub const CLIENT_RESULT_OUTPUT_WAIT: &str = "ASYNC_NETWORK_IO";
 pub(crate) const SYNC_STATS_WAIT: &str = "WAIT_ON_SYNC_STATISTICS_REFRESH";
 
 pub const RULES: culprit_protocol::wait_semantics::WaitRules = culprit_protocol::wait_semantics::WaitRules {
-    client_output: Some(CLIENT_RESULT_OUTPUT_WAIT),
+    client_output: &[CLIENT_RESULT_OUTPUT_WAIT],
     mechanism_for: log_rate_mechanism,
     class_for: classify_wait_name,
     commit_stage_for: crate::commit_evidence::wait_stage,
@@ -187,7 +187,7 @@ pub fn activity_wait_class(native: &str) -> Option<ActivityWaitClass> {
         Some(ActivityWaitClass::WorkerQueue)
     } else if native == COMPILATION_ADMISSION_WAIT {
         Some(ActivityWaitClass::CompilationAdmission)
-    } else if native == "LOG_RATE_GOVERNOR" || matches!(mechanism(native), Some(WaitMechanism::LogRateGovernance(_))) {
+    } else if native_class(native) == Some(WaitClass::LogGovernance) {
         Some(ActivityWaitClass::LogRateGovernance)
     } else if OWN_PAUSES.contains(&native) {
         Some(ActivityWaitClass::OwnPause)

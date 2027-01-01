@@ -1,3 +1,8 @@
+mod declared;
+#[cfg(any(test, feature = "native-test-support"))]
+mod fixture;
+pub use declared::QueryCompilation;
+
 use crate::query_store::RecordedMode;
 use crate::query_store::compilation::MssqlQueryCompilation;
 use crate::query_store::reads::costs;
@@ -6,7 +11,7 @@ use crate::row::{NativeRow, RowError, optional_text};
 use crate::session::{ReadError, SqlServerSession, StreamQuery};
 use crate::source_read::logical::{LogicalFocus, RecordedQuery};
 use culprit_model::{Result, error::SourceRefusal};
-use culprit_protocol::{CollectionBudget, CollectionStop};
+use culprit_protocol::{CollectionBudget, CollectionStop, QueryIdGeneration};
 
 pub const RECORDING_SQL: &str =
     "SELECT /* culprit */ TOP (1) o.actual_state_desc FROM sys.database_query_store_options o OPTION(MAXDOP 1)";
@@ -55,12 +60,12 @@ impl CompilationLayout {
             Self::Heaviest => Some(costs::HEAVIEST_COMPILATIONS),
         }
     }
-    pub fn decode(&self, row: &NativeRow) -> Result<MssqlQueryCompilation, RowError> {
+    pub fn decode(&self, row: &NativeRow, query_ids: &QueryIdGeneration) -> Result<MssqlQueryCompilation, RowError> {
         let compilation = crate::query_store::compilation::Compilation::decode(row)?;
         if matches!(self, Self::Query(id) if id != &compilation.identity.query_id) {
             return Err(CollectionStop::SourceChanged.error().into());
         }
-        Ok(compilation.observation())
+        Ok(compilation.observation(query_ids))
     }
 }
 

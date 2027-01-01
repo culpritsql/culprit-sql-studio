@@ -7,11 +7,11 @@ use crate::resources::{instance::pressure, pool, reads::sql};
 use culprit_protocol::CollectionBudget;
 
 pub(crate) mod activity;
-pub(crate) mod history;
 pub(crate) mod snapshot;
 pub(crate) mod streams;
 
 /// What a recipe's built-in profile sends: the proof of who owns the read, then the read itself.
+#[derive(Clone, Copy)]
 pub struct DeclaredSql {
     pub admission: Admission,
     pub statements: fn(Admission, &CollectionBudget) -> culprit_model::Result<Vec<String>>,
@@ -61,15 +61,19 @@ impl Owner {
     fn statements(self) -> Vec<String> {
         let platform = catalog_sql::edition(GovernanceProjection::Identity);
         let log_rates = || catalog_sql::edition(GovernanceProjection::ConfiguredLogRates);
+        // A copy of the database also says which one it is.
+        let copy = || local_source::query(IdentityDetail::AzureDatabase, Detail::Authority);
         let mut statements = match self {
             Self::AzureDatabase => {
-                vec![platform, azure_query_detail(GovernanceProjection::Identity), sql::DATABASE.latest()]
+                vec![platform, azure_query_detail(GovernanceProjection::Identity), copy(), sql::DATABASE.latest()]
             }
             // A server that has no such column is asked for its identity alone.
             Self::AzureDatabaseAndLogRates => vec![
                 log_rates(),
                 azure_query_detail(GovernanceProjection::Identity),
                 azure_query_detail(GovernanceProjection::ConfiguredLogRates),
+                copy(),
+                pool::pool_settings_membership_query(),
                 sql::DATABASE.latest(),
             ],
             Self::LocalDatabase | Self::LocalDatabaseAndLogRates => vec![
@@ -88,14 +92,22 @@ impl Owner {
                 vec![platform, pool::pool_identity_query(), local_source::process::start_query(), sql::POOL.latest()]
             }
             Self::AzureHistory => {
-                return vec![platform, azure_query_detail(GovernanceProjection::Identity), sql::DATABASE.latest()];
+                return vec![
+                    platform,
+                    azure_query_detail(GovernanceProjection::Identity),
+                    copy(),
+                    sql::DATABASE.latest(),
+                ];
             }
-            Self::AzureEndpoint => {
-                let endpoint = local_source::query(IdentityDetail::AzureDatabase, Detail::Authority);
-                return vec![platform, endpoint, sql::DATABASE.latest()];
+            Self::AzureEndpoint => return vec![platform, copy(), sql::DATABASE.latest()],
+            Self::PoolHistory => {
+                let start = local_source::process::start_query();
+                return vec![platform, pool::pool_identity_query(), start, sql::POOL.latest()];
             }
-            Self::PoolHistory => return vec![platform, pool::pool_identity_query(), sql::POOL.latest()],
-            Self::CurrentPool => vec![platform, pool::current_pool_identity_query(), sql::POOL.latest()],
+            Self::CurrentPool => {
+                let start = local_source::process::start_query();
+                vec![platform, pool::current_pool_identity_query(), start, sql::POOL.latest()]
+            }
             Self::PoolProcess => {
                 return vec![
                     platform,
@@ -105,7 +117,9 @@ impl Owner {
                     sql::POOL.latest(),
                 ];
             }
-            Self::PoolMember => vec![platform, pool::pool_settings_membership_query(), sql::DATABASE.latest()],
+            Self::PoolMember => {
+                vec![platform, pool::pool_settings_membership_query(), copy(), sql::DATABASE.latest()]
+            }
         };
         statements.push(crate::session::CLOCK.to_owned());
         statements

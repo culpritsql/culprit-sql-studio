@@ -124,7 +124,7 @@ async fn blocking_focus() -> ActivityRequestFocus {
         partition: description.partition.clone(),
         database_writable: native.database_writable,
         source: description.source.clone(),
-        epoch: native.epoch.clone().unwrap(),
+        epoch: native.epoch.clone(),
         original_observed_at: native.at.clone(),
         statement_identity: original.statement_identity.clone(),
         original: *original,
@@ -166,11 +166,16 @@ async fn the_real_frozen_adapter_pages_once_and_reuses_its_completed_native_fina
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
-#[tokio::test]
-async fn focused_safety_profile_checks_the_selected_source_and_the_original_connection_generation() {
-    let focus = blocking_focus().await;
+fn declared() -> RecipeDescriptor {
+    let recipes = crate::mssql::declaration().recipes;
+    recipes.iter().find(|recipe| recipe.id == "mssql.blocking").unwrap().clone()
+}
+
+/// What the collector approves before it asks about the chain of a waiting request.
+pub(in crate::bindings::mssql) fn admission(request: &CollectionRequest) -> Option<SourceProfileAdmission> {
+    let CollectionSelection::Activity { focus: Some(focus), .. } = &request.selection else { return None };
     let scope = DiagnosticScope {
-        native_epoch: Some(focus.epoch.clone()),
+        native_epoch: focus.epoch.clone(),
         target: focus.target.clone(),
         partition: focus.partition.clone(),
         source: focus.source.clone(),
@@ -179,32 +184,37 @@ async fn focused_safety_profile_checks_the_selected_source_and_the_original_conn
         },
         measurement_scope: MeasurementScope::Database,
         only_writer: false,
+        hidden_start: None,
     };
-    let declared = crate::mssql::declaration();
-    let recipe = declared.recipes.iter().find(|recipe| recipe.id == "mssql.blocking").unwrap();
+    let recipe = declared();
     let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else {
         panic!("expected builtin safety policy for mssql.blocking");
     };
-    let request = CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::focused_blocking(focus),
-        budget: recipe.budget.clone(),
-    };
     let execution = RecipeExecutionAdmission::for_scope(
-        recipe,
+        &recipe,
         RecipeCostScope::from_diagnostic(&scope, &recipe.selector),
         &request.budget,
     )
     .unwrap();
+    let admission = SourceProfileAdmission::for_builtin(
+        digest(b"mssql-blocking-focused-safety"),
+        *policy.clone(),
+        Some(execution.scope().clone()),
+        request.budget.clone(),
+        || true,
+    );
+    Some(admission.unwrap())
+}
+
+#[tokio::test]
+async fn focused_safety_profile_checks_the_selected_source_and_the_original_connection_generation() {
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::focused_blocking(blocking_focus().await),
+        budget: declared().budget,
+    };
     for change_connection in [false, true] {
-        let admission = SourceProfileAdmission::for_builtin(
-            digest(b"mssql-blocking-focused-safety"),
-            *policy.clone(),
-            Some(execution.scope().clone()),
-            request.budget.clone(),
-            || true,
-        )
-        .unwrap();
+        let admission = admission(&request).unwrap();
         let (mut source, trace) =
             safety_source(blocking_replies(vec![waiter(), owner()], true, true), &request, &admission, Some(1));
         if change_connection {

@@ -4,4 +4,4 @@ import type { DerivedWhen } from "./DerivedWhen";
 /**
  * How it is known to be responsible. That it changed shortly before is no proof.
  */
-export type DerivedPartProof = { "kind": "engine-reported" } | { "kind": "reached-limit" } | { "kind": "found-by-check" } | { "kind": "ran-as-participant", participant: string, when: Array<DerivedWhen>, };
+export type DerivedPartProof = { "kind": "engine-reported" } | { "kind": "reached-limit" } | { "kind": "found-by-check" } | { "kind": "listed", at: string, } | { "kind": "likely" } | { "kind": "ran-as-participant", participant: string, when: Array<DerivedWhen>, };

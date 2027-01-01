@@ -1,8 +1,8 @@
 //! Worker answers require a native process scope and a single authenticated worker-queue point.
-use culprit_protocol::source_read::{SnapshotReceipts, SourceReadExecutionScope};
+use culprit_protocol::source_read::SnapshotReceipts;
 mod incident;
 
-use super::{MssqlQuestion, WORKER_QUEUE_SOURCE, definition};
+use super::{MssqlQuestion, WORKER_QUEUE_SOURCE, is_from_the_server_of};
 use crate::request_work::workers::{
     MssqlWorkerStarvationPoint, WorkerRequestObservation, WorkerStarvationEvidence,
     report::{self, WorkerStarvationReport},
@@ -10,7 +10,7 @@ use crate::request_work::workers::{
 };
 use culprit_model::{ObservationBounds, Result, SharedResourceIdentity, i18n::Message, locate_error};
 use culprit_protocol::{
-    ActivityWaitOwner, CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, SourcePartition,
+    ActivityWaitOwner, CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -59,7 +59,7 @@ impl WorkerStarvationAnswer {
             && self.matches_worker_scope()
             && self.worker_scope.is_valid()
             && self.worker_scope.engine == crate::ID
-            && matches!(&self.result_context.partition,SourcePartition::InstanceLocal{member:Some(member),epoch:Some(_)} if member==&self.worker_scope)
+            && self.result_context.partition.member() == Some(&self.worker_scope)
             && ObservationBounds::new(&self.result_context.observed_from, &self.result_context.observed_until)
                 .is_some_and(|bounds| bounds.contains(&self.observed_at))
             && self.point.singleton_operational_key(WORKER_QUEUE_SOURCE).is_some_and(|key| {
@@ -106,8 +106,6 @@ impl WorkerStarvationAnswer {
     }
 
     fn matches_worker_scope(&self) -> bool {
-        let authority = definition(MssqlQuestion::WorkerStarvation).policy.authority;
-        SourceReadExecutionScope::under(authority, &self.result_context)
-            .is_ok_and(|scope| scope.matches_original_context(&self.basis_context))
+        is_from_the_server_of(MssqlQuestion::WorkerStarvation, &self.result_context, &self.basis_context)
     }
 }

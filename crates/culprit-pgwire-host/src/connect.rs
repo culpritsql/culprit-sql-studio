@@ -24,7 +24,7 @@ pub trait WireObserver: ReaderObserver<ClientReadMetrics> {
 }
 
 use culprit_pgwire::{
-    ObservedSession, Outcome, SettledClient, WireClient,
+    Login, ObservedSession, Outcome, SettledClient, WireClient,
     tls::{TlsFailure, Verification},
 };
 use tokio_postgres::Client;
@@ -275,9 +275,9 @@ impl Connector {
         // The server ends a statement at its own limit, and its answer explains more than ours would.
         let deadline = tokio::time::Instant::now() + work + SERVER_LIMIT_GRACE;
         let session = self.dial().await?;
-        let login = session.login_process().await;
+        let login = session.login().await;
         let wire = SettledClient::from_observed(session);
-        let setup = self.set_up(wire.client(), login, limits);
+        let setup = self.set_up(wire.client(), &login, limits);
         if let Err(refused) = wire.within(deadline, setup).await.value() {
             return Err(wire.finish(refused).await.unwrap_err());
         }
@@ -294,12 +294,12 @@ impl Connector {
     #[cfg(any(test, feature = "native-test-support"))]
     pub async fn connect_observed(&self, limits: SessionLimits) -> Result<ObservedSession> {
         let session = self.dial().await?;
-        self.set_up(session.client(), session.login_process().await, limits).await?;
+        self.set_up(session.client(), &session.login().await, limits).await?;
         Ok(session)
     }
 
     /// Give a session its settings, so that it can say which limit it has, and write it down before its first read.
-    async fn set_up(&self, client: &WireClient, login: Option<i32>, limits: SessionLimits) -> Result<()> {
+    async fn set_up(&self, client: &WireClient, login: &Login, limits: SessionLimits) -> Result<()> {
         client.batch_execute(&self.policy.with_own_setting(session_setup(limits))).await.map_err(map_error)?;
         self.write_down(client, login).await
     }
@@ -378,9 +378,12 @@ pub(crate) fn loopback_of(engine: culprit_model::EngineId, port: u16) -> Connect
     Connector::new_in(&spec, owner, crate::policy::fixture(owner.id())).unwrap()
 }
 
+/// The first thing that every session of ours sets.
+pub const READ_ONLY: &str = "SET default_transaction_read_only = on";
+
 pub fn session_setup(limits: SessionLimits) -> String {
     let mut setup = vec![
-        "SET default_transaction_read_only = on".to_string(),
+        READ_ONLY.to_string(),
         format!("SET statement_timeout = '{}ms'", limits.statement_timeout.as_millis()),
         "SET lock_timeout = '2s'".to_string(),
         "SET idle_in_transaction_session_timeout = '30s'".to_string(),
@@ -611,7 +614,7 @@ pub fn map_error(error: tokio_postgres::Error) -> Error {
     let (business_code, hint) = match code {
         "28P01" | "28000" => (ErrorCode::AuthFailed, Some(message!("provider.pgwire.error.auth_hint"))),
         "42501" => (ErrorCode::PermissionDenied, Some(message!("provider.pgwire.error.permission_hint"))),
-        "57014" => (ErrorCode::Timeout, Some(message!("provider.pgwire.error.timeout_hint"))),
+        CANCELLED => (ErrorCode::Timeout, Some(message!("provider.pgwire.error.timeout_hint"))),
         "55P03" => (ErrorCode::Timeout, Some(message!("provider.pgwire.error.lock_timeout_hint"))),
         "3D000" => (ErrorCode::NotFound, Some(message!("provider.pgwire.error.database_hint"))),
         "53300" => (ErrorCode::ConnectionFailed, Some(message!("provider.pgwire.error.no_slots_hint"))),
@@ -626,6 +629,33 @@ pub fn map_error(error: tokio_postgres::Error) -> Error {
         Some(hint) => safe.with_hint(hint),
         None => safe,
     }
+}
+
+/// A server says with this code that a statement reached its time limit, and also that somebody asked to stop it.
+const CANCELLED: &str = "57014";
+
+pub(crate) fn is_cancelled_there(error: &Error) -> bool {
+    error.diagnostic().and_then(|diagnostic| diagnostic.native_code()) == DatabaseCode::sql_state(CANCELLED)
+}
+
+/// Words for a read of Culprit's own that ended with this code. Only the time that it ran tells the two apart.
+pub(crate) fn told_by_its_time(ended: Error, at_its_limit: bool) -> Error {
+    let (kind, hint) = match at_its_limit {
+        true => (DatabaseFailure::Timeout, message!("provider.pgwire.error.at_its_limit_hint")),
+        false => (DatabaseFailure::Cancelled, message!("provider.pgwire.error.cancelled_hint")),
+    };
+    ended.as_database_failure(kind).with_hint(hint)
+}
+
+/// The same for a statement that Culprit wrote. A function that isn't there is one that this server doesn't have, and
+/// nobody has to correct anything. In a statement of a person it stays a mistake.
+pub fn map_read_error(error: tokio_postgres::Error) -> Error {
+    let is_missing = sql_state(&error) == Some("42883");
+    let mut mapped = map_error(error);
+    if is_missing {
+        mapped.code = ErrorCode::Unsupported;
+    }
+    mapped
 }
 
 fn sqlstate_class(code: &str) -> DatabaseFailure {

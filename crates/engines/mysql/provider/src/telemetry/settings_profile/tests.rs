@@ -162,16 +162,16 @@ async fn reader(
 ) -> (MysqlSnapshotReader<Stream>, Arc<AtomicBool>) {
     let original = super::super::activity::tests::connector();
     let mut expected = Read::with(replies(maria, instrumented, writable));
-    let expected = metadata::settings(&mut expected, original.target(), None).await.unwrap();
+    let expected = metadata::process(&mut expected, original.target(), None).await.unwrap();
     let expected = expected.activity_context(&expected).unwrap();
     assert!(expected.has_qualified_local_owner());
     let active = Arc::new(AtomicBool::new(true));
     let scope = LocalResourceReadScope::from_context(&expected).unwrap();
     let profile = NativeProfileGuard::new(Arc::new(Approval {
         active: active.clone(),
-        allows_context: move |context: &NativeReadContext| scope.matches_context(context),
+        allows_context: move |context: &NativeReadContext| scope.is_place_of(context),
     }));
-    let approved = culprit_mysql_knowledge::reads::capture::profile::measured::EVERY;
+    let approved = culprit_mysql_knowledge::reads::capture::profile::Approved::EVERY;
     let admitted = crate::native_profile::NativeProfile::new(profile.clone(), None).approved_for(approved);
     let connector = Arc::new(original.with_profile(admitted));
     (
@@ -300,9 +300,10 @@ async fn a_guarded_list_of_tables_names_its_server_and_says_how_many_there_are()
 async fn a_list_that_sends_every_statement_that_it_may_still_ends_with_its_answer() {
     use culprit_mysql_knowledge::{catalog::Kind, reads::capture::recipes::DECLARED};
     let list = DECLARED.iter().find(|read| read.id == "mysql.tables").unwrap();
-    // The tables, their rows, the tables again, and the rows of the one that somebody created. Each counts twice.
-    // The first answer about the server can take one query more than here.
-    let max_queries = 15 + 2 * 4;
+    // The tables, their rows, the tables again, and the rows of the one that somebody created. Each counts twice, and has
+    // to leave room for the question which tables were locked. The first answer about the server can take one query more
+    // than here.
+    let max_queries = 15 + 3 * 4;
     for maria in [false, true] {
         let requested = CollectionBudget { max_queries, max_snapshot_rows: 1_000, ..Default::default() };
         let budget = list.bounded(&requested);
@@ -310,14 +311,21 @@ async fn a_list_that_sends_every_statement_that_it_may_still_ends_with_its_answe
         reader.read = PagedRead::new(MysqlSnapshotKind::Catalog(Kind::Tables), &budget);
         let replies = &mut reader.io.native.replies;
         replies.remove(3);
-        for tables in [501..502, 0..502, 0..501, 0..501] {
-            replies.insert(3, Ok(tables.map(|number| table(&format!("table_{number:03}"))).collect()));
+        // On MariaDB, a table without a key can also be a locked one, so there the server is asked for its warnings.
+        let has_key = Value::from(if maria { "0" } else { "1" });
+        let table = |number| table(&format!("table_{number:03}")).with_fields(&[("has_pk", has_key.clone())]);
+        for (tables, has_rows) in [(501..502, true), (0..502, false), (0..501, true), (0..501, false)] {
+            if has_rows && maria {
+                replies.insert(3, Ok(vec![]));
+            }
+            replies.insert(3, Ok(tables.map(table).collect()));
         }
         reader.describe().await.unwrap();
         assert_eq!(drain(&mut reader).await.unwrap().len(), 502);
         let complete = reader.recheck().await.unwrap();
         assert!(complete.unchanged);
-        assert_eq!(reader.query_count(), max_queries - 1, "maria: {maria}");
+        let without_a_question = if maria { 2 } else { 4 };
+        assert_eq!(reader.query_count(), max_queries - 1 - without_a_question, "maria: {maria}");
         let [culprit_protocol::SnapshotScope::Available { part: None, .. }] = &complete.scopes[..] else {
             panic!("a whole list")
         };
@@ -499,7 +507,7 @@ async fn empty_and_late_native_responses_preserve_distinct_eof_and_no_final_rech
             let complete = reader.recheck().await.unwrap();
             assert!(complete.unchanged);
             assert_eq!(complete.scopes.len(), 1);
-            assert!(matches!(complete.scopes[0], SnapshotScope::Available { complete: true, .. }));
+            assert!(complete.scopes[0].is_whole());
             assert!(complete.execution.is_some());
             assert_eq!(reader.query_count(), 15);
         }

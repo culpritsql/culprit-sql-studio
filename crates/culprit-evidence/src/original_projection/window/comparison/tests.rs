@@ -138,6 +138,7 @@ fn empty(interval: TelemetryInterval) -> PreparedPopulation<Workload> {
         query_inputs: vec![],
         workload: None,
         ranked: None,
+        without_text: None,
         partial: false,
         limitations: vec![],
     }

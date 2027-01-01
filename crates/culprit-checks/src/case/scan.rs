@@ -1,5 +1,6 @@
 //! What a scan has for the answer about one of its findings. The same rules put that answer together as for a finding of
 //! the collector. Only the rows come from one saved look at the server.
+use super::{RowsOfFinding, StorageUser};
 use culprit_model::{
     GrammarProfile, NativeIdentity, NativeQueryIdentity, Result,
     catalog::Setting,
@@ -23,13 +24,6 @@ pub struct ScanRows<'a, P, C, V, W> {
     pub grammar: &'a GrammarProfile,
 }
 
-/// The text of the statement that a finding is about, and the row that says most about it.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ScanEvidence {
-    pub text: Option<DefinedQuery>,
-    pub measured: Option<DiagnosticEvidenceRef>,
-}
-
 impl<P, C, V, W> ScanRows<'_, P, C, V, W> {
     /// The time that the numbers of its statements cover. Running totals go on until the scan.
     pub fn looked_at(&self) -> DerivedWhen {
@@ -41,17 +35,34 @@ impl<P, C, V, W> ScanRows<'_, P, C, V, W> {
         covered.unwrap_or_else(|| DerivedWhen::look(self.taken_at))
     }
 
-    pub fn evidence<Facts>(&self, finding: &Finding<Facts>, facts: &FindingFacts) -> Result<ScanEvidence> {
+    pub fn evidence<Facts>(&self, finding: &Finding<Facts>, facts: &FindingFacts) -> Result<RowsOfFinding> {
         if finding.subject.kind == SubjectKind::Setting {
-            return Ok(ScanEvidence { text: None, measured: self.row_of_setting(&finding.subject.name)? });
+            return Ok(RowsOfFinding::of_one(None, self.row_of_setting(&finding.subject.name)?));
         }
-        let Some((place, query)) = self.statement(finding, facts) else { return Ok(ScanEvidence::default()) };
-        let measured = NativeRecordIdentity::Runtime(NativeIdentity::new(&query.id));
         // A source with a history defines its queries in it, and so does one that says which of them are one statement.
         // Running totals have the text beside the numbers.
         let is_defined = facts.recorded_statement.is_some() || self.workload.is_some_and(|workload| workload.windowed);
-        let text = self.definition(place, query, is_defined)?;
-        Ok(ScanEvidence { text: Some(text), measured: Some(self.look.row(measured, place)?) })
+        let rows = |place, query| -> Result<_> {
+            Ok((self.definition(place, query, is_defined)?, self.row_of_query(place, query)?))
+        };
+        let mut used_storage = Vec::new();
+        for needed in &facts.used_storage {
+            let Some((place, query)) = self.query(&needed.query) else { continue };
+            let (text, measured) = rows(place, query)?;
+            used_storage.push(StorageUser { text, measured, used: needed.used, when: self.looked_at() });
+        }
+        let of_one = self.statement(finding, facts).map(|(place, query)| rows(place, query)).transpose()?;
+        let (text, measured) = of_one.unzip();
+        Ok(RowsOfFinding { text, measured, used_storage })
+    }
+
+    fn row_of_query(&self, place: usize, query: &QueryStat<P, C, V, W>) -> Result<DiagnosticEvidenceRef> {
+        self.look.row(NativeRecordIdentity::Runtime(NativeIdentity::new(&query.id)), place)
+    }
+
+    #[allow(clippy::type_complexity)] // As below.
+    fn query(&self, id: &str) -> Option<(usize, &QueryStat<P, C, V, W>)> {
+        self.workload?.queries.iter().enumerate().find(|(_, query)| query.id == id)
     }
 
     /// The query with most work, and its place in the workload, if the finding is about one statement. Queries of several
@@ -62,13 +73,13 @@ impl<P, C, V, W> ScanRows<'_, P, C, V, W> {
         finding: &Finding<Facts>,
         facts: &FindingFacts,
     ) -> Option<(usize, &QueryStat<P, C, V, W>)> {
-        let mut queries = self.workload?.queries.iter().enumerate();
         match (&facts.recorded_statement, finding.queries.as_slice()) {
             (Some(recorded), _) => {
+                let queries = self.workload?.queries.iter().enumerate();
                 let same = queries.filter(|(_, query)| query.statement.as_ref() == Some(&recorded.statement.id));
                 same.max_by(|(_, one), (_, other)| one.total_time_ms.total_cmp(&other.total_time_ms))
             }
-            (None, [only]) => queries.find(|(_, query)| query.id == only.id),
+            (None, [only]) => self.query(&only.id),
             (None, _) => None,
         }
     }

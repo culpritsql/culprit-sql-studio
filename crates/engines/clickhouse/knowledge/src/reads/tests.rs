@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use culprit_model::{
     EngineId, Error, ErrorCode, MissingRight, Roster, SourceContinuity, SourceOutcome, SourceState,
     StateSourceCoverage, UtcInstant,
+    coverage::{SourcePart, WhyPartial},
     identity::{ActivityScopeBasis, FocusedRequestBinding},
     plan::{DefinitionPayload, PayloadUnavailable},
 };
@@ -15,6 +16,7 @@ use crate::health;
 use culprit_model::reports::dashboard::TileStatus;
 
 mod acquisition;
+mod measured_cost;
 
 const FROM: &str = "2026-01-02T03:04:00.000000Z";
 const UNTIL: &str = "2026-01-02T03:04:02.000000Z";
@@ -136,13 +138,13 @@ fn a_question_about_one_query_fits_between_two_polls() {
 #[test]
 fn inventory_and_recipes_are_derived_from_the_same_reads() {
     let all: Vec<_> = SOURCES.iter().map(|source| source.name).collect();
-    assert_eq!(READS.len(), 29);
+    assert_eq!(READS.len(), 32);
     assert_eq!(all.len(), READS.len() + 1);
     assert_eq!(DISK_TIMINGS.needs, ActivityMinutes::READ.source.needs);
     assert_eq!(all.iter().collect::<BTreeSet<_>>().len(), all.len());
     assert_eq!(&all[..4], ["tables", "columns", "workload", "system.query_log.timeline"]);
     assert_eq!(&all[READS.len() - 1..], ["system.query_log.families", culprit_model::coverage::sources::FILE_LATENCY]);
-    assert_eq!(OBSERVATION_SOURCES.len(), 25);
+    assert_eq!(OBSERVATION_SOURCES.len(), 28);
     assert!(OBSERVATION_SOURCES.iter().all(|(_, source)| all.contains(source)));
     assert!(READS.iter().all(|read| read.source_id().is_ok() && read.budget().validate().is_ok()));
     let recipes: Vec<_> = recipes().collect();
@@ -154,15 +156,15 @@ fn inventory_and_recipes_are_derived_from_the_same_reads() {
     assert_eq!(
         recipes.iter().map(|recipe| (recipe.id, recipe.version, recipe.budget.max_snapshot_rows)).collect::<Vec<_>>(),
         [
-            ("clickhouse.operational", 5, 2176),
-            ("clickhouse.recorded-execution", 5, 273),
-            ("clickhouse.activity", 1, 128),
+            ("clickhouse.operational", 8, 2176),
+            ("clickhouse.recorded-execution", 7, 273),
+            ("clickhouse.activity", 1, MOST_SESSIONS),
             ("clickhouse.current-request-work", 1, 1),
-            ("clickhouse.node-health", 2, 19),
+            ("clickhouse.node-health", 3, 35),
         ]
     );
     let ordered: Vec<_> = recipes[0].reads().map(|read| read.source.name).collect();
-    assert_eq!(ordered.len(), 18);
+    assert_eq!(ordered.len(), 19);
     assert_eq!(ordered[..17], scan_health_reads().map(|read| read.source.name).collect::<Vec<_>>());
     assert_eq!(
         &ordered[..5],
@@ -174,7 +176,51 @@ fn inventory_and_recipes_are_derived_from_the_same_reads() {
             "system.query_log.exceptions",
         ]
     );
-    assert_eq!(ordered.last(), Some(&source_id::CLICKHOUSE_QUERY_FAMILIES));
+    assert_eq!(ordered[17..], [source_id::CLICKHOUSE_SENDING_STOPS, source_id::CLICKHOUSE_QUERY_FAMILIES]);
+}
+
+/// The log counts the table functions of a query as a database of their own, and loading from `s3()` is work on this one.
+const ONLY_THIS_DATABASE: &str =
+    "has(databases, currentDatabase()) AND length(databases) = 1 + has(databases, '_table_function')";
+
+#[test]
+fn every_list_of_this_databases_queries_has_those_with_a_table_function() {
+    let sources = |has: fn(&str) -> bool| -> BTreeSet<_> {
+        let such = READS.iter().filter(|read| read.statements.iter().any(|sql| has(sql)));
+        such.map(|read| read.source.name).collect()
+    };
+    let asked_by_name = "system.query_log.execution";
+    let of_every_database = "system.query_log.node-statements";
+    assert_eq!(
+        sources(|sql| sql.contains(ONLY_THIS_DATABASE)),
+        BTreeSet::from([
+            "workload",
+            "system.query_log.timeline",
+            "system.query_log.exceptions",
+            "system.query_log.workers",
+            "system.query_log.distributed-regressions",
+            "system.query_log.execution-pressure",
+            "system.query_log.plan-comparison",
+            "system.query_log.families",
+        ])
+    );
+    // No other statement may go by the databases of a query in its own way.
+    assert_eq!(
+        sources(|sql| sql.replace(ONLY_THIS_DATABASE, "").replace("system.databases", "").contains("databases")),
+        BTreeSet::from([asked_by_name, of_every_database])
+    );
+}
+
+/// ClickHouse makes up a system table as a whole and in memory, once for each time that a statement names it. The queue
+/// of a replica with 100,000 tasks fits into the memory of a read once and not twice.
+#[test]
+fn a_read_of_a_state_names_each_table_once() {
+    let of_a_state = READS.iter().filter(|read| read.reach == Reach::STATE);
+    for sql in of_a_state.flat_map(|read| read.statements) {
+        let tables = sql.split("FROM system.").skip(1).map(|rest| rest.split_whitespace().next().unwrap());
+        let mut once = BTreeSet::new();
+        assert!(tables.into_iter().all(|table| once.insert(table)), "{sql}");
+    }
 }
 
 #[test]
@@ -191,7 +237,11 @@ fn scan_opt_ins_do_not_switch_to_background_reads() {
     assert_eq!(SCAN_SOURCES.optional, culprit_protocol::scan_sources::OptionalSources::NONE);
     let recipes: Vec<_> = recipes().collect();
     let node: Vec<_> = recipes[4].reads().map(|read| read.source.name).collect();
-    assert_eq!(node, ["system.asynchronous_metric_log", "system.metric_log.global-worker-queue"]);
+    let of_a_trouble = ["system.query_log.node-statements", "system.processes.node-statements"];
+    assert_eq!(
+        node,
+        [&["system.asynchronous_metric_log", "system.metric_log.global-worker-queue"][..], &of_a_trouble].concat()
+    );
     assert_eq!(Tables::READ.target, Target::Database);
     assert_eq!(RecordedExecution::READ.target, Target::RecordedRequest);
 }
@@ -259,8 +309,9 @@ fn coverage_distinguishes_permission_denied_partial_and_completed_zero() {
     let right = MissingRight::Named { rights: vec!["SHOW TABLES + SELECT ON system.replicas".into()] };
     assert_eq!(failure.coverage(source).missing_right, Some(right), "only what this source needs");
     assert!(Availability::settled_failure(culprit_protocol::SourceShutdown::Unconfirmed, &denied, source).is_none());
-    let empty = Availability::Observed { records: 0, complete: true }.coverage(source);
-    let partial = Availability::Observed { records: 0, complete: false }.coverage(source);
+    let empty = Availability::Observed { records: 0, part: None }.coverage(source);
+    let partial =
+        Availability::Observed { records: 0, part: Some(SourcePart::FirstRows { of: None }) }.coverage(source);
     assert_eq!(empty.state, SourceState::Empty);
     assert_eq!(partial.state, SourceState::Partial);
     let outcome = |coverage: StateSourceCoverage| SourceOutcome {
@@ -275,7 +326,7 @@ fn coverage_distinguishes_permission_denied_partial_and_completed_zero() {
     ] {
         assert_eq!(health::operational_dashboard(&[], &[outcome(coverage)], None, "ClickHouse").1.status, expected);
     }
-    let collected = outcome(Availability::Observed { records: 1, complete: true }.coverage(source));
+    let collected = outcome(Availability::Observed { records: 1, part: None }.coverage(source));
     let zero = ClickHouseObservation::Replica(replica(0));
     let (_, tile) = health::operational_dashboard(&[zero], &[collected], None, "ClickHouse");
     assert_eq!(tile.status, TileStatus::Info);
@@ -413,7 +464,8 @@ fn retained_families_require_one_population_and_unique_families() {
         until: FROM.into(),
         first_seen: "2026-01-02T02:04:00.000000Z".into(),
         last_seen: "2026-01-02T02:04:00.000000Z".into(),
-        population: ClickHousePopulation { executions: 2, elapsed_ms: 0, families: 2 },
+        population: ClickHousePopulation { executions: 2, elapsed_ms: 0, families: 2, parts: vec![] },
+        parts: vec![],
         sample: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         executions: 1,
         failures: 0,
@@ -455,6 +507,8 @@ fn retained_families_require_one_population_and_unique_families() {
     let mut duplicate = workload;
     duplicate.queries.push(duplicate.queries[0].clone());
     assert!(CapturedWorkload { workload: duplicate, resources: Default::default() }.into_positioned().is_err());
+    let without_its_population = ClickHouseQueryFamily { parts: vec![Default::default()], ..other.clone() };
+    assert!(!check(vec![first.clone().into(), without_its_population.into()]));
     let different = ClickHouseQueryFamily {
         population: ClickHousePopulation { executions: 3, ..other.population.clone() },
         ..other
@@ -566,6 +620,7 @@ fn the_recorded_request_must_match_its_typed_focus_before_it_is_interpreted() {
             started_us: 1_767_322_900_000_000,
             ended_us: 1_767_322_900_010_000,
         },
+        mentioned: None,
         table: None,
         earlier_request: None,
     };
@@ -584,6 +639,8 @@ fn the_recorded_request_must_match_its_typed_focus_before_it_is_interpreted() {
         tables: vec![],
         endpoint: None,
         family: "42".into(),
+        client: None,
+        statement: None,
         outcome: "QueryFinish".into(),
         exception_code: 0,
         query_duration_ms: 10,
@@ -611,6 +668,114 @@ fn the_recorded_request_must_match_its_typed_focus_before_it_is_interpreted() {
     read.rows[0].row = other.into();
     read.rows[0].key = identity_key(&read.rows[0].row.identity()).unwrap();
     assert!(!check(&read));
+}
+
+#[test]
+fn a_sample_belongs_to_its_run_only_while_that_could_run() {
+    let focus = |mentioned| ClickHouseInvestigation {
+        target: fixture().target("db.example.test", 8443),
+        request: ClickHouseRequestIdentity {
+            node: "node".into(),
+            database: "demo".into(),
+            query_id: "query-1".into(),
+            started_us: 1_767_322_900_000_000,
+            ended_us: 1_767_322_900_010_000,
+        },
+        mentioned,
+        table: None,
+        earlier_request: None,
+    };
+    let fits = |mentioned: Option<ClickHouseMention>, query_id: &str, after_us: i64| {
+        let focus = focus(mentioned);
+        let sample = ClickHouseObservation::QuerySample(ClickHouseQuerySample {
+            node: "node".into(),
+            database: "demo".into(),
+            query_id: query_id.into(),
+            sampled_us: focus.request.started_us + after_us,
+            memory_usage: 1,
+            peak_memory_usage: 1,
+            sort_spills: 0,
+            aggregation_spills: 0,
+        });
+        let mut read = database_capture(sample.clone());
+        read.description.scope = ReadScope::RecordedRequest { focus: Box::new(focus) };
+        operational_point_fits(&read.description, &sample)
+    };
+    assert_eq!([-1, 0, 10_000, 10_001].map(|after| fits(None, "query-1", after)), [false, true, true, false]);
+    assert!(!fits(None, "query-2", 0));
+    // Another record names the run without its times, so it can have begun long before.
+    assert!(fits(Some(ClickHouseMention::Ran), "query-1", -60_000_000));
+    assert!(!fits(Some(ClickHouseMention::Ran), "query-2", -60_000_000));
+}
+
+#[test]
+fn a_stop_belongs_to_a_capture_that_began_after_it() {
+    let ClickHouseObservation::SendingStop(row) = crate::test_capture::sending_stop("events", "ops") else {
+        unreachable!()
+    };
+    let from_us = culprit_model::parse_utc_instant(FROM).unwrap().timestamp_micros();
+    let fits = |ended_us: i64| {
+        let row = ClickHouseObservation::SendingStop(ClickHouseSendingStop { ended_us, ..row.clone() });
+        operational_point_fits(&database_capture(row.clone()).description, &row)
+    };
+    assert_eq!([from_us - 1, from_us].map(fits), [true, false]);
+}
+
+#[test]
+fn the_record_of_a_run_says_who_ran_it_and_has_its_text_only_if_that_is_whole() {
+    let request = ClickHouseRequestIdentity {
+        node: "node".into(),
+        database: "demo".into(),
+        query_id: "query-1".into(),
+        started_us: 1_767_322_900_000_000,
+        ended_us: 1_767_322_900_010_000,
+    };
+    let asked = ClickHouseInvestigation {
+        target: fixture().target("db.example.test", 8443),
+        request: request.clone(),
+        mentioned: None,
+        table: None,
+        earlier_request: None,
+    };
+    let recorded = |host: &str, application: &str, (statement, complete, closed): (&str, u8, u8)| {
+        let row: ExecutionRow = serde_json::from_value(serde_json::json!({
+            "node": "node", "query_id": "query-1", "started_us": request.started_us, "ended_us": request.ended_us,
+            "endpoint": null, "family": "42", "outcome": "QueryFinish", "exception_code": 0, "exception_name": "OK",
+            "query_duration_ms": 10, "read_rows": 0, "read_bytes": 0, "written_rows": 0, "written_bytes": 0,
+            "memory_usage": 0, "profile": {}, "tables": [], "user": "shop", "application": application, "host": host,
+            "statement": statement, "statement_complete": complete, "statement_closed": closed,
+        }))
+        .unwrap();
+        row.observation(&asked).unwrap()
+    };
+    let whole = "SELECT count() FROM orders WHERE id IN (?..) AND name = ? LIMIT ?";
+    let run = recorded("::ffff:10.0.0.7", "checkout", (whole, 1, 1));
+    let client = run.client.unwrap();
+    let said = [client.application, client.user, client.host].map(|name| name.unwrap().to_string());
+    assert_eq!(said, ["checkout", "shop", "10.0.0.7"]);
+    let shown = "SELECT count() FROM orders WHERE id IN (?) AND name = ? LIMIT ?";
+    assert_eq!(run.statement.unwrap().whole_text(), Some(shown));
+
+    for nowhere in ["::", "::ffff:0.0.0.0"] {
+        let client = recorded(nowhere, "", (whole, 1, 1)).client.unwrap();
+        assert_eq!((client.application, client.host), (None, None), "{nowhere}");
+    }
+
+    use PayloadUnavailable::{Missing, Oversized, RedactionFailed};
+    for (text, reason) in [
+        // The log or the read has only a part of it.
+        (("", 0, 1), Oversized),
+        (("", 0, 0), Oversized),
+        // The server came to a quote or a comment that never ends.
+        (("", 1, 0), RedactionFailed),
+        // It reads what follows a dollar quote without an end as names, and among them is a value.
+        (("SELECT count() FROM orders WHERE name = $tag$private", 1, 1), RedactionFailed),
+        (("SELECT count() FROM orders WHERE name = 'private", 1, 1), RedactionFailed),
+        (("", 1, 1), Missing),
+    ] {
+        let statement = recorded("::1", "checkout", text).statement.unwrap();
+        assert_eq!(statement, DefinitionPayload::Unavailable { reason }, "{text:?}");
+    }
 }
 
 #[test]

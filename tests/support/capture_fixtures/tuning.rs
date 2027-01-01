@@ -10,10 +10,10 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::SourceContinuity,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::workload_advice::originals::{
     NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation, TuningPlanStatistics,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::tuning::QueryStoreScope;
 use culprit_protocol::SourcePartition;
 use serde_json::{Map, Value};
@@ -92,7 +92,7 @@ pub fn tuning_scope_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) 
             None,
         )
         .into(),
-        source: "native-tuning-scope-fixture".into(),
+        source: culprit_mssql::query_store::snapshot::QueryPlanPoint::Tuning.name().into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::Tuning)),
@@ -265,12 +265,12 @@ pub fn tuning_evidence(case: TuningCase) -> (CollectionDescription, Vec<Telemetr
     records.push(TelemetryRecord::Tuning(OwnStateObservation {
         source: culprit_mssql::read_sources::query_store::TUNING_OPTIONS.id.into(),
         fact: culprit_core::facts::EngineFact::Mssql(crate::capture_fixtures::MssqlFact::MssqlTuningAutomaticOption(
-            culprit_mssql::workload_advice::AutomaticTuningOption {
+            Box::new(culprit_mssql::workload_advice::AutomaticTuningOption {
                 name: "FORCE_LAST_GOOD_PLAN".into(),
                 desired: "ON".into(),
                 actual: "OFF".into(),
                 reason: Some("DISABLED".into()),
-            },
+            }),
         )),
     }));
     records.push(TelemetryRecord::Tuning(OwnStateObservation {

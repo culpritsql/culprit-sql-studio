@@ -1,5 +1,5 @@
 use crate::plan_cache::reads::cached_runtime::{STATISTICS, native_suffix};
-use crate::plan_cache::runtime::CachedRuntimeMetric;
+use crate::plan_cache::{reads::cached_statements::fixture::with_role, runtime::CachedRuntimeMetric};
 use crate::row::{NativeRow, Val};
 
 pub fn row() -> NativeRow {
@@ -12,6 +12,11 @@ pub fn row() -> NativeRow {
         }
     }
     NativeRow::of(&fields.iter().map(|(name, value)| (name.as_str(), value.clone())).collect::<Vec<_>>())
+}
+
+/// As the capture reads it, from a database that is writable.
+pub fn recorded() -> NativeRow {
+    with_role(&row(), true)
 }
 
 pub fn spill_columns() -> Vec<NativeRow> {

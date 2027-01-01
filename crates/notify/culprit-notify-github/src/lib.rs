@@ -6,7 +6,8 @@ use async_trait::async_trait;
 use culprit_auth::{CredentialResolver, https_origin};
 use culprit_model::{Error, Result, t};
 use culprit_notify::{
-    NotificationSink, NotificationTransport, SanitizedAlertEvent, SinkDeliveryReceipt, SinkRegistration, markdown_text,
+    AlertTransition, NotificationSink, NotificationTransport, SanitizedAlertEvent, SinkDeliveryReceipt,
+    SinkRegistration, markdown_text,
 };
 use issues::{ALERT_LABEL, GitHubIssues};
 use serde::Deserialize;
@@ -216,7 +217,11 @@ impl NotificationSink for GitHubIssueSink {
         let existing = issues.find_open(&marker).await?;
         if let Some(number) = existing {
             if event.transition.is_resolution() {
-                issues.close(number).await?;
+                let goes_on = event.transition == AlertTransition::GoesOn;
+                issues.close(number, goes_on.then(|| markdown_paragraph(&event.summary)).as_deref()).await?;
+            } else if event.transition == AlertTransition::Happened {
+                // Nobody closes the issue of something that was over at once. The next message about it has to be seen.
+                issues.comment(number, &markdown_paragraph(&event.summary)).await?;
             }
             return Ok(receipt(200, Some(number), None));
         }
@@ -300,6 +305,7 @@ mod tests {
             headline: "Missing index on `orders`".into(),
             summary: r#"shop's "orders" in \staging [link](https://example.org) *bold* <!channel>"#.into(),
             statement: Some(responsible("SELECT * FROM orders WHERE customer_id = ?")),
+            course: None,
             victim_summary: None,
             developer_action: Some("CREATE INDEX CONCURRENTLY ...".into()),
             verification: None,

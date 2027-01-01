@@ -3,6 +3,8 @@ use super::*;
 use crate::{
     activity::SOURCE as ACTIVITY,
     blocking_capture::BlockingCapture,
+    conflict_losers::{ConflictRequest, ConflictTrace},
+    frozen_capture::FrozenCapture,
     grants::{self, SHOW_GRANTS_SQL},
     innodb_transactions::{
         gaps::{self, EarlierPolls},
@@ -12,20 +14,21 @@ use crate::{
     lock_capture::{self, RowLockList, SelectedLockFamily},
     member_log::MemberLogRequest,
     operations::GROUP_LAYOUT,
+    paged_capture::MysqlSettingsFrame,
     read_request::BlockingRequest,
     reads::{
         capture::{
             blocking::tests::{edge, only_numbers, row_edge, updating, waiter, without_the_list},
             events::tests::STATUS,
             paged::PagedRead,
-            profile::{CaptureHost, CaptureProfile, Release, Releases, check_release},
+            profile::{CaptureHost, CaptureProfile, check_release},
             progress::test_support as request,
         },
         native::{
-            activity::{payload, test_support as actor},
+            activity::{client_waits, payload, test_support as actor},
             galera::tests::status_rows,
             group_replication::tests as group,
-            locks::metadata_context::tests::endpoint,
+            locks::metadata_context::tests::{endpoint, ticket},
             metadata::Metadata,
             scheduled_events::test_support as events,
             session_memory::tests as memory,
@@ -35,13 +38,14 @@ use crate::{
             selected_columns::take_never_selected,
         },
         sources,
-        testing::{Read, complete},
+        testing::{Read, complete, server},
     },
-    session_memory, workload,
+    replica_writers, session_memory, thread_pool, workload,
 };
-use culprit_model::{Counter, Error, ErrorCode, plan::DefinitionPayload};
+use culprit_model::{Counter, Error, ErrorCode, NativeIdentity, coverage::WhyPartial, plan::DefinitionPayload};
 use culprit_protocol::{
-    CollectionStop, LocalResourceReadScope, NativeReadContext, QueryAllowance, SourceShutdown,
+    CollectionStop, LocalResourceReadScope, NativeReadContext, QueryAllowance, SnapshotRecheck, SnapshotScope,
+    SourceShutdown,
     activity::{
         ActivityBlockingStatus, ActivityWaitOwner, AnswerPart, MissingPart, MissingReason, PreviousRequest,
         TransactionWaitOwner,
@@ -49,25 +53,38 @@ use culprit_protocol::{
     list_parts::Took,
     request_work::RequestOrigin,
 };
-use std::{collections::BTreeSet, slice::from_ref, sync::Arc, time::Duration};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
+
+mod measured_cost;
 
 const AT: &str = request::POINT;
 const FIRST_SEEN_US: u64 = 1_500_000_000_000_000;
 /// What is left of a question about a lock after the driver has set up its session.
 const LOCK_QUERIES: u32 = blocking::MAX_QUERIES - SESSION_SETUP_QUERIES;
-const VERSIONS: [&str; 7] =
-    ["8.4.6", "11.8.9-MariaDB", "5.7.44", "10.6.18-MariaDB", "8.0.46", "10.6.24-MariaDB", "10.11.15-MariaDB"];
+const VERSIONS: [&str; 9] = [
+    "8.4.6",
+    "11.8.9-MariaDB",
+    "5.7.44",
+    "10.6.18-MariaDB",
+    "8.0.46",
+    "10.6.24-MariaDB",
+    "10.11.15-MariaDB",
+    "9.7.1",
+    "12.3.2-MariaDB",
+];
 
 #[derive(Clone, Copy, Default)]
 struct Host {
     version: &'static str,
     instrumented: bool,
     profiled: bool,
-    uptime_denied: bool,
+    /// As on most replicas.
+    read_only: bool,
     few_queries: bool,
     without_process: bool,
     /// The schema has more digests than a read lists, and the server takes long to go through them. It also has more tables
-    /// than one statement asks for, and somebody creates another one during the read.
+    /// than one statement asks for, and somebody creates another one during the read. More logins have changed rows or lost a
+    /// conflict than a question names.
     large: bool,
     /// A transaction without a session has the row that somebody waits for.
     prepared_owner: bool,
@@ -81,17 +98,33 @@ struct Host {
     row_wait: bool,
     /// So many wait for a row that the server was told to do without its list.
     left_out: bool,
+    /// A request has sent rows for a minute that its client doesn't take.
+    waits_for_client: bool,
+    /// The login may read the tables and see all sessions, but not what `performance_schema` says of them.
+    hides_held: bool,
+    /// Its `lower_case_table_names`. With 2 most of its lists have the names in lower case, and the catalog hasn't.
+    names_case: u64,
+    /// Whether an entry of its list of table locks says something that no server should, at the first look and the second.
+    unread_lock: [bool; 2],
 }
 
+/// Only the statement that leaves out the tables that a change holds has the first, and the ones that name the application
+/// of a session have the second.
+const FROM_INSTRUMENTS: [&str; 2] = ["held.its_name", "performance_schema.session_connect_attrs"];
+
 impl Host {
+    fn logins(&self, name: &str) -> impl Iterator<Item = Rec> {
+        (0..if self.large { 9 } else { 1 }).map(move |number| named("login", format!("{name}{number}")))
+    }
+
     /// Each case takes a branch that sends another statement.
-    fn cases(version: &'static str) -> [Self; 13] {
+    fn cases(version: &'static str) -> [Self; 18] {
         let usual = Self { version, instrumented: true, ..Default::default() };
         [
             usual,
             Self { profiled: true, ..usual },
             Self { instrumented: false, ..usual },
-            Self { uptime_denied: true, ..usual },
+            Self { read_only: true, profiled: true, ..usual },
             Self { few_queries: true, ..usual },
             Self { without_process: true, ..usual },
             Self { large: true, ..usual },
@@ -102,11 +135,16 @@ impl Host {
             Self { row_wait: true, ..usual },
             // MySQL 8 lists them without holding anybody up, so it's never told to do without.
             Self { left_out: usual.is_dear(), ..usual },
+            Self { hides_held: true, ..usual },
+            Self { hides_held: true, large: true, ..usual },
+            Self { waits_for_client: true, ..usual },
+            Self { waits_for_client: true, hides_held: true, ..usual },
+            Self { names_case: 2, ..usual },
         ]
     }
 
     fn server(&self) -> Server<'static> {
-        Server { flavor: self.flavor(), version: self.version, profiled: self.profiled }
+        Server { flavor: self.flavor(), version: self.version }
     }
 
     /// Whether a list of InnoDB's locks holds everybody up on this server.
@@ -219,13 +257,11 @@ impl Session {
             lock_capture::selected_lock_query(self.host.flavor(), self.host.version, family, 1)
                 .is_ok_and(|query| shape(&query) == shape(sql))
         };
+        let clients = |applications| shape(sql) == shape(&client_waits::query(self.host.flavor(), applications));
         let without_list = self.host.in_get_lock && !self.host.late_list;
         let in_get_lock = |edge: Rec| edge.with_fields(&[("blocker_state", "User lock".into())]);
         Ok(match sql {
             lock_capture::METADATA_INSTRUMENT_SQL if without_list => vec![named("enabled", "NO")],
-            identity::UPTIME_SHOW_SQL if self.host.uptime_denied => {
-                return Err(Error::new(ErrorCode::PermissionDenied, "denied"));
-            }
             SHOW_GRANTS_SQL => grants::test_support::answer(if self.host.without_process {
                 "SELECT, EVENT"
             } else {
@@ -241,6 +277,9 @@ impl Session {
             }
             session_memory::CONSUMERS_SQL => memory::consumer_rows(true, true, true),
             GROUP_LAYOUT => group::layout(),
+            crate::catalog::WARNINGS_SQL => vec![],
+            // On MariaDB, such a table can also be a locked one, so the read asks for the warnings of the server.
+            _ if sql.contains(" AS has_pk") => vec![self.point().with_fields(&[("has_pk", "0".into())])],
             _ if sql == crate::activity::consumers_query(false) => actor::consumers(true),
             _ if sql == crate::activity::consumers_query(true) => {
                 actor::consumers(true).into_iter().chain([enabled("events_stages_current")]).collect()
@@ -265,7 +304,16 @@ impl Session {
                         .with_fields(&[("observed_at", AT.into())]),
                 ]
             }
-            _ if sql == crate::request_work::statement_query() => vec![request::statement(&[])],
+            _ if sql == ConflictTrace::of(self.host.flavor()).query() => {
+                self.host.logins("app").map(|row| row.with_fields(&[("host", "10.0.0.7".into())])).collect()
+            }
+            replica_writers::LOGINS_SQL => self.host.logins("import").collect(),
+            replica_writers::WHO_MAY_WRITE_SQL => {
+                let may_write = |name: &str| named("variable_name", name).with_fields(&[("value", "OFF".into())]);
+                let mysql_only = (self.host.flavor() == Flavor::Mysql).then_some("super_read_only");
+                std::iter::once("read_only").chain(mysql_only).map(may_write).collect()
+            }
+            _ if sql == crate::request_work::statement_query(self.host.flavor()) => vec![request::statement(&[])],
             _ if sql.contains("events_stages_current") => vec![request::stage(&[])],
             lock_capture::LATEST_INNODB_STATUS_SQL if self.host.left_out => {
                 let product = if self.host.flavor() == Flavor::Mysql { "MySQL" } else { "MariaDB" };
@@ -293,11 +341,32 @@ impl Session {
             _ if sql == lock_capture::table_queues::sql(self.host.flavor(), self.host.version) => {
                 [(2u64, "SHARED_WRITE", "GRANTED"), (1, "EXCLUSIVE", "PENDING")].map(contested).into()
             }
-            _ if sql.contains("OWNER_EVENT_ID") => endpoint(AT),
-            _ if sql == crate::activity::selected_request_query(payload::COLUMNS, 2) => {
+            _ if sql.contains("OWNER_EVENT_ID") => {
+                // This statement is the last one sent, so the first look finds itself alone.
+                let look = self.sent.iter().filter(|sent| *sent == sql).count() - 1;
+                let is_unread = self.host.unread_lock.get(look) == Some(&true);
+                let unread = is_unread.then(|| ticket(4, 4, "", "GRANTED"));
+                endpoint(AT).into_iter().chain(unread).collect()
+            }
+            _ if sql == crate::activity::selected_request_query(self.host.flavor(), payload::COLUMNS, 2) => {
                 let waits_for_a_row = without_list || self.host.left_out || self.host.prepared_owner;
                 vec![if waits_for_a_row { updating() } else { waiter() }]
             }
+            thread_pool::GROUPS_QUERY => vec![Rec::from_values(vec![
+                ("group_id", 1u64.into()),
+                ("active_threads", 1u64.into()),
+                ("standby_threads", 0u64.into()),
+                ("queue_length", 5u64.into()),
+                ("is_stalled", 1u64.into()),
+            ])],
+            _ if sql == thread_pool::sessions::query(true) && self.host.hides_held => {
+                return Err(Error::new(ErrorCode::PermissionDenied, "SELECT command denied"));
+            }
+            _ if [true, false].map(thread_pool::sessions::query).iter().any(|query| query == sql) => vec![],
+            _ if clients(true) && self.host.hides_held => {
+                return Err(Error::new(ErrorCode::PermissionDenied, "SELECT command denied"));
+            }
+            _ if clients(true) || clients(false) => vec![],
             _ if sql.contains("PROCESSLIST_ID IN (") => sessions()
                 .into_iter()
                 .filter(|row| row.unsigned("id").is_ok_and(|id| parameters.contains(&Value::UInt(id.unwrap()))))
@@ -327,6 +396,9 @@ impl Session {
                 ]);
                 vec![if self.host.row_wait { actor::in_transaction(row, 421, 45_000, Some(40_000)) } else { row }]
             }
+            _ if sql.contains("t.PROCESSLIST_COMMAND NOT IN ('Daemon'") && self.host.waits_for_client => {
+                vec![actor::row_with(1, "Query", true, &[("elapsed_ps", 60_000_000_000_000u64.into())])]
+            }
             _ if sql.contains("AS lock_waiting_sessions") && self.host.short_list => {
                 vec![waiter().with_fields(&[
                     ("state", "updating".into()),
@@ -342,7 +414,6 @@ impl Session {
             }
             _ if sql.contains("FROM performance_schema.threads") => vec![waiter()],
             _ if sql.contains("FROM performance_schema.events_statements_histogram_by_digest")
-                || sql == crate::thread_pool::groups_query()
                 || sql.contains("performance_schema.replication_group_member")
                 || sql.contains("performance_schema.error_log")
                 || sql == session_memory::EVENT_QUERY =>
@@ -358,7 +429,7 @@ impl Session {
         let columns = workload::known_digest_columns().into_iter();
         let amounts = columns.filter(|name| name.starts_with("SUM_") || name == "COUNT_STAR");
         let mut row: Vec<_> = amounts.map(|name| (name, "7".into())).collect();
-        row.extend((0..5).map(|kind| (format!("w{kind}"), 7u64.into())));
+        row.extend((0..crate::digest_history::KINDS).map(|kind| (format!("w{kind}"), 7u64.into())));
         row.extend([
             ("statements".into(), if self.host.large { 1_048_576u32 } else { 1 }.into()),
             ("calls".into(), 0u64.into()),
@@ -368,6 +439,8 @@ impl Session {
             ("schema_name".into(), "shop".into()),
             ("digest".into(), "0123456789abcdef0123456789abcdef".into()),
             ("observed_at".into(), self.now().into()),
+            ("sql_text".into(), "SELECT `name` FROM `orders` WHERE `id` = ?".into()),
+            ("source_text_bytes".into(), 42u64.into()),
         ]);
         vec![Rec::from_values(
             row.iter().map(|(name, value): &(String, Value)| (name.as_str(), value.clone())).collect(),
@@ -390,13 +463,16 @@ impl Session {
     fn point(&self) -> Rec {
         Rec::from_values(vec![
             ("database_name", "shop".into()),
+            ("names_case", self.host.names_case.into()),
+            ("folded_name", "shop".into()),
+            ("raised_name", "SHOP".into()),
             ("server_id", 1u64.into()),
             ("server_name", "fixture".into()),
             ("connection_id", 90u64.into()),
             ("version", self.host.version.into()),
             ("login", "reader@%".into()),
             ("performance_schema", u64::from(self.host.instrumented).into()),
-            ("read_only", 0u64.into()),
+            ("read_only", u64::from(self.host.read_only).into()),
             ("innodb_read_only", 0u64.into()),
             ("observed_at", self.now().into()),
             ("observed_second", 1_577_858_400u64.into()),
@@ -405,6 +481,7 @@ impl Session {
             ("server_uuid", self.host.member().into()),
             ("server_uid", self.host.member().into()),
             ("wsrep_on", "ON".into()),
+            ("node_name", "db-1".into()),
             ("plugin_status", "ACTIVE".into()),
             ("group_id", group::GROUP.into()),
             ("log_error_services", "log_sink_internal".into()),
@@ -521,6 +598,8 @@ async fn run(read: &ReadDeclaration, session: &mut Session, host: &Host) -> Resu
             let server = identity::resource(host.flavor(), host.member())?;
             database(MemberLog { server, asked }, session, host, &budget).await
         }
+        ReadKind::ReplicaWriters => database(ReplicaWritersRead, session, host, &budget).await,
+        ReadKind::ConflictLosers => database(losers_of(host)?, session, host, &budget).await,
         ReadKind::CurrentRequestWork => progress::current_request(session, host, 7, None, &budget).await.map(drop),
         ReadKind::Instance(InstanceRead::NativeFailures) => instance::<NativeFailures>(session, host, &budget).await,
         ReadKind::Instance(InstanceRead::SessionMemory) => instance::<SessionMemory>(session, host, &budget).await,
@@ -531,33 +610,78 @@ async fn run(read: &ReadDeclaration, session: &mut Session, host: &Host) -> Resu
         ReadKind::Instance(InstanceRead::ThreadPool) => instance::<ThreadPool>(session, host, &budget).await,
         ReadKind::Snapshot(kind) => {
             let mut earlier = None;
-            let took = Took { statement: Duration::from_millis(1), read: Duration::from_millis(10) };
             for reads in 0..if matches!(kind, StatementCounters) { 2 } else { 1 } {
                 session.reads = reads;
                 session.allowance.renew(allowed(read));
                 let mut paged = PagedRead::new(kind, &budget).after(earlier);
-                paged.describe(session, host).await?;
-                paged.begin()?;
-                loop {
-                    let statement = paged.next_statement()?.ok_or_else(crate::invalid)?;
-                    session.send(&statement.sql, &statement.parameters)?;
-                    let sql = &statement.sql;
-                    let rows = match sql {
-                        _ if sql.contains(" AS took_us") => session.digests(),
-                        _ if sql.contains(crate::catalog::TABLE_NAMES) => session.tables(),
-                        _ => vec![],
-                    };
-                    paged.decode(rows, true, host.owner().grammar())?;
-                    if paged.finish_stream(Ok(()), took)? {
-                        break;
-                    }
-                }
-                verified(Ok(paged.recheck(session, host).await?.unchanged))?;
+                let is_refused = |sql: &str| host.hides_held && FROM_INSTRUMENTS.iter().any(|name| sql.contains(name));
+                verified(Ok(pages(&mut paged, session, host, is_refused).await?.unchanged))?;
                 earlier = paged.remembered();
             }
             Ok(())
         }
     }
+}
+
+/// The driver's part of a read in pages. The server refuses some of its statements.
+async fn pages(
+    paged: &mut PagedRead,
+    session: &mut Session,
+    host: &Host,
+    is_refused: impl Fn(&str) -> bool,
+) -> Result<SnapshotRecheck<MysqlSettingsFrame>> {
+    let took = Took { statement: Duration::from_millis(1), read: Duration::from_millis(10) };
+    paged.describe(session, host).await?;
+    paged.begin()?;
+    loop {
+        let statement = paged.next_statement()?.ok_or_else(crate::invalid)?;
+        session.send(&statement.sql, &statement.parameters)?;
+        let sql = &statement.sql;
+        let rows = match sql {
+            _ if is_refused(sql) => vec![],
+            _ if sql.contains(" AS took_us") => session.digests(),
+            _ if sql.contains(crate::catalog::TABLE_NAMES) => session.tables(),
+            _ if sql.contains(" AS surely") && host.left_out => {
+                vec![named("id", Value::Null).with_fields(&[("row_waits_now", 1_500u64.into())])]
+            }
+            _ if sql == lock_capture::LATEST_INNODB_STATUS_SQL => actor::status("MariaDB", &[]),
+            _ => vec![],
+        };
+        paged.decode(rows, true, host.owner().grammar())?;
+        let denied = || Err(Error::new(ErrorCode::PermissionDenied, "SELECT command denied"));
+        if paged.finish_stream(if is_refused(sql) { denied() } else { Ok(()) }, took)? {
+            return paged.recheck(session, host).await;
+        }
+    }
+}
+
+/// Nobody could compare the next read with this one if it were lost.
+#[test]
+fn a_read_of_the_counters_is_whole_without_the_sql_of_its_statements_and_says_why_it_has_none() {
+    let host = Host { version: VERSIONS[0], instrumented: true, ..Default::default() };
+    for is_refused in [false, true] {
+        let mut session = Session::within(host, 128);
+        let mut paged = PagedRead::new(StatementCounters, &CollectionBudget::ordinary_read());
+        let texts = |sql: &str| is_refused && sql.contains(" AND DIGEST IN (");
+        let read = complete(pages(&mut paged, &mut session, &host, texts)).unwrap();
+        let [SnapshotScope::Available { failure: None, part: None, unread_texts, .. }] = read.scopes.as_slice() else {
+            panic!("the counters are there")
+        };
+        assert_eq!(unread_texts.is_some(), is_refused, "{unread_texts:?}");
+        assert!(read.unchanged && paged.remembered().is_some());
+        let asked = session.sent.iter().filter(|sql| sql.contains("DIGEST_TEXT")).collect::<Vec<_>>();
+        let [asked] = asked.as_slice() else { panic!("the texts are asked for once: {asked:?}") };
+        assert!(asked.contains("DIGEST IN (?) LIMIT 1"), "only for the statements that did something: {asked}");
+    }
+}
+
+fn losers_of(host: &Host) -> Result<ConflictLosersRead> {
+    let asked = ConflictRequest {
+        trace: ConflictTrace::of(host.flavor()),
+        from: "2019-12-31T23:50:00Z".into(),
+        until: "2019-12-31T23:55:00Z".into(),
+    };
+    Ok(ConflictLosersRead { server: identity::resource(host.flavor(), host.member())?, asked })
 }
 
 async fn database<Q: DatabaseQuery>(
@@ -572,7 +696,6 @@ async fn database<Q: DatabaseQuery>(
 
 async fn instance<Q: InstanceQuery>(session: &mut Session, host: &Host, budget: &CollectionBudget) -> Result<()> {
     let member = identity::resource(host.flavor(), host.member())?;
-    Q::validate(&member)?;
     let (_, before) = Q::observe(session, &member, Q::row_limit(budget)).await?;
     verified(Q::verify(session, &before).await)
 }
@@ -582,9 +705,9 @@ fn verified(unchanged: Result<bool>) -> Result<()> {
 }
 
 /// The number of bound values, of questions about a lock and the row limit follow the budget and the rows that came before,
-/// and so do the amounts of work that a digest has to pass.
+/// and so do the amounts of work that a digest has to pass. A poll writes the name of its database into the text.
 fn shape(sql: &str) -> String {
-    let mut text = sql.to_owned();
+    let mut text = sql.replace("CAST('shop' AS BINARY)", "CAST(? AS BINARY)");
     // The limit of an answer about one session also stands in the lists inside.
     for before in [">", " LIMIT "] {
         let mut parts = text.split(before);
@@ -646,6 +769,121 @@ fn every_read_sends_exactly_the_statements_of_its_row() {
     }
 }
 
+/// MariaDB counts nothing for its logins until somebody switches it on. The report has to say so, and not that nobody did it.
+#[test]
+fn a_server_that_counts_nothing_for_its_logins_says_what_to_switch_on() {
+    for (id, what) in [
+        ("mysql.replica-writers", "which logins have changed rows on this server"),
+        ("mysql.conflict-losers", "whose changes were given up"),
+    ] {
+        let read = DECLARED.iter().find(|read| read.id == id).unwrap();
+        for version in ["8.4.6", "11.8.9-MariaDB-ubu2404"] {
+            let host = Host { version, instrumented: false, ..Default::default() };
+            let mut session = Session::within(host, allowed(read));
+            let said = complete(run(read, &mut session, &host)).unwrap_err().to_string();
+            assert!(said.contains(what) && said.contains("performance_schema=ON"), "{said}");
+            let counted = [replica_writers::LOGINS_SQL, ConflictTrace::of(host.flavor()).query()];
+            assert!(!session.sent.iter().any(|sql| counted.contains(&sql.as_str())), "{id} on {version}");
+        }
+    }
+}
+
+/// The report names eight, so it has to know that there are more.
+#[test]
+fn a_question_about_logins_says_whether_it_has_them_all() {
+    for version in ["8.4.6", "11.8.9-MariaDB"] {
+        for (large, expected) in [(false, (1, true)), (true, (8, false))] {
+            let host = Host { version, instrumented: true, large, ..Default::default() };
+            let found = |id| {
+                let read = DECLARED.iter().find(|read| read.id == id).unwrap();
+                let (mut session, budget) = (Session::within(host, allowed(read)), read.budget());
+                let answer = match read.kind {
+                    ReadKind::ReplicaWriters => {
+                        complete(ReplicaWritersRead.observe(&mut session, &host, &budget)).unwrap().0
+                    }
+                    _ => complete(losers_of(&host).unwrap().observe(&mut session, &host, &budget)).unwrap().0,
+                };
+                match answer {
+                    FrozenCapture::ReplicaWriters { found, coverage, .. } => {
+                        (found.logins.len(), coverage.fully_observed())
+                    }
+                    FrozenCapture::ConflictLosers { found, coverage, .. } => {
+                        (found.losers.len(), coverage.fully_observed())
+                    }
+                    _ => unreachable!("{id} asks for something else"),
+                }
+            };
+            assert_eq!(["mysql.replica-writers", "mysql.conflict-losers"].map(found), [expected; 2], "{version}");
+        }
+    }
+}
+
+/// Another member gave up other changes, and the other product keeps something else about them.
+#[test]
+fn only_the_member_that_gave_up_the_changes_is_asked_whose_they_were() {
+    let read = DECLARED.iter().find(|read| read.id == "mysql.conflict-losers").unwrap();
+    for (version, other_trace) in
+        [("8.4.6", ConflictTrace::FailedCommits), ("11.8.9-MariaDB", ConflictTrace::RefusedByTheGroup)]
+    {
+        let host = Host { version, instrumented: true, ..Default::default() };
+        let mut session = Session::within(host, allowed(read));
+        complete(run(read, &mut session, &host)).unwrap();
+        assert_eq!(session.queries_left(), 0, "the limit is what the read needs");
+        let asked = |change: fn(&mut ConflictLosersRead, ConflictTrace)| {
+            let mut query = losers_of(&host).unwrap();
+            change(&mut query, other_trace);
+            let mut session = Session::within(host, allowed(read));
+            complete(query.observe(&mut session, &host, &read.budget())).map(drop).unwrap_err().detail
+        };
+        let changed = Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::SourceChanged));
+        assert_eq!(asked(|query, _| query.server.native = NativeIdentity::new("another member")), changed);
+        assert_eq!(asked(|query, other| query.asked.trace = other), changed);
+    }
+}
+
+/// Only a server that keeps `Stock` in its catalog and counts for `stock` is asked for the names, once right before such a
+/// list. All others get what they would get without this, one statement after the other.
+#[test]
+fn no_server_is_asked_for_the_names_of_tables_that_its_counters_have_as_well() {
+    const HAS_NAMES: &str = "the names of the tables";
+    let is_folded = |sql: &str| {
+        ["table_io_waits_summary_by_table WHERE", "information_schema.COLUMN_STATISTICS", "mysql.column_stats"]
+            .iter()
+            .any(|list| sql.contains(list))
+    };
+    let mut lists = BTreeSet::new();
+    for read in DECLARED {
+        for version in VERSIONS {
+            let sent = |names_case| {
+                let host = Host { version, instrumented: true, large: true, names_case, ..Default::default() };
+                let mut session = Session::within(host, allowed(read));
+                let result = complete(run(read, &mut session, &host)).map_err(|error| error.code);
+                let short = |sql: String| {
+                    if sql.contains(crate::catalog::TABLE_NAMES) { HAS_NAMES.to_owned() } else { sql }
+                };
+                (session.sent.into_iter().map(short).collect::<Vec<_>>(), result)
+            };
+            let (exact, folded) = (sent(0), sent(2));
+            assert_eq!(exact, sent(1), "{} on {version}", read.id);
+            // MariaDB has no whole number for a statement there, so such a read says that instead.
+            if folded.1 != exact.1 {
+                assert_eq!((Flavor::of_version(version), &folded.1), (Flavor::Mariadb, &Err(ErrorCode::Unsupported)));
+                continue;
+            }
+            let mut expected = Vec::new();
+            for sql in &exact.0 {
+                if is_folded(sql) {
+                    lists.insert(read.id);
+                    expected.push(HAS_NAMES);
+                }
+                expected.push(sql);
+            }
+            assert_eq!(folded.0, expected, "{} on {version}", read.id);
+        }
+    }
+    assert_eq!(Vec::from_iter(lists), ["mysql.operational", "mysql.statistics"]);
+}
+
 /// The answer to a question about a lock that may send only so many queries, and how many it counted.
 fn answer_within(limit: u32, host: Host, request: &BlockingRequest) -> Result<(BlockingCapture, u32)> {
     let mut session = Session::within(host, limit);
@@ -684,6 +922,9 @@ fn a_question_about_a_long_queue_names_who_has_the_row_and_what_it_ran() {
         };
         assert!(text.contains("UPDATE shop.items"), "{text}");
         assert!(answer.missing.iter().all(|one| one.part != AnswerPart::Locks), "{:?}", answer.missing);
+        // Who has the row is known, but not since when the others wait. That says how many they are and why nobody asked.
+        let queue = MissingReason::LongQueue { waiting: 1_001 };
+        assert!(answer.missing.contains(&MissingPart { part: AnswerPart::Transactions, reason: queue }), "{version}");
         assert!(!format!("{:?} {:?}", answer.frame.rows, answer.missing).contains(actor::MARKED));
     }
 }
@@ -715,6 +956,23 @@ fn a_question_that_reaches_its_limit_keeps_who_is_in_the_way_and_says_what_it_di
                 assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit, "{version}: {limit}");
             }
         }
+    }
+}
+
+/// The entry that nobody can read may be the one in the way. So the answer names the others and says that it isn't sure.
+#[test]
+fn a_table_lock_that_cannot_be_read_is_said_whichever_look_had_it() {
+    let unclear = MissingPart { part: AnswerPart::Locks, reason: MissingReason::UnclearLock };
+    for unread_lock in [[false, false], [true, false], [false, true], [true, true]] {
+        let host = Host { version: "8.4.6", instrumented: true, unread_lock, ..Default::default() };
+        let request = complete(blocked_request(&host, true)).unwrap();
+        let (answer, _) = answer_within(u32::MAX, host, &request).unwrap();
+        let has_unread = unread_lock != [false, false];
+        assert_eq!(answer.missing.contains(&unclear), has_unread, "{unread_lock:?}: {:?}", answer.missing);
+        let waits = answer.frame.rows.iter().filter_map(|row| row.wait.as_ref()?.resources.as_ref()).flatten();
+        let points: Vec<_> = waits.filter_map(|lock| lock.native.as_deref()).collect();
+        let [point] = points.as_slice() else { panic!("one list of the locks: {points:?}") };
+        assert_eq!((point.snapshot_complete, point.tickets.len()), (!has_unread, 3), "{unread_lock:?}");
     }
 }
 
@@ -840,7 +1098,7 @@ fn a_row_names_the_right_that_opens_what_its_statements_read() {
     let mut wrong = vec![];
     for read in DECLARED {
         for version in VERSIONS {
-            let server = Server { flavor: Flavor::of_version(version), version, profiled: read.is_guarded() };
+            let server = Server { flavor: Flavor::of_version(version), version };
             let platform = match server.flavor {
                 Flavor::Mysql => rights::MYSQL,
                 Flavor::Mariadb => rights::MARIADB,
@@ -851,7 +1109,13 @@ fn a_row_names_the_right_that_opens_what_its_statements_read() {
                 .filter(|right| right.on.is_empty() || right.on.contains(&platform))
                 .flat_map(|right| right.right.split(" + "))
                 .collect();
-            let sent = read.statements(server).unwrap();
+            let mut sent = read.statements(server).unwrap();
+            // A login that may not see who holds a table, or the names of the applications, gets the rest of the answer from
+            // the statement without them.
+            sent.retain(|sql| !FROM_INSTRUMENTS.iter().any(|name| sql.contains(name)));
+            // Counters whose table the login may not see in the catalog are left out, and their source says so. The lists of
+            // the tables themselves have more statements that need this right.
+            sent.retain(|sql| !sql.contains(crate::catalog::TABLE_NAMES));
             let mut needed: BTreeSet<_> = sent.iter().flat_map(|sql| needed(sql, server.flavor)).collect();
             // They ask the server whether the login has it. Without it their answer isn't complete.
             if matches!(read.kind, ReadKind::Activity | ReadKind::Blocking | ReadKind::MetadataLocks) {
@@ -894,6 +1158,13 @@ fn a_scan_names_every_right_that_opens_the_statistics_of_innodb() {
     assert_eq!(named.right.split(" + ").collect::<BTreeSet<_>>(), needed);
 }
 
+/// A schedule asks each minute only what can't send more than this. With one statement more, the sessions would be looked at
+/// every five minutes, and a lock that is gone by then would never open an incident.
+#[test]
+fn a_look_at_the_sessions_may_send_no_more_than_a_schedule_lets_it_each_minute() {
+    assert_eq!(ReadKind::Activity.declared().budget().max_queries, 26);
+}
+
 /// The numbers are the most that one such question costs a server.
 #[test]
 fn a_question_about_a_lock_is_no_regular_read_and_has_a_limit_of_its_own() {
@@ -904,29 +1175,147 @@ fn a_question_about_a_lock_is_no_regular_read_and_has_a_limit_of_its_own() {
     }
 }
 
+/// The shared check of all engines only sees that a read has an approval. With one for MySQL alone, the incidents of MariaDB
+/// would never open by themselves, and nobody would notice. With one for both, the collector would wait for what one of them
+/// doesn't have.
+#[test]
+fn an_approved_read_goes_to_every_release_that_has_what_it_asks_for_and_misses_nothing_on_the_others() {
+    for read in DECLARED.iter().filter(|read| read.is_guarded()) {
+        for release in Approved::EVERY.known() {
+            // A release that got something in one of its versions has it.
+            let (numbers, version) = release.first_version.rsplit_once('.').unwrap();
+            let suffix = version.trim_start_matches(|letter: char| letter.is_ascii_digit());
+            let version: &'static str = format!("{numbers}.99{suffix}").leak();
+            let server = server::Server { version, is_replica: false, troubles: server::Troubles::None };
+            let answer = server.answer(crate::instance::PLATFORM_SQL, server::Moment::default()).unwrap();
+            let platform = complete(native::instance::platform(&mut Read::with(vec![Ok(answer)]))).unwrap();
+            let has = |kind| instance_reads(&platform).contains(&kind);
+            let is_there = match read.kind {
+                Instance(kind) => has(kind),
+                ReadKind::GroupMemberLog => has(InstanceRead::GroupReplication) && has(InstanceRead::NativeFailures),
+                _ => true,
+            };
+            let refused = check_release(read.approved, release.flavor, version).err();
+            assert_eq!(refused.is_none(), is_there, "{} on {version}", read.id);
+            let is_missed = refused.is_some_and(|error| !error.diagnostic().unwrap().is_not_offered());
+            assert!(!is_missed, "the collector waits for {} of {version}", read.id);
+        }
+    }
+}
+
+/// Else a read of the scripted server finds nothing, and nobody sees that it's the script that has nothing.
+#[test]
+fn the_scripted_server_answers_every_statement_of_the_reads_that_a_schedule_can_have() {
+    let mut unanswered = std::collections::BTreeMap::<_, BTreeSet<_>>::new();
+    for read in DECLARED.iter().filter(|read| read.purpose == RecipePurpose::Baseline) {
+        for release in Approved::EVERY.known() {
+            let version: &'static str = release.first_version.leak();
+            let server = server::Server { version, is_replica: false, troubles: server::Troubles::None };
+            for sql in read.statements(Server { flavor: release.flavor, version }).unwrap() {
+                if server.answer(&sql, server::Moment::default()).is_none() {
+                    unanswered.entry(sql).or_default().insert(read.id);
+                }
+            }
+        }
+    }
+    assert!(unanswered.is_empty(), "nobody has said what the server answers to {unanswered:#?}");
+}
+
+/// Nobody has seen the next release yet. Its server gets the statements of the newest one that is known.
+#[test]
+fn a_later_release_gets_the_statements_of_the_newest_known_one() {
+    let newest = |flavor| Approved::EVERY.known().filter(|known| known.flavor == flavor).last().unwrap().first_version;
+    for (flavor, later) in [(Flavor::Mysql, "99.0.0"), (Flavor::Mariadb, "99.0.0-MariaDB")] {
+        for read in DECLARED {
+            let sent = |version| read.statements(Server { flavor, version }).unwrap();
+            assert_eq!(sent(later), sent(&newest(flavor)), "{}", read.id);
+        }
+    }
+}
+
+/// The policy signs the statements of the known releases. Those between them and all their builds get no other ones.
+#[test]
+fn every_version_that_a_read_goes_to_gets_only_signed_statements() {
+    let mysql = (8..=10).flat_map(|major| (0..=9).map(move |minor| (Flavor::Mysql, major, minor, "")));
+    let mariadb = (10..=13).flat_map(|major| (0..=11).map(move |minor| (Flavor::Mariadb, major, minor, "-MariaDB")));
+    let mut covered = 0;
+    let versions: Vec<_> = mysql
+        .chain(mariadb)
+        .flat_map(|(flavor, major, minor, suffix)| {
+            (0..=46).map(move |build| (flavor, format!("{major}.{minor}.{build}{suffix}")))
+        })
+        .collect();
+    for read in DECLARED.iter().filter(|read| read.is_guarded()) {
+        let signed: BTreeSet<_> = read.guarded_templates().unwrap().into_iter().collect();
+        for (flavor, version) in versions.iter().filter(|(flavor, version)| read.approved.covers(*flavor, version)) {
+            let sent = read.statements(Server { flavor: *flavor, version }).unwrap();
+            assert!(sent.iter().all(|sql| signed.contains(sql)), "{} on {version}", read.id);
+            covered += 1;
+        }
+    }
+    assert!(covered > 0);
+}
+
+#[test]
+fn the_work_of_a_request_says_whether_the_request_ended_meanwhile() {
+    let host = Host { version: "8.4.0", ..Default::default() };
+    let why = |last: &[(&str, Value)]| {
+        let after = request::bound(request::AFTER, host.version, Some(request::UUID), false, 100, true);
+        let mut session = request::reader(after, Ok(vec![request::stage(&[])]), request::statement(last));
+        let budget = progress::bounded_budget(&CollectionBudget::default());
+        let read = complete(progress::current_request(&mut session, &host, 7, None, &budget)).unwrap();
+        read.snapshot.coverage.why_partial
+    };
+    assert_eq!(why(&[]), None, "nothing is missing");
+    assert_eq!(why(&[("event_id", 5u64.into())]), Some(WhyPartial::RequestsGone), "it runs another statement now");
+}
+
+/// The first half of the rows is for the summaries, and the histograms have the room that is left.
+#[test]
+fn a_list_of_distributions_says_when_the_server_had_more() {
+    let host = Host { version: "8.4.0", ..Default::default() };
+    let is_cut = |most: u32, found: u32| {
+        let of = |number: u32, fields: &[(&str, Value)]| {
+            let digest = named("digest", format!("{number:032x}"));
+            digest.with_fields(&[("schema_name", "shop".into()), ("observed_at", AT.into())]).with_fields(fields)
+        };
+        let context = |at| request::bound(at, host.version, Some(request::UUID), false, 100, true).remove(0);
+        let columns = workload::known_digest_columns().into_iter().map(|name| named("name", name)).collect();
+        let half = most.div_ceil(2);
+        let quantiles = [("quantile_95", 10u64.into()), ("quantile_99", 20u64.into())];
+        let summaries = (0..found.min(half + 1)).map(|number| of(number, &quantiles)).collect();
+        let bins = [("low_ps", 0u64.into()), ("high_ps", 10u64.into()), ("runs", 1u64.into())];
+        let listed = found.min(half);
+        let histograms = (0..listed.min(most - listed)).map(|number| of(number, &bins)).collect();
+        let replies = [context(request::BEFORE), Ok(columns), Ok(summaries), Ok(histograms), context(request::AFTER)];
+        let budget = CollectionBudget { max_snapshot_rows: most, ..Default::default() };
+        let mut session = Read::with(replies.into());
+        let (read, _) = complete(RuntimeDistributions.observe(&mut session, &host, &budget)).unwrap();
+        let FrozenCapture::RuntimeDistributions { points, coverage, .. } = read else { panic!() };
+        assert!(points.len() <= most as usize && coverage.len() == 2);
+        coverage.iter().all(|source| source.stopped == Some(CollectionStop::RowLimit))
+    };
+    assert!(!is_cut(4, 2));
+    assert!(is_cut(4, 3), "there are more digests than half of the rows");
+    assert!(is_cut(3, 2), "the histogram of one digest has no room");
+}
+
 /// `docs/collector.md` names the releases of each read, in the same words as the refusal of another one.
 #[test]
 fn the_docs_name_the_releases_that_each_read_is_approved_for() {
-    let mut table = format!("| Read | {} |\n", names(measured::EVERY).join(" | "));
-    table.push_str(&format!("|---|{}\n", "---|".repeat(measured::EVERY.len())));
+    let line = |cells: Vec<String>| format!("| {} |\n", cells.join(" | "));
+    let every: Vec<_> = Approved::EVERY.known().collect();
+    let mut table = line(std::iter::once("Read".into()).chain(every.iter().map(ToString::to_string)).collect());
+    table.push_str(&format!("|---|{}\n", "---|".repeat(every.len())));
     for read in DECLARED.iter().filter(|read| read.is_guarded()) {
-        let approved = measured::EVERY.iter().map(|release| {
-            let first = |own: &&Release| check_release(from_ref(release), own.flavor(), &own.first_version()).is_ok();
-            match read.approved.iter().find(first) {
-                Some(own) if own == release => "yes".into(),
-                Some(own) => format!("from {}", own.first_version()),
-                None => "no".into(),
-            }
+        let known: Vec<_> = read.approved.known().collect();
+        let approved = every.iter().map(|release| match known.iter().find(|own| own.release == release.release) {
+            Some(own) if own == release => "yes".into(),
+            Some(own) => format!("from {}", own.first_version),
+            None => "no".into(),
         });
-        let approved = approved.collect::<Vec<_>>();
-        let columns = approved.iter().filter(|column| *column != "no").count();
-        assert_eq!(columns, read.approved.len(), "{} is approved for a release that has no column", read.id);
-        table.push_str(&format!("| `{}` | {} |\n", read.id, approved.join(" | ")));
+        table.push_str(&line(std::iter::once(format!("`{}`", read.id)).chain(approved).collect()));
     }
     let docs = include_str!("../../../../../../../../docs/collector.md");
     assert!(docs.contains(&table), "docs/collector.md needs this table:\n{table}");
-}
-
-fn names(releases: Releases) -> Vec<String> {
-    releases.iter().map(ToString::to_string).collect()
 }

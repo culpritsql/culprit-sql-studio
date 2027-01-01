@@ -1,5 +1,7 @@
 use crate::plan_cache::memory::CacheEntryMemoryFocus;
 use crate::plan_cache::reads::cached_statements;
+use crate::plan_cache::reads::{grants, relational_inputs::sql::VERIFY};
+use crate::reads::{Answers, CUSTOMER_VALUE};
 use crate::row::{NativeRow, Val, replace};
 use crate::session::scripted::FakeRead;
 use culprit_protocol::NativeReadContext;
@@ -22,12 +24,38 @@ pub fn statement_row(start: i64, end: i64) -> NativeRow {
     NativeRow::of(&columns)
 }
 
+/// The only statement of the recorded entry.
+pub fn recorded_statement() -> NativeRow {
+    let text = format!("SELECT '{CUSTOMER_VALUE}'");
+    let text = [("source_text_bytes", Val::Int(text.len() as i64 * 2)), ("text_prefix", Val::Text(text))];
+    replace(&statement_row(0, -1), &text)
+}
+
+/// The grants that name a statement, and the entry that has it.
+pub fn recordings() -> Vec<Answers> {
+    let statement = recorded_statement();
+    let entry = native_rows_of(vec![statement.clone()]);
+    let is_entry = |row: &&NativeRow| row.get("size_in_bytes").is_some();
+    let bound = entry.iter().find(is_entry).unwrap().clone();
+    vec![vec![
+        (&["@selection xml"], entry),
+        (&[VERIFY], vec![bound]),
+        (&["AS metadata_visibility"], vec![grants::fixture::layout_row(true, &grants::COLUMNS)]),
+        (&["qs.plan_handle"], vec![statement]),
+    ]]
+}
+
 pub fn native_rows() -> Vec<NativeRow> {
+    native_rows_of(vec![statement_row(0, 14), statement_row(18, -1)])
+}
+
+/// The entry that has these statements.
+fn native_rows_of(statements: Vec<NativeRow>) -> Vec<NativeRow> {
     let context = cached_statements::context(&statement_row(0, 14)).unwrap();
-    vec![
-        NativeRow::of(&[("row_kind", Val::Text("clock".into())), ("observed_at", Val::Text(AT.into()))]),
-        statement_row(0, 14),
-        statement_row(18, -1),
+    let mut rows =
+        vec![NativeRow::of(&[("row_kind", Val::Text("clock".into())), ("observed_at", Val::Text(AT.into()))])];
+    rows.extend(statements);
+    rows.extend([
         NativeRow::of(&[
             ("row_kind", Val::Text("entry".into())),
             ("observed_at", Val::Text(AT.into())),
@@ -46,7 +74,8 @@ pub fn native_rows() -> Vec<NativeRow> {
             ("native_type", Val::Text("int".into())),
             ("attribute_value", Val::Text("251".into())),
         ]),
-    ]
+    ]);
+    rows
 }
 
 pub async fn focus() -> CacheEntryMemoryFocus {

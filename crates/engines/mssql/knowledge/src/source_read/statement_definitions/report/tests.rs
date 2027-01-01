@@ -1,5 +1,6 @@
 use super::super::tests::{answer_with, kept, named, over, plan};
 use super::*;
+use crate::request_work::original::MssqlRunsMissing;
 use crate::{
     plan_cache::{
         definitions::{FinishedRuns, LastRun},
@@ -7,7 +8,7 @@ use crate::{
     },
     source_read::named_statement::NamedStatement,
 };
-use culprit_model::{Counter, i18n::ReportText};
+use culprit_model::{Counter, error::SourceRefusal, i18n::ReportText};
 use culprit_mssql_portable::plan::ResourceNeed;
 
 /// What the case says about each statement, with the numbers of the server.
@@ -95,6 +96,27 @@ fn the_runs_that_have_ended_say_what_they_used() {
     let said = words(1024, 0, Some(found), SourceState::Collected);
     let expected = "The 12 runs of this plan that had already ended reserved at most 480 MB and used at most 12.0 MB.";
     assert!(said.ends_with(expected), "{said}");
+}
+
+/// The plan is there, and only the numbers of its runs are missing. Without the reason, "it has counted none" would be wrong.
+#[test]
+fn finished_runs_that_nobody_got_are_named_beside_a_complete_plan() {
+    let refusal = SourceRefusal::missing_right(crate::rights::FINISHED_RUNS.named);
+    let late = "SQL Server didn't show the numbers of the finished runs of this plan within 1.0 s. The statement and its plan \
+                are complete.";
+    let hidden = "SQL Server doesn't show this login the numbers of the finished runs of this plan. The statement and its plan \
+                  are complete.";
+    for (missing, expected) in
+        [(MssqlRunsMissing::NotInTime { limit_ms: 1_000 }, late), (MssqlRunsMissing::Refused { refusal }, hidden)]
+    {
+        let of_memory = MssqlStatementPlan { runs_missing: Some(missing.clone()), ..plan(0, 0) };
+        let said = words(1024, 0, Some(of_memory), SourceState::Collected).replace('\u{2019}', "'");
+        assert!(said.contains(expected), "{said}");
+        let of_time =
+            only_claim(&about_time(|plan| plan.runs_missing = Some(missing.clone()))).replace('\u{2019}', "'");
+        assert!(of_time.contains(expected) && !of_time.contains("it has counted none"), "{of_time}");
+        assert!(of_time.contains("Table Scan (node 1)"), "the plan is as good as with them: {of_time}");
+    }
 }
 
 #[test]

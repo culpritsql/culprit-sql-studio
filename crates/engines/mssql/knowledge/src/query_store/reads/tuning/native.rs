@@ -1,27 +1,26 @@
 use super::Kind;
-use crate::rights::database_right;
+use crate::query_store::reads::{catalog_sql, replicas};
 use crate::row::{
     NativeRow, RowError, count, decode_rows, integer, invalid_data, optional_boolean, optional_integer, optional_text,
     optional_text_count, text,
 };
-use crate::session::{ReadError, SqlServerSession};
+use crate::session::{ReadError, SqlServerSession, stops_remaining_reads};
 use crate::sql_parameter::SqlParameter;
 use crate::sql_time::native_time;
-use crate::workload_advice::AutomaticTuningOption;
 use crate::workload_advice::capture::{TuningRow, TuningRows};
 use crate::workload_advice::originals::{
     NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation, TuningPlanStatistics,
 };
-use culprit_model::Result;
+use crate::workload_advice::{AutomaticTuningOption, QueryStoreScope};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::time::canonical_time;
+use culprit_model::{Error, Result};
 use culprit_protocol::CollectionStop;
 
+/// SQL Server hides the names of objects from a login without VIEW DEFINITION, but not those of its own views. So a view
+/// that isn't found here isn't there. No server has confirmed that yet: the live test for such a login still has to run.
 pub const LAYOUT: &str = concat!(
     r#"SELECT
- "#,
-    database_right!("'VIEW DEFINITION'"),
-    r#" AS metadata_visibility,
  CASE WHEN OBJECT_ID(N'sys.database_automatic_tuning_options') IS NOT NULL THEN 1 ELSE 0 END AS automatic_tuning,
  CASE WHEN OBJECT_ID(N'sys.dm_db_tuning_recommendations') IS NOT NULL THEN 1 ELSE 0 END AS recommendations,
  CASE WHEN OBJECT_ID(N'sys.query_store_plan') IS NOT NULL THEN 1 ELSE 0 END AS query_store,
@@ -29,19 +28,24 @@ pub const LAYOUT: &str = concat!(
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.query_store_plan') AND name=N'plan_forcing_type_desc') THEN 1 ELSE 0 END AS forcing_type,
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.query_store_runtime_stats') AND name=N'replica_group_id') THEN 1 ELSE 0 END AS runtime_replica,
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.query_store_query_hints') AND name=N'replica_group_id') THEN 1 ELSE 0 END AS hint_replica,
- CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.query_store_query_hints') AND name=N'source') THEN 1 ELSE 0 END AS hint_source"#
+ CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.query_store_query_hints') AND name=N'source') THEN 1 ELSE 0 END AS hint_source,
+ "#,
+    replicas::no_secondary!()
 );
 const OPTIONS: &str = "SELECT TOP (@P1) name,desired_state_desc,actual_state_desc,reason_desc FROM sys.database_automatic_tuning_options ORDER BY name OPTION(MAXDOP 1)";
 pub const PAYLOAD_NATIVE_BYTES: i64 = 256 * 1024;
 
 #[derive(Clone)]
 pub struct Layout {
-    metadata_visible: bool,
     automatic_tuning: bool,
     recommendations: bool,
     query_store: bool,
     forcing_type: bool,
     runtime_replica: bool,
+    /// The only group of replicas that writes into this Query Store.
+    only_replica: Option<String>,
+    /// Why nobody knows whether there is only one.
+    unread_replicas: Option<Error>,
     hints: bool,
     hint_replica: bool,
     hint_source: bool,
@@ -50,7 +54,16 @@ impl Layout {
     pub async fn read<R: SqlServerSession>(reader: &mut R) -> Result<Self> {
         let rows = reader.query(LAYOUT, vec![], 2).await.map_err(ReadError::into_error)?;
         let [row] = rows.as_slice() else { return Err(invalid_data()) };
-        Self::decode(row)
+        let mut layout = Self::decode(row)?;
+        if layout.query_store && layout.runtime_replica && layout.only_replica.is_none() {
+            match replicas::read(reader).await {
+                Ok(known) => layout.only_replica = replicas::only_group(known.as_ref()),
+                Err(error) if stops_remaining_reads(&error) => return Err(error),
+                // Without the list, nobody can say whose a plan is. The plans are still worth showing.
+                Err(error) => layout.unread_replicas = Some(error),
+            }
+        }
+        Ok(layout)
     }
     pub fn decode(row: &NativeRow) -> Result<Self> {
         let flag = |name| -> Result<bool> {
@@ -61,40 +74,33 @@ impl Layout {
             }
         };
         Ok(Self {
-            metadata_visible: crate::row::optional_boolean(row, "metadata_visibility")? == Some(true),
             automatic_tuning: flag("automatic_tuning")?,
             recommendations: flag("recommendations")?,
             query_store: flag("query_store")?,
             forcing_type: flag("forcing_type")?,
             runtime_replica: flag("runtime_replica")?,
+            only_replica: (flag("no_secondary")? && flag("runtime_replica")?).then(|| replicas::PRIMARY.into()),
+            unread_replicas: None,
             hints: flag("hints")?,
             hint_replica: flag("hint_replica")?,
             hint_source: flag("hint_source")?,
         })
     }
-    pub fn plan_scope(&self) -> crate::workload_advice::QueryStoreScope {
-        if self.metadata_visible && self.query_store && !self.runtime_replica {
-            crate::workload_advice::QueryStoreScope::Local
-        } else {
+    pub fn plan_scope(&self) -> QueryStoreScope {
+        match &self.only_replica {
+            Some(id) => QueryStoreScope::ReplicaGroup { id: id.clone() },
+            None if self.query_store && !self.runtime_replica => QueryStoreScope::Local,
             // The global is_forced_plan flag does not identify a replica group. No forcing-location read is implied.
-            crate::workload_advice::QueryStoreScope::Unknown
+            None => QueryStoreScope::Unknown,
         }
     }
-    pub fn available(&self, kind: Kind) -> Result<bool> {
-        let supported = match kind {
+    pub fn available(&self, kind: Kind) -> bool {
+        match kind {
             Kind::Options => self.automatic_tuning,
             Kind::Recommendations => self.recommendations,
             Kind::ForcedPlans => self.query_store,
             Kind::Hints => self.query_store && self.hints,
-        };
-        if !self.metadata_visible && !supported {
-            return Err(culprit_model::Error::new(
-                culprit_model::ErrorCode::PermissionDenied,
-                culprit_model::t!("provider.mssql.tuning.metadata_unavailable"),
-            )
-            .with_hint("GRANT VIEW DEFINITION TO [<user>];"));
         }
-        Ok(supported)
     }
 }
 pub async fn read_kind<R: SqlServerSession>(
@@ -103,7 +109,7 @@ pub async fn read_kind<R: SqlServerSession>(
     layout: &Layout,
     limit: usize,
 ) -> Result<Option<TuningRows>> {
-    if !layout.available(kind)? {
+    if !layout.available(kind) {
         return Ok(None);
     }
     if limit == 0 || limit > 10_000 {
@@ -140,7 +146,8 @@ pub async fn read_kind<R: SqlServerSession>(
         }
         _ => std::cmp::Ordering::Equal,
     });
-    Ok(Some(TuningRows { rows, unread_counts }))
+    let unread_replicas = layout.unread_replicas.clone().filter(|_| !kind.has_complete_attribution(&rows));
+    Ok(Some(TuningRows { rows, unread_counts, unread_replicas }))
 }
 pub use crate::query_store::sql::{forced_plans_sql, recommendations_sql};
 
@@ -161,7 +168,8 @@ pub fn hints_sql(replica: bool, source: bool) -> String {
 }
 /// The layout, and what each layout that a server can have selects.
 pub(crate) fn templates() -> Vec<String> {
-    let mut statements = vec![LAYOUT.to_owned(), OPTIONS.to_owned(), recommendations_sql()];
+    let mut statements =
+        vec![LAYOUT.to_owned(), catalog_sql::REPLICAS.to_owned(), OPTIONS.to_owned(), recommendations_sql()];
     statements.extend([false, true].map(forced_plans_sql));
     statements.extend([(false, false), (false, true), (true, false), (true, true)].map(|(r, s)| hints_sql(r, s)));
     statements
@@ -199,13 +207,12 @@ fn decode(row: &NativeRow, kind: Kind, layout: &Layout) -> Result<TuningRow, Row
     };
     Ok(fact)
 }
-fn hint_scope(row: &NativeRow, layout: &Layout) -> Result<crate::workload_advice::QueryStoreScope> {
-    use crate::workload_advice::QueryStoreScope;
+fn hint_scope(row: &NativeRow, layout: &Layout) -> Result<QueryStoreScope> {
     Ok(match (layout.hint_replica, optional_integer(row, "replica_group_id")?) {
         (true, Some(id)) => QueryStoreScope::ReplicaGroup { id: id.to_string() },
         (false, Some(_)) => return Err(invalid_data()),
-        (false, _) if layout.plan_scope() == QueryStoreScope::Local => QueryStoreScope::Local,
-        _ => QueryStoreScope::Unknown,
+        (false, None) => layout.plan_scope(),
+        (true, None) => QueryStoreScope::Unknown,
     })
 }
 fn recommendation(row: &NativeRow, layout: &Layout) -> Result<NativeTuningRecommendation, RowError> {

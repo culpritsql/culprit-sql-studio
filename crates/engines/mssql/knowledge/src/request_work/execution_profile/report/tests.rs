@@ -3,6 +3,8 @@ use super::super::{
     MssqlExecutionOperatorsUnavailable, MssqlExecutionProfilesUnavailable, ParallelOperatorContextGap,
 };
 use super::*;
+use crate::rights;
+use culprit_model::error::SourceRefusal;
 
 fn no_observations() -> CurrentExecutionProfileEvidence {
     CurrentExecutionProfileEvidence {
@@ -12,6 +14,7 @@ fn no_observations() -> CurrentExecutionProfileEvidence {
         tasks_limited: false,
         workers_hidden: false,
         no_finished_run: false,
+        runs_missing: None,
         nodes_limited: false,
         nodes: vec![],
         relational_inputs: None,
@@ -182,14 +185,18 @@ fn a_refused_profile_says_so_and_names_the_right() {
 }
 
 #[test]
-fn only_a_plan_without_a_finished_run_says_that_there_is_no_average() {
-    let words = crate::request_work::no_finished_run();
-    for no_finished_run in [false, true] {
-        let evidence = CurrentExecutionProfileEvidence { no_finished_run, ..unchecked_thread() };
+fn only_a_plan_without_a_known_finished_run_says_that_there_is_no_average_and_why() {
+    let refusal = SourceRefusal::missing_right(rights::FINISHED_RUNS.named);
+    let not_known = [MssqlRunsMissing::Refused { refusal }, MssqlRunsMissing::NotInTime { limit_ms: 1000 }];
+    let not_known = not_known.map(|missing| (false, missing.words(), Some(missing)));
+    let all = [(false, vec![], None), (true, vec![crate::request_work::no_finished_run()], None)];
+    let of_all = all.iter().chain(&not_known).flat_map(|(_, words, _)| words).cloned().collect::<Vec<_>>();
+    for (no_finished_run, words, runs_missing) in all.into_iter().chain(not_known) {
+        let evidence = CurrentExecutionProfileEvidence { no_finished_run, runs_missing, ..unchecked_thread() };
         assert!(evidence.is_valid());
         let said: Vec<_> =
             evidence.incident_history_words(ExecutionProfileAvailability::Observed, SourceState::Collected).collect();
-        assert_eq!(said.contains(&words), no_finished_run);
-        assert_eq!(said[1] == words, no_finished_run, "it comes first, before how the numbers were read");
+        assert_eq!(said[1..][..words.len()], words, "it comes first, before how the numbers were read");
+        assert_eq!(said.iter().filter(|word| of_all.contains(word)).count(), words.len());
     }
 }

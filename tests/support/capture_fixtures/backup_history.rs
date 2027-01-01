@@ -13,7 +13,7 @@ use culprit_model::{
 use culprit_mssql::backup_history::{
     MssqlBackupHistoryObservation, SOURCE as MSSQL_BACKUP_HISTORY_SOURCE, recorded_context,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql_portable::reports::backup::{
     MssqlAzureSqlBackup, MssqlBackupFlags, MssqlBackupHistoryProfile, MssqlBackupHistoryScope, MssqlBackupLsns,
     MssqlBackupRecord, MssqlBackupSoftware, MssqlBackupType, MssqlMsdbBackup,

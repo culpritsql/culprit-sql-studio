@@ -2,6 +2,7 @@
 //! how long and for what, and the session that the server named as the blocker. It never guesses a cause.
 use crate::{blocking::Waits, case::words};
 use culprit_check_kit::{
+    incident_limit::StandsStill,
     lock_advice::say_last_request_of_holder,
     own_signals::{OwnWords, SeenInPoll, Unexplained, measured, waited},
     request_policy::{LockWords, LongRequest, RequestPolicy},
@@ -13,7 +14,7 @@ use culprit_model::{
     key, message,
     plan::ActivityClient,
     wait_resources::ObservedWaitResource,
-    waits::WaitClass,
+    waits::{WaitClass, WaitMechanism},
 };
 use culprit_protocol::{
     ActivityCondition, ActivityWaitOwner, DiagnosticLifecycle, TransactionWaitOwner,
@@ -24,6 +25,7 @@ use culprit_protocol::{
     blocking::{WaitNode, WaitPlace, WaitPosition},
     collector_fleet::DiagnosticAnalysisIssue,
     derived_diagnosis::explanation::IncidentExplanation,
+    recipes::{SharedTrigger, Trigger},
     wait_semantics::WaitRules,
 };
 
@@ -34,6 +36,11 @@ pub enum Trouble {
     Condition(ActivityCondition),
     /// The server had rows for the client, and the client took them slowly or not at all.
     Client,
+}
+
+/// Whether the poll that opened such an incident has its whole cause. A later answer then only adds to it.
+pub fn poll_has_the_cause(trigger: Trigger) -> bool {
+    trigger == Trigger::Shared(SharedTrigger::ClientWait)
 }
 
 /// An incident that nobody has explained, and what is known of the engine whose poll shows it.
@@ -104,9 +111,14 @@ impl Unanswered<'_> {
         let session = request.key.session.id.as_str();
         let waited = waited(request, key!("view.unanswered.client_took_rows"));
         let affected = waited.into_iter().chain(client(session, request.client.as_ref()));
+        let counts_its_work = request.request_counters.as_ref().is_some_and(StandsStill::can_judge);
         IncidentExplanation {
             victim_summary: paragraph(affected.collect()),
             claims: observed(vec![message!("view.unanswered.client_cause")]),
+            limitations: (!counts_its_work)
+                .then(|| message!("view.unanswered.client_between_polls"))
+                .into_iter()
+                .collect(),
             action: Some(message!("view.unanswered.action.client")),
             ..IncidentExplanation::default()
         }
@@ -391,6 +403,9 @@ impl Unanswered<'_> {
             return Some(message!("view.unanswered.on_cpu", wait = native));
         }
         let (timed, time) = measured(wait.elapsed_ms);
+        if self.wait_rules.mechanism(native) == Some(WaitMechanism::ClientResultOutput) {
+            return Some(message!("view.unanswered.at_its_client", wait = native, timed = timed, time = time));
+        }
         Some(message!("view.unanswered.current_wait", wait = native, timed = timed, time = time))
     }
 

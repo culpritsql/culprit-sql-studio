@@ -2,7 +2,11 @@
 use super::*;
 use crate::operations as owner;
 use crate::{
-    innodb_transactions::lists,
+    connection_clients,
+    innodb_transactions::{
+        lists::{self, InnodbLists},
+        read_views::{self, Answer, Asked},
+    },
     reads::{Flavor, capture::recipes::rights},
 };
 use culprit_model::{
@@ -21,18 +25,42 @@ pub use ownership::{claims_mysql_counter_set, counter_set_fits};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Status,
+    /// Who has the connections when the counter says that somebody was refused.
+    Clients,
     InnoDb,
+    /// Who keeps the old row versions when there are more than the server's limit.
+    ReadViews,
     Waits,
     Files,
     Tables,
     Transactions,
 }
-pub const ALL: &[Kind] = &[Kind::Status, Kind::InnoDb, Kind::Waits, Kind::Files, Kind::Tables];
+pub const ALL: &[Kind] =
+    &[Kind::Status, Kind::Clients, Kind::InnoDb, Kind::ReadViews, Kind::Waits, Kind::Files, Kind::Tables];
+
+/// How a source is asked. Only [`Kind::Clients`] and [`Kind::ReadViews`] have more than the usual way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    Usual,
+    /// Without `performance_schema`, which is off or refused.
+    WithoutInstruments,
+    /// By the status text, because the list would hold up everybody.
+    StatusText,
+}
+
+/// Why a statement has no answer that another one could still give.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unanswered {
+    Refused,
+    LeftOut,
+}
 impl Kind {
     pub fn source(self) -> &'static str {
         match self {
             Self::Status => owner::GLOBAL_STATUS,
+            Self::Clients => connection_clients::SOURCE,
             Self::InnoDb => owner::INNODB_METRICS,
+            Self::ReadViews => read_views::SOURCE,
             Self::Waits => owner::WAITS,
             Self::Files => owner::FILES,
             Self::Tables => owner::TABLE_IO,
@@ -46,9 +74,40 @@ impl Kind {
     pub fn rights(self) -> &'static [DeclaredRight] {
         match self {
             Self::Status => rights::OPEN,
-            Self::InnoDb | Self::Transactions => rights::PROCESS,
-            Self::Waits | Self::Files | Self::Tables => rights::INSTRUMENTS,
+            Self::InnoDb | Self::ReadViews | Self::Transactions => rights::PROCESS,
+            Self::Clients | Self::Waits | Self::Files | Self::Tables => rights::INSTRUMENTS,
         }
+    }
+    pub fn first_way(self, performance_schema: bool) -> Way {
+        if self == Self::Clients && !performance_schema { Way::WithoutInstruments } else { Way::Usual }
+    }
+    /// How to ask again. `None` if this server has no other way.
+    pub fn next_way(self, flavor: Flavor, last: Way, why: Unanswered) -> Option<Way> {
+        match (self, last, why) {
+            (Self::Clients | Self::ReadViews, Way::Usual, Unanswered::Refused) => Some(Way::WithoutInstruments),
+            // MySQL's text leaves out whoever only reads.
+            (Self::ReadViews, Way::Usual | Way::WithoutInstruments, Unanswered::LeftOut) => {
+                (flavor == Flavor::Mariadb).then_some(Way::StatusText)
+            }
+            _ => None,
+        }
+    }
+    /// Every way in which a server like this can be asked.
+    pub fn ways(self, flavor: Flavor, version: &str) -> Vec<Way> {
+        let lists_are_dear = InnodbLists::of(flavor, version) != InnodbLists::Cheap;
+        match self {
+            Self::Clients => vec![Way::Usual, Way::WithoutInstruments],
+            Self::ReadViews if lists_are_dear && flavor == Flavor::Mariadb => {
+                vec![Way::Usual, Way::WithoutInstruments, Way::StatusText]
+            }
+            Self::ReadViews => vec![Way::Usual, Way::WithoutInstruments],
+            _ => vec![Way::Usual],
+        }
+    }
+    /// Two of the lists have a row for each file or table. Both fit into one answer beside everything else, and the server
+    /// sends those first that took the most time.
+    pub fn most_rows(self) -> usize {
+        if matches!(self, Self::Files | Self::Tables) { 4_000 } else { usize::MAX }
     }
     pub fn database_scoped(self) -> bool {
         matches!(self, Self::Tables)
@@ -56,9 +115,11 @@ impl Kind {
     fn measurement_scope(self) -> MeasurementScope {
         if self.database_scoped() { MeasurementScope::Database } else { MeasurementScope::Server }
     }
-    pub fn query(self, flavor: Flavor, version: &str, limit: usize) -> String {
+    pub fn query(self, flavor: Flavor, version: &str, limit: usize, way: Way) -> String {
         match self {
             Self::Status => owner::global_status_query(),
+            Self::Clients => connection_clients::query(flavor, way == Way::Usual),
+            Self::ReadViews => read_views::query(InnodbLists::of(flavor, version), way.of_views()),
             Self::InnoDb => owner::innodb_query(flavor, version, limit),
             Self::Waits => format!("{WAITS_QUERY} LIMIT {limit}"),
             Self::Files => format!("{FILES_QUERY} LIMIT {limit}"),
@@ -66,6 +127,24 @@ impl Kind {
             Self::Tables => owner::TABLE_IO_QUERY.replace("LIMIT ?", &format!("LIMIT {limit}")),
             Self::Transactions => owner::transactions_query(flavor, version, limit),
         }
+    }
+    /// The row that is kept of this one, and whether the server did without the list that has the others.
+    pub fn answer(
+        self,
+        row: &Rec,
+        database: &str,
+        flavor: Flavor,
+        member: Option<&SharedResourceIdentity>,
+        way: Way,
+    ) -> Result<(Option<NativeCounterSet>, bool)> {
+        if self != Self::ReadViews {
+            return Ok((Some(self.decode(row, database, flavor, member)?), false));
+        }
+        Ok(match read_views::answer(row, way.of_views())? {
+            Answer::Holder(set) => (Some(*set), false),
+            Answer::Nobody => (None, false),
+            Answer::LeftOut => (None, true),
+        })
     }
     pub fn decode(
         self,
@@ -79,6 +158,9 @@ impl Kind {
         let mut counters = vec![];
         let id = match self {
             Self::Status => return owner::status_counter_set(row, member),
+            Self::Clients => return connection_clients::counter_set(row),
+            // It has a row only with a view, see `answer`.
+            Self::ReadViews => return Err(invalid()),
             Self::InnoDb => return innodb::counter_point(row, flavor),
             Self::Waits => {
                 let timed = row.native_text("timed")?;
@@ -225,6 +307,16 @@ impl Kind {
     }
 }
 
+impl Way {
+    fn of_views(self) -> Asked {
+        match self {
+            Self::Usual => Asked::List { with_application: true },
+            Self::WithoutInstruments => Asked::List { with_application: false },
+            Self::StatusText => Asked::Text,
+        }
+    }
+}
+
 fn validated_counter_set(
     identity: NativeIdentity,
     scope: MeasurementScope,
@@ -255,6 +347,18 @@ pub use crate::operations::{FILES_QUERY, WAITS_QUERY};
 mod tests {
     use super::*;
     use crate::reads::session::Value;
+
+    /// The names of the applications are in an instrument. A server that keeps none, or a login that may not read it, still
+    /// says who has the connections.
+    #[test]
+    fn the_list_of_the_clients_asks_for_applications_only_where_the_server_can_tell_them() {
+        for (flavor, version) in [(Flavor::Mysql, "8.4.6"), (Flavor::Mariadb, "11.8.9-MariaDB")] {
+            for (way, asks) in [(Way::Usual, true), (Way::WithoutInstruments, false)] {
+                let sql = Kind::Clients.query(flavor, version, 10, way);
+                assert_eq!(sql.contains("session_connect_attrs"), asks, "{version}: {sql}");
+            }
+        }
+    }
 
     #[test]
     fn a_transaction_without_a_known_age_keeps_everything_else() {

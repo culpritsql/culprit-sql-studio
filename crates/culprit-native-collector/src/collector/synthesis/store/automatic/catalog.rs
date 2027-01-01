@@ -4,7 +4,7 @@
 use super::*;
 use crate::collector::outbox::repository::{CaptureTx, JournalRead};
 use crate::collector::synthesis::MAX_SYNTHESIS_RETAINED_VERSIONS;
-use culprit_core::retained_synthesis::collected_evidence::needs_statements;
+use culprit_core::retained_synthesis::collected_evidence::reads_a_history;
 use culprit_evidence::original_projection::{
     catalog::{places, qualify},
     references::RefusedOriginal,
@@ -57,11 +57,15 @@ fn family(companion: Companion) -> Result<String> {
 }
 
 /// Catalogs lie under the address of their database. That doesn't prove much, so `qualify` judges each one by the rule of
-/// its engine. The texts of statements lie only under a database that nobody can mistake for another one.
+/// its engine. The texts of statements lie there only if their history says which state of the database its query IDs
+/// belong to. After a restore, another statement can have the same ID.
 fn filed_at(source: &CollectionDescription, companion: Companion) -> Result<Option<String>> {
-    let Some(database) = source.target.database() else { return Ok(None) };
-    let is_certain = companion != Companion::StatementTexts || database.incarnation.is_some();
-    if !is_certain || !source.partition_is_consistent() || !source.partition.is_qualified() {
+    if source.target.database().is_none() {
+        return Ok(None);
+    }
+    let is_certain = companion != Companion::StatementTexts
+        || source.query_history().is_some_and(|history| history.query_id_owner(&source.target).is_some());
+    if !is_certain || !source.partition_is_consistent() || !source.partition.places_database(&source.target) {
         return Ok(None);
     }
     place(source, &source.partition).map(Some)
@@ -91,13 +95,16 @@ pub(super) fn retain(
 fn belongs(
     companion: Companion,
     policy: &CatalogPolicy,
-    primary: &CollectionDescription,
+    primary: &SynthesisCapture,
     other: &CollectionDescription,
 ) -> bool {
+    let (capture, primary) = (primary, primary.source());
     match companion {
         Companion::Catalog(_) => qualify(policy, primary, other).is_some(),
+        // A history can be about the database itself, while the capture beside it names the server that counted.
         Companion::StatementTexts => {
-            needs_statements(primary) && primary.target == other.target && primary.partition == other.partition
+            let is_same_place = other.partition == SourcePartition::Target || primary.partition == other.partition;
+            primary.target == other.target && is_same_place && reads_a_history(primary, || capture.verified_original())
         }
     }
 }
@@ -110,7 +117,7 @@ pub(super) fn select(
     policy: &CatalogPolicy,
 ) -> Result<CatalogSelection> {
     let as_of = culprit_model::parse_utc_instant(primary.collected_from()).map_err(|_| locate_error!(integrity()))?;
-    let needs_statements = needs_statements(primary.source());
+    let reads_a_history = reads_a_history(primary.source(), || primary.verified_original());
     let texts = family(Companion::StatementTexts)?;
     let places = places(primary.source());
     let (mut selected, mut broken) = (Vec::new(), Vec::new());
@@ -118,7 +125,7 @@ pub(super) fn select(
     for partition in &places {
         let scope_key = place(primary.source(), partition)?;
         let missing = heads::dropped(conn, &scope_key, primary.original())?;
-        dropped |= missing.iter().any(|family| needs_statements || *family != texts);
+        dropped |= missing.iter().any(|family| reads_a_history || *family != texts);
         let mut families = std::collections::BTreeMap::<String, u32>::new();
         let listed = heads::select(conn, &scope_key, primary.original(), |hint| {
             let companion = companion(&hint.source).ok_or_else(|| locate_error!(integrity()))?;
@@ -130,7 +137,7 @@ pub(super) fn select(
         })?;
         let can_belong = |broken: &heads::BrokenHint| {
             // A capture takes its catalogs from before it, and only some captures need the texts.
-            if broken.family == texts { needs_statements } else { !broken.is_newer }
+            if broken.family == texts { reads_a_history } else { !broken.is_newer }
         };
         broken.extend(listed.broken.into_iter().filter(can_belong).map(|broken| broken.refused));
         for (hint, companion, until) in listed.entries {
@@ -138,7 +145,7 @@ pub(super) fn select(
             if is_catalog && until > as_of {
                 continue;
             }
-            if !belongs(companion, policy, primary.source(), &hint.source) {
+            if !belongs(companion, policy, primary, &hint.source) {
                 others |= is_catalog;
                 continue;
             }
@@ -181,5 +188,5 @@ pub(super) fn matches_anchor(catalog: &SynthesisCapture, anchor: &SynthesisCaptu
     // A query keeps its text as long as its entry lives, so the texts may be newer than the capture.
     (companion == Companion::StatementTexts || until <= as_of)
         && matches!(filed_at(catalog.source(), companion), Ok(Some(_)))
-        && belongs(companion, policy, anchor.source(), catalog.source())
+        && belongs(companion, policy, anchor, catalog.source())
 }

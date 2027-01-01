@@ -1,5 +1,6 @@
-use super::super::{Investigations, QueueOwners, RoundTime};
+use super::super::{Investigations, QueueOwners, RoundTime, RouteBindings};
 use super::support::{Harness, too_busy};
+use super::unasked::server;
 use crate::capture_fixtures::mssql_test_ext::DiagnosticFocusMssqlTestExt;
 use crate::collector::delivery::recovery::RecoveryStore;
 use crate::collector::diagnostics::DiagnosticPolicies;
@@ -14,7 +15,7 @@ use crate::collector::fleet::journal::FocusedStage;
 use crate::collector::fleet::schedule::Job;
 use crate::collector::fleet::schedule::Scheduler;
 use crate::collector::fleet::schedule::Work;
-use crate::collector::fleet::scheduler::{LoadCheck, Outcome, RefusedBy};
+use crate::collector::fleet::scheduler::{FocusRetry, LoadCheck, Outcome, RefusedBy};
 use crate::collector::fleet::storage::CaptureStorage;
 use crate::collector::fleet::work;
 use crate::collector::fleet::work::WorkResult;
@@ -881,7 +882,7 @@ async fn unqualified_catalog_or_refused_cost_artifact_never_enrolls_or_opens_a_f
 }
 
 /// Another read of the runtime's only target, and what it came to.
-fn sibling_read(
+pub(super) fn sibling_read(
     runtime: &Runtime,
     collection: ScheduledCollection,
     work: FleetWork,
@@ -903,6 +904,7 @@ fn sibling_read(
             unavailable_sources: vec![],
             cut_lists: vec![],
             untracked_sessions: None,
+            hidden_start: None,
             resting_definitions: None,
             capture: None,
             error_code: None,
@@ -911,6 +913,7 @@ fn sibling_read(
             gap: None,
             refused_followup: None,
             followup_delay_ms: None,
+            past_load: false,
             times: Default::default(),
         },
         source: None,
@@ -1009,6 +1012,53 @@ async fn a_failed_poll_ends_the_route_only_when_another_server_may_answer_now() 
         failed_poll(&mut runtime, stopped, code, found.clone()).await;
         let found = found.is_some();
         assert_eq!(runtime.investigations.bindings.get(&target).is_some(), stays, "{stopped:?} {code:?} {found}");
+    }
+}
+
+/// A regular read can finish while a question waits for its turn. It doesn't know the sessions, so it can't lead to one of
+/// them, and the incident would say that its server has gone.
+#[tokio::test]
+async fn a_queued_question_is_still_answered_after_a_regular_read_of_the_same_server() {
+    // After a change of the role, nobody knows whether the session is still there. On another server it never was.
+    for (same_role, same_server) in [(true, true), (false, true), (true, false)] {
+        let mut runtime = super::chain::statements::both_questions().await;
+        assert!(runtime.enroll().await);
+        let target = runtime.fixture.inventory.targets[0].id.clone();
+        let binding = runtime.investigations.bindings.get(&target).unwrap();
+        let (mut read, revision) = (binding.source.clone(), binding.revision.clone());
+        let was_writable = read.source_read_context().unwrap().database_writable.unwrap();
+        read.source = "mssql-cleanup".into();
+        if !same_server {
+            read.partition = server("another", Some("2020-01-01T00:00:00Z".into()));
+        }
+        read.observation = SourceObservation::Snapshot {
+            snapshot: StateSnapshotDescription {
+                dataset: SnapshotDataset::Cleanup,
+                records: 0,
+                observed_from: "2020-01-01T12:01:00.100Z".into(),
+                observed_until: "2020-01-01T12:01:00.300Z".into(),
+                sources: vec![StateSourceCoverage::collected("fixture-transactions".into(), 0)],
+            },
+            header: Some(SnapshotCaptureHeader::LocalResource {
+                database_writable: was_writable == same_role,
+                shared_with: None,
+            }),
+            scope: None,
+        };
+        assert!(RouteBindings::accepts_source(&read), "it could take the place of the poll");
+        let cleanup = ScheduledCollection::Snapshot { dataset: SnapshotDataset::Cleanup };
+        let (job, mut result) = sibling_read(&runtime, cleanup, FleetWork::Capture, CollectionStatus::Complete);
+        result.source = Some(read);
+        let outbox = &mut runtime.fixture.outbox;
+        runtime.investigations.completed_baseline(&job, &result, Some(&revision), outbox).await.unwrap();
+        let job = runtime.take_focus().await;
+        // This server only plays a read that fails, and nobody asks one that isn't there any more.
+        runtime.fixture.backend.focus_failure = Some(CollectionStop::TimedOut);
+        let outcome = runtime.execute(&job).await.outcome;
+        let was_asked = !matches!(outcome, Outcome::FocusedRetry { reason: FocusRetry::Withheld, .. });
+        assert_eq!(was_asked, same_role && same_server, "same role {same_role}, same server {same_server}");
+        let bound = &runtime.investigations.bindings.get(&target).unwrap().source;
+        assert_eq!(bound.observation.activity().is_some(), was_asked, "{}", bound.source);
     }
 }
 

@@ -18,9 +18,8 @@ use culprit_model::{
 use culprit_postgres_knowledge::diagnostic_signal::PostgresDiagnosticSignal;
 use culprit_postgres_knowledge::{
     retention::{RetentionCoverage, RetentionSnapshot, RetentionSourceCoverage},
-    transaction_metadata::{
-        POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresAnswer, PostgresSlruKind, PostgresTransactionMetadata,
-    },
+    source_question::PostgresAnswer,
+    transaction_metadata::{POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresSlruKind, PostgresTransactionMetadata},
 };
 use culprit_postgres_portable::capture::PostgresDataset;
 use culprit_postgres_portable::capture::PostgresQuestion;
@@ -62,7 +61,7 @@ pub(super) fn exported(
         DiagnosticEvidenceRef::from_export(source, &digest(sequence.to_string().as_bytes()), &row, 0).unwrap();
     (row, reference)
 }
-fn parent(at: &str) -> (CollectionDescription, ActivityObservation) {
+pub(super) fn parent(at: &str) -> (CollectionDescription, ActivityObservation) {
     let mut actor = cache(Some(0), Some(false)).actor;
     let request = actor.key.request.as_ref().unwrap();
     actor.statement_identity = Some(culprit_postgres_knowledge::family::activity::statement_identity(
@@ -349,7 +348,7 @@ pub(super) fn continuation(
 }
 /// One poll without the wait says nothing, so the polls before it saw nobody wait for a quarter of an hour either.
 pub(super) fn recover_after_quiet_minutes(trial: &Trial, episode: DiagnosticEpisode, at: &str) -> DiagnosticEpisode {
-    let mut watch = trial.checkpoint.watch.clone().unwrap();
+    let mut watch = trial.checkpoint.watches.of(&episode.scope.partition).unwrap().clone();
     watch.reached.polls += 16;
     watch.reached.covered_ms = Counter::new(watch.reached.covered_ms.get() + 16 * 60_000);
     let (mut source, _) = parent(at);
@@ -363,7 +362,7 @@ pub(super) fn recover_after_quiet_minutes(trial: &Trial, episode: DiagnosticEpis
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: episode.scope.target.clone(),
         input: episode.latest.capture_ref(),
-        watch: Some(watch),
+        watches: watch.into(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![episode.clone()],

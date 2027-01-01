@@ -2,12 +2,12 @@
 pub mod focus;
 pub mod reads;
 pub mod snapshot;
-use super::{asked_texts::AskedTexts, participant::RequestObservation};
+use super::{asked_texts::AskedTexts, participant::RequestObservation, works_there};
 use crate::activity::reads::held::blocking::RecordedWork;
 use crate::row::{NativeRow, boolean, invalid_data, signed_integer, text};
 use culprit_model::identity::FocusedRequestMembership;
 use culprit_model::{
-    ActivityScopeBasis, Error, MeasurementScope, NativeIdentity, Result, SharedResourceIdentity,
+    Error, MeasurementScope, NativeIdentity, Result, SharedResourceIdentity,
     native_counters::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet},
     plan::digest,
     policy_values::SignalScope,
@@ -20,7 +20,8 @@ pub mod report;
 
 pub struct CompilerLookup {
     pub origin: NativeRequestOrigin,
-    pub epoch: String,
+    /// `None` if the server hid it from the poll.
+    pub epoch: Option<String>,
     pub query_hash: Option<String>,
     pub shared: Option<(SharedResourceIdentity, SourcePartition)>,
     /// What the poll had recorded of everybody who waited to compile. `None` if nobody asks for their texts.
@@ -102,7 +103,7 @@ impl<Request: CompilationWaitRequest> CompilerWaiterObservation<Request> {
         canonical_time(&self.observed_at).is_ok()
             && self.request.is_valid()
             && self.request.key().request.is_some()
-            && self.request.scope() == ActivityScopeBasis::RequestDatabase
+            && works_there(self.request.scope())
             && self.request.waiting_for_compilation()
     }
 
@@ -338,10 +339,6 @@ pub fn decode_gateways<'a>(rows: impl IntoIterator<Item = &'a NativeRow>) -> Res
         return Err(invalid_data());
     }
     Ok(samples)
-}
-
-pub const fn gateways_available(major: Option<u32>, azure_database: bool) -> bool {
-    matches!(major, Some(13..)) || azure_database
 }
 
 /// Focused compiler-admission snapshots carry one record per gateway plus the observed waiter when present.

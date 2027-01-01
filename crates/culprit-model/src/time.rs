@@ -426,7 +426,7 @@ pub fn is_canonical_utc_instant(value: &str) -> bool {
 }
 
 /// Local acquisition bounds qualify observation clocks, never native event times or an atomic source snapshot.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ObservationBounds {
     from: DateTime<Utc>,
     until: DateTime<Utc>,
@@ -781,6 +781,15 @@ mod tests {
         let span = ObservationBounds::new("2026-11-17T06:00:00.000000001Z", "2026-11-17T06:00:00.000000002Z").unwrap();
         assert!(span.has_positive_duration());
         assert!(ObservationBounds::new("2026-11-17T06:00:00.0000000001Z", "2026-11-17T06:00:01Z").is_none());
+    }
+
+    #[test]
+    fn a_time_belongs_to_a_read_from_its_start_to_its_end() {
+        let at = |second: u8| format!("2026-11-17T06:00:0{second}Z");
+        let read = ObservationBounds::new(&at(1), &at(3)).unwrap();
+        assert!(read.contains(&at(1)) && read.contains(&at(3)));
+        assert!(!read.contains(&at(0)) && !read.contains(&at(4)));
+        assert!(ObservationBounds::new(&at(3), &at(1)).is_none(), "a read that ends before it starts");
     }
 
     #[test]

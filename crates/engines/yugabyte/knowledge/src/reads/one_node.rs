@@ -69,6 +69,9 @@ impl<R: NoticeRead> QueryRead for OneNode<'_, R> {
     fn connection_ended(&self) -> bool {
         self.reader.connection_ended()
     }
+    async fn server_version(&mut self) -> Result<Option<String>> {
+        self.reader.server_version().await
+    }
     async fn query(&mut self, sql: &str, row_limit: usize) -> Result<Vec<Row>> {
         self.admit().await?;
         self.unanswered = true;

@@ -30,6 +30,7 @@ impl FocusIntent for DiagnosticInvestigationIntent {
             DiagnosticFocus::SourceRead { focus } => {
                 episode.source_reads.get_focus(focus).is_some_and(|stage| stage.records_outcome(outcome))
             }
+            DiagnosticFocus::RecordedExecution { .. } => outcome.captured().is_none() || episode.recorded_run.is_some(),
             _ => true,
         }
     }

@@ -11,6 +11,7 @@ fn thread(database: Option<&str>) -> MysqlSessionContext {
         last_statement_ms: None,
         unseen_owners: Default::default(),
         unnamed_waiters: None,
+        waiters: None,
     }
 }
 

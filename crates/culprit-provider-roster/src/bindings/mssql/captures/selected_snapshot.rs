@@ -5,8 +5,8 @@ use culprit_model::StateSourceCoverage;
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::serialization::{JsonSizeError, json_size};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::row::invalid_data;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionBudget, NativeReadContext};
 
 pub(super) fn selected_target(request: &CollectionRequest, dataset: MssqlDataset) -> Result<&MssqlFact> {
@@ -48,6 +48,7 @@ pub(super) fn selected_observation(
             super::operational::native_sample(&description.source, point).map(TelemetryRecord::Operational)
         })
         .collect::<Result<_>>()?;
+    drop(selected);
     Ok(FrozenObservation { description, records })
 }
 

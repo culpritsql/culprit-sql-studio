@@ -74,7 +74,7 @@ fn decoder_keeps_last_bigints_exact_and_never_derives_total_cpu_from_phases() {
         ],
     );
     let native = Compilation::decode(&row).unwrap();
-    let observation = native.observation();
+    let observation = native.observation(&culprit_protocol::QueryIdGeneration::InTarget);
     assert_eq!(observation.timings.last_duration_us, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(observation.timings.binding.last_cpu_us, Some(Counter::new(i64::MAX as u64)));
     assert_eq!(observation.timings.optimization.average_cpu_us, Some(0.0));
@@ -102,14 +102,16 @@ fn unavailable_stages_do_not_replace_real_zero_or_discard_independent_supported_
         "last_optimize_cpu_time",
     ];
     let row = replace(&compilation_row(), &fields.map(|key| (key, Val::Null)));
-    let native = Compilation::decode(&row).unwrap().observation();
+    let native = Compilation::decode(&row).unwrap().observation(&culprit_protocol::QueryIdGeneration::InTarget);
     assert_eq!(native.timings.binding, MssqlCompilationStage::default());
     assert_eq!(native.timings.optimization.average_cpu_us, None);
     assert_eq!(native.timings.optimization.last_cpu_us, None);
     assert_eq!(native.timings.optimization.average_duration_us, Some(1000.25));
     assert_eq!(native.timings.last_duration_us, Some(Counter::new(4300)));
     for (field, value) in [("avg_bind_duration", Val::Float(0.0)), ("last_bind_cpu_time", Val::Int(0))] {
-        let observed = Compilation::decode(&replace(&row, &[(field, value)])).unwrap().observation();
+        let observed = Compilation::decode(&replace(&row, &[(field, value)]))
+            .unwrap()
+            .observation(&culprit_protocol::QueryIdGeneration::InTarget);
         assert!(observed.is_valid());
         assert!(
             observed.timings.binding.average_duration_us == Some(0.0)

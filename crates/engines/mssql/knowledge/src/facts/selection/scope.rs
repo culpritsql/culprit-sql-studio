@@ -32,20 +32,20 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
         };
         match self {
             Self::BlockingStatementsScope { result } => {
-                target.database().is_some()
+                result.focus.target == *target
                     && qualified()
                     && result.focus.matches_target_partition(source)
                     && self.snapshot_scope_covers_request(snapshot)
             }
             Self::FocusedRequestMemoryScope { result } => {
-                target.database().is_some()
+                result.focus.target == *target
                     && qualified()
                     && result.focus.matches_target_partition(source)
                     && self.snapshot_scope_covers_request(snapshot)
             }
-            Self::PageWaitTargetsScope { database_writable, original_activity } => {
+            Self::PageWaitTargetsScope { database_writable, .. } => {
                 self.snapshot_scope_covers_request(snapshot)
-                    && (target.database().is_some() || (database_writable.is_none() && original_activity.is_none()))
+                    && (target.database().is_some() || database_writable.is_none())
                     && (qualified() || snapshot.sources.iter().all(incomplete))
             }
             Self::PageTaskHoldersScope { focus, .. } => followup(&focus.participant, &focus.page),
@@ -84,7 +84,7 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
                 SnapshotSelectionFocus::RequestAmongOthers { focus: original, others },
             ) => {
                 partition.is_none()
-                    && *subject == CollectionSubject::Database
+                    && original.was_seen_in(subject)
                     && &result.focus == original.as_ref()
                     && &result.asked == others
                     && result.is_valid()
@@ -96,7 +96,7 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
                 | SnapshotSelectionFocus::RequestAmongOthers { focus: original, .. },
             ) => {
                 partition.is_none()
-                    && *subject == CollectionSubject::Database
+                    && original.was_seen_in(subject)
                     && &result.focus == original.as_ref()
                     && result.answers(focus.others())
                     && original.matches_target_partition(source)
@@ -141,19 +141,12 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
     where
         RequestPoint<N, L>: PartialEq,
     {
-        if *subject != CollectionSubject::Database {
+        if !selected.can_be_asked_of(subject) {
             return false;
         }
         match (self, selected) {
             (Self::PageTaskHoldersScope { focus, .. }, Self::PageTaskHoldersSelection(selected)) => focus == selected,
             (Self::PageWaitWritersScope { focus, .. }, Self::PageWaitWritersSelection(selected)) => focus == selected,
-            (Self::TableMemoryScope { target, .. }, Self::TableMemorySelection(selected)) => target == selected,
-            (Self::ColumnstoreRowgroupsScope { target, .. }, Self::ColumnstoreRowgroupsSelection(selected)) => {
-                target == selected
-            }
-            (Self::FullTextPopulationsScope { target, .. }, Self::FullTextPopulationsSelection(selected)) => {
-                target == selected
-            }
             (Self::CacheEntryMemoryScope { focus }, Self::CacheEntryMemorySelection(selected)) => focus == selected,
             (
                 Self::PageWaitTargetsScope { original_activity, database_writable },
@@ -165,7 +158,7 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
                         .read_context(target, partition, *database_writable)
                         .matches_earlier_scope(original_context)
             }
-            _ => false,
+            _ => self.answers_selection(selected),
         }
     }
 

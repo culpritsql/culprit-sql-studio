@@ -29,11 +29,11 @@ from boundary_portable import (
 from boundary_driver_reads import verify_driver_reads
 from boundary_pgwire import verify_pgwire_drivers
 from boundary_rust import (
-    ATTR, BRACES, BRACKETS, DECL, FOLLOWING_ATTRIBUTE, MOD, PARENTHESES, PATH, PATH_ATTR, RUST_TOKENS, TEST_ATTR, USE,
+    ATTR, BRACES, BRACKETS, DECL, FOLLOWING_ATTRIBUTE, FOR_UNIT_TESTS, MOD, PARENTHESES, PATH, PATH_ATTR, RUST_TOKENS, USE,
     INHERENT_IMPL, RUST_FUNCTION, TYPE_ALIAS, alias_type, function_params_end, location, return_type, type_boundary,
     RustNames, RustSources, RustText, after_balanced, blank_ranges, cfg_without_tests, comma_separated, containing_block,
     import_paths, item_end, manifest_site, mask_tokens, module_surface, modules_in_file,
-    path_parts, production_source, rust_ascii_string, rust_string_literals, without_doc_attributes,
+    path_parts, production_source, rust_ascii_string, rust_string_literals, test_only_ranges, without_doc_attributes,
 )
 from boundary_sentences import verify_stored_sentences
 from boundary_test_home import verify_test_workspaces
@@ -2586,7 +2586,7 @@ DROPPED_READS = {
     # The note says that the deadlock is undated, or may be older than the window.
     "crates/engines/mysql/knowledge/src/reads/acquire/deadlocks.rs": 2,
     # The process list also counts Culprit's sessions, and the summary says which part of a sample is missing.
-    "crates/engines/mysql/knowledge/src/reads/acquire/pressure.rs": 4,
+    "crates/engines/mysql/knowledge/src/reads/acquire/pressure.rs": 3,
     # The reason why there are no plans says that the statement history couldn't be checked.
     "crates/engines/mysql/knowledge/src/reads/acquire/workload.rs": 1,
     # Not a read: a stop that nobody confirmed in time counts as unconfirmed.
@@ -2669,7 +2669,7 @@ class RustWithoutUnitTests(RustSources):
     def read(self, path):
         if path not in self._text:
             masked = mask_tokens(self.saved(path))
-            code = blank_ranges(masked, _unit_test_only_ranges(masked))
+            code = blank_ranges(masked, test_only_ranges(masked, FOR_UNIT_TESTS))
             self._text[path] = RustText(code, code)
         return self._text[path]
 
@@ -3300,51 +3300,6 @@ def verify_no_global_language_state(root, rust):
                 )
 
 
-def _cfg_without_unit_tests(expr):
-    """Evaluate cfg predicates keeping feature = "test-support" active and excluding only #[cfg(test)]."""
-    expr = expr.strip()
-    if expr == "test":
-        return False
-    group = re.fullmatch(r"(any|all|not)\s*\((.*)\)", expr, re.S)
-    if not group:
-        return None
-    values = [_cfg_without_unit_tests(arg) for _, arg in comma_separated(group[2]) if arg.strip()]
-    if group[1] == "not":
-        return not values[0] if len(values) == 1 and values[0] is not None else None
-    decisive = group[1] == "any"
-    if decisive in values:
-        return decisive
-    return None if None in values else not decisive
-
-
-def _unit_test_only_ranges(body):
-    if "test" not in body or "#" not in body:
-        return []
-    syntax = mask_tokens(body, literals=True)
-    excluded = []
-    skip_to = 0
-    for attr in ATTR.finditer(syntax):
-        if attr.start() < skip_to:
-            continue
-        end = after_balanced(syntax, attr.end(), BRACKETS, "[")
-        contents = body[attr.end():end - 1].strip()
-        cfg = re.fullmatch(r"cfg\s*\((.*)\)", contents, re.S)
-        if not TEST_ATTR.fullmatch(contents) and not (cfg and _cfg_without_unit_tests(cfg[1]) is False):
-            continue
-        if attr[1]:
-            start, end = containing_block(syntax, attr.start())
-            if start:
-                end -= 1
-        else:
-            start = attr.start()
-            while other := FOLLOWING_ATTRIBUTE.match(syntax, end):
-                end = after_balanced(syntax, other.end(), BRACKETS, "[")
-            end = item_end(syntax, end)
-        excluded.append((start, end))
-        skip_to = end
-    return excluded
-
-
 def _load_collector_host_modules(lib):
     """Load every non-unit-test Host or binding module, including feature-gated and #[path] targets."""
     if not lib.is_file():
@@ -3359,7 +3314,7 @@ def _load_collector_host_modules(lib):
         visited.add(key)
         raw = path.read_text()
         masked = mask_tokens(raw)
-        code = blank_ranges(masked, _unit_test_only_ranges(masked))
+        code = blank_ranges(masked, test_only_ranges(masked, FOR_UNIT_TESTS))
         group = list(modules_in_file(path, module_name, code, mask_tokens(code, literals=True)))
         for mod in group:
             loaded.append((path, code, mod))
@@ -3846,8 +3801,8 @@ def verify_mysql_native_ownership(root, rust):
         r"MysqlSessionContext|MysqlStatusReading|MysqlConnectionRefusalInterval|MysqlEventsMetadata|"
         r"MysqlEventsSnapshot|MysqlDigestReading|MysqlDigestRegression|MysqlQuestion|MysqlPrerequisite|"
         r"MysqlAnswer|MetadataLockContextAnswer|MysqlDataset|MariadbThreadGroup|MysqlPurgedGtids|"
-        r"MemberLogAnswer|GroupMemberLo(?:g|ss)|ReplicationMember(?:Reading|Identity|Interval|Counters|Condition)|"
-        r"(?:Galera|GroupReplication)(?:Report|Origin))\b"
+        r"MemberLogAnswer|ReplicaWriters(?:Answer)?|Conflict(?:Losers?|LosersAnswer|Trace)|GroupMemberLo(?:g|ss)|ReplicationMember(?:Reading|Identity|Interval|Counters|Condition)|"
+        r"ApplicationNames|ConnectionClients?|ConnectionsInUse|MostConnections|ReadViewHolder|PurgeHolder|(?:Galera|GroupReplication)(?:Report|Origin))\b"
     )
     catalog_projections = re.compile(r"\bfn\s+(?:apply_(?:mysql_)?mixed_collations|(?:mysql_)?delete_rule|(?:mysql_)?index_key_part)\s*\(")
     own_reports = re.compile(r'"view\.(?:galera|group_replication|runtime_distributions|session_memory)\.')
@@ -3869,7 +3824,7 @@ def verify_mysql_native_ownership(root, rust):
             if match := re.search(r"FROM performance_schema\.events_stages_current|"
                                   r"OCTET_LENGTH\(e\.SQL_TEXT\) <= \?|"
                                   r"JOIN performance_schema\.events_transactions_current tx ON tx\.THREAD_ID=m\.OWNER_THREAD_ID|"
-                                  r"FROM information_schema\.THREAD_POOL_GROUPS WHERE GROUP_ID", code):
+                                  r"FROM information_schema\.THREAD_POOL_GROUPS\s+(?:WHERE|ORDER)", code):
                 raise RuntimeError(location(path.relative_to(root), code, match.start(),
                                             "MySQL native read SQL belongs to Knowledge"))
 
@@ -4524,10 +4479,14 @@ def verify_engine_fact_catalogs(root, rust):
 
 
 # Current wire types have one declaration. Core and engine adapters may import the owners' types.
-NATIVE_FAILURE_BATCHES = {
-    "MssqlExtendedEventsSnapshot": ("engines/mssql/knowledge", "MssqlExtendedEventObservation"),
-    "MysqlErrorLogSnapshot": ("engines/mysql/knowledge", "MysqlErrorLogObservation"),
-    "PostgresLogFailuresSnapshot": ("engines/postgres/knowledge", "PostgresLogFailureObservation"),
+# An alias binds a shared type to what its owner puts into it.
+NATIVE_FAILURE_BATCH = "culprit_model::native_failures::NativeFailureBatch"
+NATIVE_FAILURE_ALIASES = {
+    "MssqlExtendedEventsSnapshot": ("engines/mssql/knowledge", NATIVE_FAILURE_BATCH, "MssqlExtendedEventObservation"),
+    "MysqlErrorLogSnapshot": ("engines/mysql/knowledge", NATIVE_FAILURE_BATCH, "MysqlErrorLogObservation"),
+    "PostgresLogFailuresSnapshot": ("engines/postgres/knowledge", NATIVE_FAILURE_BATCH, "PostgresLogFailureObservation"),
+    "PostgresLogFailureObservation": (
+        "engines/postgres/knowledge", "family_knowledge::server_log::LogFailure", "PostgresLogDeadlock"),
 }
 
 
@@ -4550,7 +4509,7 @@ CAPTURE_TYPE_OWNERS = {
     "MysqlErrorLogObservation": "engines/mysql/knowledge",
     "NativeFailureBatch": "culprit-model",
     "MssqlExtendedEventObservation": "engines/mssql/portable",
-    "PostgresLogFailureObservation": "engines/postgres/knowledge",
+    "LogFailure": "engines/postgres-family/knowledge",
     "MariadbGaleraPoint": "engines/mysql/knowledge",
     "MariadbGaleraMetadata": "engines/mysql/knowledge",
     "ClusterHealth": "engines/mysql/knowledge",
@@ -4674,13 +4633,13 @@ def verify_capture_registrations(root, rust):
 
 def verify_capture_type_ownership(root, rust):
     crates = root / "crates"
-    verify_type_declarations(root, rust, crates, CAPTURE_TYPE_OWNERS, NATIVE_FAILURE_BATCHES)
+    verify_type_declarations(root, rust, crates, CAPTURE_TYPE_OWNERS, NATIVE_FAILURE_ALIASES)
     verify_type_declarations(root, rust, crates / "engines/mysql", MYSQL_PRODUCT_TYPES)
 
 
-def verify_type_declarations(root, rust, scope, owners, batches=None):
-    batches = batches or {}
-    owners = owners | {name: owner for name, (owner, _) in batches.items()}
+def verify_type_declarations(root, rust, scope, owners, aliases=None):
+    aliases = aliases or {}
+    owners = owners | {name: owner for name, (owner, _, _) in aliases.items()}
     pattern = re.compile(r"\b(struct|enum|type|union)\s+(?:r#)?(" + "|".join(owners) + r")\b")
     declared = set()
     for path, code in rust.under(root / "crates"):
@@ -4689,18 +4648,17 @@ def verify_type_declarations(root, rust, scope, owners, batches=None):
         for match in pattern.finditer(mask_tokens(code, literals=True)):
             name = match[2]
             owner = owners[name]
-            if name in batches:
-                event = batches[name][1]
-                target = rf"\s*=\s*culprit_model\s*::\s*native_failures\s*::\s*NativeFailureBatch\s*<\s*{event}\s*>\s*;"
+            is_alias = name in aliases
+            if (not path.is_relative_to(root / "crates" / owner / "src") or name in declared
+                    or not is_alias and match[1] not in {"struct", "enum"}):
+                raise RuntimeError(location(path.relative_to(root), code, match.start(),
+                                            f"{name} must be declared once in {owner}"))
+            if is_alias:
+                _, shared, own = aliases[name]
+                target = r"\s*=\s*" + r"\s*::\s*".join(shared.split("::")) + rf"\s*<\s*{own}\s*>\s*;"
                 if match[1] != "type" or not re.match(target, match.string[match.end():]):
                     raise RuntimeError(location(path.relative_to(root), code, match.start(),
-                                                f"{name} must bind the native failure batch to {event}"))
-            elif match[1] not in {"struct", "enum"}:
-                raise RuntimeError(location(path.relative_to(root), code, match.start(),
-                                            f"{name} must be declared once in {owner}"))
-            if not path.is_relative_to(root / "crates" / owner / "src") or name in declared:
-                raise RuntimeError(location(path.relative_to(root), code, match.start(),
-                                            f"{name} must be declared once in {owner}"))
+                                                f"{name} must bind {shared} to {own}"))
             declared.add(name)
     if rust.strict and (missing := owners.keys() - declared):
         raise RuntimeError(f"missing production declarations: {', '.join(sorted(missing))}")

@@ -6,7 +6,7 @@ use crate::{
 };
 use culprit_mysql_knowledge::activity::MysqlActivityPoint;
 #[cfg(test)]
-use culprit_mysql_knowledge::reads::capture::profile::measured;
+use culprit_mysql_knowledge::reads::capture::profile::Approved;
 use culprit_protocol::connection::ConnectionSpec;
 #[cfg(test)]
 use culprit_protocol::{CollectionReadFields, SourcePartition};
@@ -31,6 +31,7 @@ pub(in crate::telemetry) fn connector() -> Arc<Connector> {
 pub(in crate::telemetry) fn context(at: &str, server: u64) -> Result<Vec<Rec>> {
     Ok(vec![Rec::from_values(vec![
         ("database_name", "shop".into()),
+        ("names_case", 0u64.into()),
         ("server_id", server.into()),
         ("server_name", "fixture".into()),
         ("connection_id", 7u64.into()),
@@ -80,7 +81,7 @@ fn reader(after: Result<Vec<Rec>>) -> ActivityReader<Read> {
 async fn a_quiet_poll_asks_nothing_optional_and_paging_asks_nothing_at_all() {
     let mut reader = reader(context("2020-01-01T06:00:00.200000Z", 1));
     let frame = observe_frame(&mut reader).await;
-    assert_eq!(reader.query_count(), 17, "includes PREPARE, EXECUTE and all seven native setup phases");
+    assert_eq!(reader.query_count(), 16, "includes PREPARE, EXECUTE and all seven native setup phases");
     assert!(frame.snapshot.coverage.complete_scope);
     assert_eq!(frame.snapshot.database_writable, Some(true));
     assert!(matches!(&frame.context.partition, SourcePartition::InstanceLocal { member:Some(member),epoch:Some(_) }
@@ -95,7 +96,7 @@ async fn a_quiet_poll_asks_nothing_optional_and_paging_asks_nothing_at_all() {
         CollectionReadFields::Page { records, next_cursor: None } if records.len() == 2
     ));
     assert!(reader.verify().await.unwrap());
-    assert_eq!(reader.query_count(), 17, "verification uses frozen before/after evidence");
+    assert_eq!(reader.query_count(), 16, "verification uses frozen before/after evidence");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 #[cfg(test)]
@@ -148,7 +149,7 @@ async fn a_missing_native_member_retains_partial_activity_and_never_supplies_an_
     let coverage = &capture.snapshot.coverage;
     assert_eq!(coverage.state, culprit_model::SourceState::Partial);
     assert!(!coverage.complete_scope);
-    assert_eq!(reader.query_count(), 17);
+    assert_eq!(reader.query_count(), 16);
     assert!(capture.context.is_valid());
 }
 
@@ -162,7 +163,7 @@ async fn a_changed_native_member_withholds_the_whole_original_frame() {
     let error = reader.observe().await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert!(reader.verified.is_none());
-    assert_eq!(reader.query_count(), 17);
+    assert_eq!(reader.query_count(), 16);
 }
 
 #[cfg(test)]
@@ -181,7 +182,7 @@ async fn baseline_member_projection_respects_native_mariadb_variable_versions_in
             )])]);
         }
         let capture = observe_frame(&mut reader).await;
-        assert_eq!(reader.query_count(), 17);
+        assert_eq!(reader.query_count(), 16);
         assert_eq!(capture.snapshot.coverage.complete_scope, member.is_some());
         let projections =
             reader.io.queries.iter().filter(|(sql, _, _)| sql.contains(" AS native_member")).collect::<Vec<_>>();
@@ -259,12 +260,30 @@ fn admitted(reader: &mut ActivityReader<Read>) {
     let guard = NativeProfileGuard::new(Arc::new(Approval {
         active: Arc::new(AtomicBool::new(true)),
         allows_context: |context: &NativeReadContext| {
-            context.has_qualified_local_owner() && context.database_writable == Some(true)
+            context.has_qualified_local_owner() && context.database_writable.is_some()
         },
     }));
     reader.connector = Arc::new(
-        reader.connector.with_profile(NativeProfile::builtin(guard, || Ok(true)).approved_for(measured::EVERY)),
+        reader.connector.with_profile(NativeProfile::builtin(guard, || Ok(true)).approved_for(Approved::EVERY)),
     );
+}
+
+/// Most replicas take no writes, and an Aurora reader says it only in the second setting.
+#[cfg(test)]
+#[tokio::test]
+async fn the_approved_poll_answers_on_a_server_that_takes_no_writes_and_says_so() {
+    for setting in ["read_only", "innodb_read_only"] {
+        let mut reader = reader(context("2020-01-01T06:00:00.200000Z", 1));
+        for index in [0, 5] {
+            let row = reader.io.replies[index].as_mut().unwrap().remove(0);
+            reader.io.replies[index] = Ok(vec![row.with_fields(&[(setting, 1u64.into())])]);
+        }
+        admitted(&mut reader);
+        let frame = observe_frame(&mut reader).await;
+        assert_eq!((frame.rows.len(), frame.snapshot.database_writable), (2, Some(false)), "{setting}");
+        assert!(frame.snapshot.coverage.complete_scope && reader.verify().await.unwrap());
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
 }
 
 #[cfg(test)]
@@ -287,14 +306,14 @@ async fn source_owned_baseline_admission_binds_both_supported_native_members_and
         assert!(frame.context.has_qualified_local_owner());
         assert!(frame.snapshot.coverage.complete_scope);
         assert!(reader.verify().await.unwrap());
-        assert_eq!(reader.query_count(), 17);
+        assert_eq!(reader.query_count(), 16);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
 #[cfg(test)]
 #[tokio::test]
-async fn builtin_baseline_refuses_missing_member_unsupported_version_or_unvalidated_replica_before_population() {
-    for case in ["missing-member", "unsupported-version", "readonly", "missing-role"] {
+async fn builtin_baseline_refuses_a_missing_member_an_unsupported_version_or_an_unknown_role_before_population() {
+    for case in ["missing-member", "unsupported-version", "missing-role"] {
         let mut reader = reader(context("2020-01-01T06:00:00.200000Z", 1));
         if case == "missing-member" {
             reader.io.replies[1] =
@@ -302,7 +321,6 @@ async fn builtin_baseline_refuses_missing_member_unsupported_version_or_unvalida
         } else {
             let (field, value) = match case {
                 "unsupported-version" => ("version", "5.7.44".into()),
-                "readonly" => ("read_only", 1u64.into()),
                 "missing-role" => ("read_only", crate::rows::Value::Null),
                 _ => unreachable!(),
             };
@@ -324,28 +342,18 @@ async fn builtin_baseline_refuses_missing_member_unsupported_version_or_unvalida
 #[cfg(test)]
 #[tokio::test]
 async fn a_poll_that_the_server_can_not_answer_says_why_and_reads_no_session() {
-    use culprit_model::error::SourceRefusal;
     use culprit_mysql_knowledge::reads::native::metadata::no_performance_schema;
-    // The reply of the server that says it, and what it says there.
-    for (index, field, value, reason) in [
-        (0, "performance_schema", 0u64, no_performance_schema()),
-        (0, "read_only", 1, SourceRefusal::ReadOnly),
-        (0, "innodb_read_only", 1, SourceRefusal::ReadOnly),
-    ] {
-        let mut reader = reader(context("2020-01-01T06:00:00.200000Z", 1));
-        let row = reader.io.replies[index].as_mut().unwrap().remove(0);
-        reader.io.replies[index] = Ok(vec![row.with_fields(&[(field, value.into())])]);
-        if field == "performance_schema" {
-            // Then nobody asks when the server started.
-            reader.io.replies.remove(1);
-        }
-        admitted(&mut reader);
-        let refused = reader.observe().await.err().unwrap();
-        assert_eq!(refused.diagnostic().and_then(|diagnostic| diagnostic.refusal.as_ref()), Some(&reason));
-        assert_eq!(CollectionStop::from_error(&refused), CollectionStop::SourceUnavailable, "only this read rests");
-        assert!(reader.io.queries.iter().all(|(sql, _, _)| !sql.contains("FROM performance_schema.threads")));
-        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    }
+    let mut reader = reader(context("2020-01-01T06:00:00.200000Z", 1));
+    let row = reader.io.replies[0].as_mut().unwrap().remove(0);
+    reader.io.replies[0] = Ok(vec![row.with_fields(&[("performance_schema", 0u64.into())])]);
+    // Then nobody asks when the server started.
+    reader.io.replies.remove(1);
+    admitted(&mut reader);
+    let refused = reader.observe().await.err().unwrap();
+    assert_eq!(refused.diagnostic().and_then(|diagnostic| diagnostic.refusal.as_ref()), Some(&no_performance_schema()));
+    assert_eq!(CollectionStop::from_error(&refused), CollectionStop::SourceUnavailable, "only this read rests");
+    assert!(reader.io.queries.iter().all(|(sql, _, _)| !sql.contains("FROM performance_schema.threads")));
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
 #[cfg(test)]

@@ -2,4 +2,8 @@
 import type { PostgresErrorReading } from "./PostgresErrorReading";
 import type { PostgresReplicationError } from "./PostgresReplicationError";
 
-export type PostgresErrorInterval = { error: PostgresReplicationError, member: string, subject: string, reset_at: string, before: PostgresErrorReading, after: PostgresErrorReading, };
+export type PostgresErrorInterval = { error: PostgresReplicationError, member: string, subject: string, 
+/**
+ * `None` if nobody had reset the counter at either reading.
+ */
+reset_at: string | null, before: PostgresErrorReading, after: PostgresErrorReading, };

@@ -31,13 +31,13 @@ pub(super) fn holder_lookup(captured: &PagePopulationRead) -> HolderLookup {
     let page = &captured.snapshot.observations[0];
     HolderLookup {
         origin: origin(captured),
-        epoch: captured.context.partition.native_epoch().unwrap().to_owned(),
+        epoch: Some(captured.context.partition.native_epoch().unwrap().to_owned()),
         query_hash: page.request.query_hash.clone(),
         participant_wait_type: page.request.wait.as_ref().and_then(|wait| wait.native_type.clone()),
         key: page.key().unwrap(),
         address: page.observed_address.unwrap(),
         task: page.task_wait.clone().unwrap(),
-        target: page.target.clone().unwrap(),
+        target: Some(page.target.clone().unwrap()),
         original_observed_until: page.observed_until.clone(),
     }
 }
@@ -97,7 +97,7 @@ async fn optional_sql_permission_and_size_failures_preserve_native_actor_and_dis
         };
         let mut source = Reader::new(reader(replies), HolderRequest { lookup, wire_size });
         let captured = source.observe().await.unwrap();
-        let denied = culprit_model::SourceFailure::missing(culprit_mssql_knowledge::rights::STATE);
+        let denied = culprit_model::SourceFailure::missing(culprit_mssql_knowledge::rights::STATE.named);
         assert_eq!(captured.optional_sql_failure, (!oversized).then_some(denied));
         let point = &captured.observation;
         assert_eq!(point.before.wait, PageWaitRelation::OriginalObserved);

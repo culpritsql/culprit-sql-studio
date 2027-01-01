@@ -1,0 +1,68 @@
+//! Who else writes to the tables of a subscription that has stopped.
+use crate::reads::{
+    focused::ReadEndpoint,
+    native::{
+        self,
+        local_context::{self, Context, SameConnection},
+        metadata,
+    },
+    recipes::{SINCE_18, TELEMETRY, check_release},
+};
+use crate::subscription_writers::{ROWS, StoppedSubscription, SubscriptionWriters, SubscriptionWritersRead, query};
+use culprit_model::{Error, ErrorCode, Result};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, LocalResourceReadScope,
+    text_query::{ArrayParameter, QueryRead},
+};
+
+/// Its one statement, and what names the server before and after.
+pub(in crate::reads) const LIMIT: CollectionBudget =
+    CollectionBudget { max_queries: 8, max_snapshot_rows: ROWS as u32, page_rows: ROWS as u32, ..TELEMETRY };
+
+/// The question is about one subscription of the server that the incident is about.
+pub struct SubscriptionSelection<'a> {
+    pub execution: &'a LocalResourceReadScope,
+    pub subscription: &'a StoppedSubscription,
+}
+
+pub async fn capture<R: QueryRead>(
+    reader: &mut R,
+    selection: SubscriptionSelection<'_>,
+    endpoint: &ReadEndpoint,
+) -> Result<SubscriptionWritersRead> {
+    let ReadEndpoint { host, port, grammar, approved, .. } = endpoint;
+    let SubscriptionSelection { execution, subscription } = selection;
+    if !subscription.is_valid() {
+        return Err(native::invalid());
+    }
+    let opening_generation = reader.connection_generation();
+    let before = Box::new(Box::pin(metadata::activity(reader, host, *port)).await?);
+    check_release(approved.clone()?, before.version)?;
+    // An older server doesn't count what was in the way, so an approval of its own doesn't help.
+    check_release(Some(SINCE_18), before.version)?;
+    if !before.full_visibility {
+        return Err(Error::new(ErrorCode::PermissionDenied, culprit_model::t!("collection.invalid_source")));
+    }
+    let generation = reader.connection_generation().ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
+    if opening_generation.is_some_and(|original| original != generation) {
+        return Err(CollectionStop::SourceChanged.error());
+    }
+    let mut held = SameConnection::new(reader, generation);
+    let reader = &mut held;
+    let owner = Box::pin(Context::observe(reader, &before)).await?;
+    let owner = Box::new(owner.ok_or_else(|| CollectionStop::SourceUnavailable.error())?);
+    if !execution.accepts_answer(&owner.read_context()?, None) {
+        return Err(CollectionStop::SourceChanged.error());
+    }
+    let asked = ArrayParameter::Text(vec![subscription.id.clone(), subscription.counted_at.clone()]);
+    let rows = reader.query_array_rows(&query(), asked, ROWS).await?;
+    let (writers, coverage) = SubscriptionWriters::decode(subscription.clone(), &rows, grammar)?;
+    let completion = Box::pin(local_context::complete(reader, host, *port, &before, Some(&owner))).await?;
+    if !completion.full_visibility {
+        return Err(CollectionStop::SourceChanged.error());
+    }
+    Ok(SubscriptionWritersRead { context: completion.context, writers, coverage })
+}
+
+#[cfg(test)]
+mod tests;

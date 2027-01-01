@@ -10,9 +10,10 @@ use super::{
     names_a_table, space_page,
 };
 use culprit_model::{
-    NativeIdentity,
+    ActivityScopeBasis, NativeIdentity,
     i18n::{Message, MessageValue},
     message,
+    request_code::NameLookup,
     time::ObservationBounds,
 };
 use serde::{Deserialize, Serialize};
@@ -33,6 +34,10 @@ pub struct PageReadOnce {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     object: Option<PageWaitObject>,
+    /// How to find the name of the table, if SQL Server didn't show it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    object_lookup: Option<NameLookup>,
 }
 
 impl PageReadOnce {
@@ -43,7 +48,13 @@ impl PageReadOnce {
         object: Option<PageWaitObject>,
     ) -> Self {
         let counts = Self::counts(page, &wait_seen_at, &observed_at);
-        Self { wait_seen_at, observed_at, object: object.filter(|object| counts && names_a_table(object)) }
+        let object = object.filter(|object| counts && names_a_table(object));
+        Self { wait_seen_at, observed_at, object, object_lookup: None }
+    }
+
+    /// Without a table, this says how to find it.
+    pub fn or_lookup(self, lookup: Option<NameLookup>) -> Self {
+        Self { object_lookup: lookup.filter(|_| self.object.is_none()), ..self }
     }
 
     /// Whether the owner of this page still says something at this moment. The system tables of tempdb keep their pages.
@@ -52,8 +63,12 @@ impl PageReadOnce {
             || ObservationBounds::new(wait_seen_at, now).is_some_and(|gap| gap.duration_at_most(TABLE_COUNTS_FOR))
     }
 
-    pub(super) fn owner(&self) -> Option<&PageWaitObject> {
+    pub(crate) fn owner(&self) -> Option<&PageWaitObject> {
         self.object.as_ref()
+    }
+
+    pub(crate) fn lookup(&self) -> Option<&NameLookup> {
+        self.object_lookup.as_ref()
     }
 
     pub(crate) fn owner_id_mut(&mut self) -> Option<&mut NativeIdentity> {
@@ -67,6 +82,7 @@ impl PageReadOnce {
                 .object
                 .as_ref()
                 .is_none_or(|object| names_a_table(object) && Self::counts(page, &self.wait_seen_at, &self.observed_at))
+            && self.object_lookup.as_ref().is_none_or(|lookup| self.object.is_none() && lookup.is_valid())
     }
 }
 
@@ -80,6 +96,14 @@ impl<Request> PageWaitObservation<Request> {
     /// Whether all that it says about the page is what the page belonged to when nobody waited any more.
     pub fn came_after_wait(&self) -> bool {
         self.target.is_none() && self.wait_is_over()
+    }
+
+    /// How to find the name of the table, if the login may not see it.
+    pub(super) fn object_lookup(&self) -> Option<&NameLookup> {
+        match &self.target {
+            Some(target) => target.object_lookup.as_ref(),
+            None => self.read_once.as_ref()?.lookup(),
+        }
     }
 
     /// When SQL Server said what the page belongs to, and what can have happened before.
@@ -104,7 +128,7 @@ impl<Request> PageWaitObservation<Request> {
 }
 
 impl PageWaitRecheck {
-    fn ends_wait(&self) -> bool {
+    pub(crate) fn ends_wait(&self) -> bool {
         self.request.ends_wait(self.wait)
     }
 }
@@ -115,11 +139,20 @@ impl<Request: PageWaitRequest> PageWaitObservation<Request> {
         if self.resolution != PageWaitResolution::ReadOnce {
             return self.read_once.is_none();
         }
-        self.task_wait.is_none()
-            && self.before_check.is_some()
-            && self.observed_address.is_some_and(|address| match &self.read_once {
-                Some(read) => read.is_valid(address, bounds),
-                None => space_page(address.page_id).is_some(),
+        // A task is followed to its page, except when that can belong to any database: a server was asked, or everybody
+        // shares the page.
+        let is_followed = |address: PageWaitAddress| {
+            self.task_wait.is_some()
+                && self.request.scope() != ActivityScopeBasis::InstanceMember
+                && address.database_id != TEMPDB
+        };
+        self.before_check.is_some()
+            && self.observed_address.is_some_and(|address| {
+                !is_followed(address)
+                    && match &self.read_once {
+                        Some(read) => read.is_valid(address, bounds),
+                        None => space_page(address.page_id).is_some(),
+                    }
             })
     }
 }

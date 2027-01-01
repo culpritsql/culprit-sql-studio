@@ -110,7 +110,8 @@ fn deadlock_scope(target: &CollectionTarget, partition: &SourcePartition) -> Qua
             partition.diagnostic_member(target, |kind| kind == SharedResourceKind::Instance)?;
             MeasurementScope::Server
         }
-        CollectionTarget::Database(_) if *partition == SourcePartition::Target => MeasurementScope::Database,
+        // A copy of the database has its own.
+        CollectionTarget::Database(_) if partition.places_events() => MeasurementScope::Database,
         CollectionTarget::Database(_) => return Err(DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable),
         CollectionTarget::ConfiguredConnection(_) => return Err(DiagnosticInputIneligibility::UnsupportedSource),
     };
@@ -119,8 +120,8 @@ fn deadlock_scope(target: &CollectionTarget, partition: &SourcePartition) -> Qua
 
 fn failure_scope(target: &CollectionTarget, partition: &SourcePartition, source: &str) -> QualifiedDiagnosticInput {
     let measurement = if matches!(target, CollectionTarget::Shared(_)) {
-        partition.diagnostic_member(target, |kind| kind == SharedResourceKind::Instance)?;
-        MeasurementScope::Server
+        partition.diagnostic_member(target, |_| FailureHistory::is_recorded_on(target, source))?;
+        target.measurement_scope()
     } else {
         crate::engines::diagnostic_inputs::database_failure_events(target, partition, source)?;
         MeasurementScope::Database

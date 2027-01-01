@@ -1,9 +1,11 @@
 use super::{Reader as HeldReader, *};
 use crate::activity::blocking::tests::unconfirmed_reader;
 use crate::read::ReadSession;
-use crate::resources::test_support::replace;
-use crate::value::{Rec, Val};
-use culprit_mssql_knowledge::activity::reads::held::blocking::fixture::{bound, owner, reader, replies, waiter};
+use crate::value::Rec;
+use culprit_mssql_knowledge::activity::reads::held::blocking::fixture::{
+    asked, bound, chain, owner, reader, recorded_chain, replies, waiter,
+};
+use culprit_mssql_knowledge::activity::reads::held::blocking::{ChainEnd, RecordedWork, WantedName};
 use culprit_mssql_knowledge::activity::reads::held::fixture::details;
 use culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::participant;
 use culprit_mssql_knowledge::activity::reads::roster::fixture::position;
@@ -55,7 +57,7 @@ async fn seen_by<R: SqlServerSession>(mut original: ActivityReader<R>) -> (Block
         ends: Vec::new(),
         locks: Vec::new(),
         origin,
-        epoch: frame.snapshot.epoch.clone().unwrap(),
+        epoch: Some(frame.snapshot.epoch.clone().unwrap()),
         query_hash: current.query_hash.clone(),
         owner_sessions: owners,
         waits_for_lock: true,
@@ -186,48 +188,28 @@ async fn incomplete_final_native_proof_and_unconfirmed_shutdown_never_publish_a_
     assert_eq!(capture.close().await, SourceShutdown::Unconfirmed);
 }
 
-/// The second participant runs a module. Its two endpoint checks must name the same handle.
-fn locks() -> Vec<Rec> {
-    use culprit_mssql_knowledge::activity::reads::held::blocking::metadata_locks::fixture::{endpoint, entries};
-    let mut list = endpoint(entries());
-    list[2] = replace(&list[2], &[("checked_sql_handle", super::server::procedure())]);
-    list
-}
-
-/// What the server says about a request that waits for a schema lock whose owner waits too, which is when the locks
-/// themselves are read.
 pub(super) fn answers(server: Server) -> Vec<Answer> {
-    let member = [("replica_id", Val::Text("91487244-730d-4b83-8e49-d482241c7288".into()))];
-    let mut sessions = culprit_mssql_knowledge::activity::reads::held::blocking::metadata_locks::fixture::actors();
-    sessions[1] = replace(&sessions[1], &[("sql_handle", super::server::procedure())]);
-    let sessions = sessions.iter().map(|row| server.reports(&replace(row, &member))).collect::<Vec<_>>();
-    vec![
-        server.load(),
-        (&["@locks table"], locks()),
-        (&["sys.dm_exec_sql_text("], vec![details(1, "SELECT id FROM dbo.orders")]),
-        (&["sys.dm_exec_sessions", "@targets xml"], vec![participant(position(&sessions, "42"), &sessions[0])]),
-        (&["sys.dm_exec_sessions"], sessions),
-    ]
+    let recorded = recorded_chain().remove(0).into_iter();
+    let reported = recorded.map(|(parts, rows)| (parts, rows.iter().map(|row| server.reports(row)).collect()));
+    [server.load()].into_iter().chain(reported).collect()
 }
 
 /// The question about the request that waits there.
 pub(super) async fn question(server: Server) -> BlockingRequest {
     let options = ReadOptions { budget: CollectionBudget::default(), identity: IdentityDetail::Endpoint };
     let census = ActivityReader::new(server.answering(answers(server)), options, HOST.into(), PORT);
-    BlockingRequest { lookup: seen_by(census).await.0, profile: None }
-}
-
-pub(super) async fn script(read: &CaptureRead, server: Server) -> Captured {
-    let sources = |read: &BlockingRead| vec![read.frame.snapshot.coverage.source.clone()];
-    let mut session = server.answering(answers(server));
-    if matches!(server, Server::Boxed(_)) {
-        session = session.with_batch("@locks table", server.with_instance_proof(locks()));
-    }
-    capture(read, question(server).await, session, sources).await
+    // The collector always asks about everybody that the poll saw in the chain.
+    let asked = asked(chain()).await;
+    let lookup = BlockingLookup {
+        recorded: asked.iter().filter_map(RecordedWork::of).collect(),
+        ends: ChainEnd::all_in(&asked),
+        locks: asked.iter().filter_map(WantedName::of).collect(),
+        ..seen_by(census).await.0
+    };
+    BlockingRequest { lookup, profile: None }
 }
 
 pub(super) async fn statement_question(server: Server) -> StatementRequest {
-    use culprit_mssql_knowledge::activity::reads::held::blocking::RecordedWork;
     use culprit_protocol::activity::ChainMember;
     let mut lookup = question(server).await.lookup;
     let client = crate::activity::rows::record(&server.reports(&waiter())).unwrap().unwrap().facts;
@@ -240,18 +222,4 @@ pub(super) fn statement_answers(server: Server) -> Vec<Answer> {
     let response = replies.iter_mut().find(|(matches, _)| matches.contains(&"sys.dm_exec_sql_text(")).unwrap();
     response.1 = vec![details(0, "SELECT id FROM dbo.orders")];
     replies
-}
-
-/// A fresh authority and pressure check precede a single query for the recorded client text.
-pub(super) async fn statements(read: &CaptureRead, server: Server) -> Captured {
-    use culprit_mssql_knowledge::activity::blocking::statements::SOURCE;
-    let session = server
-        .answering(statement_answers(server))
-        .with_final_proof(culprit_mssql_knowledge::local_source::Detail::Authority);
-    capture(read, statement_question(server).await, session, |read| {
-        assert_eq!(read.texts.answers.len(), 1);
-        assert!(read.texts.answers[0].has_text());
-        vec![SOURCE.to_string()]
-    })
-    .await
 }

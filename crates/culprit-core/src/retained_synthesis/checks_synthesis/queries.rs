@@ -5,12 +5,16 @@ use super::{
 use crate::Workload;
 use crate::engines::{RankStatements, RetainedStatements, statement_report};
 use crate::evidence::{NativeProjection, NativeRange};
-use crate::retained_synthesis::{LaterHistory, collected_evidence::ranking};
+use crate::retained_synthesis::{
+    LaterHistory,
+    collected_evidence::{captures_of, ranking},
+};
 use crate::telemetry::SourceObservation;
-use culprit_checks::{case, work_share};
+use culprit_check_kit::incident_limit::Trouble;
+use culprit_checks::{case, ledger::whole_report, work_share};
 use culprit_evidence::original_projection::{
     analysis::AnalysisBudget,
-    finding::FindingEvidence,
+    finding::{FindingEvidence, FindingLinks},
     statements::CounterRoster,
     window::{PreparedPopulation, history::index::HistoryInput},
 };
@@ -20,15 +24,22 @@ use culprit_model::{
     finding::{FindingStatement, QueryRef},
     locate_error,
     plan::{DefinitionPayload, PayloadUnavailable},
-    workload::{family::RecordedInterval, heavy::HeavyStatement, share::RecognizedStatements},
+    workload::{
+        family::{RecordedInterval, StatementFamily},
+        heavy::HeavyStatement,
+        share::{RankedStatements, RecognizedStatements},
+    },
 };
 use culprit_protocol::{
-    CountedHistory,
+    CountedHistory, CountedStatements, StatementObservation,
     blocking::{SeenWait, SeenWaits},
     derived_diagnosis::{
-        DerivedFindingScope,
-        participants::{DerivedParticipant, DerivedStatement, DerivedStatementIdentity, DerivedWhen},
-        responsibility::Responsibility,
+        DefinedQuery, DerivedFindingScope,
+        participants::{
+            DerivedParticipant, DerivedParticipantStatement as Statement, DerivedStatement, DerivedStatementIdentity,
+            DerivedWhen,
+        },
+        responsibility::{Responsibility, StatementPart},
     },
 };
 
@@ -97,12 +108,43 @@ pub(super) fn of_incident(
         && episode.original_observation_matches(original.source(), &original.records()[position].row().record)
         && let Some(newest) = from_record(original, position, affected)?
     {
-        return Ok(Some(newest));
+        return with_its_part(newest, episode).map(Some);
     }
-    match originals.resolve(&episode.first)? {
-        Some((original, position)) => from_record(original, position, affected),
-        None => Ok(None),
+    let Some((original, position)) = originals.resolve(&episode.first)? else { return Ok(None) };
+    from_record(original, position, affected)?.map(|first| with_its_part(first, episode)).transpose()
+}
+
+/// The statement had the trouble, unless the counters that opened the incident show that its own work is the reason.
+fn with_its_part(measured: DerivedParticipant, episode: &DiagnosticEpisode) -> Result<DerivedParticipant> {
+    if episode.signal.part_of_the_statement() != Some(StatementPart::DidTheWork) {
+        return Ok(measured);
     }
+    let [row] = measured.evidence.as_slice() else { return Err(locate_error!(invalid())) };
+    let ([Statement::Suffered { statement }], [seen]) = (measured.statements.as_slice(), measured.roles.as_slice())
+    else {
+        return Err(locate_error!(invalid()));
+    };
+    DerivedParticipant::did_the_work(statement.clone(), seen.when.clone(), row.clone())
+}
+
+/// Adds who held up the statement of an engine's own incident, if its counters show that it waited for locks.
+pub(super) fn held_up(
+    said: Explanation,
+    episode: &DiagnosticEpisode,
+    engine: Engine,
+    polls: &[SeenWaits],
+) -> Result<Explanation> {
+    let signal = &episode.signal;
+    let (Some(statement), Some(StatementPart::WaitedForLocks(during)), Some(engine)) = (
+        signal.incident_statement(),
+        signal.part_of_the_statement(),
+        crate::engines::builtin_analysis_policies().recorded_statements(engine),
+    ) else {
+        return Ok(said);
+    };
+    let kept = polls.iter().flat_map(|page| &page.kept);
+    let seen = kept.filter(|wait| during.contains(&wait.at.canonical()));
+    case::of_waiting_statement(said, statement, engine, signal.declared().responsible, seen)
 }
 
 /// Where an hour was read.
@@ -125,9 +167,11 @@ pub(super) fn of_hour(
     let said = work_share::incident::explanation(opened);
     let Some(HourSources { rankings, polls }) = sources else { return Ok(said) };
     let rank = ranking(rankings, engine);
-    let found = match recorded.original.source().query_history() {
-        Some(_) => recorded.in_history(opened, engine, rank)?,
-        None => recorded.in_counters(opened, engine, &rank)?,
+    let source = recorded.original.source();
+    let found = match (source.query_history(), source.logged_parts()) {
+        (Some(_), _) => recorded.in_history(opened, engine, rank)?,
+        (None, Some(_)) => recorded.in_report(opened, engine, rank)?,
+        (None, None) => recorded.in_counters(opened, engine, &rank)?,
     };
     let Some((statement, FindingEvidence { text, measured: Some(measured), .. })) = found else { return Ok(said) };
     let seen = recognized(recorded.original, engine.owner(), polls)?;
@@ -153,6 +197,26 @@ impl Recorded<'_> {
             }
         }
         Ok(None)
+    }
+
+    /// A report has the text of a statement in the row that counts its runs.
+    fn in_report(
+        &self,
+        opened: &HeavyStatement,
+        engine: RetainedAccess<'_>,
+        rank: impl Fn(RecordedInterval<'_>) -> Option<RecognizedStatements>,
+    ) -> Result<Option<(FindingStatement, FindingEvidence)>> {
+        let Some(logged) = captures_of(&engine.owner().id()).logged_work(self.original)? else { return Ok(None) };
+        let Some(found) = whole_report(&logged).and_then(rank) else { return Ok(None) };
+        let Some(statement) = statement_of(&found.ranked, opened) else { return Ok(None) };
+        let is_it = |query: &NativeQueryIdentity| statement.members.iter().any(|member| member.query == *query);
+        let Some(row) = logged.statements.iter().find(|row| is_it(&row.identity)) else { return Ok(None) };
+        let measured = self.original.reference(row.row)?;
+        let (identity, sql) = (row.identity.clone(), row.sql.clone());
+        let text = DefinedQuery { identity, reference: measured.clone(), sql };
+        let links = FindingLinks::first([Ok(measured)])?;
+        let evidence = FindingEvidence { text: Some(text), ..FindingEvidence::of_rows(links) };
+        Ok(Some((work_share::facts_of(&found.ranked, statement), evidence)))
     }
 
     fn in_counters(
@@ -181,10 +245,12 @@ impl Recorded<'_> {
 
 /// The statement of an incident among those of an hour, with its queries.
 fn ranked(workload: &Workload, opened: &HeavyStatement) -> Option<(FindingStatement, Vec<QueryRef>)> {
-    let ranked = workload.contributors.iter().flat_map(|ranked| &ranked.statements);
-    let mut own = ranked.filter(|one| one.members.iter().any(|member| opened.queries.contains(&member.query)));
-    let statement = own.next()?;
+    let statement = statement_of(workload.contributors.as_ref()?, opened)?;
     Some((*work_share::facts(workload, statement)?, work_share::queries_of(workload, &statement.id)))
+}
+
+fn statement_of<'r>(ranked: &'r RankedStatements, opened: &HeavyStatement) -> Option<&'r StatementFamily> {
+    ranked.statements.iter().find(|one| one.members.iter().any(|member| opened.queries.contains(&member.query)))
 }
 
 /// The waits in which the history of this hour knows a statement.
@@ -193,6 +259,20 @@ fn recognized(original: &NativeProjection<'_>, engine: Engine, polls: &[SeenWait
         return Ok(Vec::new());
     }
     Ok(LaterHistory::of(engine, original)?.map(|history| history.recognize(polls)).unwrap_or_default())
+}
+
+/// The SQL that a read has beside the counters of this statement.
+fn shown_text(original: &NativeProjection<'_>, counted: &NativeQueryIdentity) -> Result<DefinitionPayload> {
+    for record in original.records() {
+        if let TelemetryRecord::Operational(observation) = &record.row().record
+            && let Some(CountedStatements::Shown(shown)) = observation.counted_statements()
+            && let Some(definition) = shown.definitions.iter().find(|definition| definition.identity == *counted)
+        {
+            let is_own = SourceObservation::accepts_shown_statements(original.source(), shown)?;
+            return is_own.then(|| definition.sql.clone()).ok_or_else(|| locate_error!(invalid()));
+        }
+    }
+    Ok(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected })
 }
 
 /// `None` for a row that names no statement. A row of the activity names a request, which the first reading shows. A row
@@ -215,7 +295,7 @@ pub fn from_record(
             let Some(sample) = sample.map(|point| point.sample()) else { return Ok(None) };
             let statement = DerivedStatement {
                 identity: Some(DerivedStatementIdentity::StatementCounters(sample.identity.clone())),
-                ..DerivedStatement::new(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected })
+                ..DerivedStatement::new(shown_text(original, &sample.identity)?)
             };
             let when = DerivedWhen::look(sample.observed_at.canonical());
             Ok(Some(DerivedParticipant::without_session(statement, when, None, original.reference(position)?)))
@@ -254,6 +334,7 @@ mod tests {
                 text: query.text,
                 told_apart_by: Default::default(),
                 object: None,
+                object_lookup: None,
                 level: CallLevel::NotRecorded,
             })
         }
@@ -294,18 +375,37 @@ mod tests {
         }
     }
 
+    /// The incident of the statement that these queries belong to. It needed most of an hour.
+    fn heavy(queries: Vec<super::NativeQueryIdentity>) -> super::HeavyStatement {
+        use culprit_model::workload::{
+            family::{StatementId, WorkExtent},
+            heavy::{HeavyMeasure, HeavyWork},
+        };
+        let work = HeavyWork {
+            measure: HeavyMeasure::Elapsed,
+            own: 900,
+            whole: 1_000,
+            extent: WorkExtent::Exact,
+            highest_before: 20,
+            hours_read: 24,
+            last: None,
+            is_unusual: true,
+        };
+        super::HeavyStatement {
+            statement: StatementId::HashOnly { hash: "0123456789ABCDEF".into(), schema: None },
+            text_rules: culprit_checks::query_family::recorded::TEXT_RULES,
+            hour: culprit_model::UtcInstant::parse("2020-01-01T11:00:00Z").unwrap(),
+            so_far: None,
+            queries,
+            work: vec![work],
+        }
+    }
+
     /// The incident of a statement and the finding of the same hour can't say two different things.
     #[tokio::test]
     async fn the_incident_of_an_expensive_hour_names_its_statement_as_the_finding_does() {
-        use super::{HeavyStatement, Recorded, RetainedAccess, case, of_hour};
-        use culprit_model::{
-            UtcInstant,
-            derived_diagnosis::DerivedAttributionStatus,
-            workload::{
-                family::{StatementId, WorkExtent},
-                heavy::{HeavyMeasure, HeavyWork},
-            },
-        };
+        use super::{Recorded, RetainedAccess, case, of_hour};
+        use culprit_model::derived_diagnosis::DerivedAttributionStatus;
         use culprit_protocol::query_definitions::StatementReferencesExt;
 
         let (source, rows) = captures::orders_history();
@@ -328,24 +428,7 @@ mod tests {
                 _ => None,
             })
             .unwrap();
-        let work = HeavyWork {
-            measure: HeavyMeasure::Elapsed,
-            own: 900,
-            whole: 1_000,
-            extent: WorkExtent::Exact,
-            highest_before: 20,
-            hours_read: 24,
-            last: None,
-            is_unusual: true,
-        };
-        let opened = HeavyStatement {
-            statement: StatementId::HashOnly { hash: "0123456789ABCDEF".into(), schema: None },
-            text_rules: culprit_checks::query_family::recorded::TEXT_RULES,
-            hour: UtcInstant::parse("2020-01-01T11:00:00Z").unwrap(),
-            so_far: None,
-            queries: vec![query],
-            work: vec![work],
-        };
+        let opened = heavy(vec![query]);
         let engine = RetainedAccess::resolve(&roster, original.source().target.engine()).unwrap();
 
         let recorded = Recorded { original: &original, definitions: None, history: &population };
@@ -361,11 +444,100 @@ mod tests {
         assert!(statement.statement().sql.is_available());
     }
 
+    /// The report of a server's log has a row for each statement that ran.
+    #[tokio::test]
+    async fn the_hour_of_a_statement_in_a_log_shows_the_row_and_the_text_of_that_statement() {
+        use super::{Recorded, RetainedAccess, ranking};
+        use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
+        use culprit_clickhouse_knowledge::evidence::{
+            CLICKHOUSE_OPERATIONAL_SOURCE, ClickHouseLoggedWork, ClickHouseObservation, ClickHousePopulation,
+            ClickHousePopulationPart, ClickHouseQueryFamily, ClickhouseFact,
+        };
+        use culprit_model::{DatabaseIdentity, SourceContinuity, StateSourceCoverage, plan::DefinitionPayload};
+        use culprit_protocol::SourcePartition;
+
+        // The log has two full parts of the hour.
+        const REPORT: &str = "2020-01-01T12:04:00Z";
+        let roster = culprit_portable_roster::builtin_roster();
+        let clickhouse = roster.require(&culprit_portable_roster::engine_ids::CLICKHOUSE).unwrap();
+        let ran = |executions, elapsed_ms| ClickHouseLoggedWork { executions, elapsed_ms, ..Default::default() };
+        let texts = [("11", "SELECT total FROM orders"), ("12", "SELECT name FROM carts")];
+        let points = texts.map(|(family, sql)| {
+            ClickHouseObservation::QueryFamily(ClickHouseQueryFamily {
+                resources: None,
+                node: "node-a".into(),
+                database: "shop".into(),
+                family: family.into(),
+                from: "2020-01-01T11:49:00Z".into(),
+                until: REPORT.into(),
+                population: ClickHousePopulation {
+                    executions: 8,
+                    elapsed_ms: 8_000,
+                    families: 2,
+                    parts: vec![ClickHousePopulationPart { families: 2, work: ran(4, 4_000) }; 2],
+                },
+                parts: vec![ran(2, 2_000); 2],
+                first_seen: "2020-01-01T11:51:00Z".into(),
+                last_seen: "2020-01-01T11:59:00Z".into(),
+                sample: DefinitionPayload::sql_with_grammar(sql, clickhouse.grammar()),
+                executions: 4,
+                failures: 0,
+                elapsed_ms: 4_000,
+                max_ms: 1_000,
+                rows_read: 0,
+                bytes_read: 0,
+                rows_returned: 0,
+            })
+        });
+        let queries = texts.map(|(family, _)| super::NativeQueryIdentity {
+            query_id: family.into(),
+            qualifiers: [("node".into(), "node-a".into()), ("database".into(), "shop".into())].into(),
+        });
+        let name = points[0].source_name();
+        let source = CollectionDescription {
+            target: DatabaseIdentity::server(clickhouse.id(), "shop", "db.invalid", 8443, Some("node-a".into())).into(),
+            partition: SourcePartition::Target,
+            source: CLICKHOUSE_OPERATIONAL_SOURCE.into(),
+            continuity: SourceContinuity::Unverified,
+            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+                dataset: SnapshotDataset::Operational,
+                observed_from: REPORT.into(),
+                observed_until: "2020-01-01T12:04:01Z".into(),
+                records: 2,
+                sources: vec![StateSourceCoverage::collected(name.into(), 2)],
+            }),
+        };
+        let rows = points.map(|point| {
+            let key = point.identity().key().unwrap();
+            let fact = ClickhouseFact::Observation(Box::new(point)).into();
+            TelemetryRecord::Operational(crate::Observation::engine_sample(name, key, fact))
+        });
+        let families = [EvidenceFamily::OperationalSamples];
+        let capture = ReadOnlyFixture::capture_selected(source, rows.into(), 1, REPORT, &families).await;
+        let original = capture.verified_original().unwrap();
+        let history = original.source().counted_history().unwrap().population;
+        let recorded = Recorded { original: &original, definitions: None, history: &history };
+        let engine = RetainedAccess::resolve(&roster, clickhouse.id()).unwrap();
+        let pipeline = crate::analysis::Pipeline::builtin();
+        for (at, (query, (_, sql))) in queries.into_iter().zip(texts).enumerate() {
+            let opened = heavy(vec![query.clone()]);
+            let (_, found) = recorded.in_report(&opened, engine, ranking(&pipeline, engine)).unwrap().unwrap();
+            assert_eq!(found.measured, Some(original.reference(at).unwrap()));
+            let text = found.text.unwrap();
+            assert_eq!((text.identity, text.sql.whole_text()), (query, Some(sql)));
+        }
+    }
+
     /// One record can carry the counters of up to a hundred statements.
     #[tokio::test]
     async fn a_record_of_several_statements_names_the_affected_one_and_never_just_any() {
         use super::{DerivedStatementIdentity, from_record};
         use crate::{Observation, ObservationBody, telemetry::SourceObservation};
+        use culprit_model::{MeasurementScope, plan::DefinitionPayload, workload::StatementOrigin};
+        use culprit_protocol::{
+            ShownStatements,
+            query_definitions::{NativeDefinitionIdentity, QueryDefinition},
+        };
         let (mut source, rows) = captures::statement_work();
         let rows = rows.iter().map(|row| row.operational().unwrap()).collect::<Vec<_>>();
         let samples = rows.iter().map(|row| match &row.body {
@@ -381,19 +553,38 @@ mod tests {
         let key = block.key().unwrap();
         let body = ObservationBody::StatementCounterBlock(Box::new(block));
         let record = Observation::sample(rows[0].source.as_str(), key, body);
+        // The text of each statement is in another record, beside those of the others.
+        let texts = ["SELECT total FROM orders", "DELETE FROM carts"];
+        let texts = texts.map(|sql| DefinitionPayload::from_redacted_text(sql.into()));
+        let definitions = [&first, &second].into_iter().zip(&texts).map(|(identity, sql)| QueryDefinition {
+            id: identity.definition_id(&source).unwrap(),
+            origin: StatementOrigin::Application,
+            monitoring_template_id: None,
+            identity: identity.clone(),
+            variant_family: None,
+            context: Default::default(),
+            context_available: false,
+            source_text_bytes: None,
+            sql: sql.clone(),
+        });
+        let shown = ShownStatements { scope: MeasurementScope::Database, definitions: definitions.collect() };
+        let body = ObservationBody::ShownStatements(Box::new(shown));
+        let shown = Observation::sample(rows[0].source.as_str(), ShownStatements::KEY, body);
         let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("one read") };
-        (snapshot.records, snapshot.sources[0].records) = (1, 1);
+        (snapshot.records, snapshot.sources[0].records) = (2, 2);
 
-        let record = vec![TelemetryRecord::Operational(record)];
+        let record = [record, shown].map(TelemetryRecord::Operational).into();
         let families = [EvidenceFamily::OperationalSamples];
         let capture = ReadOnlyFixture::capture_selected(source, record, 496, "2020-01-01T12:00:00Z", &families).await;
         let original = capture.verified_original().unwrap();
         let named = |affected: Option<&_>| {
             let measured = from_record(&original, 0, affected).unwrap()?;
-            measured.statements[0].statement().identity.clone()
+            let statement = measured.statements[0].statement();
+            Some((statement.identity.clone()?, statement.sql.clone()))
         };
-        for affected in [&first, &second] {
-            assert_eq!(named(Some(affected)), Some(DerivedStatementIdentity::StatementCounters(affected.clone())));
+        for (affected, sql) in [&first, &second].into_iter().zip(texts) {
+            let identity = DerivedStatementIdentity::StatementCounters(affected.clone());
+            assert_eq!(named(Some(affected)), Some((identity, sql)));
         }
         let mut gone = first.clone();
         gone.query_id.push_str("-gone");

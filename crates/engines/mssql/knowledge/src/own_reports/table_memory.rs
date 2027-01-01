@@ -1,6 +1,7 @@
 //! Memory that memory-optimized tables use: from a scan that keeps whole captures, from one saved capture, and as text and
 //! JSON. A later scan says nothing about the tables of an earlier read.
 use super::{MssqlReport, count, replayed};
+use crate::dataset::MssqlDataset;
 use crate::{
     facts::{
         scan::{OwnScan, SavedOriginals},
@@ -16,7 +17,6 @@ use culprit_check_kit::{
     },
 };
 use culprit_model::{Result, disclosure::SqlDisclosure, message, without_secrets};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
     DatasetFields,
     own_rows::HostRow,

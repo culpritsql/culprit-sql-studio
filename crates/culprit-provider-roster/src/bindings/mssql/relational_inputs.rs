@@ -126,7 +126,7 @@ fn original(values: NativeValues) -> (CollectionDescription, MssqlRetainedPlanDe
 
 async fn seal(source: &CollectionDescription, definition: &MssqlRetainedPlanDefinition) -> LocalCaptureFixture {
     let record = ObjectDefinitionRecord::new(
-        "native-object-definitions".into(),
+        culprit_mssql::plan_capture::cache::CacheRead::RetainedPlans.source().into(),
         ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
             crate::mssql::MssqlFact::MssqlRetainedPlan(Box::new(definition.clone())),
         )),

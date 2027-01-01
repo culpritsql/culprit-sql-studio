@@ -10,8 +10,8 @@ use culprit_core::telemetry::*;
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::{coverage::SourceState, error::ErrorDetail};
 use culprit_model::{coverage::StateSourceCoverage, error::Result, error_detail::DeliveryProblem};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::query_store::compilation::report::{CompilationReport, evidence::BoundCompilation};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_native_collector::collector::capture;
 use culprit_native_collector::collector::capture::SourceFactory;
@@ -149,7 +149,7 @@ impl Fixture {
             target: input.source.target.clone(),
             partition: input.source.partition.clone(),
             source: input.source.source.clone(),
-            epoch: read.partition.native_epoch().unwrap().into(),
+            epoch: Some(read.partition.native_epoch().unwrap().into()),
             database_writable: read.database_writable,
             original_observed_at: input.source.observation.activity().unwrap().at.clone(),
             original: actor.as_ref().clone(),
@@ -224,7 +224,7 @@ impl Fixture {
             NativeReadContext {
                 target: source.target.clone(),
                 partition: execution.partition.clone(),
-                database_writable: Some(execution.database_writable),
+                database_writable: execution.database_writable,
                 observed_from: snapshot.observed_from.clone(),
                 observed_until: snapshot.observed_until.clone(),
             },

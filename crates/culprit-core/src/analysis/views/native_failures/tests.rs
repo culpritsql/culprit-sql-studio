@@ -2,12 +2,14 @@ use super::{SourceOutcome, explain, primary_source, t};
 use crate::facts::{EngineFact, MssqlFact};
 use culprit_model::SourceState;
 use culprit_model::plan::{ActivityClient, DefinitionPayload, PayloadUnavailable};
+use culprit_mssql::event_files::played::{FileServer, Happened};
 use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
+use culprit_mssql::scan::areas::native_failures::collect_from;
 use culprit_mssql_portable::plan::{MssqlExtendedEventKind, MssqlExtendedEventObservation};
 use culprit_mysql_knowledge::facts::MysqlFact;
 use culprit_mysql_knowledge::native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot};
 use culprit_postgres_knowledge::facts::PostgresFact;
-use culprit_postgres_knowledge::native_failures::log::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot};
+use culprit_postgres_knowledge::native_failures::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot};
 
 fn row(position: u32, code: Option<&str>) -> MysqlErrorLogObservation {
     MysqlErrorLogObservation {
@@ -84,8 +86,8 @@ fn exact_native_codes_select_the_documented_cases_without_message_priority_or_cl
         (Some("MY-010935"), t!("view.native_failures.cause.allocation.title")),
         (Some("MY-010934"), t!("view.native_failures.cause.resources.title")),
         (Some("MY-013131"), t!("view.native_failures.cause.sort.title")),
-        (Some("1037"), t!("view.native_failures.cause.unknown.title")),
-        (Some("MY-999999"), t!("view.native_failures.cause.unknown.title")),
+        (Some("1037"), t!("view.native_failures.cause.unknown.code_title", code = "1037")),
+        (Some("MY-999999"), t!("view.native_failures.cause.unknown.code_title", code = "MY-999999")),
         (None, t!("view.native_failures.cause.unknown.title")),
     ];
     for (code, title) in cases {
@@ -192,14 +194,14 @@ fn postgres_native_conditions_select_specific_explanations_without_cancellation_
         ("57P05", t!("view.native_failures.postgres.idle_session.title")),
         ("25P03", t!("view.native_failures.postgres.idle_transaction.title")),
         ("25P04", t!("view.native_failures.postgres.transaction_timeout.title")),
-        ("P0001", t!("view.native_failures.cause.unknown.title")),
+        ("P0001", t!("view.native_failures.cause.unknown.code_title", code = "P0001")),
     ] {
         let evidence = postgres_evidence(vec![postgres_row(3, code)]);
         let report = explain(&evidence, Some(&source(&evidence, SourceState::Collected))).unwrap();
         assert_eq!(report.entries[0].title, title, "{code}");
         assert!(!report.entries[0].investigation.is_empty());
         assert!(
-            report.limitations.iter().any(|text| text.as_str() == t!("view.native_failures.postgres.limit.identity"))
+            report.limitations.iter().any(|text| text.as_str() == t!("view.native_failures.postgres.limit.identity", product = "PostgreSQL"))
         );
         assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.native_failures.postgres.limit.clock")));
         assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.memory_failures.limit.unowned")));
@@ -207,7 +209,7 @@ fn postgres_native_conditions_select_specific_explanations_without_cancellation_
     let cancellation = postgres_evidence(vec![postgres_row(0, "57014")]);
     assert_eq!(
         explain(&cancellation, None).unwrap().entries[0].explanation,
-        t!("view.native_failures.postgres.canceled.explanation")
+        t!("view.native_failures.postgres.canceled.explanation", product = "PostgreSQL")
     );
 }
 
@@ -218,10 +220,8 @@ fn postgres_duplicate_rows_foreign_database_context_and_unknown_clocks_remain_re
     assert_eq!(report.entries.iter().map(|entry| entry.position).collect::<Vec<_>>(), [2, 8]);
     assert_eq!(report.source_state, Some(SourceState::Partial));
     assert!(
-        report
-            .entries
-            .iter()
-            .all(|entry| entry.explanation == t!("view.native_failures.postgres.deadlock.explanation"))
+        report.entries.iter().all(|entry| entry.explanation
+            == t!("view.native_failures.postgres.deadlock.explanation", product = "PostgreSQL"))
     );
     assert!(!serde_json::to_string(&report).unwrap().contains("foreign-db"), "native rows own affected context once");
 }
@@ -234,6 +234,7 @@ fn native_attention_and_intercepted_informational_errors_never_turn_into_timeout
         timestamp: Some("2026-10-25T03:30:00".into()),
         timestamp_utc: None,
         event_sequence: None,
+        is_told_elsewhere: false,
         session_id: Some("59".into()),
         request_id: None,
         transaction_id: None,
@@ -364,4 +365,35 @@ fn a_shared_failure_read_names_the_same_source_as_its_observation() {
         assert!(shared.observations.iter().any(|row| row.source == label && row.body.engine_fact() == Some(retained)));
         assert_eq!(original.native_failures_fact().unwrap(), Some(&fact));
     }
+}
+
+/// The report about a server whose event files gave no failure.
+async fn report_without_failures(mut server: FileServer) -> super::RetainedFailureReport {
+    let (found, coverage) = collect_from(&mut server, "sql.fixture.invalid", 1433).await;
+    let evidence = EngineFact::Mssql(MssqlFact::ExtendedEvents(Box::new(found.unwrap())));
+    let source = coverage.outcomes().into_iter().find(|it| Some(&*it.source) == primary_source(&evidence)).unwrap();
+    explain(&evidence, Some(&source)).unwrap()
+}
+
+/// Both lists are empty, so only the words tell a server without failures from one that takes too long to open its files.
+/// This goes the whole way, from the answer of the server to the report.
+#[tokio::test]
+async fn a_read_without_time_for_any_event_never_looks_like_a_server_without_failures() {
+    let mut server = FileServer::new("2020-01-01T06:00:00Z");
+    server.begin_file();
+    let everything = report_without_failures(server).await;
+    let mut server = FileServer::new("2020-01-01T06:00:00Z");
+    let at = server.now;
+    server.write(vec![Happened::error(at, 701)]);
+    server.opening = 2 * server.statement_limit;
+    let nothing = report_without_failures(server).await;
+    assert!(everything.entries.is_empty() && nothing.entries.is_empty());
+    assert_eq!((everything.source_state, everything.source_reason), (Some(SourceState::Empty), None));
+    assert_eq!(nothing.source_state, Some(SourceState::Partial));
+    let why = nothing.source_reason.unwrap();
+    assert!(why.contains("enough time to read") && why.contains("its newest entries can be missing"), "{why}");
+    let is_part = |report: &[culprit_model::i18n::ReportText]| {
+        report.iter().any(|text| text.as_str() == t!("view.memory_failures.limit.source_partial"))
+    };
+    assert!(is_part(&nothing.limitations) && !is_part(&everything.limitations));
 }

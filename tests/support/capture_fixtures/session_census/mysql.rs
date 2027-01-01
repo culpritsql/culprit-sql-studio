@@ -76,6 +76,7 @@ pub(super) fn evidence(case: SessionCensusCase) -> (CollectionDescription, Vec<T
                         last_statement_ms: None,
                         unseen_owners: Default::default(),
                         unnamed_waiters: None,
+                        waiters: None,
                     }))),
                 })),
                 blocking_status: ActivityBlockingStatus::Unknown,

@@ -74,35 +74,41 @@ async fn factory_options_admit_boxed_memory_with_its_original_local_owner_role_a
 
 #[tokio::test]
 async fn factory_options_preserve_azure_logical_and_physical_identity_after_endpoint_discovery() {
-    let mut source = reader(azure_replies(row(), context()));
-    let captured = source.observe().await.unwrap();
-    assert_eq!(captured.context.target.database().unwrap().incarnation.as_deref(), Some("logical-guid"));
-    let SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) } = &captured.context.partition else {
-        panic!("expected qualified instance-local partition")
-    };
-    assert_eq!(member.kind, SharedResourceKind::Node);
-    assert_eq!(member.namespace.id, "logical-guid");
-    assert_eq!(member.native.id, "91487244-730d-4b83-8e49-d482241c7288");
-    assert!(captured.context.partition.is_qualified());
-    assert_eq!(source.query_count(), 5);
-    assert_eq!(captured.grants.len(), 1);
-    assert!(captured.grants[0].workload_group_tempdb.is_none());
-    assert!(source.verify().await.unwrap());
-    assert_eq!(source.query_count(), 6);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    for writable in [true, false] {
+        let role = [("updateability", Val::Text(if writable { "READ_WRITE" } else { "READ_ONLY" }.into()))];
+        let [row, context] = [row(), context()].map(|native| replace(&native, &role));
+        let mut replies = azure_replies(row, context.clone());
+        replies[1] = vec![context];
+        let mut source = reader(replies);
+        let captured = source.observe().await.unwrap();
+        assert_eq!(captured.context.database_writable, Some(writable));
+        assert_eq!(captured.context.target.database().unwrap().incarnation.as_deref(), Some("logical-guid"));
+        let SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) } = &captured.context.partition
+        else {
+            panic!("expected qualified instance-local partition")
+        };
+        assert_eq!(member.kind, SharedResourceKind::Node);
+        assert_eq!(member.namespace.id, "logical-guid");
+        assert_eq!(member.native.id, "91487244-730d-4b83-8e49-d482241c7288");
+        assert!(captured.context.partition.is_qualified());
+        assert_eq!(source.query_count(), 5);
+        assert_eq!(captured.grants.len(), 1);
+        assert!(captured.grants[0].workload_group_tempdb.is_none());
+        assert!(source.verify().await.unwrap());
+        assert_eq!(source.query_count(), 6);
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    }
 }
 
 #[tokio::test]
-async fn endpoint_discovery_does_not_bypass_azure_primary_or_known_platform_admission() {
-    for role in [Val::Text("READ_ONLY".into()), Val::Null] {
-        let mut source = reader(vec![
-            vec![culprit_mssql_knowledge::plan_cache::reads::grants::fixture::platform()],
-            vec![replace(&context(), &[("updateability", role)])],
-        ]);
-        assert_eq!(source.observe().await.err().unwrap().code, ErrorCode::Unsupported);
-        assert_eq!(source.query_count(), 2, "no column inventory or grant read follows an unknown/secondary role");
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    }
+async fn endpoint_discovery_does_not_bypass_a_known_role_or_known_platform_admission() {
+    let mut source = reader(vec![
+        vec![culprit_mssql_knowledge::plan_cache::reads::grants::fixture::platform()],
+        vec![replace(&context(), &[("updateability", Val::Null)])],
+    ]);
+    assert_eq!(source.observe().await.err().unwrap().code, ErrorCode::Unsupported);
+    assert_eq!(source.query_count(), 2, "no column inventory or grant read follows an unknown role");
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
     for (field, invalid) in [("edition", Val::Int(0)), ("edition", Val::Int(73)), ("major", Val::Text("0".into()))] {
         let mut unknown = reader(vec![vec![replace(&metadata(), &[(field, invalid)])]]);
         assert_eq!(unknown.observe().await.err().unwrap().code, ErrorCode::Unsupported);

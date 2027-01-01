@@ -7,6 +7,8 @@ use crate::request_work::page_waits::{
     holders::{PageTaskHolderObservation, PageTaskHolderRelation},
     writers::{PageWaitWriterObservation, PageWriterTargetState},
 };
+use crate::rights;
+use culprit_model::error::SourceRefusal;
 use culprit_mssql_portable::reports::{focus::FocusSourceState, page_writers::PageWriterRelation};
 use culprit_protocol::{
     DiagnosticEvidenceRef, StateSnapshotDescription,
@@ -107,8 +109,15 @@ impl<Row> PageWaitWriterFocus<Row> {
         };
         match point.target_state {
             PageWriterTargetState::ChangedTarget => FocusResult::unresolved(Some(report), Issue::SourceChanged),
-            PageWriterTargetState::NoLongerObserved | PageWriterTargetState::Unavailable => {
-                FocusResult::unresolved(Some(report), Issue::EvidenceUnavailable)
+            PageWriterTargetState::NoLongerObserved
+            | PageWriterTargetState::NotCompared
+            | PageWriterTargetState::Unavailable => FocusResult::unresolved(Some(report), Issue::EvidenceUnavailable),
+            // A read of pages never covers the whole server, so this reason has to come before that one.
+            PageWriterTargetState::CurrentMapped
+                if point.candidates.iter().any(|candidate| candidate.relation == PageWriterRelation::UnnamedTarget) =>
+            {
+                let refusal = SourceRefusal::missing_right(rights::DEFINITION.named);
+                FocusResult::partial(Some(report), Issue::Refused { refusal })
             }
             PageWriterTargetState::CurrentMapped
                 if snapshot.sources.iter().any(|source| !source.complete_scope)
@@ -144,7 +153,7 @@ impl<Row> PageTaskHolderFocus<Row> {
             PageWriterTargetState::ChangedTarget => Some(Issue::SourceChanged),
             PageWriterTargetState::NoLongerObserved => Some(Issue::NativeContextGone),
             PageWriterTargetState::Unavailable => Some(Issue::EvidenceUnavailable),
-            PageWriterTargetState::CurrentMapped => point_issue(point),
+            PageWriterTargetState::CurrentMapped | PageWriterTargetState::NotCompared => point_issue(point),
         };
         match issue {
             Some(issue) => FocusResult::unresolved(Some(report), issue),

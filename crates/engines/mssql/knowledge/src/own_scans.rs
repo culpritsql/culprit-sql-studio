@@ -26,6 +26,7 @@ use crate::{
         compilation::{capture::EditableCompilationSample, saved},
     },
     read_sources::{activity::STATEMENT_GRANTS, catalog::SEQUENCE_CAPACITY, resources::FILE_LATENCY},
+    reads::{DeclaredRead, common_datasets_of_reads},
     request_work::page_waits::shared_thing,
     resources::{
         reads::storage_io,
@@ -149,6 +150,18 @@ where
 
     fn use_in_scan(source: SavedSource<MssqlDataset>) -> ScanAnswer<Self, Source, Row> {
         use DatasetFields::*;
+        let rows_for = |analysis| match analysis {
+            DatabaseAnalysis::PlanCache => ScanRead::Rows(plan_cache),
+            DatabaseAnalysis::Waits => ScanRead::Waits(waits),
+            DatabaseAnalysis::LastFullBackup => ScanRead::Rows(last_full_backup),
+            DatabaseAnalysis::SuggestedIndexes => ScanRead::Rows(suggested_indexes),
+            DatabaseAnalysis::IndexCounters => ScanRead::Rows(index_counters),
+            DatabaseAnalysis::Tuning => ScanRead::Facts(tuning),
+            DatabaseAnalysis::Compilations => ScanRead::WithStatements(compilations),
+            DatabaseAnalysis::MemoryGrants => ScanRead::Rows(memory_grants),
+            DatabaseAnalysis::Spills => ScanRead::WithStatements(spills),
+            DatabaseAnalysis::DamagedPages => ScanRead::Rows(damaged_pages),
+        };
         match source {
             SavedSource::QueryHistory | SavedSource::DeadlockHistory => ScanUse::Shared,
             SavedSource::ResourceHistory => ScanUse::Read(ScanRead::Limits(limits_in_use)),
@@ -156,27 +169,18 @@ where
             SavedSource::Snapshot(dataset) => match dataset {
                 Operational => ScanUse::Read(ScanRead::Rows(operational)),
                 Cleanup => ScanUse::Read(ScanRead::Rows(cleanup)),
-                Settings | Tables | Indexes | Columns | Statistics | ForeignKeys | CheckConstraints | Triggers
-                | Partitions => ScanUse::Shared,
-                Objects | RetainedPlans => ScanUse::EvidenceOnly(EvidenceUse::OtherCaptures),
+                common_datasets_of_reads!() => {
+                    DeclaredRead::of(dataset).map_or(ScanUse::NotCollected, |read| read.read_by().map(rows_for))
+                }
+                Settings => ScanUse::Shared,
+                RetainedPlans => ScanUse::EvidenceOnly(EvidenceUse::OtherCaptures),
                 CurrentRequestWork | ReadableSecondaryRecovery | NativeFailures => {
                     ScanUse::EvidenceOnly(EvidenceUse::Incidents)
                 }
                 Jobs => ScanUse::EvidenceOnly(EvidenceUse::Report),
                 Replication => ScanUse::Read(ScanRead::Copies(copy)),
                 StatementCounters | StatementDefinitions | Sequences | MaintenanceProgress => ScanUse::NotCollected,
-                Native(dataset) => dataset.scan_use().map(|analysis| match analysis {
-                    DatabaseAnalysis::PlanCache => ScanRead::Rows(plan_cache),
-                    DatabaseAnalysis::Waits => ScanRead::Waits(waits),
-                    DatabaseAnalysis::LastFullBackup => ScanRead::Rows(last_full_backup),
-                    DatabaseAnalysis::SuggestedIndexes => ScanRead::Rows(suggested_indexes),
-                    DatabaseAnalysis::IndexCounters => ScanRead::Rows(index_counters),
-                    DatabaseAnalysis::Tuning => ScanRead::Facts(tuning),
-                    DatabaseAnalysis::Compilations => ScanRead::WithStatements(compilations),
-                    DatabaseAnalysis::MemoryGrants => ScanRead::Rows(memory_grants),
-                    DatabaseAnalysis::Spills => ScanRead::WithStatements(spills),
-                    DatabaseAnalysis::DamagedPages => ScanRead::Rows(damaged_pages),
-                }),
+                Native(dataset) => dataset.scan_use().map(rows_for),
             },
         }
     }

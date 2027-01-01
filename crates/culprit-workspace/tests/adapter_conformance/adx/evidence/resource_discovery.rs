@@ -1,5 +1,5 @@
 use super::*;
-use culprit_evidence::analytical::evidence::PublishedResourceQuery;
+use culprit_evidence::analytical::evidence::{CountedWindow, PublishedResourceQuery};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_model::plan::digest;
 use culprit_protocol::{
@@ -18,6 +18,7 @@ fn request() -> PublishedResourceQuery {
         },
         recovery_store_id: digest(b"actual authenticated recovery namespace"),
         database: None,
+        servers: vec![],
         clock: culprit_evidence::analytical::evidence::PublishedResourceClock::Acquisition,
         content: culprit_evidence::analytical::evidence::PublishedResourceContent::All,
         rules: culprit_evidence::analytical::test_support::reader_rules(),
@@ -115,7 +116,7 @@ async fn selected_native_window_uses_the_same_publication_owner_and_preserves_la
     assert_eq!(call.row_limit, 3);
     assert!(!call.text.contains(database.key()), "route remains a bound value, not interpolated SQL/KQL");
     assert_eq!(call.parameters["pDatabase"], json!(database.key()));
-    assert!(call.text.contains("DatabaseSelector == pDatabase"));
+    assert!(call.text.contains("DatabaseSelector in (pDatabase)"));
     assert!(call.text.contains("isnull(IntervalFrom) or isnull(IntervalUntil)"));
     assert!(call.text.contains("IntervalFrom <= pUntil and IntervalUntil >= pFrom"));
     assert!(!call.text.contains("where CollectedFrom < pUntil"));
@@ -161,9 +162,15 @@ async fn early_warnings_are_looked_up_where_they_were_found_last_and_only_if_the
 #[tokio::test]
 async fn window_headers_use_the_existing_kusto_query_with_bound_observation_kind() {
     use culprit_evidence::analytical::evidence::PublishedResourceContent;
-    for (content, expected) in [
-        (PublishedResourceContent::DerivedDiagnosis, "derived-diagnosis"),
-        (PublishedResourceContent::QueryHistory, "query-history"),
+    let found = "tolong(parse_json(SourceDescription).observation.data.snapshot.records) > 0";
+    let left_out = "tolong(parse_json(SourceDescription).observation.data.snapshot.sources[0].unread_log.without_zone) > 0 \
+                    or tolong(parse_json(SourceDescription).observation.data.snapshot.sources[0].unread_log.unreadable) > 0\n";
+    for (content, expected, conditions) in [
+        (PublishedResourceContent::DerivedDiagnosis, "derived-diagnosis", &[][..]),
+        (PublishedResourceContent::QueryHistory, "query-history", &[]),
+        (PublishedResourceContent::LoggedFailures, "file-feed", &[]),
+        (PublishedResourceContent::FoundFailures, "file-feed", &[found]),
+        (PublishedResourceContent::UnusableEntries, "file-feed", &[left_out]),
     ] {
         let query = Arc::new(Queries::default());
         let store = Arc::new(AdxReadStore::new(query.clone()).unwrap());
@@ -183,6 +190,8 @@ async fn window_headers_use_the_existing_kusto_query_with_bound_observation_kind
         let calls = query.requests.lock().unwrap();
         assert!(calls[0].text.contains("tostring(parse_json(SourceDescription).observation.kind) == pObservation"));
         assert!(!calls[0].text.contains(expected));
+        let has = |condition: &&&str| calls[0].text.contains(**condition);
+        assert_eq!([found, left_out].iter().filter(has).copied().collect::<Vec<_>>(), conditions);
         assert_eq!(calls[0].parameters["pObservation"], json!(expected));
         assert_eq!(calls[0].row_limit, request.selection.page_rows as usize + 1);
     }
@@ -196,6 +205,7 @@ async fn fleet_ranking_decodes_the_physical_json_string_without_changing_the_ver
             .unwrap();
     let reader = EvidenceReader::new(store, Arc::new(ProjectionIndexes::new(Arc::new(Blobs::default()))));
     let mut request = FleetResourceQuery {
+        content: PublishedResourceContent::All,
         name: None,
         selection: culprit_protocol::WarehouseFleetRequest::default(),
         recovery_store_id: request().recovery_store_id,
@@ -316,7 +326,10 @@ async fn a_window_asks_once_for_its_analyses_with_every_value_as_a_parameter() {
     let mut request = request();
     request.content = culprit_evidence::analytical::evidence::PublishedResourceContent::DerivedDiagnosis;
     assert!(reader.window_analyses(&contract, &request, budget()).await.is_err(), "one database only");
-    request.database = Some(culprit_protocol::IncidentDatabaseSelector::from_key(&digest(b"database")).unwrap());
+    let server = digest(b"server");
+    let [database, on] = [digest(b"database"), server.clone()]
+        .map(|key| culprit_protocol::IncidentDatabaseSelector::from_key(&key).unwrap());
+    (request.database, request.servers) = (Some(database), vec![on]);
     request.selection.page_rows = 1;
     let last = digest(b"last range");
     request.selection.after = Some(PublishedResourceCursor {
@@ -329,13 +342,13 @@ async fn a_window_asks_once_for_its_analyses_with_every_value_as_a_parameter() {
     });
     let held = json!([json!(["incident", "a case", "2026-11-21T10:00:00Z", "2026-11-21T10:05:00Z", "3"]).to_string()]);
     let row = |range: &[u8], until: u32, held: String| {
-        vec![json!(digest(range)), json!(2), json!(9), json!(1), json!(until), json!(held)]
+        vec![json!(digest(range)), json!(2), json!(9), json!(4), json!(1), json!(until), json!(held)]
     };
     let rows = vec![row(b"worst", 1, held.to_string()), row(b"next", 2, "[]".into())];
     query.replies.lock().unwrap().push_back(Reply::Rows(rows));
     let page = reader.window_analyses(&contract, &request, budget()).await.unwrap();
     assert_eq!((page.metrics.queries, page.charged_candidate_rows, page.has_more), (1, 2, true));
-    assert_eq!((page.counted.cases, page.counted.analyses, page.counted.unread), (2, 9, 1));
+    assert_eq!(page.counted, CountedWindow { cases: 2, analyses: 9, own: 4, unread: 1 });
     let [listed] = page.listed.as_slice() else { panic!("one page") };
     assert_eq!((listed.range_id.clone(), listed.cases_until), (digest(b"worst"), 1));
     assert_eq!((listed.cases[0].case_id.as_str(), listed.cases[0].readings), ("a case", 3));
@@ -343,8 +356,9 @@ async fn a_window_asks_once_for_its_analyses_with_every_value_as_a_parameter() {
     let [sent] = requests.as_slice() else { panic!("one query") };
     assert_eq!(sent.row_limit, 2);
     assert_eq!(sent.parameters["pAfterRange"], json!(last));
+    assert_eq!(sent.parameters["pServer1"], json!(server));
     assert!(!sent.text.contains('$'), "every part of the text is filled in");
-    for value in [&last, &request.recovery_store_id, "2026-11-22"] {
+    for value in [&last, &server, &request.recovery_store_id, "2026-11-22"] {
         assert!(!sent.text.contains(value));
     }
 }
@@ -361,6 +375,7 @@ async fn a_database_is_looked_up_by_the_name_in_its_newest_analysis() {
     let request = culprit_evidence::analytical::evidence::FleetResourceQuery {
         selection: culprit_protocol::WarehouseFleetRequest::default(),
         recovery_store_id: request().recovery_store_id,
+        content: PublishedResourceContent::All,
         name: Some(name.clone()),
         rules: culprit_evidence::analytical::test_support::reader_rules(),
     };

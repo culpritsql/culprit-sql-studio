@@ -8,6 +8,12 @@ mod provider;
 #[path = "../../../tests/support/capture_fixtures/baseline_profile.rs"]
 mod baseline_profile;
 
+#[cfg(all(test, feature = "mysql"))]
+mod replay;
+
+#[cfg(all(test, any(feature = "clickhouse", feature = "mssql", feature = "mysql", feature = "postgres")))]
+mod searched;
+
 pub use bindings::*;
 pub use provider::{
     Provider, ProviderReads, QuerySession, ScanSource, ServerStatement, SourceProfileAdmission, TelemetryProvider,

@@ -2,7 +2,7 @@ use super::*;
 use culprit_core::LockWait;
 use culprit_model::error::{Error, ErrorCode};
 use culprit_portable_roster::{builtin_roster, engine_ids};
-use culprit_protocol::read_metrics::ReadCost;
+use culprit_protocol::CollectionStop;
 
 const ROUTE: &str = "a";
 const S: fn(u64) -> Duration = Duration::from_secs;
@@ -30,7 +30,7 @@ impl Live {
     fn shown(&self, at: Duration, sessions: &[Session]) -> Option<Vec<String>> {
         let profile = builtin_roster().require(&engine_ids::MSSQL).unwrap();
         let last = self.lists.last(Look::Refresh, ROUTE, profile.spec(), sessions, self.start + at)?;
-        Some(last.locks.unwrap().into_iter().map(|lock| lock.session).collect())
+        Some(last.locks.into_iter().map(|lock| lock.session).collect())
     }
 
     /// A list that cost so much processor time.
@@ -119,19 +119,46 @@ fn a_look_that_somebody_asks_for_never_shows_an_earlier_list() {
     assert_eq!(live.shown(S(5), &sessions(&[("62", "LCK_M_SCH_M", 1)])), None);
 }
 
+/// A list that took so long and brought nothing.
+fn failed(live: &Live, took: Duration, error: Error) {
+    let read = (live.start, live.start + took);
+    assert!(live.lists.keep(Look::Refresh, ROUTE, "2026-12-26T14:00:00Z", Err(error), read).is_err());
+}
+
+/// The server doesn't say what a list cost that it didn't finish, and an open view asks again and again.
 #[test]
-fn a_list_that_failed_keeps_its_reason_while_the_source_rests() {
-    let live = Live::new();
-    let late = Error::new(ErrorCode::Timeout, "late");
-    let read = (live.start, live.start + S(4));
-    assert!(live.lists.keep(Look::Refresh, ROUTE, "2026-12-26T14:00:00Z", Err(late.clone()), read).is_err());
+fn a_list_that_failed_costs_as_much_rest_as_one_that_worked_the_whole_time() {
+    let waiting = |seconds| sessions(&[("61", "LCK_M_X", seconds)]);
+    let [finished, stopped] = [Live::new(), Live::new()];
+    finished.listed(S(0), &waiting(5), Some(500));
+    failed(&stopped, Duration::from_millis(500), CollectionStop::TimedOut.error());
+    for live in [&finished, &stopped] {
+        assert!(live.shown(S(25), &waiting(30)).is_some());
+        assert_eq!(live.shown(S(26), &waiting(31)), None);
+    }
+    let longer = Live::new();
+    failed(&longer, S(4), CollectionStop::TimedOut.error());
+    assert!(longer.shown(S(63), &waiting(68)).is_some());
+    assert_eq!(longer.shown(S(64), &waiting(69)), None, "never longer than a minute");
+}
+
+/// Nobody has seen the locks, so they have no time.
+#[test]
+fn a_list_that_failed_leaves_its_reason_and_never_a_time() {
     let profile = builtin_roster().require(&engine_ids::MSSQL).unwrap();
     let waiting = sessions(&[("61", "LCK_M_X", 9)]);
-    let last = |at| live.lists.last(Look::Refresh, ROUTE, profile.spec(), &waiting, live.start + at);
-    assert_eq!(last(S(7)).unwrap().locks.unwrap_err().message, late.message);
-    assert!(last(S(8)).is_none(), "as long as it took");
-    assert!(
-        live.lists.last(Look::Refresh, "b", profile.spec(), &waiting, live.start + S(7)).is_none(),
-        "another source"
-    );
+    let refused = Error::new(ErrorCode::PermissionDenied, "the server's own words");
+    for (error, why) in [
+        (CollectionStop::TimedOut.error(), "Culprit's question about the locks of these sessions ran out of time."),
+        (refused, "Lock details were unavailable: Permission denied"),
+    ] {
+        let live = Live::new();
+        failed(&live, Duration::from_millis(500), error);
+        let last = |route| live.lists.last(Look::Refresh, route, profile.spec(), &waiting, live.start + S(5));
+        let LastList { locks, note } = last(ROUTE).unwrap();
+        assert!(locks.is_empty());
+        let says = format!("The locks are missing here, and Culprit asks for them again in 20.5 s. {why}");
+        assert_eq!(note.as_str(), says);
+        assert!(last("b").is_none(), "another source");
+    }
 }

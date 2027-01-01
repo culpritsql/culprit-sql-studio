@@ -13,6 +13,7 @@ use crate::{
 };
 use culprit_model::{NativeActivityIdentity, Result};
 use culprit_protocol::CollectionStop;
+use culprit_read::stopped_client::row_bytes;
 use futures_util::{FutureExt, TryStreamExt, future::LocalBoxFuture};
 use std::{panic::AssertUnwindSafe, time::Duration};
 use tokio::{sync::oneshot, task::JoinHandle, time::Instant};
@@ -23,7 +24,12 @@ pub const OUTPUT_WAITER_APPLICATION: &str = "mssql-output-collateral-waiter";
 pub const OUTPUT_STREAM_ROWS: u32 = 10_000;
 /// Two polls that show a client that has stopped lie almost a minute apart.
 const CASE_TIMEOUT: Duration = Duration::from_secs(150);
-const PAUSED_STREAM_SQL: &str = "SET NOCOUNT ON;SET LOCK_TIMEOUT 20000;BEGIN TRANSACTION;SELECT s.id,REPLICATE(CAST(CHAR(65+(s.id%26)) AS varchar(max)),32768) AS payload FROM dbo.page_fixture_select AS s WITH(HOLDLOCK,TABLOCK) CROSS JOIN dbo.page_fixture_select AS x ORDER BY CHECKSUM(s.id*97+x.id*31) DESC,s.id DESC,x.id DESC OPTION(MAXDOP 1,MIN_GRANT_PERCENT=25)";
+fn paused_stream_sql() -> String {
+    format!(
+        "SET NOCOUNT ON;SET LOCK_TIMEOUT 20000;BEGIN TRANSACTION;SELECT s.id,REPLICATE(CAST(CHAR(65+(s.id%26)) AS varchar(max)),{payload}) AS payload FROM dbo.page_fixture_select AS s WITH(HOLDLOCK,TABLOCK) CROSS JOIN dbo.page_fixture_select AS x ORDER BY CHECKSUM(s.id*97+x.id*31) DESC,s.id DESC,x.id DESC OPTION(MAXDOP 1,MIN_GRANT_PERCENT=25)",
+        payload = row_bytes(OUTPUT_STREAM_ROWS)
+    )
+}
 const COLLATERAL_WAITER_SQL: &str = "SET NOCOUNT ON;SET LOCK_TIMEOUT 20000;BEGIN TRANSACTION;ALTER TABLE dbo.page_fixture_select ADD output_retention_col int NULL;ROLLBACK TRANSACTION;SELECT CONVERT(bigint,1) AS completed";
 
 struct PausedOutputActor {
@@ -55,7 +61,7 @@ impl OutputRetentionFixture<'_> {
         let task = tokio::spawn(async move {
             let outcome = AssertUnwindSafe(async {
                 owned_case::require_active(&task_cancel)?;
-                let mut stream = output_client.simple_query(PAUSED_STREAM_SQL).await.map_err(map_error)?;
+                let mut stream = output_client.simple_query(paused_stream_sql()).await.map_err(map_error)?;
                 let mut rows = 0u32;
                 while let Some(item) = stream.try_next().await.map_err(map_error)? {
                     if matches!(item, tiberius::QueryItem::Row(_)) {

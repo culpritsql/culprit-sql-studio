@@ -6,11 +6,11 @@ use culprit_model::t;
 use culprit_model::{
     ErrorCode, SourceContinuity, SourceState, StateSourceCoverage, sections::change_capture::ChangeCaptureEntryKind,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::operations::change_capture::ChangeCaptureSource;
 use culprit_mssql::operations::change_feed::{ChangeFeedReport, MssqlChangeFeedData, MssqlChangeFeedObservation};
 use culprit_mssql::own_reports::{MssqlReport, MssqlReportKind};
 use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::CollectionTarget;
 use culprit_protocol::SourcePartition;
 

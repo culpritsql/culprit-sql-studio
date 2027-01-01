@@ -58,13 +58,34 @@ impl AdviceFragment {
 #[derive(Clone, Copy, Debug)]
 pub struct AdviceFragmentSet {
     groups: &'static [&'static [AdviceFragment]],
+    changes_no_data: &'static [AdviceFragment],
 }
 
 impl AdviceFragmentSet {
-    pub const EMPTY: Self = Self { groups: &[] };
+    pub const EMPTY: Self = Self { groups: &[], changes_no_data: &[] };
 
     pub const fn new(groups: &'static [&'static [AdviceFragment]]) -> Self {
-        Self { groups }
+        Self { groups, changes_no_data: &[] }
+    }
+
+    /// The fragments that begin a statement which also works on a replica: it reads, ends a session, or changes a
+    /// setting of the server itself.
+    pub const fn changing_no_data(self, fragments: &'static [AdviceFragment]) -> Self {
+        Self { changes_no_data: fragments, ..self }
+    }
+
+    pub fn fragments(self) -> impl Iterator<Item = AdviceFragment> {
+        self.groups.iter().flat_map(|group| group.iter().copied())
+    }
+
+    /// Whether the statement has to run where the database can be written to.
+    pub fn changes_data(self, sql: &AdviceSql) -> bool {
+        !sql.parts().iter().any(|part| match part {
+            AdvicePart::Product { text } => {
+                self.changes_no_data.iter().any(|fragment| fragment.as_str() == text.as_str())
+            }
+            _ => false,
+        })
     }
 
     /// Return the checked-in static [`AdviceFragment`] byte-equal to `candidate`, if registered.
@@ -2477,5 +2498,20 @@ pub(crate) mod tests {
             assert_eq!(withheld_number("handle-m"), Some(3));
             assert_eq!(for_the_store(|| withheld_number("handle-z")), None);
         });
+    }
+
+    /// Whoever reads a replica is told where to run a statement. If this were wrong, they would run a change where nobody can
+    /// write, or go to the primary for a statement that works right there.
+    #[test]
+    fn a_statement_goes_to_the_primary_unless_its_engine_says_that_it_changes_no_data() {
+        let fragments = TEST_FRAGMENTS.changing_no_data(&[SET_FILLFACTOR]);
+        let runs_on_the_primary = |sql: &AdviceSql| fragments.changes_data(sql);
+        assert!(runs_on_the_primary(&AdviceSql::from_fragment(VACUUM_ANALYZE)));
+        assert!(!runs_on_the_primary(&AdviceSql::from_fragment(SET_FILLFACTOR)));
+        let mut with_a_name = AdviceSql::builder();
+        with_a_name.identifier("orders", AdviceIdentifierQuote::Engine).fragment(SET_FILLFACTOR);
+        assert!(!runs_on_the_primary(&with_a_name.build()));
+        let only_a_name = vec![AdvicePart::identifier("orders", AdviceIdentifierQuote::Engine)];
+        assert!(runs_on_the_primary(&AdviceSql::from_parts(only_a_name)), "nobody said that it changes nothing");
     }
 }

@@ -17,6 +17,7 @@ fn member(query_id: usize) -> FamilyMember {
     FamilyMember {
         query: NativeQueryIdentity { query_id: query_id.to_string(), qualifiers: BTreeMap::new() },
         object: None,
+        object_lookup: None,
         plans: vec![],
         periods: vec![period("71")],
     }

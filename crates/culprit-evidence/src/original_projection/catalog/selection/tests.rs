@@ -1,7 +1,7 @@
 use super::*;
 use crate::original_projection::test_support::{Capture, Dataset, Domain};
 use culprit_model::StateSourceCoverage;
-use culprit_protocol::SourcePartition;
+use culprit_protocol::{CollectionTarget, SourcePartition};
 
 #[test]
 fn the_judged_catalog_must_be_first_and_have_a_qualified_partition() {
@@ -17,6 +17,18 @@ fn the_judged_catalog_must_be_first_and_have_a_qualified_partition() {
     let unqualified = previous.original();
     assert!(CatalogInputs::<Domain>::standalone(&primary, &[&primary, &unqualified]).is_ok());
     assert!(CatalogInputs::<Domain>::standalone(&unqualified, &[&unqualified]).is_err());
+
+    // A copy can hide its start. The tables are still those of a database that has an id of its own.
+    for (incarnation, is_known) in [(None, false), (Some("one".to_owned()), true)] {
+        let mut copy = Capture::snapshot(Dataset::Tables, 4);
+        let context = &mut copy.source.context;
+        let SourcePartition::InstanceLocal { epoch, .. } = &mut context.partition else { unreachable!() };
+        *epoch = None;
+        let CollectionTarget::Database(database) = &mut context.target else { unreachable!() };
+        database.incarnation = incarnation;
+        let copy = copy.original();
+        assert_eq!(CatalogInputs::<Domain>::standalone(&copy, &[&copy]).is_ok(), is_known);
+    }
 }
 
 #[test]

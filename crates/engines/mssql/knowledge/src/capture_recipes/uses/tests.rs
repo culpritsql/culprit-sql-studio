@@ -1,9 +1,13 @@
 use super::*;
-use crate::capture_recipes::{CaptureLimit, CaptureRead, DECLARED};
+use crate::capture_recipes::{CaptureRead, DECLARED};
+use crate::platform::{ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_ENTERPRISE, ENGINE_EDITION_MANAGED_INSTANCE};
+use crate::reads::{self, Tried};
 use Most::{AtMost, StatedNone, Unmeasured};
-use culprit_protocol::{CollectionBudget, declared_read_fingerprint};
+use culprit_protocol::measured_cost;
 use std::collections::BTreeMap;
 
+/// What `dev/measure_investigations.py` wrote down, for each release by its major version.
+const MEASURED: &str = include_str!("../measured_cost.json");
 /// From here on the check of the load calls the processor busy.
 const HIGH_CPU_PERCENT: u32 = 70;
 /// What the read that explains it may take of it each time.
@@ -13,24 +17,37 @@ const SMALL_FIRST_CPU_MS: u32 = 200;
 
 mod shortages;
 
-const MEASURED: &str = include_str!("../measured_cost.json");
-
-#[derive(serde::Deserialize)]
+/// What was measured on one release of SQL Server.
+#[derive(Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Measured {
     reads: BTreeMap<String, Read>,
 }
 
-/// Either numbers or the reason why there are none.
-#[derive(serde::Deserialize)]
+/// Every release with numbers, by its major version.
+fn measured() -> BTreeMap<u32, Measured> {
+    serde_json::from_str(MEASURED).unwrap()
+}
+
+/// Only numbers. The row of a read that has none says why.
+#[derive(Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Read {
     /// The fingerprint of the statements that were measured.
-    statements: Option<String>,
-    #[serde(default)]
+    statements: String,
     sizes: BTreeMap<String, Cost>,
-    not_measured: Option<String>,
     /// What it cost while the processor was busy, once for each load. Only for the read that goes out there.
     #[serde(default)]
     at_high_cpu: Vec<Busy>,
+}
+
+impl Read {
+    fn entry(&self) -> measured_cost::Entry<'_> {
+        measured_cost::Entry {
+            statements: &self.statements,
+            answered: self.sizes.iter().map(|(size, cost)| (size.as_str(), cost.answered)).collect(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, serde::Deserialize)]
@@ -58,19 +75,12 @@ struct Cost {
     workers: u32,
     physical_reads: u32,
     cold_physical_reads: u32,
+    cpu_ms: u32,
     log_bytes: u32,
     cold_log_bytes: u32,
     grant_kb: u32,
-}
-
-/// Everything that the read can send, also to prove who owns it and to check the load.
-fn statements(read: &CaptureRead) -> Vec<String> {
-    let (CaptureLimit::Source(bound) | CaptureLimit::List(bound) | CaptureLimit::Inclusive(bound)) = read.limit;
-    read.sql.templates(&bound(&CollectionBudget::upper_limits())).unwrap()
-}
-
-fn fingerprint(read: &CaptureRead) -> String {
-    declared_read_fingerprint(&[], &[], statements(read).iter().map(String::as_str))
+    /// A read that stops early costs less than one that answers.
+    answered: bool,
 }
 
 /// What is wrong with one number of a row.
@@ -83,17 +93,36 @@ fn judged(says: Most, measured: Option<u32>) -> Option<String> {
     }
 }
 
+/// Why nobody measured a read, as its row says it.
+fn unmeasured(read: &CaptureRead) -> Option<&'static str> {
+    match Tried::of(read).cost {
+        reads::Cost::Unmeasured(reason)
+        | reads::Cost::ApprovedUnmeasured(reason)
+        | reads::Cost::UnmeasuredButWritesNoLog(reason) => Some(reason),
+        reads::Cost::Measured(_) => None,
+    }
+}
+
 /// What is wrong with a whole row.
-fn wrong(id: &str, uses: Uses, statements: &str, read: Option<&Read>) -> Vec<String> {
-    let Some(read) = read else { return vec![format!("{id} isn't in measured_cost.json")] };
-    let has_numbers = !read.sizes.is_empty();
-    if has_numbers == read.not_measured.as_deref().is_some_and(|reason| !reason.trim().is_empty()) {
-        return vec![format!("{id} needs either numbers or the reason why there are none")];
+fn wrong(id: &str, uses: Uses, statements: &str, unmeasured: Option<&str>, read: Option<&Read>) -> Vec<String> {
+    let Some(read) = read else {
+        return match unmeasured {
+            None => vec![format!("{id} isn't in measured_cost.json")],
+            Some(reason) if reason.trim().is_empty() => vec![format!("{id} doesn't say why nobody measured it")],
+            Some(_) => numbers(id, uses, |_| None),
+        };
+    };
+    if unmeasured.is_some() {
+        return vec![format!("{id} says that nobody measured it, and measured_cost.json has its numbers")];
     }
-    if has_numbers && read.statements.as_deref() != Some(statements) {
-        return vec![format!("{id} sends other statements than those that were measured. Its own are {statements}")];
+    if let Some(fault) = measured_cost::fault(id, statements, Some(&read.entry())) {
+        return vec![fault];
     }
-    let worst = |used: fn(&Cost) -> u32| read.sizes.values().map(used).max();
+    numbers(id, uses, |used| read.sizes.values().map(used).max())
+}
+
+/// What is wrong with the numbers of a row. `worst` finds the worst of all sizes, and `None` if nobody measured any.
+fn numbers(id: &str, uses: Uses, worst: impl Fn(fn(&Cost) -> u32) -> Option<u32>) -> Vec<String> {
     let numbers = [
         ("workers", uses.workers, worst(|cost| cost.workers)),
         ("data reads", uses.data_reads, worst(|cost| cost.physical_reads.max(cost.cold_physical_reads))),
@@ -104,38 +133,123 @@ fn wrong(id: &str, uses: Uses, statements: &str, read: Option<&Read>) -> Vec<Str
     wrong.map(|(what, wrong)| format!("{id}, {what}: {wrong}")).collect()
 }
 
+/// What is wrong with the rows and all numbers. A row has the same limits on every release, so no number may be higher than
+/// the row says, whatever release it comes from. A row that names a cost needs the numbers of one release at least. The others
+/// have its limits until somebody measures them too.
+fn wrong_anywhere<'a>(
+    reads: impl IntoIterator<Item = &'a CaptureRead> + Clone,
+    measured: &BTreeMap<u32, Measured>,
+) -> Vec<String> {
+    let is_measured = |read: &&CaptureRead| measured.values().any(|release| release.reads.contains_key(read.id));
+    let nowhere = reads.clone().into_iter().filter(|read| read.advertised_on(ENGINE_EDITION_ENTERPRISE));
+    let nowhere = nowhere.filter(|read| !is_measured(read));
+    let nowhere = nowhere.flat_map(|read| wrong(read.id, read.uses, &read.fingerprint(), unmeasured(read), None));
+    nowhere.chain(measured.iter().flat_map(|(major, one)| wrong_on(reads.clone(), *major, one))).collect()
+}
+
+/// What is wrong with the numbers of one release.
+fn wrong_on<'a>(reads: impl IntoIterator<Item = &'a CaptureRead>, major: u32, measured: &Measured) -> Vec<String> {
+    let mut unknown = measured.reads.clone();
+    let mut faults = Vec::new();
+    for read in reads {
+        let own = unknown.remove(read.id);
+        if own.is_some() {
+            faults.extend(wrong(read.id, read.uses, &read.fingerprint(), unmeasured(read), own.as_ref()));
+        }
+        if let (Some(own), Some(_)) = (&own, read.uses.at_high_cpu) {
+            faults.extend(too_dear(&own.at_high_cpu).into_iter().map(|dear| format!("{}: {dear}", read.id)));
+        }
+    }
+    faults.extend(unknown.into_keys().map(|id| format!("{id} isn't declared")));
+    faults.into_iter().map(|fault| format!("SQL Server {major}: {fault}")).collect()
+}
+
 #[test]
 fn every_row_says_what_was_measured_and_nothing_else() {
-    let measured: Measured = serde_json::from_str(MEASURED).unwrap();
-    let rows = DECLARED.iter().flat_map(|read| {
-        let recorded = measured.reads.get(read.id);
-        wrong(read.id, read.uses, &fingerprint(read), recorded)
-    });
-    assert_eq!(rows.collect::<Vec<_>>(), [""; 0], "measure with dev/measure_investigations.py, or say Unmeasured");
-    let unknown = measured.reads.keys().filter(|id| !DECLARED.iter().any(|read| read.id == *id));
-    assert_eq!(unknown.collect::<Vec<_>>(), [""; 0], "numbers of reads that aren't declared");
+    let measured = measured();
+    assert!(!measured.is_empty());
+    let wrong = wrong_anywhere(DECLARED.iter(), &measured);
+    assert_eq!(wrong, [""; 0], "measure with dev/measure_investigations.py, or say Unmeasured");
+}
+
+#[test]
+fn a_row_that_names_a_cost_needs_the_numbers_of_one_release_at_least() {
+    let has_a_cost = |read: &&CaptureRead| unmeasured(read).is_none() && read.advertised_on(ENGINE_EDITION_ENTERPRISE);
+    let missing: Vec<_> = DECLARED.iter().filter(has_a_cost).map(|read| read.id).collect();
+    assert!(missing.contains(&"mssql.activity") && missing.contains(&"mssql.instance-activity"));
+    let expected = missing.iter().map(|id| format!("{id} isn't in measured_cost.json"));
+    assert_eq!(wrong_anywhere(DECLARED.iter(), &BTreeMap::new()), expected.collect::<Vec<_>>());
+
+    let work = DECLARED.iter().find(|read| read.id == WORK).unwrap();
+    let recorded = measured().remove(&16).and_then(|mut measured| measured.reads.remove(WORK)).unwrap();
+    let recorded = Read { statements: work.fingerprint(), ..recorded };
+    let of = |id: &str, read: &Read| Measured { reads: [(id.to_owned(), read.clone())].into() };
+    let [without, with] = [Measured { reads: BTreeMap::new() }, of(WORK, &recorded)];
+    assert_eq!(wrong_anywhere([work], &[(14, without), (15, with)].into()), [""; 0], "2017 has the limits of 2019");
+    let calm = Read { at_high_cpu: vec![], ..recorded.clone() };
+    let never = format!("SQL Server 15: {WORK}: never measured on a busy server");
+    assert_eq!(wrong_on([work], 15, &of(WORK, &calm)), [never]);
+    assert_eq!(wrong_on([], 15, &of("mssql.nobody", &recorded)), ["SQL Server 15: mssql.nobody isn't declared"]);
+}
+
+#[test]
+fn every_number_says_where_and_when_it_was_measured() {
+    let file: BTreeMap<String, serde_json::Value> = serde_json::from_str(MEASURED).unwrap();
+    for (major, measured) in &file {
+        assert_eq!(measured_cost::without_an_origin(measured), [""; 0], "{major}");
+    }
+}
+
+/// A number under another release than its server's would say something about the wrong one.
+#[test]
+fn every_number_belongs_to_the_release_that_it_stands_under() {
+    let file: BTreeMap<String, serde_json::Value> = serde_json::from_str(MEASURED).unwrap();
+    for (major, measured) in &file {
+        let mut servers = Vec::new();
+        servers_in(measured, &mut servers);
+        assert!(!servers.is_empty());
+        for server in servers {
+            assert_eq!(server.split('.').next(), Some(major.as_str()), "{server}");
+        }
+    }
+}
+
+fn servers_in<'a>(value: &'a serde_json::Value, servers: &mut Vec<&'a str>) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            servers.extend(fields.get("server").and_then(|server| server.as_str()));
+            fields.values().for_each(|value| servers_in(value, servers));
+        }
+        serde_json::Value::Array(values) => values.iter().for_each(|value| servers_in(value, servers)),
+        _ => {}
+    }
 }
 
 #[test]
 fn a_row_that_claims_less_than_was_measured_or_was_never_measured_is_named() {
-    let small =
-        Cost { workers: 1, physical_reads: 0, cold_physical_reads: 0, log_bytes: 0, cold_log_bytes: 0, grant_kb: 512 };
+    let small = Cost {
+        workers: 1,
+        physical_reads: 0,
+        cold_physical_reads: 0,
+        cpu_ms: 0,
+        log_bytes: 0,
+        cold_log_bytes: 0,
+        grant_kb: 512,
+        answered: true,
+    };
     let large = Cost { grant_kb: 1_024, ..small };
     let sizes = [("small".to_owned(), small), ("large".to_owned(), large)];
-    let read = |statements: &str| Read {
-        statements: Some(statements.into()),
-        sizes: sizes.clone().into(),
-        not_measured: None,
-        at_high_cpu: vec![],
-    };
+    let read =
+        |statements: &str| Read { statements: statements.into(), sizes: sizes.clone().into(), at_high_cpu: vec![] };
     let honest = Uses {
         workers: AtMost(1),
         data_reads: AtMost(0),
         log_writes: AtMost(0),
         memory_grants: AtMost(1_024),
         at_high_cpu: None,
+        at_busy_disk: None,
     };
-    let of = |uses, read: Option<&Read>| wrong("a", uses, "now", read);
+    let of = |uses, read: Option<&Read>| wrong("a", uses, "now", None, read);
     assert_eq!(of(honest, Some(&read("now"))), [""; 0]);
     let more = Uses { workers: AtMost(2), ..honest };
     assert_eq!(of(more, Some(&read("now"))), [""; 0], "to claim more lets nothing through");
@@ -144,18 +258,31 @@ fn a_row_that_claims_less_than_was_measured_or_was_never_measured_is_named() {
     assert_eq!(of(Uses::UNMEASURED, Some(&read("now"))).len(), 4);
     assert_eq!(of(honest, Some(&read("before"))).len(), 1);
     assert_eq!(of(honest, None), ["a isn't in measured_cost.json"]);
-    let unmeasured = |reason: Option<&str>| Read {
-        statements: None,
-        sizes: BTreeMap::new(),
-        not_measured: reason.map(str::to_owned),
-        at_high_cpu: vec![],
-    };
-    assert_eq!(of(Uses::UNMEASURED, Some(&unmeasured(Some("only on Azure")))), [""; 0]);
-    assert_eq!(of(honest, Some(&unmeasured(Some("only on Azure")))).len(), 4);
-    assert_eq!(of(Uses::UNMEASURED, Some(&unmeasured(Some(" ")))).len(), 1);
-    assert_eq!(of(Uses::UNMEASURED, Some(&unmeasured(None))).len(), 1);
-    let both = Read { not_measured: Some("why".into()), ..read("now") };
-    assert_eq!(of(honest, Some(&both)).len(), 1);
+    let stopped = [("small".to_owned(), small), ("large".to_owned(), Cost { answered: false, ..large })];
+    let stopped = Read { sizes: stopped.into(), ..read("now") };
+    assert_eq!(of(honest, Some(&stopped)), ["a gave no answer at large, so its numbers are no cost"]);
+    let empty = Read { sizes: BTreeMap::new(), ..read("now") };
+    assert_eq!(of(honest, Some(&empty)), ["a has no numbers"]);
+    let nobody = |uses, reason, read: Option<&Read>| wrong("a", uses, "now", Some(reason), read);
+    assert_eq!(nobody(Uses::UNMEASURED, "only on Azure", None), [""; 0]);
+    assert_eq!(nobody(honest, "only on Azure", None).len(), 4);
+    assert_eq!(nobody(Uses::UNMEASURED, " ", None).len(), 1);
+    assert_eq!(nobody(Uses::UNMEASURED, "why", Some(&read("now"))).len(), 1);
+}
+
+#[test]
+fn an_entry_without_a_measurement_is_refused() {
+    let whole = serde_json::json!({"statements": "a", "sizes": {}});
+    assert!(serde_json::from_value::<Read>(whole.clone()).is_ok());
+    for (field, value) in [("statements", None), ("sizes", None), ("not_measured", Some("not measured yet"))] {
+        let mut changed = whole.clone();
+        let entry = changed.as_object_mut().unwrap();
+        match value {
+            Some(value) => entry.insert(field.into(), value.into()),
+            None => entry.remove(field),
+        };
+        assert!(serde_json::from_value::<Read>(changed).is_err(), "{field}");
+    }
 }
 
 #[test]
@@ -166,17 +293,25 @@ fn the_higher_storage_cost_wins_even_when_the_other_run_finds_every_page_in_memo
         log_writes: AtMost(242),
         memory_grants: AtMost(0),
         at_high_cpu: None,
+        at_busy_disk: None,
     };
-    let idle =
-        Cost { workers: 1, physical_reads: 0, cold_physical_reads: 0, log_bytes: 0, cold_log_bytes: 0, grant_kb: 0 };
+    let idle = Cost {
+        workers: 1,
+        physical_reads: 0,
+        cold_physical_reads: 0,
+        cpu_ms: 0,
+        log_bytes: 0,
+        cold_log_bytes: 0,
+        grant_kb: 0,
+        answered: true,
+    };
     let compare = |cost| {
         let read = Read {
-            statements: Some("plan".into()),
+            statements: "plan".into(),
             sizes: [("small".into(), idle), ("large".into(), cost)].into(),
-            not_measured: None,
             at_high_cpu: vec![],
         };
-        wrong("test", uses, "plan", Some(&read))
+        wrong("test", uses, "plan", None, Some(&read))
     };
     for measured in [
         Cost { physical_reads: 37, cold_log_bytes: 243, ..idle },
@@ -198,6 +333,7 @@ fn a_read_adds_to_whatever_it_uses_and_its_own_worker_doesnt_count() {
         log_writes: StatedNone { reason: "it only reads" },
         memory_grants: AtMost(0),
         at_high_cpu: None,
+        at_busy_disk: None,
     };
     let nothing = ReadUse {
         workers: false,
@@ -209,6 +345,8 @@ fn a_read_adds_to_whatever_it_uses_and_its_own_worker_doesnt_count() {
     assert_eq!(NOTHING.added(), nothing);
     assert_eq!(Uses { workers: AtMost(2), ..NOTHING }.added(), ReadUse { workers: true, ..nothing });
     assert_eq!(Uses { data_reads: AtMost(1), ..NOTHING }.added(), ReadUse { data_reads: true, ..nothing });
+    let finds_the_cause = Uses { data_reads: AtMost(1), at_busy_disk: Some("it finds the cause"), ..NOTHING };
+    assert_eq!(finds_the_cause.added(), nothing, "it goes out while others wait for the disk");
     assert_eq!(Uses { log_writes: AtMost(1), ..NOTHING }.added(), ReadUse { log_writes: true, ..nothing });
     assert_eq!(Uses { memory_grants: AtMost(1), ..NOTHING }.added(), ReadUse { memory_grants: true, ..nothing });
     assert_eq!(Uses::UNMEASURED.added(), ReadUse::EVERYTHING);
@@ -226,7 +364,7 @@ fn only_reads(statement: &str) -> bool {
 #[test]
 fn only_the_components_of_the_log_rate_state_a_use_that_nobody_can_measure() {
     let states = |read: &&CaptureRead| {
-        let Uses { workers, data_reads, log_writes, memory_grants, at_high_cpu: _ } = read.uses;
+        let Uses { workers, data_reads, log_writes, memory_grants, at_high_cpu: _, at_busy_disk: _ } = read.uses;
         [workers, data_reads, log_writes, memory_grants].iter().any(|most| matches!(most, StatedNone { .. }))
     };
     let stated: Vec<_> = DECLARED.iter().filter(states).collect();
@@ -234,11 +372,26 @@ fn only_the_components_of_the_log_rate_state_a_use_that_nobody_can_measure() {
     for read in stated {
         let uses = Uses { log_writes: Unmeasured, ..read.uses };
         assert_eq!(uses, Uses::UNMEASURED, "{} states only that it writes no log", read.id);
-        for statement in statements(read) {
+        for statement in read.statements() {
             assert!(only_reads(&statement), "{}: {statement}", read.id);
         }
     }
     assert!(!only_reads("DECLARE @held TABLE(id int); INSERT @held SELECT 1") && only_reads("SELECT updated FROM t"));
+}
+
+/// What one read may take of the processor, which is what these need most: the highest number of the measured releases. A
+/// new measurement with a higher one needs a new decision.
+const APPROVED_CPU_MS: [(&str, u32); 3] =
+    [("mssql.agent-jobs", 610), ("mssql.native-failures", 600), ("mssql.system-health-deadlocks", 248)];
+
+#[test]
+fn a_read_takes_no_more_of_the_processor_than_somebody_approved() {
+    let measured = measured();
+    for (id, approved) in APPROVED_CPU_MS {
+        let on_any = measured.values().filter_map(|release| release.reads.get(id));
+        let most = on_any.flat_map(|read| read.sizes.values()).map(|cost| cost.cpu_ms).max().unwrap();
+        assert!(most <= approved, "{id}: {most} ms, and somebody approved {approved}");
+    }
 }
 
 /// The server decides how many workers a statement gets, unless the statement itself says so.
@@ -247,23 +400,49 @@ fn a_row_with_one_worker_holds_each_of_its_statements_to_it() {
     let one = DECLARED.iter().filter(|read| read.uses.workers == AtMost(OWN_WORKER));
     let free = one.flat_map(|read| {
         let reads_rows = |statement: &String| statement.contains("FROM");
-        let free = statements(read).into_iter().filter(reads_rows).filter(|sql| !sql.contains("MAXDOP 1"));
+        let free = read.statements().into_iter().filter(reads_rows).filter(|sql| !sql.contains("MAXDOP 1"));
         free.map(|statement| format!("{}: {statement}", read.id))
     });
     assert_eq!(free.collect::<Vec<_>>(), [""; 0]);
 }
 
-/// The user decided this for one read, after its cost on a busy server was known. Nothing else passes a busy processor.
+const WORK: &str = "mssql.current-request-work";
+
+/// The user decided this for one read, after its cost on a busy server was known. Nothing else passes a busy processor, and
+/// [`wrong_on`] asks for that cost on every release.
 #[test]
 fn only_the_work_of_the_running_requests_is_asked_for_while_the_processor_is_busy() {
-    let measured: Measured = serde_json::from_str(MEASURED).unwrap();
     let busy: Vec<_> = DECLARED.iter().filter(|read| read.uses.at_high_cpu.is_some()).collect();
-    assert_eq!(busy.iter().map(|read| read.id).collect::<Vec<_>>(), ["mssql.current-request-work"]);
+    assert_eq!(busy.iter().map(|read| read.id).collect::<Vec<_>>(), [WORK]);
     for read in busy {
         assert!(!read.uses.at_high_cpu.unwrap().trim().is_empty());
-        assert_eq!(too_dear(&measured.reads[read.id].at_high_cpu), [""; 0], "{}", read.id);
         // The question asks for no load itself. If it ever does, its own check still stops it.
         assert!(read.uses.added().adds_to(culprit_model::LimitedResource::Cpu));
+    }
+}
+
+/// So many pages are nothing for a disk, also for a busy one. More than that needs a new decision.
+const FEW_PAGES: u32 = 100;
+
+/// Whoever keeps the disk busy is found through the two polls. A poll that waits for the disk would see nobody. The other three say
+/// which page the requests wait for, and who holds it or writes to it. One more is a new decision, and so is a higher number.
+#[test]
+fn only_five_reads_go_out_while_the_disk_is_busy_and_they_read_only_a_few_pages() {
+    let goes_out = DECLARED.iter().filter(|read| read.uses.at_busy_disk.is_some()).collect::<Vec<_>>();
+    let mut names = goes_out.iter().map(|read| read.id).collect::<Vec<_>>();
+    names.sort_unstable();
+    let five = [
+        "mssql.activity",
+        "mssql.focused-page-task-holders",
+        "mssql.focused-page-wait-writers",
+        "mssql.instance-activity",
+        "mssql.page-wait-tasks",
+    ];
+    assert_eq!(names, five);
+    for read in goes_out {
+        assert!(!read.uses.at_busy_disk.unwrap().trim().is_empty());
+        let AtMost(pages) = read.uses.data_reads else { panic!("nobody measured {}", read.id) };
+        assert!((1..=FEW_PAGES).contains(&pages), "{} reads {pages} pages", read.id);
     }
 }
 
@@ -276,4 +455,15 @@ fn a_read_that_costs_too_much_each_time_or_at_first_doesnt_go_out_while_the_proc
     let calm = Busy { server_cpu_percent: 69, ..small };
     assert_eq!(too_dear(&[calm]), ["never measured on a busy server"]);
     assert_eq!(too_dear(&[]), ["never measured on a busy server"]);
+}
+
+/// Nobody has to measure these on a server of our own, so the reason has to be true.
+#[test]
+fn only_azure_is_the_reason_exactly_where_no_other_server_answers() {
+    let azure = [ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_MANAGED_INSTANCE];
+    for read in DECLARED {
+        let Some(reason) = unmeasured(read) else { continue };
+        let only_azure = !read.editions.is_empty() && read.editions.iter().all(|edition| azure.contains(edition));
+        assert_eq!(reason == reads::ONLY_AZURE, only_azure, "{} says: {reason}", read.id);
+    }
 }

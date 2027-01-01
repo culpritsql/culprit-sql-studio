@@ -17,12 +17,12 @@ use culprit_model::{
     },
 };
 use culprit_model::{identity::DatabaseIdentity, time::ResetMarker};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::{
     facts::scan::{edit_statement_grants, statement_grants},
     plan_cache::{grants::StatementGrantStatistics, runtime::CachedStatementContext},
     request_work::memory::{ExecutionGrantQueue, ExecutionGrantState, RequestGrantAssociation},
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
@@ -213,6 +213,7 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
         members: vec![FamilyMember {
             query: query.native_identity.clone().unwrap(),
             object: None,
+            object_lookup: None,
             plans: vec![native_plan.clone()],
             periods: vec![hour.clone()],
         }],

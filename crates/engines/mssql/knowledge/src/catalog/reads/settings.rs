@@ -1,12 +1,19 @@
 //! Native setting families own queries and interpretation once; app and export project the same observations.
 pub mod capture;
+use crate::capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses};
 use crate::catalog::database_properties::DatabasePropertiesObservation;
 use crate::catalog::settings::{SettingRow, SettingsCatalog};
+use crate::dataset::PlainSubject;
 use crate::query_store::options::OptionNature;
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::reads::Answers;
+use crate::reads::{Cost, DeclaredRecipe, OnStandby, OwnRead, ReadId, Recipe, Repeats, WithoutRights};
+use crate::rights;
 use crate::row::{NativeRow, Val, invalid_data, optional_text, text};
+use crate::safety::{Admission, DeclaredSql, Owner};
 use crate::session::{ReadError, SqlServerSession};
 use culprit_model::Result;
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{CollectionStop, DatasetFields, RecipePurpose, recipes::RecipeSubject};
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -19,6 +26,65 @@ const SERVER: &str = r#"name, CONVERT(nvarchar(128),value) AS value,
  CONVERT(nvarchar(128),value_in_use) AS value_in_use FROM sys.configurations
  WHERE name IN ('cost threshold for parallelism','max degree of parallelism','optimize for ad hoc workloads','max server memory (MB)')
  OPTION(MAXDOP 1)"#;
+
+/// How the server, the database and its Query Store are set.
+pub struct Settings;
+
+impl DeclaredRecipe for Settings {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.settings"),
+        version: 9,
+        purpose: RecipePurpose::Baseline,
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        rights: rights::STATE,
+        without_rights: WithoutRights::Refused,
+        parts: &[],
+        limit: CaptureLimit::Inclusive(crate::catalog::settings::bounded_budget),
+        // The highest number of the measured releases, at any size.
+        cost: Cost::Measured(Uses {
+            workers: AtMost(1),
+            data_reads: AtMost(466),
+            log_writes: AtMost(5_206),
+            memory_grants: AtMost(5_464),
+            ..Uses::UNMEASURED
+        }),
+        repeats: Repeats::AsForEveryEngine,
+        on_standby: OnStandby::Answers,
+        builtin_safety: true,
+        measured_profile: true,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureDatabase, Owner::LocalDatabase]),
+            statements: |_, _| Ok(statements()),
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        vec![fixture::recorded()]
+    }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "name": "compatibility_level", "value": "160" })
+    }
+}
+
+impl OwnRead for Settings {
+    const SELECTS: Selects = Selects::Dataset(DatasetFields::Settings);
+    const SOURCES: &'static [&'static str] = &[
+        crate::sources::DATABASE_SETTINGS.name,
+        crate::sources::SCOPED_SETTINGS.name,
+        crate::sources::SERVER_SETTINGS.name,
+        crate::sources::QUERY_STORE_SETTINGS.name,
+    ];
+    const READER: Reader = Reader::Settings;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
+}
+
+/// Azure SQL Database has no settings of a server, and its rows need no frame that names their database.
+fn statements() -> Vec<String> {
+    let azure = Kind::ALL.into_iter().filter(|kind| *kind != Kind::Server).map(|kind| query(kind, ""));
+    Kind::ALL.map(current_query).into_iter().chain(azure).collect()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -91,9 +157,11 @@ pub fn query_store_options(row: &crate::row::NativeRow) -> Result<Vec<SettingRow
         .collect::<Result<_>>()?;
     ordered(values)
 }
+#[cfg(any(test, feature = "native-test-support"))]
 pub async fn read<R: SqlServerSession>(reader: &mut R, kind: Kind, limit: usize) -> Result<Vec<SettingRow>> {
     Ok(read_family(reader, kind, limit, None).await?.values)
 }
+#[cfg(any(test, feature = "native-test-support"))]
 pub async fn read_current<R: SqlServerSession>(
     reader: &mut R,
     kind: Kind,
@@ -101,6 +169,14 @@ pub async fn read_current<R: SqlServerSession>(
     owner: &crate::local_source::Context,
 ) -> Result<Vec<SettingRow>> {
     Ok(read_family(reader, kind, limit, Some(owner)).await?.values)
+}
+
+/// A readable replica works by its own value of a scoped setting, or by the primary's if it has none.
+/// https://learn.microsoft.com/sql/relational-databases/system-catalog-views/sys-database-scoped-configurations-transact-sql
+pub fn settle_for_replica(rows: &mut [SettingRow]) {
+    for row in rows.iter_mut().filter(|row| row.catalog == SettingsCatalog::Scoped) {
+        row.value_in_use = row.value_for_secondary.clone().or_else(|| row.value.clone());
+    }
 }
 
 pub struct FamilyRead {

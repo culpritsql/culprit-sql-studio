@@ -2,10 +2,11 @@
 
 mod statement_counters;
 pub use statement_counters::{
-    CountedHistory, CountedSource, CountedStatements, EarlierTotals, MAX_BLOCK_STATEMENTS, ShownStatements,
-    StatementCapture, StatementContribution, StatementCounter, StatementCounterBlock, StatementCounterRead,
-    StatementCounterRow, StatementCounterSample, StatementCounterSnapshot, StatementDistribution, StatementObservation,
-    StatementPoint, StatementPopulation, StatementQueryMetrics, StatementsSince, UnlistedStatements,
+    CountedHistory, CountedNumbers, CountedSource, CountedStatements, EarlierTotals, LoggedParts, MAX_BLOCK_STATEMENTS,
+    ShownStatements, StatementCapture, StatementContribution, StatementCounter, StatementCounterBlock,
+    StatementCounterRead, StatementCounterRow, StatementCounterSample, StatementCounterSnapshot, StatementDistribution,
+    StatementObservation, StatementPoint, StatementPopulation, StatementQueryMetrics, StatementsSince,
+    UnlistedStatements,
 };
 mod sample_history;
 pub use sample_history::{SampleHistoryDescription, SampleHistoryHeader};
@@ -28,6 +29,8 @@ mod admission;
 mod archive_metrics;
 mod archive_outbox;
 mod archive_selector;
+mod boxed;
+pub use boxed::boxed;
 mod budget;
 mod capture;
 mod capture_files;
@@ -45,13 +48,14 @@ pub use capture_headers::{
 };
 pub mod connection;
 mod event_history;
-pub use event_history::{DeadlockEvent, EventHistoryDescription};
+pub use event_history::{DeadlockEvent, EVENTS_ARRIVE_WITHIN, EventHistoryDescription, EventWindow};
 pub mod collector_diagnostics;
 pub mod collector_outbox;
 pub mod connection_outcomes;
 pub mod counter_history;
 mod credentials;
 mod custody;
+pub mod declared_reads;
 mod delivery;
 mod diagnostic_capture;
 mod diagnostic_inputs;
@@ -70,6 +74,8 @@ mod file_feed;
 mod fleet_lifecycle;
 mod incident_read;
 mod interactive_session;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod measured_cost;
 pub use interactive_session::{
     Session, SessionActionOutcome, SessionActionRequest, SessionActionRoute, SessionActionTarget, SessionResourceUsage,
     SessionStatementContext,
@@ -140,6 +146,7 @@ pub mod secondary_recovery;
 mod session;
 pub mod settings;
 mod shared_resource_scope;
+pub mod slow_source;
 mod snapshot;
 pub mod source_observation;
 pub mod source_overhead;

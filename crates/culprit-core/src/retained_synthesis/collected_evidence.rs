@@ -24,13 +24,13 @@ use culprit_model::{
     locate_error,
     workload::{
         family::RecordedInterval,
-        share::{RankedStatements, RecognizedStatements},
+        share::{RankedStatements, RecognizedStatements, StatementsWithoutText},
     },
 };
 use culprit_model::{Result, Roster, derived_diagnosis::runtime::CapturedTotals, error_detail::DeliveryProblem};
 use culprit_protocol::{
-    AnalyzedHour, CollectionTarget, RecordedHour, derived_diagnosis::DerivedFindingScope,
-    synthesis_catalog::coverage::canonical_sources,
+    AnalyzedHour, CollectionTarget, CountedHistory, RecordedHour, derived_diagnosis::DerivedFindingScope,
+    saved_scan::LoggedWork, synthesis_catalog::coverage::canonical_sources,
 };
 
 pub mod catalog_findings;
@@ -47,18 +47,21 @@ mod operational;
 pub(crate) mod own;
 pub mod settings;
 pub mod statement_counters;
+pub(super) mod storage_use;
 pub use catalog_findings::RetainedCatalogAnalysis;
 #[cfg(any(test, feature = "test-support"))]
 pub use catalog_findings::analyze_catalog_originals_in;
 pub use index_reads::other_members;
-#[cfg(any(test, feature = "test-support"))]
-pub use operational::analyze_operational_original_in;
 pub(crate) use operational::analyze_operational_original_registered;
 pub use operational::{RetainedOperationalAnalysis, supports_operational};
+#[cfg(any(test, feature = "test-support"))]
+pub use operational::{analyze_operational_original_in, analyze_records};
 pub use own::{
-    captures_of, catalog_policy, every_engine, is_shared, needs_statements, server_of, shows_kept_plans, supplied,
+    captures_of, catalog_policy, every_engine, has_slow_files, is_shared, reads_a_history, series_of, server_of,
+    shows_kept_plans, supplied,
 };
 pub use settings::RetainedSettingsAnalysis;
+pub use storage_use::counted_before;
 #[cfg(test)]
 mod tests;
 pub mod window;
@@ -233,12 +236,13 @@ fn finish_population(
         query_inputs,
         mut workload,
         mut ranked,
+        without_text,
         partial,
         limitations: observations,
     } = prepared;
     let runtime_totals = totals.as_ref().map(CapturedTotals::report);
     let ranked = ranked_of(workload.as_mut(), ranked.as_mut());
-    let mut hour = hour_of(capture, &population, ranked, policy.earlier)?;
+    let mut hour = hour_of(capture, &population, (ranked, without_text.as_ref()), policy.earlier)?;
     let mut plans_of_day = None;
     if let (Some(hour), Some(work)) = (&mut hour, &workload) {
         let ids = source.lasting_ids(&population, &query_inputs)?;
@@ -296,7 +300,7 @@ fn ranked_of<'r>(
 fn hour_of(
     capture: &NativeProjection<'_>,
     population: &CollectedQueryPopulation,
-    ranked: Option<&mut RankedStatements>,
+    (ranked, without_text): (Option<&mut RankedStatements>, Option<&StatementsWithoutText>),
     earlier: Option<&EarlierPages>,
 ) -> Result<Option<AnalyzedHour>> {
     let Some(ranked) = ranked else { return Ok(None) };
@@ -307,12 +311,12 @@ fn hour_of(
     let Some(scope) = ledger::scope(&source.target.telemetry_id()?, population)? else { return Ok(None) };
     let read = ledger::ReadInterval {
         scope,
-        source: source.source.clone(),
+        source: recorded.source,
         query_ids: recorded.query_ids,
         recording: recorded.recording,
         ..own::read_of(capture)?
     };
-    let Some(mut page) = ledger::page_of(read, ranked)? else { return Ok(None) };
+    let Some(mut page) = ledger::page_of(read, ranked, without_text)? else { return Ok(None) };
     let Some(hour) = page.hour.start() else { return Ok(None) };
     let read = UtcInstant::parse(&period.interval.until).map_err(|_| locate_error!(invalid()))?;
     let until = page.hour.end().map_or(read.clone(), |end| read.min(end));
@@ -323,6 +327,23 @@ fn hour_of(
         (recorded.heavy, recorded.finished) = (heavy, finished);
     }
     Ok(Some(AnalyzedHour { page, next, recorded: Some(recorded) }))
+}
+
+/// The hour that a report with the end of a log belongs to. It counts only what no report before it had. `None` if that is
+/// nothing.
+fn hour_of_log(
+    capture: &NativeProjection<'_>,
+    logged: &LoggedWork,
+    earlier: Option<&EarlierPages>,
+    rank: impl Fn(RecordedInterval<'_>) -> Option<RecognizedStatements>,
+) -> Result<Option<AnalyzedHour>> {
+    let source = capture.source();
+    let Some(CountedHistory { population, .. }) = source.counted_history() else { return Ok(None) };
+    let Some((log, _)) = source.logged_parts() else { return Ok(None) };
+    let Some(scope) = ledger::scope(&source.target.telemetry_id()?, &population)? else { return Ok(None) };
+    let new = ledger::not_read_before(logged, earlier, [&scope, log]);
+    let Some(mut found) = new.and_then(rank) else { return Ok(None) };
+    hour_of(capture, &population, (Some(&mut found.ranked), found.without_text.as_ref()), earlier)
 }
 
 fn snapshot(

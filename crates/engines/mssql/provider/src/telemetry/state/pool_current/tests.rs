@@ -5,11 +5,8 @@ use crate::resources::test_support::{FakeRead, replace};
 use crate::telemetry::frozen::tests::{Scripted, scripted};
 use crate::telemetry::state::tests::clock;
 use crate::value::{Rec, Val};
-use culprit_mssql_knowledge::resources::counter_capture::{
-    CounterRead::{self, Waits},
-    CounterRows, wait_budget as bounded_budget,
-};
-use culprit_mssql_knowledge::resources::reads::history::pool::fixture::settings_member;
+use culprit_mssql_knowledge::resources::reads::counters::{WaitCounterRequest, wait_budget as bounded_budget};
+use culprit_mssql_knowledge::resources::reads::history::pool::fixture::current_member as member;
 use std::sync::atomic::Ordering;
 
 const BEFORE: &str = "2020-01-01T06:00:00Z";
@@ -17,23 +14,6 @@ const FROM: &str = "2020-01-01T06:00:01Z";
 const UNTIL: &str = "2020-01-01T06:00:02Z";
 const FINAL: &str = "2020-01-01T06:00:03Z";
 
-fn member(at: &str) -> Rec {
-    let row = settings_member(at);
-    let extra = [
-        ("selected_database_id", Val::Int(7)),
-        ("database_id", Val::Int(7)),
-        ("pool_engine_edition", Val::Int(5)),
-        ("native_tier", Val::Text("General Purpose".into())),
-        ("server_performance_state", Val::Int(1)),
-        ("metadata_visibility", Val::Int(1)),
-    ];
-    Rec::of(
-        &row.columns()
-            .chain(extra.iter().map(|(name, value)| (*name, value)))
-            .map(|(name, value)| (name, value.clone()))
-            .collect::<Vec<_>>(),
-    )
-}
 pub(in crate::telemetry) fn wait() -> Rec {
     Rec::of(&[
         ("wait_type", Val::Text("WRITELOG".into())),
@@ -72,10 +52,10 @@ fn capture(
     subject: &CollectionSubject,
     caller: &CollectionBudget,
     approval: Option<crate::ActivityApproval>,
-) -> Result<Scripted<CounterRead>> {
-    scripted("mssql.pool-wait-counters", io, Waits, subject, caller, approval)
+) -> Result<Scripted<WaitCounterRequest>> {
+    scripted("mssql.pool-wait-counters", io, WaitCounterRequest, subject, caller, approval)
 }
-fn source(rows: Vec<ReadResult<Vec<Rec>>>, total: u32) -> Scripted<CounterRead> {
+fn source(rows: Vec<ReadResult<Vec<Rec>>>, total: u32) -> Scripted<WaitCounterRequest> {
     capture(FakeRead::new(rows).with_generation(1), &subject(), &budget(total), None).unwrap()
 }
 #[tokio::test]
@@ -90,7 +70,7 @@ async fn original_pool_waits_reuse_native_membership_and_state_owner_in_seven_re
     assert_eq!(frame.context.database_writable, None);
     assert!(authority.before.database_writable);
     assert!(authority.after.database_writable);
-    let Some(CounterRows::Waits(rows)) = frame.rows else { panic!() };
+    let rows = frame.rows;
     assert_eq!(rows[0].scope, MeasurementScope::Pool);
     assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), 7);
@@ -132,7 +112,7 @@ async fn total_seven_cannot_spend_the_set_reservation_or_omit_final_membership()
         ..Default::default()
     };
     let actual = bounded_budget(&caller);
-    assert_eq!(actual.max_queries, 8);
+    assert_eq!(actual.max_queries, 9);
     assert_eq!(actual.max_snapshot_rows, 3);
     assert_eq!(actual.page_rows, 2);
     assert_eq!(actual.page_bytes, 1024);
@@ -160,7 +140,7 @@ async fn hyperscale_unknown_tier_or_permission_never_reads_or_publishes_pool_wai
         assert_eq!(frame.coverage.state, SourceState::Unavailable);
         assert!(!frame.coverage.complete_scope);
         assert_eq!(frame.coverage.records, 0);
-        assert!(frame.rows.is_none());
+        assert!(frame.rows.is_empty());
         assert!(source.verify().await.unwrap());
         assert_eq!(source.query_count(), 5);
         assert!(!source.trace.calls.lock().unwrap().iter().any(|call| call.sql.contains("sys.dm_os_wait_stats")));
@@ -214,12 +194,7 @@ async fn changed_closing_membership_prevents_publication_and_permission_failure_
         let mut source = source(rows, 8);
         let frame = source.observe().await.unwrap();
         assert_eq!(frame.coverage.state, if denied { SourceState::Unavailable } else { SourceState::Empty });
-        if denied {
-            assert!(frame.rows.is_none());
-        } else {
-            let Some(CounterRows::Waits(rows)) = frame.rows else { panic!() };
-            assert!(rows.is_empty());
-        }
+        assert!(frame.rows.is_empty());
         assert!(source.verify().await.unwrap());
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
@@ -242,14 +217,14 @@ async fn cancellation_debt_never_triggers_membership_followup_or_verified_finish
 }
 
 #[tokio::test]
-async fn foreign_requested_pool_unknown_native_member_and_secondary_stop_before_data_or_admission() {
+async fn foreign_requested_pool_and_unknown_native_member_or_role_stop_before_data_or_admission() {
     for (name, value) in [
         ("pool_name", Val::Text("foreign-pool".into())),
         ("server_name", Val::Text("foreign-server".into())),
         ("pool_name", Val::Null),
         ("incarnation", Val::Text("00000000-0000-0000-0000-000000000000".into())),
         ("database_id", Val::Int(0)),
-        ("updateability", Val::Text("READ_ONLY".into())),
+        ("updateability", Val::Null),
     ] {
         let mut rows = replies();
         rows[1] = Ok(vec![replace(&member(BEFORE), &[(name, value)])]);

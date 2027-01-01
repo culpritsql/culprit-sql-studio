@@ -4,6 +4,7 @@ import type { CollectionStatus } from "./CollectionStatus";
 import type { ErrorCode } from "./ErrorCode";
 import type { ErrorDiagnostic } from "./ErrorDiagnostic";
 import type { FleetWork } from "./FleetWork";
+import type { HiddenStart } from "./HiddenStart";
 import type { RefusedFollowup } from "./RefusedFollowup";
 import type { SourceState } from "./SourceState";
 import type { StateSourceCoverage } from "./StateSourceCoverage";
@@ -17,7 +18,8 @@ export type FleetCollectionEvent = { target: string, connection: string, schedul
  */
 native_coverage?: SourceState, 
 /**
- * The sources of a complete capture that couldn't be read, each with its reason. The others have their rows.
+ * The sources of a complete capture that couldn't be read, or only in part because the login lacks a right or because
+ * a server writes its log in a way that Culprit can't use. Each has its reason. The others have their rows.
  */
 unavailable_sources?: Array<StateSourceCoverage>, 
 /**
@@ -30,6 +32,11 @@ cut_lists?: Array<StateSourceCoverage>,
  * poll, so the poll keeps its rows but opens no session incident.
  */
 untracked_sessions?: UntrackedSessions, 
+/**
+ * The server hid only when it was started. The sessions of this activity poll are followed all the same, but a restart
+ * between two polls can stay unseen.
+ */
+hidden_start?: HiddenStart, 
 /**
  * How many query texts and plans the server didn't deliver in time although each was asked for alone. They rest before
  * the next try. Only a query history knows it.
@@ -55,4 +62,8 @@ refused_followup?: RefusedFollowup,
 /**
  * From the poll that first saw the live request to the first statement of the first read about it.
  */
-followup_delay_ms?: number, times: WorkTimes, };
+followup_delay_ms?: number, 
+/**
+ * It is complete because it had waited too long already, and its server is still too busy for it.
+ */
+past_load?: boolean, times: WorkTimes, };

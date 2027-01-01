@@ -26,7 +26,7 @@ impl CollectionDescription {
                 self.diagnostic_scope().is_ok_and(|current| current.same_scope(expected))
             }
             RecipeCostScope::NativeRead(expected) => {
-                self.source_read_context().is_ok_and(|context| expected.matches_context(&context))
+                self.source_read_context().is_ok_and(|context| expected.is_place_of(&context))
             }
             RecipeCostScope::SharedResource { target, partition, source: expected } => {
                 self.target == CollectionTarget::Shared(target.clone())

@@ -215,6 +215,7 @@ fn final_original_serde_preserves_native_context_and_public_or_pending_shapes_do
     assert!(restored.partition_is_consistent());
     let native = restored.observation.snapshot_acquisition_context().unwrap();
     assert_eq!(native.partition, execution(true).partition);
+    assert_eq!(restored.source_read_context().unwrap(), *native, "a question goes to the server that answered");
     assert!(source(true).observation.snapshot_acquisition_context().is_none());
     let public = serde_json::json!({"kind":"snapshot-acquisition-context","data":{"snapshot":restored.observation.snapshot(),"acquisition_key":digest(b"opaque"),"database_writable":true}});
     assert!(serde_json::from_value::<SourceObservation>(public).is_err());

@@ -3,21 +3,25 @@
 use crate::{
     evidence::{ClickHouseObservation, ClickhouseFact},
     health::original::{
-        ClickHouseOriginalCondition, diagnostic_measurement, recorded_execution_target, recorded_meaning,
-        repeated_insert_context,
+        ClickHouseOriginalCondition, diagnostic_measurement, recorded_execution_target, recorded_meaning, recorded_run,
+        repeated_insert_context, unread_queue, unread_work,
     },
     own_rows::described,
     reads::{QualifiedOperationalPoint, ReadScope},
 };
 use culprit_check_kit::{
-    incident_limit::{LoggedFailure, RecordedTrouble},
-    own_conditions::{ConditionFamily, ConditionTitle, KnownCondition, OwnCondition, OwnConditions, RecordedMeaning},
+    incident_limit::{DeclaredTrouble, LoggedFailure},
+    named_parts::named_by,
+    own_conditions::{
+        ConditionFamily, KnownCondition, LoggedStatement, OwnCondition, OwnConditions, RecordedMeaning, RecordedRun,
+    },
     own_incidents::{IncidentRead, Recorded},
 };
-use culprit_model::{MeasurementScope, Result, error_detail::DeliveryProblem, locate_error};
+use culprit_model::{MeasurementScope, Result, error_detail::DeliveryProblem, i18n::Message, locate_error};
 use culprit_protocol::{
     CollectionDescriptionFields, CollectionTarget, DatasetFields, DiagnosticInputIneligibility, SourcePartition,
-    diagnostic_revision::{IncidentRecovery, Moment},
+    derived_diagnosis::responsibility::Named,
+    diagnostic_revision::Moment,
     own_rows::{OwnRows, RowSource, RowView, StoredRow},
 };
 use serde::{Deserialize, Serialize};
@@ -63,14 +67,14 @@ impl KnownCondition for ClickhouseCondition {
         condition.is_valid()
     }
 
-    fn declared(&self) -> RecordedTrouble {
+    fn declared(&self) -> DeclaredTrouble {
         let Self::Recorded(condition) = self;
         condition.declared()
     }
 
-    fn title(&self) -> ConditionTitle {
+    fn title(&self) -> Message {
         let Self::Recorded(condition) = self;
-        ConditionTitle::Own(condition.investigation_label())
+        condition.title()
     }
 
     fn group_namespace(&self) -> Option<&'static str> {
@@ -80,12 +84,6 @@ impl KnownCondition for ClickhouseCondition {
 
     fn happens_to(&self) -> Option<Vec<&str>> {
         None
-    }
-
-    /// Each read shows a table, a replica or a queue as it is now, and of the logs the last minutes.
-    fn recovery_policy(&self) -> IncidentRecovery {
-        let Self::Recorded(condition) = self;
-        IncidentRecovery::Listed(condition.incident.after_restart())
     }
 
     fn fits_measurement(&self, measured: MeasurementScope) -> bool {
@@ -136,7 +134,15 @@ impl<Source: RowSource<Row>, Row: StoredRow> OwnConditions<Source, Row> for Clic
         let mut points = points.filter_map(|(place, row)| Some((place, qualified(&description, row.as_ref()?)?)));
         let others: Vec<_> = points.clone().filter(|(other, _)| *other != place).collect();
         let point = points.find(|(own, _)| *own == place).map(|(_, point)| point);
-        let meaning = point.and_then(|point| recorded_meaning(point, others));
+        let sources = read.source.operational_header().map_or(&[][..], |header| &header.sources);
+        let meaning = point.and_then(|point| {
+            let meaning = recorded_meaning(point, others)?;
+            let work = unread_work(point, &meaning.at_work, sources);
+            Some(RecordedMeaning {
+                limitations: unread_queue(point, sources).into_iter().chain(work).collect(),
+                ..meaning
+            })
+        });
         meaning.map(Some).ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))
     }
 
@@ -180,12 +186,23 @@ impl<Source: RowSource<Row>, Row: StoredRow> OwnConditions<Source, Row> for Clic
         None
     }
 
+    fn names(condition: &ClickhouseCondition, row: &RowView<'_, Self, Row>) -> Vec<Named> {
+        let ClickhouseCondition::Recorded(condition) = condition;
+        observation(row).map(|point| named_by(condition.incident.declared().names, point)).unwrap_or_default()
+    }
+
     fn moment(_: &ClickhouseCondition, _: &RowView<'_, Self, Row>) -> Option<Moment> {
         None
     }
 
     fn logged_at(_: &RowView<'_, Self, Row>) -> Option<Moment> {
         None
+    }
+
+    fn logged_statement(row: &RowView<'_, Self, Row>) -> Option<LoggedStatement> {
+        let point = observation(row)?;
+        let ClickHouseObservation::QueryFamily(family) = point else { return None };
+        Some(LoggedStatement { identity: point.query()?, elapsed_ms: family.elapsed_ms as f64 })
     }
 
     fn execution_lookup(
@@ -200,6 +217,20 @@ impl<Source: RowSource<Row>, Row: StoredRow> OwnConditions<Source, Row> for Clic
 
     fn selects_execution(&self, target: &CollectionTarget) -> bool {
         self.investigation().is_some_and(|focus| focus.matches_target(target))
+    }
+
+    fn recorded_run(
+        condition: &ClickhouseCondition,
+        read: &IncidentRead<'_, Self, Source>,
+        rows: &[Option<RowView<'_, Self, Row>>],
+    ) -> Option<RecordedRun> {
+        let ClickhouseCondition::Recorded(condition) = condition;
+        let Recorded::Scope(asked) = read.recorded else { return None };
+        let description = described(read.source, Some(asked)).ok()?;
+        let asked = asked.investigation()?;
+        let points = rows.iter().enumerate();
+        let mut points = points.filter_map(|(place, row)| Some((place, qualified(&description, row.as_ref()?)?)));
+        points.find_map(|(place, point)| recorded_run(condition.incident, asked, point, place))
     }
 }
 

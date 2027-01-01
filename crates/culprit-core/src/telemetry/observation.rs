@@ -106,6 +106,15 @@ impl CollectionDescription {
         }
     }
 
+    /// Whether the server said that its database only can be read. It can be a replica, a snapshot, or set to read-only.
+    pub(crate) fn only_can_be_read(&self) -> bool {
+        let writable = match self.observation.activity() {
+            Some(poll) => poll.database_writable,
+            None => self.observation.local_resource_writable().map(|(_, writable)| writable),
+        };
+        writable == Some(false)
+    }
+
     pub fn accepts_blocking_frame(&self, frame: &ActivityFrameEvidence<'_>) -> bool {
         if self != frame.source() {
             return false;

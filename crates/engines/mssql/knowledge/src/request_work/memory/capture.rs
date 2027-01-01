@@ -1,29 +1,36 @@
 //! Original request coordinates and rows from the held execution-grant source.
 use super::{
-    NativeExecutionGrant,
+    NativeExecutionGrant, RequestGrantAssociation,
     choice::{Choice, RequestNumber},
     focused::ActivityRequestMemoryFocusResult,
 };
 use crate::activity::reads::held::blocking::RecordedWork;
+use crate::local_source::HiddenServer;
 use crate::request_work::{
     asked_texts::{self, AskedTexts},
     participant::{MssqlRequestFocus, is_result_output},
 };
-use culprit_model::{NativeIdentity, Result, coverage::SourcePart};
+use culprit_model::{
+    NativeIdentity, Result,
+    coverage::{SourcePart, WhyPartial},
+};
 use culprit_mssql_portable::reports::focus::{FocusSourceState, RequestMemoryMembership};
 use culprit_protocol::activity::{
     ACTIVITY_SESSIONS_SOURCE, ActivityLock, ActivityRequestFocus, AskedChain, RequestPoint, RequestSession,
 };
-use culprit_protocol::{CollectionStop, LocalResourceReadScope, NativeReadContext, request_work::NativeRequestOrigin};
+use culprit_protocol::{
+    CollectionStop, NativeReadContext, request_work::NativeRequestOrigin, source_read::SourceReadExecutionScope,
+};
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
 
 pub struct GrantLookup {
     pub origin: NativeRequestOrigin,
-    pub epoch: String,
-    /// The output-wait investigation also requires this qualified local execution owner.
-    pub execution: Option<LocalResourceReadScope>,
+    /// `None` if the server hid it from the poll.
+    pub epoch: Option<String>,
+    /// The output-wait investigation also requires this qualified owner.
+    pub execution: Option<SourceReadExecutionScope>,
     /// What the poll had recorded of everybody whom the question names. `None` if it asks for no texts of others.
     pub ran: Option<Vec<RecordedWork>>,
 }
@@ -37,6 +44,7 @@ pub enum GrantParticipants {
 pub struct GrantRead {
     pub context: NativeReadContext,
     pub complete_scope: bool,
+    pub hidden: HiddenServer,
     pub participants: Option<GrantParticipants>,
     /// Set if there were more requests than the read describes.
     pub choice: Option<Choice>,
@@ -51,18 +59,30 @@ impl GrantRead {
         let records = u32::try_from(self.grants.len()).map_err(|_| CollectionStop::InvalidPage.error())?;
         let part = self.part(records);
         let unlisted = self.choice.as_ref().filter(|_| part.is_some()).and_then(Choice::unlisted);
-        Ok(culprit_model::StateSourceCoverage::observed(
+        let coverage = culprit_model::StateSourceCoverage::collected(
             culprit_model::Source::CURRENT_REQUEST_MEMORY.name.into(),
             records,
-            self.complete_scope,
         )
+        .with_part(self.why_partial().map(SourcePart::Because))
         .with_part(part)
         .with_query_memory(unlisted)
-        .with_unread_counts(self.unread_counts.clone()))
+        .with_unread_counts(self.unread_counts.clone());
+        Ok(match self.participants {
+            // Whoever asked about one request has to know the server, whether or not that request has memory.
+            Some(_) => coverage.with_hidden_start(self.hidden.start().cloned()),
+            None => self.hidden.mark(coverage),
+        })
     }
 }
 
 impl GrantRead {
+    fn why_partial(&self) -> Option<WhyPartial> {
+        let is_checked =
+            |grant: &NativeExecutionGrant| grant.request_association == RequestGrantAssociation::GenerationChecked;
+        let why = if self.grants.iter().all(is_checked) { WhyPartial::UnknownServer } else { WhyPartial::RequestsGone };
+        (!self.complete_scope).then_some(why)
+    }
+
     /// A question is about the memory for which its request waits, so only those with the same one were left out of it.
     fn part(&self, records: u32) -> Option<SourcePart> {
         let choice = self.choice.as_ref()?;
@@ -87,11 +107,11 @@ impl GrantLookup {
     pub fn for_request<N: RequestSession, L: ActivityLock>(
         focus: &ActivityRequestFocus<RequestPoint<N, L>>,
         others: Option<&AskedChain>,
-        execution: Option<&LocalResourceReadScope>,
+        execution: Option<&SourceReadExecutionScope>,
     ) -> Result<Self> {
         if focus.source != ACTIVITY_SESSIONS_SOURCE
             || !focus.is_request_memory_focus()
-            || focus.database_writable.is_none()
+            || !focus.request_origin().is_placed()
             || execution.is_some_and(|scope| {
                 !focus.request_origin().matches_execution(scope)
                     || !focus.output_memory_wait().is_some_and(is_result_output)

@@ -146,8 +146,8 @@ fn native_query_uses_one_bounded_catalog_witness_and_exact_binary_counter_instan
     let sql = query(4).unwrap();
     for required in [
         "SELECT TOP (2) d.database_id",
-        "SUBSTRING(CONVERT(varbinary(256),d.name),1,DATALENGTH(@selected_name))",
-        "HAS_PERMS_BY_NAME(NULL,NULL,N'ALTER ANY DATABASE')",
+        "CONVERT(varbinary(256),RTRIM(CONVERT(nvarchar(127),d.name)))=CONVERT(varbinary(256),@selected_name)",
+        "HAS_PERMS_BY_NAME(NULL,NULL,N'VIEW ANY DATABASE')",
         "SELECT TOP (4)",
         "@selected_id=@P1",
         "RTRIM(object_name) LIKE N'%:Databases'",
@@ -157,8 +157,10 @@ fn native_query_uses_one_bounded_catalog_witness_and_exact_binary_counter_instan
         assert!(sql.contains(required), "{required}");
     }
     for forbidden in [
+        // `Shop_Archive` is another database than `Shop`, and its counters have another name.
+        "DATALENGTH(@selected_name)",
         "GRANT ",
-        "ALTER DATABASE",
+        "ALTER ",
         "CREATE ",
         "USE ",
         "_Total",
@@ -177,12 +179,12 @@ fn native_query_uses_one_bounded_catalog_witness_and_exact_binary_counter_instan
 
 #[tokio::test]
 async fn the_published_database_reference_can_only_be_reopened_for_its_original_scope() {
+    use crate::dataset::MssqlDataset;
     use crate::{
         publication_references::{prepare_operational, restore_operational},
         read_sources::resources::PERFORMANCE_COUNTERS,
         test_support::saved::{Fact, Source},
     };
-    use culprit_mssql_portable::capture::MssqlDataset;
     use culprit_protocol::{
         ObservedSample, ObservedSourceId,
         own_rows::SharedBody,

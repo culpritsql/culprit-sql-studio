@@ -1,8 +1,9 @@
 use super::*;
 use crate::{
     cancellation,
-    connect::{Flavor, SESSION_SETUP, Session, map_statement_error},
+    connect::{Flavor, SESSION_SETUP, Session, SetupLine, map_statement_error},
 };
+use culprit_model::statement_end::{LeftBehind, PersonsStatement};
 use culprit_mysql_knowledge::{lost_read, reads::innodb_copy};
 use culprit_protocol::lost_read::{RecordedSession, SessionJournal, StatementKind as SentKind};
 use culprit_read::{Connecting, ConnectionStep, ReadWork};
@@ -249,14 +250,20 @@ impl Phase<'_> {
     }
     async fn optional_setup(&mut self, client: &mut Conn, sql: String) -> Result<()> {
         match self.setup(client, sql).await {
-            Err(error)
-                if *self.shutdown == SourceShutdown::Quiescent
-                    && !*self.interrupted
-                    && error.code != culprit_model::ErrorCode::Timeout =>
-            {
-                Ok(())
-            }
+            Err(error) if self.goes_on_after(&error) => Ok(()),
             result => result,
+        }
+    }
+    /// The server only refused this statement, and nothing else happened to the session.
+    fn goes_on_after(&self, error: &culprit_model::Error) -> bool {
+        *self.shutdown == SourceShutdown::Quiescent
+            && !*self.interrupted
+            && error.code != culprit_model::ErrorCode::Timeout
+    }
+    async fn setup_line(&mut self, client: &mut Conn, line: &SetupLine) -> Result<()> {
+        match (self.setup(client, line.sql.into()).await, line.unmarked) {
+            (Err(error), Some(unmarked)) if self.goes_on_after(&error) => self.setup(client, unmarked.into()).await,
+            (result, _) => result,
         }
     }
     async fn run<T: Send>(
@@ -443,19 +450,24 @@ impl Operation for Statement {
     }
     async fn execute(self, client: &mut Conn, phase: &mut Phase<'_>, connector: &Connector) -> Result<Self::Output> {
         let started = std::time::Instant::now();
+        let (limit, left) = match self.kind {
+            StatementKind::Preview => (culprit_model::limits::PREVIEW_TIMEOUT, LeftBehind::OnlyRead),
+            StatementKind::Read => (crate::connect::DEFAULT_STATEMENT_TIMEOUT, LeftBehind::OnlyRead),
+            // MyISAM undoes nothing, and a procedure or a DDL statement commits several times.
+            StatementKind::Change => (culprit_model::limits::QUERY_TIMEOUT, LeftBehind::Unknown),
+        };
         let accounting = match self.kind {
             StatementKind::Preview => {
-                let setting = self.setting.unwrap_or_else(|| {
-                    crate::connect::session_timeout_sql(connector.flavor(), culprit_model::limits::PREVIEW_TIMEOUT)
-                });
+                let setting =
+                    self.setting.unwrap_or_else(|| crate::connect::session_timeout_sql(connector.flavor(), limit));
                 phase.optional_setup(client, setting).await?;
                 phase.setup(client, READ_ONLY.into()).await?;
                 // Setup has its own allowance. The short preview limit starts once setup is done.
-                phase.accounting.with_statement_timeout(culprit_model::limits::PREVIEW_TIMEOUT + STATEMENT_GRACE)
+                phase.accounting.with_statement_timeout(limit + STATEMENT_GRACE)
             }
             StatementKind::Read => {
                 phase.setup(client, READ_ONLY.into()).await?;
-                phase.accounting.with_statement_timeout(crate::connect::DEFAULT_STATEMENT_TIMEOUT + STATEMENT_GRACE)
+                phase.accounting.with_statement_timeout(limit + STATEMENT_GRACE)
             }
             StatementKind::Change => {
                 // Sessions open read-only. A change the person chose to run gets a session that can write.
@@ -464,7 +476,7 @@ impl Operation for Statement {
                 if let Some(lift) = crate::connect::lift_session_timeout_sql(connector.flavor()) {
                     phase.setup(client, lift.into()).await?;
                 }
-                phase.accounting.with_statement_timeout(culprit_model::limits::QUERY_TIMEOUT)
+                phase.accounting.with_statement_timeout(limit)
             }
         };
         let committed = self.kind == StatementKind::Change;
@@ -473,16 +485,33 @@ impl Operation for Statement {
         let sql = format!("{} {}", phase.marker, self.sql);
         // A preview got another limit above, and a change on MariaDB none.
         phase.sending(SentKind::Unlimited).await?;
-        let mut result = phase
+        let finished = std::sync::Mutex::new(None);
+        let sent = PersonsStatement::sent_now(limit);
+        let answered = phase
             .with_accounting(&accounting)
             .run(
                 &self.sql,
-                async { crate::read_result_tracked(client, &sql, self.limit, committed, &progress).await.map(Ok) },
+                async {
+                    let result = crate::read_result_tracked(client, &sql, self.limit, committed, &progress).await?;
+                    *finished.lock().unwrap() = Some(result);
+                    Ok(Ok(()))
+                },
                 limits,
                 &progress,
                 culprit_driver_stream::RetentionControl::default(),
             )
-            .await?;
+            .await;
+        // A change that finishes while it is being stopped keeps its result, because it's committed.
+        let is_kept = committed && *phase.shutdown == SourceShutdown::Quiescent;
+        let mut result = match (answered, finished.into_inner().unwrap()) {
+            (Ok(()), Some(result)) => result,
+            (Err(_), Some(result)) if is_kept => result,
+            (Err(error), _) => {
+                let by_server = crate::connect::is_ended_there(&error);
+                return Err(sent.ended(error, by_server, left));
+            }
+            (Ok(()), None) => unreachable!("a statement without an error has left its result"),
+        };
         if !committed {
             phase.setup(client, "ROLLBACK".into()).await?;
         }
@@ -513,7 +542,11 @@ impl<F: FnOnce(&Connector) -> Result<String> + Send + Sync> Operation for Explai
         }
         let accounting =
             phase.accounting.with_statement_timeout(crate::connect::DEFAULT_STATEMENT_TIMEOUT + STATEMENT_GRACE);
-        let row = phase.with_accounting(&accounting).explain(client, sql).await?;
+        let sent = PersonsStatement::sent_now(crate::connect::DEFAULT_STATEMENT_TIMEOUT);
+        let row = phase.with_accounting(&accounting).explain(client, sql).await.map_err(|error| {
+            let by_server = crate::connect::is_ended_there(&error);
+            sent.ended(error, by_server, LeftBehind::OnlyRead)
+        })?;
         if self.measured {
             phase.setup(client, "ROLLBACK".into()).await?;
         }
@@ -546,11 +579,10 @@ async fn initialize(
     connector.record_version(version);
     // Do not inherit a server/application default that could retain metadata locks across polls.
     phase.setup(client, AUTOCOMMIT.into()).await?;
-    for (statement, required) in SESSION_SETUP {
-        if required || !person_started {
-            phase.setup(client, statement.into()).await?;
-        } else {
-            phase.optional_setup(client, statement.into()).await?;
+    for line in SESSION_SETUP {
+        match phase.setup_line(client, &line).await {
+            Err(error) if !line.required && person_started && phase.goes_on_after(&error) => {}
+            result => result?,
         }
     }
     let budget = &phase.accounting.budget;

@@ -2,8 +2,8 @@ use super::*;
 use culprit_core::evidence::RecoveryRecords;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::{CaptureIdentity, plan::digest};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::plan_cache::definitions::scope::{cached_relational_inputs_match, retained_relational_inputs_match};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{TelemetryStream, own_cached_statements::OwnCachedStatements as _};
 
 /// Whether the proofs that a statement was saved with belong to this read.

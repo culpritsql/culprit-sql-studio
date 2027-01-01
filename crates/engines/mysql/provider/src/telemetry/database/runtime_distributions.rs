@@ -38,6 +38,7 @@ fn context(at: &str) -> Result<Vec<Rec>> {
 fn context_on_server(at: &str, server_id: u64) -> Result<Vec<Rec>> {
     Ok(vec![Rec::from_values(vec![
         ("database_name", "db".into()),
+        ("names_case", 0u64.into()),
         ("server_id", server_id.into()),
         ("server_name", "host".into()),
         ("connection_id", 7u64.into()),

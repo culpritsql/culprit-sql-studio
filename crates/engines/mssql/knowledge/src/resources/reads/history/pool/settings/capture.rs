@@ -48,8 +48,9 @@ impl crate::session::FrozenDeclaration for Capture {
             Ok(read) => {
                 (StateSourceCoverage::collected(source, read.values.len() as u32), read.values, Some(read.point))
             }
-            Err(error) => (source_failure(source, error, crate::rights::AZURE_STATE)?, vec![], None),
+            Err(error) => (source_failure(source, error, crate::rights::AZURE_STATE.named)?, vec![], None),
         };
+        let coverage = coverage.of_unknown_run(owner.hidden.as_ref());
         let (until, _) = native_clock(io).await?;
         let frame = PoolSettingsFrame {
             target: owner.target.clone(),

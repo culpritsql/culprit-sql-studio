@@ -34,12 +34,34 @@ impl Run {
         let (before, after) = gaps.partition::<Vec<_>, _>(|pair| pair[1] < known);
         [before, after].map(|gaps| gaps.into_iter().map(|pair| pair[1] - pair[0]).max().unwrap())
     }
+
+    fn catalogs_wait_at_most(&self, too_long: u64) {
+        for (database, starts) in &self.catalogs {
+            let waits = starts.windows(2).map(|pair| pair[1] - pair[0]).collect::<Vec<_>>();
+            assert!(waits.iter().all(|wait| *wait <= seconds(u64::from(HOUR) + too_long)), "{database}: {waits:?}");
+        }
+        assert_eq!(self.catalogs.len(), 5);
+    }
 }
 
 fn four_hours(poll_takes: u64, catalog_takes: u64) -> Run {
+    let run = four_hours_beside(None, poll_takes, catalog_takes);
+    run.catalogs_wait_at_most(300);
+    run
+}
+
+/// `piece` is how long each piece of other work takes that never ends, such as the analysis of a backlog.
+fn four_hours_beside(piece: Option<u64>, poll_takes: u64, catalog_takes: u64) -> Run {
     let mut scheduler = Scheduler::new(&shard(), "one").unwrap();
     let (mut now, mut run) = (Duration::ZERO, Run { polls: BTreeMap::new(), catalogs: BTreeMap::new() });
     while now < seconds(u64::from(4 * HOUR)) {
+        if let Some(piece) = piece {
+            scheduler.look_ahead(now, |_| true, |_| true);
+            if scheduler.has_time_for(now, seconds(piece)) {
+                now += seconds(piece);
+                continue;
+            }
+        }
         now += scheduler.wait(now);
         let Some(Work::Scheduled(job)) = scheduler.take(now).unwrap() else { panic!("a wait ends with work") };
         now += if job.schedule.id == "catalog" {
@@ -51,11 +73,6 @@ fn four_hours(poll_takes: u64, catalog_takes: u64) -> Run {
         };
         scheduler.finish(now, Outcome::Complete).unwrap();
     }
-    for (database, starts) in &run.catalogs {
-        let waits = starts.windows(2).map(|pair| pair[1] - pair[0]).collect::<Vec<_>>();
-        assert!(waits.iter().all(|wait| *wait <= seconds(u64::from(HOUR) + 300)), "{database}: {waits:?}");
-    }
-    assert_eq!(run.catalogs.len(), 5);
     run
 }
 
@@ -69,6 +86,24 @@ fn a_large_read_leaves_every_poll_in_time() {
             // The first one of a run may take all of its 30 seconds, which leaves no place to look for.
             let first_limit = if catalog_takes < 29 { IN_TIME } else { seconds(82) };
             assert!(first <= first_limit, "{case}: {first:?} beside the first reads");
+        }
+    }
+}
+
+/// The analysis of a backlog could use all the time between the polls. Then a large read finds no opening and starts
+/// anyway in the end, and every poll behind it waits for the whole read.
+#[test]
+fn other_work_without_an_end_leaves_a_large_read_its_opening() {
+    for (poll_takes, catalog_takes) in [(1, 12), (1, 20), (2, 12), (2, 20)] {
+        for piece in [1, 5] {
+            let run = four_hours_beside(Some(piece), poll_takes, catalog_takes);
+            let [first, later] = run.longest_gaps();
+            let case = format!("polls of {poll_takes} s, reads of {catalog_takes} s, pieces of {piece} s");
+            println!("{case}: {first:?} beside the first reads, then {later:?}");
+            assert!(later <= IN_TIME, "{case}: {later:?}");
+            // As long as nobody knows how long a read takes, not every opening is long enough for all of its 30 seconds.
+            assert!(first <= seconds(82), "{case}: {first:?} beside the first reads");
+            run.catalogs_wait_at_most(300);
         }
     }
 }

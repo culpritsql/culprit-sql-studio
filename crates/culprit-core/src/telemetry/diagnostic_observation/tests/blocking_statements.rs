@@ -1,4 +1,4 @@
-//! A request and its blocker can both disappear in the time it takes to resolve the lock.
+//! A request and its blocker can both be gone before anybody has asked about the lock.
 use super::{
     CaptureIdentity, CaptureRevision, CollectionDescription, DefinitionPayload, DiagnosticAnalysisStatus,
     DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocus, MssqlDataset, NativeDataset,
@@ -10,15 +10,16 @@ use super::{
 use crate::{
     facts::MssqlFact,
     telemetry::{
-        ActivityFrameEvidence, DiagnosticFocusPlan, EngineFocus, FocusedRecipeKind, MssqlDiagnosticFocus,
-        RecipeSelector, SessionNativeContext, is_proven,
+        ActivityFrameEvidence, ActivityRequestFocus, DiagnosticFocusPlan, EngineFocus, FocusedRecipeKind,
+        MssqlDiagnosticFocus, RecipeSelector, SessionNativeContext, is_proven,
     },
 };
 use culprit_mssql::activity::blocking::statements::{BlockingStatements, SOURCE};
 use culprit_mssql::request_work::mssql_request_statement_identity;
 use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
 use culprit_protocol::activity::{
-    ACTIVITY_SESSIONS_SOURCE, AnswerPart, ChainAnswer, ChainAnswers, ChainMember, MissingPart, MissingReason,
+    ACTIVITY_SESSIONS_SOURCE, AnswerPart, AskedChain, ChainAnswer, ChainAnswers, ChainMember, MissingPart,
+    MissingReason,
 };
 
 const MODULE: &str = "03000500E1A3B20E";
@@ -123,7 +124,7 @@ fn captured(question: &DiagnosticFocus, partial: bool) -> (CollectionDescription
 }
 
 #[test]
-fn only_a_readable_participant_can_justify_the_early_lookup() {
+fn only_a_readable_participant_can_justify_the_lookup_of_sql() {
     for (waiter, blocker, can_read) in [
         (Some(MODULE), Some(MODULE), false),
         (Some(MODULE), None, false),
@@ -135,12 +136,12 @@ fn only_a_readable_participant_can_justify_the_early_lookup() {
         let frame = frame(&poll);
         let checkpoint = observe(&poll, None).checkpoint;
         let episode = &checkpoint.episodes[0];
-        let early = episode.plan_from_poll(&statements(), &frame).unwrap();
+        let lookup = episode.plan_from_poll(&statements(), &frame).unwrap();
         if can_read {
-            let DiagnosticFocusPlan::Ready(asked) = early else { panic!("expected participant SQL") };
+            let DiagnosticFocusPlan::Ready(asked) = lookup else { panic!("expected participant SQL") };
             assert!(is_proven(asked.as_ref(), &frame, None).unwrap());
         } else {
-            assert_eq!(early, DiagnosticFocusPlan::NotRequired);
+            assert_eq!(lookup, DiagnosticFocusPlan::NotRequired);
         }
         let context = question(episode, &locks(), &frame);
         let (parent, waiter) = &poll.2[0];
@@ -151,12 +152,12 @@ fn only_a_readable_participant_can_justify_the_early_lookup() {
 }
 
 #[test]
-fn the_first_read_saves_sql_without_finishing_the_investigation_even_across_a_restart() {
+fn the_lookup_saves_sql_without_finishing_the_investigation_even_across_a_restart() {
     let poll = polling();
     let frame = frame(&poll);
     let checkpoint = observe(&poll, None).checkpoint;
     let original = &checkpoint.episodes[0];
-    assert_eq!(original.primary_questions(), [statements(), locks()]);
+    assert_eq!(original.primary_questions(), [locks(), statements()]);
     let asked = question(original, &statements(), &frame);
     assert!(asked.cannot_wait(original) && is_proven(&asked, &frame, None).unwrap());
     for partial in [true, false] {
@@ -190,6 +191,30 @@ fn the_first_read_saves_sql_without_finishing_the_investigation_even_across_a_re
         assert!(chain.already_has_text(&chain.members[0]));
         assert_eq!(chain.already_has_text(&ChainMember::of(&focus.original)), !partial);
     }
+}
+
+/// Otherwise an incident would name a session as responsible that nobody saw in its wait.
+#[test]
+fn an_incident_accepts_only_the_question_who_holds_up_its_own_request() {
+    let poll = polling();
+    let checkpoint = observe(&poll, None).checkpoint;
+    let episode = &checkpoint.episodes[0];
+    let DiagnosticFocus::Blocking { focus, chain } = question(episode, &locks(), &frame(&poll)) else { panic!() };
+    assert!(episode.matches_blocking_focus(&focus));
+
+    let mut elsewhere = focus.clone();
+    elsewhere.parent.source_scope_id = digest(b"another server");
+    let mut waits_for_nobody = focus.clone();
+    (waits_for_nobody.original.wait, waits_for_nobody.original.waiting_on_lock) = (None, Some(false));
+    for (other, why) in [(&elsewhere, "seen on another server"), (&waits_for_nobody, "it waits for nobody")] {
+        assert!(other.is_valid() && !episode.matches_blocking_focus(other), "{why}");
+    }
+
+    let asks = |focus: &ActivityRequestFocus, chain| DiagnosticFocus::Blocking { focus: focus.clone().into(), chain };
+    let itself = AskedChain::of([ChainMember::of(&focus.original)]);
+    assert!(asks(&focus, chain.clone()).is_valid());
+    assert!(!asks(&focus, itself).is_valid(), "nobody waits for himself");
+    assert!(!asks(&waits_for_nobody, chain).is_valid(), "no chain begins with a request that waits for nobody");
 }
 
 #[test]

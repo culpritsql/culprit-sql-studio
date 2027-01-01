@@ -24,7 +24,7 @@ pub use evaluator::{
     AlertBatchInput, AlertEvaluationPolicy, AlertEvaluator, AvailabilityAlertInput, FindingAlertInput,
     IncidentAlertInput, RegressionAlertInput,
 };
-pub use event::{AlertedStatement, CaseStatement, RedactedAlertEvent, SanitizedAlertEvent};
+pub use event::{AlertedStatement, CaseStatement, IncidentCourse, RedactedAlertEvent, SanitizedAlertEvent};
 pub use store::{
     DeduplicationState, DeduplicationStore, DurableFileDeduplicationStore, MemoryDeduplicationStore,
     PendingRouteDelivery,
@@ -54,6 +54,11 @@ pub enum AlertCategory {
 }
 
 impl AlertCategory {
+    /// A deadlock is an incident too. So a route for incidents has all of them, and one for deadlocks has only these.
+    fn is_part_of(self, named: Self) -> bool {
+        self == named || self == Self::Deadlock && named == Self::Incident
+    }
+
     pub fn slug(self) -> &'static str {
         match self {
             Self::Incident => "incident",
@@ -70,13 +75,18 @@ impl AlertCategory {
 pub enum AlertTransition {
     Triggered,
     Resolved,
+    /// Another incident follows the same trouble from here on. This alert closes, and nothing has got better.
+    GoesOn,
+    /// It was over at once, so nothing closes this alert.
+    Happened,
     AvailabilityDegraded,
     AvailabilityRecovered,
 }
 
 impl AlertTransition {
+    /// Whether it closes the alert that is out.
     pub fn is_resolution(self) -> bool {
-        matches!(self, Self::Resolved | Self::AvailabilityRecovered)
+        matches!(self, Self::Resolved | Self::GoesOn | Self::AvailabilityRecovered)
     }
 }
 
@@ -272,7 +282,7 @@ fn valid_route_name(name: &str) -> bool {
 
 impl NotificationRoute {
     pub fn matches(&self, event: &SanitizedAlertEvent) -> bool {
-        if !self.categories.contains(&event.category) {
+        if !self.categories.iter().any(|named| event.category.is_part_of(*named)) {
             return false;
         }
         if event.transition.is_resolution() {

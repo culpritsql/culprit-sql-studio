@@ -1,6 +1,6 @@
 //! Script the native replies, notices, and statement order without a wire driver.
 use culprit_model::Result;
-use culprit_protocol::text_query::{ArrayParameter, NoticeRead, QueryRead, Row};
+use culprit_protocol::text_query::{ArrayParameter, NoticeRead, QueryRead, Row, TimedQuery};
 use std::collections::VecDeque;
 pub(super) const NODE: &str = "3d2d9e10555b4ae2a683a8402505e416";
 pub(super) const OTHER_NODE: &str = "3d2d9e10555b4ae2a683a8402505e417";
@@ -15,12 +15,18 @@ pub(super) struct Reader {
     pub warns_with: Option<usize>,
     pub replies: VecDeque<Result<Vec<Row>>>,
     pub calls: Vec<String>,
+    /// What the server said to the login.
+    pub login: Option<String>,
     pub replace_after: Option<usize>,
 }
 #[async_trait::async_trait]
 impl QueryRead for Reader {
     fn connection_generation(&self) -> Option<u64> {
         self.replace_after.map(|call| if self.calls.len() >= call { 2 } else { 1 })
+    }
+
+    async fn server_version(&mut self) -> Result<Option<String>> {
+        Ok(self.login.clone())
     }
 
     async fn query(&mut self, sql: &str, _: usize) -> Result<Vec<Row>> {
@@ -32,19 +38,22 @@ impl QueryRead for Reader {
         self.query(sql, limit).await
     }
 }
+impl TimedQuery for Reader {
+    fn shorten_statements(&mut self, _: std::time::Duration) {}
+}
 impl NoticeRead for Reader {
     fn notices(&self) -> u64 {
         self.notices + u64::from(self.warns_with.is_some_and(|call| self.calls.len() >= call))
     }
 }
 
-pub(super) fn row(fields: &[(&str, Option<&str>)]) -> Row {
+pub(crate) fn row(fields: &[(&str, Option<&str>)]) -> Row {
     Row::from_fields(fields.iter().map(|(key, value)| ((*key).into(), value.map(str::to_owned))))
 }
 pub(super) fn probe(changes: &[(&str, Option<&str>)]) -> Row {
     let mut fields = std::collections::BTreeMap::from([
-        ("version", Some("PostgreSQL 15.2-YB-2025.2.0.0-b0")),
-        ("compatibility", Some("150002")),
+        ("version", Some("PostgreSQL 15.12-YB-2026.1.2.0-b0")),
+        ("compatibility", Some("150012")),
         ("database", Some("shop")),
         ("oid", Some("42")),
         ("now", Some(NOW)),
@@ -60,6 +69,14 @@ pub(super) fn probe(changes: &[(&str, Option<&str>)]) -> Row {
     ]);
     fields.extend(changes.iter().copied());
     row(&fields.into_iter().collect::<Vec<_>>())
+}
+/// What a node says about itself, with so many of its 1,000 bytes in use.
+pub(super) fn measured(id: &str, tracked: &str) -> Row {
+    let known = [("cpu_user", "0.1"), ("cpu_system", "0.1"), ("total", "4000"), ("available", "2000")];
+    let memory = [("free", "1000"), ("tracked", tracked), ("hard_limit", "1000"), ("soft_limit", "850")];
+    let named = [("uuid", id), ("status", "OK")];
+    let fields = [&named[..], &known, &memory].concat();
+    row(&fields.iter().map(|(name, value)| (*name, Some(*value))).collect::<Vec<_>>())
 }
 /// The node's answer to how many statements it has and how much work gets one of them a place.
 pub(super) fn survey(statements: &str) -> Row {

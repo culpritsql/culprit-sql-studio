@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use crate::retention::{MAX_TRANSACTION_METADATA_RETAINERS, RetentionObservation, RetentionSnapshot};
 use culprit_model::{
     ActivityKey, Counter, Error, MeasurementScope, ObservationBounds, Result, SourceState,
+    coverage::{SourcePart, WhyPartial},
     identity::BlockingRequestState,
     ids::valid_evidence_key,
     resources::{CleanupHolder, CleanupHorizon},
@@ -16,15 +17,13 @@ use ts_rs::TS;
 
 mod answer;
 pub mod continuation;
-mod followups;
 mod incident;
-pub mod prerequisite;
-pub use answer::{PostgresAnswer, TransactionMetadataAnswer};
+pub use answer::TransactionMetadataAnswer;
 pub use incident::SlruOriginal;
 pub mod report;
 mod slru_comparison;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 use culprit_protocol::ActivityWaitClass;
 pub use slru_comparison::{PostgresSlruChange, PostgresSlruChangeGap, PostgresSlruCounterChange, SlruEndpoint};
 
@@ -301,7 +300,38 @@ pub fn decode_slrus(raw: &str, version: u32) -> Result<Vec<PostgresSlruCounters>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::retention::RetentionCoverage;
     use serde_json::json;
+
+    /// Otherwise the report says that rows are missing although the request had ended, or the other way round.
+    #[test]
+    fn an_answer_that_lacks_something_says_whether_the_request_had_already_ended() {
+        let said = |request_end| {
+            let point = NativeTransactionPoint {
+                observed_at: "2020-01-01T12:00:00Z".into(),
+                database_oid: "42".into(),
+                database: "shop".into(),
+                focus: test_support::waiting_key(),
+                request_end,
+                caches: vec![],
+                cache_rows: 0,
+                cache_limited: false,
+                slrus: vec![],
+                retention: RetentionSnapshot {
+                    holders: vec![],
+                    sources: vec![],
+                    coverage: RetentionCoverage { native_sources: vec![], qualified_horizons: vec![] },
+                },
+                retainer_rows: 0,
+                retainer_limited: false,
+            };
+            NativeTransactionPoint::coverage(Some(&point)).why_partial
+        };
+        assert_eq!(said(BlockingRequestState::SameStatement), Some(WhyPartial::LeftOut));
+        for ended in [BlockingRequestState::Changed, BlockingRequestState::Missing] {
+            assert_eq!(said(ended), Some(WhyPartial::RequestsGone));
+        }
+    }
 
     #[test]
     fn original_slru_uses_its_native_names_clocks_and_exact_counter_digits() {
@@ -441,11 +471,11 @@ impl<Actor: TransactionActor> PostgresTransactionMetadata<Actor> {
     }
 
     pub fn coverage(point: Option<&Self>) -> culprit_model::StateSourceCoverage {
-        let mut coverage = culprit_model::StateSourceCoverage::observed(
+        let mut coverage = culprit_model::StateSourceCoverage::collected(
             POSTGRES_TRANSACTION_METADATA_SOURCE.into(),
             u32::from(point.is_some()),
-            point.is_none_or(Self::observation_is_complete),
-        );
+        )
+        .with_part(point.and_then(Self::why_partial).map(SourcePart::Because));
         if point.is_some_and(|point| point.cache_limited || point.retainer_limited) {
             coverage.stopped = Some(CollectionStop::RowLimit);
         }
@@ -550,6 +580,16 @@ impl<Actor: TransactionActor> PostgresTransactionMetadata<Actor> {
     }
 
     /// Complete only within this documented selected profile, never a cluster-wide culprit census.
+    fn why_partial(&self) -> Option<WhyPartial> {
+        if self.observation_is_complete() {
+            None
+        } else if self.request_end == BlockingRequestState::SameStatement {
+            Some(WhyPartial::LeftOut)
+        } else {
+            Some(WhyPartial::RequestsGone)
+        }
+    }
+
     pub fn observation_is_complete(&self) -> bool {
         self.is_valid()
             && !self.cache_limited

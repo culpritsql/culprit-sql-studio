@@ -14,7 +14,7 @@ PREWHERE event_date BETWEEN toDate(lower_bound, timezone()) AND toDate(upper_bou
     AND event_time >= toDateTime(lower_bound) AND event_time <= toDateTime(upper_bound)
     AND event_time_microseconds >= lower_bound AND event_time_microseconds < upper_bound
     AND type = 'QueryFinish' AND is_initial_query = 1 AND query_duration_ms >= {min_duration_ms:UInt64}
-    AND databases = [currentDatabase()] AND NOT match(query_id, {culprit_id_pattern:String})
+    AND has(databases, currentDatabase()) AND length(databases) = 1 + has(databases, '_table_function') AND NOT match(query_id, {culprit_id_pattern:String})
     AND NOT startsWith(query, '/* culprit */')
 ORDER BY query_duration_ms DESC, event_time_microseconds DESC, query_id, query_start_time_microseconds, event
 LIMIT {row_limit:UInt32}

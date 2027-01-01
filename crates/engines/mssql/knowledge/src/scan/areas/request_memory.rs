@@ -1,6 +1,6 @@
 //! Explicit scan composition over the native reader also used by the collector; results remain provisional until
 //! final identity verification and confirmed shutdown. The default policy performs no native read.
-use crate::activity::reads::held::ActivityReader;
+use crate::activity::reads::{census_scope::CensusScope, held::ActivityReader};
 use crate::request_work::memory::{NativeRequestMemory, choice::Choice};
 use crate::session::SqlServerSession;
 use crate::sources;
@@ -53,8 +53,8 @@ pub async fn collect(
 async fn staged<R: SqlServerSession>(
     reader: &mut ActivityReader<R>,
 ) -> Result<(NativeRequestMemory, bool, Option<Choice>)> {
-    let captured = reader.capture_memory().await?;
-    let context = reader.verify_memory_context(&captured.owner).await?;
+    let captured = reader.capture_memory(CensusScope::Database).await?;
+    let context = reader.verify_memory_context(&captured.owner, &captured.scope).await?;
     let snapshot = NativeRequestMemory {
         context,
         source: sources::CURRENT_REQUEST_MEMORY.name.into(),

@@ -300,8 +300,8 @@ def configuration(folder, health, server):
     return {
         "pipeline": "refusals-smoke", "shard": "one", "workspace": str(folder / "workspace"), "state": str(folder / "state"),
         "health_listen": health, "monitoring": {"kind": "explicit"},
-        "file_feeds": [{"target": "files", "stream": "server-log", "inventory": str(folder / "logs" / "rotation.json"),
-                        "decoder": decoder}],
+        "file_feeds": [{"target": "files", "stream": "server-log", "decoder": decoder,
+                        "files": {"inventory": str(folder / "logs" / "rotation.json")}}],
         "inventory": {"targets": [
             target("files", {"kind": "shared", "resource": resource}, {"kind": "snapshot", "dataset": "native-failures"}),
             target("shop", {"kind": "database"}, {"kind": "activity"})]},

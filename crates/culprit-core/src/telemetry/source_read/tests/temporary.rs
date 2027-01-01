@@ -17,12 +17,12 @@ use crate::telemetry::{
 use crate::telemetry::{MssqlAnswer, SourceReadAnswer};
 use culprit_model::Counter;
 use culprit_model::NativeActivityIdentity;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::{
     operations::transactions::{MssqlCleanupHorizon, MssqlCleanupTransaction},
     request_work::task_space::{TaskRequestCheck, TaskRequestState},
     source_read::temporary::{TemporaryResourceAnswer, TemporaryResourceContribution, TemporaryResourceMechanism},
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mssql_portable::reports::task_space::TaskSpaceIdentity;
 
@@ -288,7 +288,7 @@ fn local_scope_uses_original_native_generation_without_inventing_global_history_
     assert!(original.source.target.database().unwrap().incarnation.is_none());
     let context = original.source.snapshot_read_context().unwrap();
     assert!(!SourcePartition::Target.identifies_database(&context.target));
-    assert!(original.execution.matches_context(&context));
+    assert!(original.execution.is_place_of(&context));
     assert!(original.focus.matches_basis(&original.source, &original.original, &original.execution));
     assert!(DiagnosticFocus::SourceRead { focus: Box::new(original.focus) }.activity_participant().is_none());
     for defect in ["member", "epoch", "role"] {
@@ -307,7 +307,7 @@ fn local_scope_uses_original_native_generation_without_inventing_global_history_
             "role" => changed.database_writable = None,
             _ => unreachable!(),
         }
-        assert!(!original.execution.matches_context(&changed), "{defect}");
+        assert!(!original.execution.is_place_of(&changed), "{defect}");
     }
 }
 #[test]

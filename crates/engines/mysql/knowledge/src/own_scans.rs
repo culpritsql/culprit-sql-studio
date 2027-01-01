@@ -3,12 +3,14 @@
 use crate::{
     MysqlCheck,
     capture_dataset::MysqlCaptureDataset,
+    connection_clients,
     facts::MysqlFact,
     galera::{ClusterHealth, MARIADB_GALERA_SOURCE, MariadbGaleraPoint},
     group_replication::{
         MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE, MysqlGroupMember, MysqlGroupReplicationPoint,
     },
-    incidents::group_recovered,
+    incidents::group_member,
+    innodb_transactions::read_views,
     operations::{
         FILES, GLOBAL_STATUS, INNODB_HISTORY_LENGTH, INNODB_METRICS, METADATA_LOCKS, TABLE_IO, TRANSACTIONS, WAITS,
     },
@@ -71,11 +73,15 @@ where
                 Replication => ScanUse::Read(ScanRead::Copies(copy)),
                 ReadableSecondaryRecovery | MaintenanceProgress | RetainedPlans => ScanUse::NotCollected,
                 Native(dataset) => match dataset {
-                    // A node, a group and the log of a server belong to no database.
+                    // A node, a group, the workers and the log of a server belong to no database.
                     MysqlCaptureDataset::Galera
                     | MysqlCaptureDataset::GroupReplication
+                    | MysqlCaptureDataset::ThreadPool
+                    | MysqlCaptureDataset::ConflictLosers
                     | MysqlCaptureDataset::GroupMemberLog => ScanUse::NotCollected,
-                    MysqlCaptureDataset::SessionMemory => ScanUse::EvidenceOnly(EvidenceUse::Incidents),
+                    MysqlCaptureDataset::SessionMemory | MysqlCaptureDataset::ReplicaWriters => {
+                        ScanUse::EvidenceOnly(EvidenceUse::Incidents)
+                    }
                     MysqlCaptureDataset::RuntimeDistributions => ScanUse::EvidenceOnly(EvidenceUse::Report),
                 },
             },
@@ -89,10 +95,12 @@ where
             Native(MysqlCaptureDataset::GroupReplication) => {
                 Some(ScanUse::Read(ScanRead::Facts(group::<_, _, _, _, Row>)))
             }
-            // It answers an incident about a member that its group lacks.
-            Native(MysqlCaptureDataset::GroupMemberLog) => Some(ScanUse::EvidenceOnly(EvidenceUse::Incidents)),
-            // MariaDB's thread pool. An incident starts when one of its groups stands still.
-            Operational => Some(ScanUse::EvidenceOnly(EvidenceUse::Incidents)),
+            // They answer an incident about a member.
+            Native(MysqlCaptureDataset::GroupMemberLog | MysqlCaptureDataset::ConflictLosers) => {
+                Some(ScanUse::EvidenceOnly(EvidenceUse::Incidents))
+            }
+            // An incident starts when one of its groups stands still.
+            Native(MysqlCaptureDataset::ThreadPool) => Some(ScanUse::EvidenceOnly(EvidenceUse::Incidents)),
             _ => None,
         }
     }
@@ -147,6 +155,9 @@ where
 const DECIDED: &[(&str, RowUse)] = &[
     (GLOBAL_STATUS, RowUse::Judged(&[SharedCheck::WorkerPressure.name(), MysqlCheck::RowLockWaits.name()])),
     (INNODB_METRICS, RowUse::Judged(&[SharedCheck::HeldCleanup.name()])),
+    // They say who is responsible for what the counters beside them show.
+    (connection_clients::SOURCE, RowUse::EvidenceOnly(EvidenceUse::Incidents)),
+    (read_views::SOURCE, RowUse::EvidenceOnly(EvidenceUse::Incidents)),
     (FILES, RowUse::Judged(&[SharedCheck::SlowStorage.name()])),
     (WAITS, RowUse::Judged(&[MysqlCheck::MetadataLockWaits.name()])),
     (TABLE_IO, RowUse::Judged(&[SharedCheck::OverIndexed.name()])),
@@ -203,7 +214,7 @@ where
     let is_small = lasting.as_ref().is_some_and(Lasting::is_too_small);
     let mut parts = judged::<_, _, Row>(capture, MYSQL_GROUP_MEMBERS_SOURCE, now.len(), lasting)?;
     // How many there are is what the rows of a small group show.
-    let shows = |member| is_small || !group_recovered(member);
+    let shows = |member| is_small || !group_member::recovered(member);
     parts.about_the_server.extend(members.iter().filter(|(_, member)| shows(member)).map(|(position, _)| *position));
     Ok(parts)
 }

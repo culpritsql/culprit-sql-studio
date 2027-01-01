@@ -2,30 +2,21 @@ mod clients;
 
 use super::*;
 use crate::blocking::{
-    made_up_engine::{Point, request, session_owner, waits_on},
+    TwoPolls,
+    made_up_engine::{Point, made_up_wait, request, session_owner, waits_on},
     watched,
 };
-use culprit_check_kit::incident_limit::WaitLimit;
+use culprit_check_kit::incident_limit::{DeclaredTrouble, WaitLimit};
 use culprit_model::UtcInstant;
-use culprit_protocol::{
-    activity::ActivityCounters,
-    blocking::RecordedCrowd,
-    recipes::{Asks, Trigger},
-};
+use culprit_protocol::{SourcePartition, activity::ActivityCounters, blocking::RecordedCrowd};
 
 /// The name of what several requests wait for, or nothing, and from when on their wait counts.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Pool(Option<&'static str>, WaitLimit);
 
 impl Trouble for Pool {
-    fn responsible(&self) -> culprit_protocol::derived_diagnosis::responsibility::Responsibility {
-        culprit_check_kit::who::WORKERS
-    }
-    fn trigger(&self) -> Trigger {
-        Trigger::Own(("MadeUp", Asks::OwnReport))
-    }
-    fn incident_limit(&self) -> Option<IncidentLimit> {
-        Some(IncidentLimit::Wait(self.1))
+    fn declared(&self) -> DeclaredTrouble {
+        made_up_wait(self.1)
     }
     fn shared_trouble(&self) -> Option<Cow<'_, str>> {
         self.0.map(Cow::Borrowed)
@@ -71,14 +62,14 @@ impl Polls {
 
     fn after(&mut self, seconds: u32, complete: bool, groups: &[(Pool, &[Point])], open: bool) -> Vec<String> {
         let at = UtcInstant::parse(&format!("2026-11-13T11:{:02}:{:02}Z", seconds / 60, seconds % 60)).unwrap();
-        let mut watch = watched(self.last.as_ref(), &"a".repeat(64), &at, complete);
+        let mut watch = watched(self.last.as_ref(), (&SourcePartition::Target, &"a".repeat(64)), &at, complete);
         let seen = groups.iter().flat_map(|(pool, rows)| rows.iter().map(|row| SharedWait::of_one(*pool, row)));
         // Whoever waits for a lock names the session that they wait for.
         let names = |case: &SharedWait<'_, Pool, Point>, row: &Point| {
             let mut owners = case.waiting.iter().flat_map(|one| &one.wait.as_ref().unwrap().owners);
             owners.any(|owner| owner.session().as_ref() == Some(&row.key.session))
         };
-        let opened = worth_a_case(seen.collect(), |_| open, names, complete, self.last.as_ref(), &mut watch);
+        let opened = worth_a_case(seen.collect(), |_| open, names, complete, two(&self.last, &at), &mut watch);
         assert!(watch.is_valid());
         assert_eq!(opened.cases.len() + opened.others.len(), groups.iter().map(|(_, rows)| rows.len()).sum::<usize>());
         let opened = opened.cases.iter().map(|one| one.shown_by.key.session.id.clone()).collect();
@@ -87,14 +78,19 @@ impl Polls {
     }
 }
 
+/// All polls here read the same source.
+fn two<'w>(last: &'w Option<PollWatch>, at: &'w UtcInstant) -> TwoPolls<'w> {
+    TwoPolls::new(last.as_ref(), &"a".repeat(64), at)
+}
+
 /// The first row stands for everybody whom the server only counted.
 fn counted(polls: &mut Polls, minute: u32, at_least: u32, longest_ms: u64, named: &[Point]) -> usize {
     let at = UtcInstant::parse(&format!("2026-11-13T11:{minute:02}:00Z")).unwrap();
-    let mut watch = watched(polls.last.as_ref(), &"a".repeat(64), &at, true);
+    let mut watch = watched(polls.last.as_ref(), (&SourcePartition::Target, &"a".repeat(64)), &at, true);
     let head = request("51");
     let counted = Some(CountedWaiters { at_least, longest_ms: Some(Counter::new(longest_ms)) });
     let seen = SharedWait { waiting: named.iter().collect(), counted, ..SharedWait::of_one(SMALL, &head) };
-    let opened = worth_a_case(vec![seen], |_| false, |_, _| false, true, polls.last.as_ref(), &mut watch).cases.len();
+    let opened = worth_a_case(vec![seen], |_| false, |_, _| false, true, two(&polls.last, &at), &mut watch).cases.len();
     polls.last = Some(watch);
     opened
 }
@@ -358,7 +354,8 @@ fn a_request_without_these_counters_is_judged_by_the_time_of_its_wait() {
     let mut unmeasured = without(0, |_| ());
     unmeasured.request_counters = None;
     unmeasured.wait.as_mut().unwrap().elapsed_ms = None;
-    assert_eq!(opened_by(&[(0, true, Some(unmeasured.clone())), (60, true, Some(unmeasured))]), [0, 1]);
+    let polls = [(0, true, Some(unmeasured.clone())), (60, true, Some(unmeasured))];
+    assert_eq!(opened_by(&polls), [0, 0], "nobody knows whether it took any rows in between");
 }
 
 #[test]
@@ -391,11 +388,12 @@ fn an_open_case_of_a_client_goes_on_whatever_the_request_does() {
 /// The server only counted those who wait for a lock, and one request stands for them. The read has none of them.
 fn long_queue(polls: &mut Polls, seconds: u32, at_least: u32) -> usize {
     let at = UtcInstant::parse(&format!("2026-11-13T11:{:02}:{:02}Z", seconds / 60, seconds % 60)).unwrap();
-    let mut watch = watched(polls.last.as_ref(), &"a".repeat(64), &at, false);
+    let mut watch = watched(polls.last.as_ref(), (&SourcePartition::Target, &"a".repeat(64)), &at, false);
     let stands_for_all = request::<std::convert::Infallible>("51");
     let counted = Some(CountedWaiters { at_least, longest_ms: None });
     let seen = SharedWait { waiting: vec![], counted, ..SharedWait::of_one(ALONE, &stands_for_all) };
-    let opened = worth_a_case(vec![seen], |_| false, |_, _| false, false, polls.last.as_ref(), &mut watch).cases.len();
+    let opened =
+        worth_a_case(vec![seen], |_| false, |_, _| false, false, two(&polls.last, &at), &mut watch).cases.len();
     polls.last = Some(watch);
     opened
 }

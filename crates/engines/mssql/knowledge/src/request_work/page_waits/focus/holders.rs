@@ -1,31 +1,59 @@
+use super::super::busy_page::TEMPDB;
 use super::super::holders::{HolderLookup, MssqlPageTaskHolderPoint, PageTaskHolderObservation};
 use super::super::writers::PageWriterTargetState;
 use super::*;
+use crate::request_work::participant::Place;
 use culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE;
 use culprit_protocol::activity::ActivityRequestFocus;
 
 impl<Request: PageWaitRequest> PageWaitObservation<Request> {
     pub fn supports_task_holders(&self, target: &CollectionTarget) -> bool {
-        self.task_wait.as_ref().is_some_and(|task| task.resource.kind == WaitResourceKind::MemoryPage)
-            && target.database().is_some()
-            && self.resolution == PageWaitResolution::ObservedAtBothBounds
-            && self.target.as_ref().is_some_and(|target| target.writer_target_key().is_ok())
+        self.has_task_in_memory()
+            && Place::of(target).is_some_and(|place| match place {
+                Place::Database(_) if self.target.is_some() => {
+                    self.resolution == PageWaitResolution::ObservedAtBothBounds
+                        && self.target.as_ref().is_some_and(|target| target.is_identified())
+                }
+                // SQL Server says who holds a page without saying what the page is. In tempdb it's looked at once, or never
+                // by a login that sees only its own database. An older server never says what a page is.
+                Place::Database(_) => {
+                    let in_tempdb = self.observed_address.is_some_and(|page| page.database_id == TEMPDB);
+                    place.holds(&self.request)
+                        && match self.resolution {
+                            PageWaitResolution::ReadOnce => self.statement_identity.is_some(),
+                            PageWaitResolution::PermissionDenied => in_tempdb,
+                            resolution => resolution == PageWaitResolution::Unsupported,
+                        }
+                }
+                // It says so for a page of any database, also if the login may not see what the page is.
+                Place::Server => {
+                    place.holds(&self.request) && (self.statement_identity.is_some() || self.has_unread_task_page())
+                }
+            })
     }
 }
 
 impl<Request> PageWaitObservation<Request> {
     /// A task waits for a page in memory, and the login may not see what that page is.
     pub fn hides_task_page(&self) -> bool {
+        self.has_task_in_memory() && self.resolution == PageWaitResolution::PermissionDenied
+    }
+
+    /// The same, or the server is too old to say what a page is. Either way nothing was checked again.
+    fn has_unread_task_page(&self) -> bool {
+        self.hides_task_page() || self.has_task_in_memory() && self.resolution == PageWaitResolution::Unsupported
+    }
+
+    fn has_task_in_memory(&self) -> bool {
         self.task_wait.as_ref().is_some_and(|task| task.resource.kind == WaitResourceKind::MemoryPage)
-            && self.resolution == PageWaitResolution::PermissionDenied
     }
 }
 
-impl<N, L> PageWaitObservation<RequestPoint<N, L>> {
-    /// The statement that ran while the task waited. Nothing is checked again behind a hidden page, so there the
-    /// request's own row of the same read names it.
+impl<Request: PageWaitRequest> PageWaitObservation<Request> {
+    /// The statement that ran while the task waited. Nothing is checked again for a page that nobody could look at, so there
+    /// the request's own row of the same read names it.
     pub fn waiting_statement(&self) -> Option<&NativeIdentity> {
-        let own = || self.request.statement_identity.as_ref().filter(|_| self.hides_task_page());
+        let own = || self.request.statement_identity().filter(|_| self.has_unread_task_page());
         self.statement_identity.as_ref().or_else(own)
     }
 }
@@ -51,6 +79,7 @@ impl TaskSelection<'_> {
         row: &PageTaskHolderObservation<Request>,
     ) -> bool {
         row.is_valid()
+            && (row.target_state != PageWriterTargetState::NotCompared || self.wait.target.is_none())
             && self.wait.contains_result(context, self.observed_until, &row.observed_from, &row.observed_until)
             && self.matches_current_page(row)
             && (row.target_state != PageWriterTargetState::ChangedTarget
@@ -64,21 +93,24 @@ impl TaskSelection<'_> {
             && [&row.before, &row.after].into_iter().all(|point| {
                 point.database_writable == context.database_writable
                     && point.holder.request.as_ref().is_none_or(|request| {
-                        self.wait.origin.target.database().is_some_and(|db| request.fits_database(&db.database))
+                        Place::of(self.wait.origin.target).is_some_and(|place| place.holds(&**request))
                     })
             })
     }
 
     fn changed_target(&self, current: &MappedPageTarget) -> bool {
-        current.writer_target_key().is_ok_and(|key| self.wait.target.writer_target_key().ok() != Some(key))
+        self.wait.target.is_some_and(|target| current.is_still(target) == Some(false))
     }
 
     fn matches_current_page<Request: PageWaitRequest>(&self, row: &PageTaskHolderObservation<Request>) -> bool {
         let Some(page) = &row.page else {
-            return row.target_state != PageWriterTargetState::CurrentMapped;
+            return !matches!(
+                row.target_state,
+                PageWriterTargetState::CurrentMapped | PageWriterTargetState::NotCompared
+            );
         };
         page.request.key() == self.wait.origin.actor
-            && self.wait.in_original_database(page)
+            && self.wait.in_original_place(page)
             && same_sql_server_page(&page.resource, &self.task.resource)
             && page.observed_address == Some(self.wait.address)
             && (row.before.request != PageWaitRequestState::SameStatement
@@ -115,7 +147,12 @@ pub struct PageTaskHolderFocus<Row> {
     pub page: DiagnosticEvidenceRef,
     pub address: PageWaitAddress,
     pub task: MssqlPageTaskWait,
-    pub target: Box<MappedPageTarget>,
+    /// What the page belonged to. `None` if a poll of a whole server saw the wait: its connection has the catalog of one
+    /// database only. `None` too for a page of tempdb, and before SQL Server 2019. The server says who holds the page all
+    /// the same.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub target: Option<Box<MappedPageTarget>>,
     pub original_observed_until: String,
 }
 
@@ -135,14 +172,20 @@ impl<N: RequestSession, L: ActivityLock> PageTaskHolderFocus<RequestPoint<N, L>>
         if !self.participant.is_valid()
             || self.participant.statement_identity.is_none()
             || self.participant.source != ACTIVITY_SESSIONS_SOURCE
-            || self.participant.original.scope != ActivityScopeBasis::RequestDatabase
+            || !Place::of(&self.participant.target).is_some_and(|place| place.is_of(&self.participant.original))
         {
             return None;
         }
         let origin = self.participant.request_origin();
         let task = &self.task;
-        let wait =
-            MappedWait::new(&self.participant, &self.page, &task.resource, self.address, &self.target, Some(task))?;
+        let wait = MappedWait::new(
+            &self.participant,
+            &self.page,
+            &task.resource,
+            self.address,
+            self.target.as_deref(),
+            Some(task),
+        )?;
         let observed_until = self.original_observed_until.as_str();
         (task.is_valid()
             && task.matches_activity_key(origin.actor)

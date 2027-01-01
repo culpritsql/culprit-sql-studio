@@ -17,8 +17,8 @@ use culprit_model::{
     plan::digest,
     time::SourceContinuity,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::request_work::compiler::focus::CompilerEvidence;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::{CollectionBudget, DiagnosticEvidenceRef, collector_fleet::ActivityPolicy};

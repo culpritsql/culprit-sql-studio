@@ -179,9 +179,12 @@ async fn two_readable_copies_of_a_database_share_a_name_and_never_a_question() {
         code: None,
     };
     let epoch = partition.native_epoch().unwrap();
-    matches_owner(focus, epoch, &first).unwrap();
-    let refused = matches_owner(focus, epoch, &second).unwrap_err();
-    assert_eq!(CollectionStop::from_error(&refused), CollectionStop::SourceChanged);
+    matches_owner(focus, Some(epoch), &first).unwrap();
+    // The copy that answers has to be the one of both the place and the run that the question names.
+    for (run, owner) in [(epoch, &second), ("another-run", &first)] {
+        let refused = matches_owner(focus, Some(run), owner).unwrap_err();
+        assert_eq!(CollectionStop::from_error(&refused), CollectionStop::SourceChanged, "{run}");
+    }
 }
 
 #[tokio::test]

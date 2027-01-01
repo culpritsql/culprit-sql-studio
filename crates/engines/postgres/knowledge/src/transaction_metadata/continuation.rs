@@ -2,8 +2,9 @@
 //! The collector supplies the cooldown. Eligibility uses the native clocks of the two observations.
 use super::{
     POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresTransactionMetadata, TransactionMetadataAnswer,
-    TransactionMetadataWait, prerequisite::PostgresPrerequisite,
+    TransactionMetadataWait,
 };
+use crate::source_question::PostgresPrerequisite;
 use culprit_model::{ObservationBounds, SourceState, identity::BlockingRequestState};
 use culprit_protocol::{
     DiagnosticEvidenceRef, LocalResourceReadScope, NativeReadContext,
@@ -63,7 +64,7 @@ impl<N: RequestSession, L: ActivityLock> TransactionMetadataContinuation<Request
     }
 
     /// The original must both describe this wait and match the canonical row that was published.
-    pub(super) fn nominated_by<Actor>(
+    pub(crate) fn nominated_by<Actor>(
         &self,
         reference: &DiagnosticEvidenceRef,
         context: &NativeReadContext,
@@ -94,7 +95,7 @@ impl<N: RequestSession, L: ActivityLock> TransactionMetadataContinuation<Request
             || !first.is_valid()
             || original.continuation().is_some()
             || original.participant()
-                != (&self.request.original.key, self.request.statement_identity.as_ref(), self.mechanism)
+                != Some((&self.request.original.key, self.request.statement_identity.as_ref(), self.mechanism))
             || !original.accepts_basis(&first.basis, &first.basis_context.target)
             || first.observation.as_ref() != Some(&self.previous)
             || first.mechanism != self.mechanism
@@ -111,7 +112,7 @@ impl<N: RequestSession, L: ActivityLock> TransactionMetadataContinuation<Request
         if end != BlockingRequestState::SameStatement
             || self.request.target.database() != Some(&scope.target)
             || self.request.partition != scope.partition
-            || self.request.database_writable != Some(scope.database_writable)
+            || self.request.database_writable != scope.database_writable
         {
             return None;
         }

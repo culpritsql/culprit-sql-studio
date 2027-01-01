@@ -9,4 +9,12 @@ export type MariadbGaleraPoint = { observed_from: string, observed_until: string
 /**
  * A present variable with native NULL differs from an absent/unsupported variable.
  */
-available_variables: Array<string>, ready: boolean | null, connected: boolean | null, component_status: string | null, local_state: string | null, local_state_comment: string | null, cluster_size: Counter | null, cluster_state_uuid: string | null, local_state_uuid: string | null, node_uuid: string | null, receive_queue: Counter | null, send_queue: Counter | null, certification_failures: Counter | null, applier_aborts: Counter | null, replays: Counter | null, local_commits: Counter | null, paused_fraction: string | null, paused_nanoseconds: Counter | null, };
+available_variables: Array<string>, 
+/**
+ * What its configuration calls the node, which is the name of the host if nobody has given it one.
+ */
+node_name?: string, ready: boolean | null, connected: boolean | null, component_status: string | null, local_state: string | null, local_state_comment: string | null, cluster_size: Counter | null, cluster_state_uuid: string | null, local_state_uuid: string | null, node_uuid: string | null, receive_queue: Counter | null, send_queue: Counter | null, certification_failures: Counter | null, applier_aborts: Counter | null, replays: Counter | null, local_commits: Counter | null, paused_fraction: string | null, paused_nanoseconds: Counter | null, 
+/**
+ * How often this node asked the others to pause. All of them count the pause itself.
+ */
+pauses_sent?: Counter, };

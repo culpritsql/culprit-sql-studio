@@ -6,6 +6,7 @@ use crate::family::{
     session_text::TextColumns,
     statement_texts::sessions_name_statements,
 };
+use crate::own_node::{OwnNode, view};
 use culprit_model::{
     ClientName, Counter, ErrorDetail, Result, message,
     plan::{ActivityClient, PayloadUnavailable},
@@ -25,7 +26,11 @@ const LOCK_WAITS: LockWaits = LockWaits::Hidden;
 /// |---|---|---|
 /// | 143, 2 | 51 | 2.8 |
 /// | 283, 22 | 127 to 233 | 7.7 |
-const COLUMNS: ViewColumns = ViewColumns { query_id: false, user_names: UserNames::LookedUp };
+///
+/// Its history of samples gives a process that works a name of its own, and the view shows that name as a wait.
+/// <https://docs.yugabyte.com/stable/launch-and-manage/monitor-and-alert/active-session-history-monitor/>
+const COLUMNS: ViewColumns =
+    ViewColumns { query_id: false, user_names: UserNames::LookedUp, works: Some("OnCpu_Active") };
 
 /// `compatibility` is the release of PostgreSQL that the server is built on.
 pub fn selected_query(compatibility: u32, limit: usize) -> String {
@@ -39,7 +44,7 @@ pub fn target_query(pid: u32) -> String {
 
 /// Guarded local backend signal. Bound `$1::text[]` carries `[backend_start, node]` for Terminate
 /// and `[backend_start, node, query_start]` for Cancel.
-pub fn signal_backend_sql(action: culprit_model::SessionAction, database_oid: u32, pid: u32) -> String {
+pub fn signal_backend_sql(node: OwnNode, action: culprit_model::SessionAction, database_oid: u32, pid: u32) -> String {
     let function = match action {
         culprit_model::SessionAction::Cancel => "pg_cancel_backend",
         culprit_model::SessionAction::Terminate => "pg_terminate_backend",
@@ -56,7 +61,8 @@ pub fn signal_backend_sql(action: culprit_model::SessionAction, database_oid: u3
         WHERE a.pid={pid} AND a.datid={database_oid} AND a.backend_start=(($1::text[])[1])::timestamptz
           AND a.backend_type='client backend' AND a.pid<>pg_catalog.pg_backend_pid()
           AND COALESCE(a.application_name,'')<>'culprit'
-          AND pg_catalog.replace(pg_catalog.yb_get_local_tserver_uuid()::text,'-','')=($1::text[])[2]{request}"
+          AND {node}=($1::text[])[2]{request}",
+        node = node.text(),
     )
 }
 
@@ -69,10 +75,6 @@ pub fn node_id(value: &str) -> Option<String> {
 /// A process is only known by its node, because every node counts its own.
 pub(crate) fn session_id(node: &str, process: impl std::fmt::Display) -> String {
     format!("{node}/{process}")
-}
-
-fn relation(cluster: bool) -> &'static str {
-    if cluster { r#"pg_catalog."gv$pg_stat_activity""# } else { "pg_catalog.pg_stat_activity" }
 }
 
 /// Observe optional columns before issuing a typed projection. A native view that omits one
@@ -88,7 +90,7 @@ where
     R: NativeRow,
     F: Future<Output = Result<Vec<R>>>,
 {
-    let relation = relation(cluster);
+    let relation = view("pg_stat_activity", cluster);
     let sql = format!(
         "SELECT count(*) FILTER (WHERE attname='server_uuid')=1 AS node,
                 count(*) FILTER (WHERE attname='yb_backend_xid')=1 AS transaction_id
@@ -114,7 +116,7 @@ fn max_statement_bytes() -> usize {
 }
 
 fn live_query(database_oid: u32, layout: &LiveLayout) -> String {
-    let relation = relation(layout.cluster);
+    let relation = view("pg_stat_activity", layout.cluster);
     let node = if layout.cluster && layout.node { "a.server_uuid::text" } else { "NULL::text" };
     let transaction = if layout.transaction { "a.yb_backend_xid::text" } else { "NULL::text" };
     let extras = format!(
@@ -127,7 +129,13 @@ fn live_query(database_oid: u32, layout: &LiveLayout) -> String {
         "{relation} WHERE datid={database_oid} AND backend_type IN ({BACKENDS})
          AND COALESCE(application_name,'') <> 'culprit'"
     );
-    activity::metadata_query(COLUMNS, &extras, &activity::most_useful_first(&sessions, LOCK_WAITS), LIVE_ROWS + 1, "")
+    activity::metadata_query(
+        COLUMNS,
+        &extras,
+        &activity::most_useful_first(COLUMNS, &sessions, LOCK_WAITS),
+        LIVE_ROWS + 1,
+        "",
+    )
 }
 
 /// Presentation fields remain available when a visible backend has no qualified request generation.
@@ -266,7 +274,7 @@ pub fn lock_query(database: u32, transaction: Option<&str>, limit: usize) -> Res
 }
 
 pub fn wait_samples_sql(database_oid: u32, cluster: bool) -> String {
-    let relation = relation(cluster);
+    let relation = view("pg_stat_activity", cluster);
     format!(
         "SELECT state,wait_event_type AS kind,wait_event AS event,count(*)::float8 AS n
             FROM {relation} WHERE datid={} AND (state='active' OR state IS NULL)
@@ -378,11 +386,27 @@ mod tests {
             assert!(
                 sql.contains(",a.rows_in_scope::text AS rows_in_scope,a.lock_waiting_rows::text AS lock_waiting_rows")
             );
+            assert!(sql.contains("wait_event IS DISTINCT FROM 'OnCpu_Active') OVER () END AS waiting_rows"), "{sql}");
+            assert!(sql.contains("NULLIF(a.wait_event,'OnCpu_Active') AS wait_event"), "{sql}");
             assert!(sql.contains(" AS running_rows") && sql.contains(",a.running_rows::text AS running_rows"), "{sql}");
             assert!(
                 sql.contains("pg_get_userbyid") && !sql.contains("a.usename"),
                 "nobody goes through the users: {sql}"
             );
+        }
+    }
+
+    #[test]
+    fn live_sessions_and_samples_of_waits_come_from_one_node_or_from_every_node() {
+        let statements = |cluster| {
+            [live_query(42, &LiveLayout { cluster, node: cluster, transaction: true }), wait_samples_sql(42, cluster)]
+        };
+        for sql in statements(false) {
+            assert!(sql.contains(" pg_catalog.pg_stat_activity WHERE datid=42") && !sql.contains("gv$"), "{sql}");
+        }
+        for sql in statements(true) {
+            assert!(sql.contains(r#" pg_catalog."gv$pg_stat_activity" WHERE datid=42"#), "{sql}");
+            assert!(!sql.contains("pg_catalog.pg_stat_"), "the cluster asks only one node: {sql}");
         }
     }
 

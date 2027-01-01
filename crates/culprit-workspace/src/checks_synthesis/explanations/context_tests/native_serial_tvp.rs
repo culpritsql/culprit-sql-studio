@@ -318,8 +318,8 @@ fn require_serial_tvp(capture: &Captured, answer: &CurrentExecutionProfileAnswer
         || answer.profiles != ExecutionProfileAvailability::Observed
         || answer.evidence.profiles_limited
         || capture.manifest.source_queries == 0
-        || capture.manifest.source_queries > 16
-        || capture.manifest.request.budget.max_queries != 16
+        || capture.manifest.source_queries > 17
+        || capture.manifest.request.budget.max_queries != 17
         || !matches!(&point.context.target,CollectionTarget::Database(database) if database.incarnation.is_none())
         || point
             .relational_inputs

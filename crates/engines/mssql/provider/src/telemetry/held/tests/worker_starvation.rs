@@ -6,8 +6,7 @@ use culprit_mssql_knowledge::activity::reads::held::worker_starvation::fixture::
     CHECKED_BEFORE, SERVER, TASKS, TEXTS, batch, context_from_owner, replies, row,
 };
 use culprit_mssql_knowledge::{
-    activity::reads::page_server_reads::Availability,
-    request_work::workers::{WorkerReadScope, WorkerStarvationRead},
+    activity::reads::page_server_reads::Availability, request_work::workers::WorkerReadScope,
 };
 use culprit_protocol::{CollectionStop, CollectionTarget, LocalResourceReadScope, SharedResourceReadScope};
 
@@ -24,21 +23,6 @@ fn answering(server: Server, task: &Rec) -> ScriptedSession {
         .answering(vec![server.load(), (&["sys.dm_exec_sql_text("], texts)])
         .with_batch("sys.dm_os_workers", results)
         .with_final_proof(culprit_mssql_knowledge::local_source::Detail::Activity)
-}
-
-pub(super) async fn script(read: &CaptureRead, server: Server) -> Vec<Captured> {
-    let sources = |read: &WorkerStarvationRead| vec![read.coverage().source];
-    let mut captures = Vec::new();
-    let client = row(server.edition());
-    let module = replace(&client, &[("sql_handle", super::server::procedure())]);
-    for shared in [false, true] {
-        for task in [&client, &module] {
-            captures.push(
-                capture(read, scope(server.edition(), shared, true).await, answering(server, task), sources).await,
-            );
-        }
-    }
-    captures
 }
 
 fn with_io(

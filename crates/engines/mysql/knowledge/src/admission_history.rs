@@ -1,15 +1,31 @@
 //! Continuity and meaning of the server status counters that describe admission refusals.
-use crate::operations::{complete_counter_source, status_spec};
+use crate::{
+    connection_clients::{self, ClientRows, ConnectionClients},
+    diagnostic_incident::MysqlDiagnosticIncident,
+    incidents::MysqlIncidentFamily,
+    operations::{complete_counter_source, status_spec},
+};
+use culprit_check_kit::{
+    declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
+    incident_limit::{Extent, IncidentLimit},
+    named_parts::Names,
+};
 use culprit_model::{
     Counter, MeasurementScope, NativeIdentity, ObservationBounds, ResetMarker, Result,
     native_counters::{MeasurementValue, NativeCounterSet},
     parse_utc_instant, valid_digest,
 };
 use culprit_model::{
+    derived_diagnosis::DerivedPartKind,
     i18n::{Message, MessageValue},
     message,
 };
-use culprit_protocol::{CounterEndpoint, DiagnosticEvidenceRef, NativeRecordIdentity, StateSnapshotDescription};
+use culprit_protocol::{
+    CounterEndpoint, DiagnosticEvidenceRef, NativeRecordIdentity, StateSnapshotDescription,
+    derived_diagnosis::responsibility::PartEvidence,
+    diagnostic_revision::{IncidentRecovery, OldMoment, TroubleOf},
+    recipes::Asks,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -67,14 +83,74 @@ pub struct MysqlConnectionRefusalInterval {
     pub before: MysqlStatusReading,
     pub after: MysqlStatusReading,
     pub seconds_since_flush: MysqlStatusReading,
+    /// Who had the connections when the later number was read.
+    pub clients: ConnectionClients,
+}
+
+impl DeclaredCase for MysqlConnectionRefusalInterval {
+    const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Server,
+        opened_by: crate::questions::OPERATIONAL,
+        asks: Asks::OwnReport,
+        limit: IncidentLimit::COUNTER,
+        responsible: crate::who::REFUSED_CONNECTIONS,
+        // The server counts only those here that it refused because of this setting.
+        // https://dev.mysql.com/doc/refman/8.4/en/server-status-variables.html
+        names: &[
+            Names::Part {
+                kind: DerivedPartKind::Setting,
+                shown_by: PartEvidence::EngineReported,
+                name: |interval| interval.clients.limit(),
+            },
+            Names::Part {
+                kind: DerivedPartKind::Application,
+                shown_by: PartEvidence::Listed,
+                name: |interval| interval.clients.application(),
+            },
+            Names::Part {
+                kind: DerivedPartKind::Login,
+                shown_by: PartEvidence::Listed,
+                name: |interval| interval.clients.login(),
+            },
+        ],
+        // The server only counts these, so each is something that happened between two reads. Nothing else tells of it.
+        over: IncidentRecovery::Moment(OldMoment::OnlyInAnIncident),
+        shown_by: |interval| interval.increase().map(Extent::times),
+        words: CaseWords { title: Self::title, next_step: Self::guidance, verify: Self::verification },
+    };
+}
+
+impl IncidentCase for MysqlConnectionRefusalInterval {
+    type Incident = MysqlDiagnosticIncident;
+
+    fn family(&self) -> MysqlIncidentFamily {
+        MysqlIncidentFamily::GlobalStatus
+    }
+
+    fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+        self.after.reference.is_of(identity)
+    }
+
+    /// It names its row, and no other shows it.
+    fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
+        self.accepts_identity(identity)
+    }
+
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        Some(vec![&self.member])
+    }
+
+    fn recorded_details(&self) -> Vec<Message> {
+        self.clients.details(&self.observed_from)
+    }
 }
 
 impl MysqlConnectionRefusalInterval {
-    pub fn guidance(&self) -> Message {
+    fn guidance(&self) -> Message {
         message!("incident.mysql.connection_refusals.action")
     }
 
-    pub fn verification(&self) -> Message {
+    fn verification(&self) -> Message {
         message!("incident.mysql.connection_refusals.verify")
     }
 
@@ -107,7 +183,7 @@ impl MysqlConnectionRefusalInterval {
                 .is_some_and(|(member, value)| member == self.member && value == self.after.value)
     }
 
-    pub fn title(&self) -> Message {
+    fn title(&self) -> Message {
         let Some(n) = self.increase() else { return Message::paragraph(Vec::new()) };
         message!(
             "incident.mysql.connection_refusals",
@@ -126,6 +202,7 @@ pub struct MysqlAdmissionFrame {
     until: String,
     refusals: MysqlStatusReading,
     seconds_since_flush: MysqlStatusReading,
+    clients: ConnectionClients,
 }
 
 /// GLOBAL STATUS counters are meaningful only when the refusal and the reset clock were
@@ -134,6 +211,7 @@ pub struct MysqlAdmissionFrame {
 pub(crate) struct AdmissionSamples<'a> {
     refusals: Option<(&'a str, MysqlStatusReading)>,
     clock: Option<(&'a str, MysqlStatusReading)>,
+    clients: ClientRows,
 }
 
 impl<'a> AdmissionSamples<'a> {
@@ -152,15 +230,27 @@ impl<'a> AdmissionSamples<'a> {
         Ok(())
     }
 
+    pub(crate) fn record_client(
+        &mut self,
+        at: &str,
+        set: &NativeCounterSet,
+        reference: &DiagnosticEvidenceRef,
+    ) -> Result<()> {
+        self.clients.record(at, set, reference)
+    }
+
     pub(crate) fn finish<D>(self, snapshot: &StateSnapshotDescription<D>) -> Option<MysqlAdmissionFrame> {
         let (member, refusals) = self.refusals?;
         let (clock_owner, seconds_since_flush) = self.clock?;
+        let listed = snapshot.sources.iter().find(|coverage| coverage.source == connection_clients::SOURCE);
+        let clients = self.clients.finish(listed);
         (member == clock_owner).then(|| MysqlAdmissionFrame {
             member: member.into(),
             from: snapshot.observed_from.clone(),
             until: snapshot.observed_until.clone(),
             refusals,
             seconds_since_flush,
+            clients,
         })
     }
 }
@@ -177,6 +267,7 @@ impl MysqlAdmissionFrame {
             before: before.refusals.clone(),
             after: self.refusals.clone(),
             seconds_since_flush: self.seconds_since_flush.clone(),
+            clients: self.clients.clone(),
         };
         interval.increase().map(|_| interval)
     }
@@ -186,16 +277,21 @@ impl MysqlAdmissionFrame {
             && self.until == interval.observed_until
             && self.refusals == interval.after
             && self.seconds_since_flush == interval.seconds_since_flush
+            && self.clients == interval.clients
             && interval.increase().is_some()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{FLUSH_AGE, REFUSALS, SOURCE, recorded_status};
+    use super::*;
+    use crate::connection_clients::{
+        counter_set,
+        tests::{client, reference_in},
+    };
     use culprit_model::{
-        MeasurementScope, NativeIdentity,
-        native_counters::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet},
+        ErrorCode, StateSourceCoverage,
+        native_counters::{CounterNature, CounterUnit, NativeCounterSample},
     };
 
     #[test]
@@ -230,5 +326,81 @@ mod tests {
         assert!(serde_json::from_value::<NativeCounterSet>(wire).is_err());
         set.counters[0].value = MeasurementValue::Real(1.0);
         assert!(recorded_status(REFUSALS, &set).is_none());
+    }
+    /// What a read says that began in this minute and took one second. The server has run for days.
+    fn frame(
+        read: &str,
+        minute: u32,
+        refused: u64,
+        who: Option<&str>,
+        list: StateSourceCoverage,
+    ) -> MysqlAdmissionFrame {
+        let status = |name: &str, value: u64| {
+            let (unit, nature) = status_spec(name).unwrap().measurement();
+            let sample = NativeCounterSample::gauge(name, value, unit, MeasurementScope::Server, SOURCE, name);
+            NativeCounterSet {
+                identity: NativeIdentity::new(name),
+                scope: MeasurementScope::Server,
+                counters: vec![NativeCounterSample { nature, ..sample }],
+                ratios: vec![],
+                ratio_gaps: vec![],
+                properties: [("counter_member".into(), "a".repeat(64))].into(),
+            }
+        };
+        let sets = [status(REFUSALS, refused), status(FLUSH_AGE, 900_000)];
+        let until = format!("2026-12-30T14:{minute:02}:01.000Z");
+        let mut samples = AdmissionSamples::default();
+        for set in &sets {
+            samples.record(set, &reference_in(read, SOURCE, set)).unwrap();
+        }
+        if let Some(who) = who {
+            let set = counter_set(&client(who, 60, 97)).unwrap();
+            samples.record_client(&until, &set, &reference_in(read, connection_clients::SOURCE, &set)).unwrap();
+        }
+        let snapshot = StateSnapshotDescription {
+            dataset: (),
+            observed_from: format!("2026-12-30T14:{minute:02}:00.000Z"),
+            observed_until: until,
+            records: 3,
+            sources: vec![StateSourceCoverage::collected(SOURCE.into(), 2), list],
+        };
+        samples.finish(&snapshot).unwrap()
+    }
+
+    fn listed() -> StateSourceCoverage {
+        StateSourceCoverage::collected(connection_clients::SOURCE.into(), 1)
+    }
+
+    /// The counters came, and the list of the clients didn't. Only its own source can say why.
+    #[test]
+    fn a_missing_list_of_the_clients_says_why_it_is_missing() {
+        let denied =
+            StateSourceCoverage::unavailable(connection_clients::SOURCE.into(), ErrorCode::PermissionDenied, None);
+        let clients = frame("later", 5, 9, None, denied.clone()).clients;
+        assert_eq!(clients, ConnectionClients::Unseen { gap: Some(Box::new(denied)) });
+        assert_eq!(frame("later", 5, 9, None, listed()).clients, ConnectionClients::Unseen { gap: None });
+    }
+
+    /// A saved incident can come from outside. It is only that of this read if all of it is.
+    #[test]
+    fn a_read_shows_only_the_refusals_that_it_has_itself() {
+        type Change = fn(&mut MysqlConnectionRefusalInterval);
+        let later = frame("later", 5, 9, Some("nightly"), listed());
+        let shown = later.change(&frame("earlier", 0, 4, Some("web"), listed())).unwrap();
+        assert!(later.contains_after(&shown));
+        let changes: [(&str, Change); 6] = [
+            ("another server", |shown| shown.member = "b".repeat(64)),
+            ("another time", |shown| shown.observed_until = "2026-12-30T14:06:00.000Z".into()),
+            ("another number", |shown| shown.after.value = Counter::new(10)),
+            ("another reset", |shown| shown.seconds_since_flush.value = Counter::new(900_001)),
+            ("other clients", |shown| shown.clients = ConnectionClients::Unseen { gap: None }),
+            ("no increase", |shown| shown.before.value = Counter::new(9)),
+        ];
+        for (what, change) in changes {
+            let mut other = shown.clone();
+            change(&mut other);
+            assert_eq!(other.increase().is_none(), what == "no increase", "{what}");
+            assert!(!later.contains_after(&other), "{what}");
+        }
     }
 }

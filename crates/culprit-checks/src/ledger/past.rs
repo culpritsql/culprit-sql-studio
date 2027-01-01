@@ -7,12 +7,10 @@ use super::{
     heavy_hour::{QuietHours, Weight},
     schedule::{is_same_schedule, run_since, started_the_day_before},
 };
+use crate::work_share::incident::can_open;
 use culprit_model::{
-    ledger::{LedgerKey, LedgerMeasure, NotRead, Reading, UtcHour},
-    workload::{
-        heavy::HeavyMeasure,
-        share::{EarlierHours, HourCompared},
-    },
+    ledger::{LedgerKey, NotRead, Reading, UtcHour},
+    workload::share::{EarlierHours, HourCompared},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -51,7 +49,7 @@ impl Past {
         });
         let older = ledger.older.amounts.get(own).into_iter().flatten().copied();
         let past = Self::of_hours(limit, hours.collect(), older);
-        if opens_incidents(own.measure) { past.with_its_incidents() } else { past }
+        if can_open(own.measure) { past.with_its_incidents() } else { past }
     }
 
     /// `older` has the statement's number in hours before the first of these.
@@ -141,8 +139,4 @@ impl Past {
         let before = self.amounts.range(..hour);
         before.filter(|(_, amount)| self.limit.growth.is_like(now, **amount)).map(|(&hour, _)| hour).collect()
     }
-}
-
-fn opens_incidents(measure: LedgerMeasure) -> bool {
-    HeavyMeasure::all().any(|one| LedgerMeasure::from(one) == measure)
 }

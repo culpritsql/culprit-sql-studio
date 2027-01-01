@@ -9,15 +9,20 @@ use crate::capture_fixtures::{
     observations::memory_failure_evidence,
     task_space::task_space_evidence_cases,
 };
-use culprit_model::Counter;
-use culprit_model::{coverage::StateSourceCoverage, identity::SessionLifecycle, plan::digest, time::SourceContinuity};
+use culprit_model::{Counter, UnplacedAnswer};
+use culprit_model::{
+    coverage::{HiddenStart, StateSourceCoverage},
+    identity::SessionLifecycle,
+    plan::digest,
+    time::SourceContinuity,
+};
 use culprit_mssql::native_failures::extended_events::MSSQL_DATABASE_EVENTS_SOURCE;
 use culprit_mssql_portable::plan::{MssqlExtendedEventKind, MssqlExtendedEventObservation};
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 use culprit_yugabyte_knowledge::{
     evidence::ysql_operational_source,
-    storage_wait::{YSQL_ASH_SOURCE, YsqlStorageOperation, YsqlStorageRequest, YsqlStorageWaitEvidence},
+    long_waits::{LONG_WAITS_SOURCE, LongWait, WaitedFor, YsqlStorageOperation},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,7 +31,8 @@ pub enum DiagnosticOriginalCase {
     MemoryEmpty,
     MemoryChanged,
     MemoryPool,
-    MemoryAmbiguousPool,
+    /// The login may not see when the process of the pool was started.
+    MemoryPoolWithoutItsStart,
     MysqlError,
     MysqlWarning,
     PostgresFailure,
@@ -158,15 +164,14 @@ pub fn diagnostic_original_evidence(case: DiagnosticOriginalCase) -> (Collection
         return history(case, &qualified);
     }
     let (mut source, rows) = match case {
-        Memory | MemoryEmpty | MemoryChanged | MemoryPool | MemoryAmbiguousPool => {
+        Memory | MemoryEmpty | MemoryChanged | MemoryPool | MemoryPoolWithoutItsStart => {
             let (mut source, mut rows) = memory_failure_evidence();
-            if case == MemoryPool {
+            if matches!(case, MemoryPool | MemoryPoolWithoutItsStart) {
                 let CollectionTarget::Shared(pool) = &source.target else { unreachable!() };
-                source.partition = SourcePartition::InstanceLocal {
-                    member: Some(pool.clone()),
-                    epoch: qualified.partition.native_epoch().map(str::to_owned),
-                };
-            } else if case != MemoryAmbiguousPool {
+                let start = qualified.partition.native_epoch().filter(|_| case == MemoryPool);
+                source.partition =
+                    SourcePartition::InstanceLocal { member: Some(pool.clone()), epoch: start.map(str::to_owned) };
+            } else {
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &qualified.partition else {
                     unreachable!()
                 };
@@ -236,12 +241,15 @@ pub fn diagnostic_original_evidence(case: DiagnosticOriginalCase) -> (Collection
     };
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
     snapshot.records = rows.len() as u32;
-    if matches!(case, Memory | MemoryEmpty | MemoryChanged | MemoryPool | MemoryAmbiguousPool) {
+    if matches!(case, Memory | MemoryEmpty | MemoryChanged | MemoryPool | MemoryPoolWithoutItsStart) {
+        let answer = UnplacedAnswer::new("sqlserver_start_time", None).needs("##MS_ServerStateReader##");
+        let hidden = (case == MemoryPoolWithoutItsStart).then_some(HiddenStart { answer, ran_since: None });
         snapshot.sources[0] = StateSourceCoverage::observed(
             culprit_mssql::read_sources::resources::MEMORY_FAILURES.id.into(),
             rows.len() as u32,
             true,
-        );
+        )
+        .with_hidden_start(hidden);
     }
     if case == CleanupPartial {
         let coverage = snapshot
@@ -380,31 +388,42 @@ pub fn mssql_database_errors(numbers: &[u32], at: &str) -> (CollectionDescriptio
     (source, records)
 }
 
-const YSQL_NODE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+pub const YSQL_NODE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
-/// A request that three samples show in the same storage wait.
-pub fn ysql_storage_wait() -> YsqlStorageWaitEvidence {
-    YsqlStorageWaitEvidence {
-        request: YsqlStorageRequest {
-            node: YSQL_NODE.into(),
-            database_oid: 16384,
-            query_id: "-42".into(),
-            request_id: "12345678-1111-2222-3333-444444444444".into(),
-            operation: YsqlStorageOperation::Write,
-        },
-        samples: ["2020-01-01T11:58:58Z", "2020-01-01T11:59:24Z", "2020-01-01T11:59:28Z"].map(str::to_owned),
-        transaction_conflict: true,
+/// A request of session 4711 that waited thirty seconds to change a single row. Its calls say why.
+pub fn ysql_long_wait(waited_for: WaitedFor) -> LongWait {
+    LongWait {
+        node: YSQL_NODE.into(),
+        database_oid: 16384,
+        query_id: "-42".into(),
+        request_id: "12345678-1111-2222-3333-444444444444".into(),
+        session_on: None,
+        operation: Some(YsqlStorageOperation::Write),
         process: Some(4711),
+        first: "2020-01-01T11:58:58Z".into(),
+        last: "2020-01-01T11:59:28Z".into(),
+        waited_for,
     }
 }
 
 /// The row that a read of this window writes about it.
-pub fn ysql_storage_wait_row(wait: &YsqlStorageWaitEvidence, from: &str, until: &str) -> culprit_core::Observation {
-    culprit_core::Observation::from_counters(YSQL_ASH_SOURCE, wait.counters(from, until).unwrap()).unwrap()
+pub fn ysql_long_wait_row(wait: &LongWait, from: &str, until: &str) -> TelemetryRecord {
+    let counters = wait.counters(from, until).unwrap();
+    TelemetryRecord::Operational(culprit_core::Observation::from_counters(LONG_WAITS_SOURCE, counters).unwrap())
 }
 
+/// The storage of the node was slow.
 pub fn ysql_storage_wait_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let row = ysql_storage_wait_row(&ysql_storage_wait(), "2020-01-01T11:55:00Z", "2020-01-01T12:00:00Z");
+    ysql_long_wait_evidence(&ysql_long_wait(WaitedFor::Storage { node: YSQL_NODE.into(), slow_ms: 30_000 }))
+}
+
+/// Another transaction held the row.
+pub fn ysql_held_row_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
+    ysql_long_wait_evidence(&ysql_long_wait(WaitedFor::Row { waited_ms: 30_000 }))
+}
+
+pub fn ysql_long_wait_evidence(wait: &LongWait) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let row = ysql_long_wait_row(wait, "2020-01-01T11:55:00Z", "2020-01-01T12:00:00Z");
     let source = CollectionDescription {
         target: culprit_model::DatabaseIdentity::server(
             culprit_portable_roster::engine_ids::YUGABYTE,
@@ -422,8 +441,8 @@ pub fn ysql_storage_wait_evidence() -> (CollectionDescription, Vec<TelemetryReco
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),
             records: 1,
-            sources: vec![StateSourceCoverage::observed(YSQL_ASH_SOURCE.into(), 1, false)],
+            sources: vec![StateSourceCoverage::collected(LONG_WAITS_SOURCE.into(), 1)],
         }),
     };
-    (source, vec![TelemetryRecord::Operational(row)])
+    (source, vec![row])
 }

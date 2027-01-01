@@ -65,9 +65,7 @@ impl<D: NativeDatasetRules, Settings, Request, Blocking, Scope, Fact>
             Self::DerivedDiagnosis(description) => description.is_valid(),
             Self::CollectorConnection(description) => description.is_valid(),
             Self::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::FileFeed(range)), scope: None } => {
-                snapshot.is_valid()
-                    && snapshot.sources.iter().all(|source| source.complete_scope)
-                    && range.bytes_read().is_some_and(|bytes| u64::from(snapshot.records) <= bytes)
+                snapshot.is_valid() && range.was_read(&snapshot.sources, snapshot.records)
             }
             Self::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::LocalResource { .. }), scope: None } => {
                 D::accepts_local_resource(snapshot)

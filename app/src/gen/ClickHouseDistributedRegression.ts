@@ -4,4 +4,8 @@
  * Adjacent equal windows of successful coordinator executions, with exact terminal examples when retained. They are
  * `CLICKHOUSE_RECENT_WINDOW` long, or shorter where the log had too much for one read.
  */
-export type ClickHouseDistributedRegression = { node: string, database: string, family: string, from_us: bigint, boundary_us: bigint, until_us: bigint, earlier_runs: bigint, recent_runs: bigint, earlier_ms: bigint, recent_ms: bigint, example: [string, bigint, bigint], earlier_example?: [string, bigint, bigint], };
+export type ClickHouseDistributedRegression = { node: string, database: string, family: string, from_us: bigint, boundary_us: bigint, until_us: bigint, earlier_runs: bigint, recent_runs: bigint, earlier_ms: bigint, recent_ms: bigint, 
+/**
+ * What all servers of the query read for these runs. Each of them tells the one that asked.
+ */
+earlier_rows: bigint, recent_rows: bigint, example: [string, bigint, bigint], earlier_example?: [string, bigint, bigint], };

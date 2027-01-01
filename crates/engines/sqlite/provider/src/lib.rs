@@ -196,17 +196,17 @@ impl SqliteProvider {
         }
         let grammar = self.engine.grammar();
         let statement = culprit_model::sql::single_statement_for_grammar(sql, grammar)?.to_string();
-        self.reader.execute(limits::OBSERVE_TIMEOUT, move |conn, _| plan::explain(conn, &statement, grammar)).await
+        self.reader.for_a_person(limits::OBSERVE_TIMEOUT, move |conn| plan::explain(conn, &statement, grammar)).await
     }
 
     pub async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         let statement = culprit_model::sql::read_only_statement_for_grammar(sql, self.engine)?.to_string();
-        self.reader.execute(STATEMENT_TIMEOUT, move |conn, _| collect::run(conn, &statement, limit)).await
+        self.reader.for_a_person(STATEMENT_TIMEOUT, move |conn| collect::run(conn, &statement, limit)).await
     }
 
     pub async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         let statement = culprit_model::sql::read_only_statement_for_grammar(sql, self.engine)?.to_string();
-        self.reader.execute(limits::PREVIEW_TIMEOUT, move |conn, _| collect::run(conn, &statement, limit)).await
+        self.reader.for_a_person(limits::PREVIEW_TIMEOUT, move |conn| collect::run(conn, &statement, limit)).await
     }
 }
 

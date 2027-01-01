@@ -12,10 +12,10 @@ use crate::telemetry::{
     ActivityCompilationAdmissionFocusResult, ActivityFrameEvidence, ActivityRequestFocus, CompilerWaiterObservation,
     DiagnosticFocusPlan, DiagnosticOriginalRow, DiagnosticReport, MssqlDiagnosticFocus, analyze_diagnostic_own_answer,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
 use culprit_mssql::request_work::participant::MssqlRequestFocus;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::activity::{ChainAnswer, ChainMember};

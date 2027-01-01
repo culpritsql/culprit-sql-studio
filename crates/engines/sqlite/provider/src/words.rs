@@ -146,7 +146,7 @@ Sessions: SQLite has no server, so no sessions to list. | -"
             None
         )))
         .render(),
-        "reading every page stopped (the sqlite statement was cancelled or reached its execution deadline)"
+        "reading every page took longer than its time limit"
     );
     assert_eq!(
         sizes_unknown(&missing_dbstat).render(),

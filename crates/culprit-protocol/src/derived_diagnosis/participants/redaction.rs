@@ -21,11 +21,12 @@ impl DerivedParticipants {
             omitted_shared_waits,
             small_holders,
             counted_ends,
+            misses_waiters,
             omits_looks,
             shortens_texts,
         } = self;
         public((omitted_entries, omitted_edges, omitted_shared_waits, small_holders, counted_ends));
-        public((omits_looks, shortens_texts));
+        public((misses_waiters, omits_looks, shortens_texts));
         entries.iter_mut().for_each(|entry| entry.redact(grammar));
         edges.iter_mut().for_each(|edge| edge.redact(grammar));
         shared_waits.iter_mut().for_each(|wait| wait.redact(grammar));

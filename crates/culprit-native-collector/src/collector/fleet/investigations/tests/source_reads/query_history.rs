@@ -15,6 +15,7 @@ use crate::collector::{
     diagnostics::{DiagnosticPolicies, follow_hour},
     outbox::{Files, Outbox, records::diagnostics::save_hour},
 };
+use culprit_checks::work_share::incident::{HourIncident, ShownBy};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
 use culprit_model::{ErrorCode, plan::digest};
@@ -105,7 +106,7 @@ pub(super) async fn failing_statement(outbox: &Outbox) -> DiagnosticEpisode {
     let mut incidents = page.checkpoints.into_iter().flat_map(|checkpoint| checkpoint.episodes).collect::<Vec<_>>();
     let incident = incidents.pop().unwrap();
     assert!(incidents.is_empty(), "{incidents:?}");
-    assert!(incident.signal.heavy_statement().unwrap().is_about_failures());
+    assert_eq!(HourIncident::of(incident.signal.heavy_statement().unwrap()).shown_by, ShownBy::FailedRuns);
     incident
 }
 

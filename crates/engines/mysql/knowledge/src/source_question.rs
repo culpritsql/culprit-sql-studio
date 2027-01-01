@@ -1,17 +1,21 @@
 //! The follow-up questions that only MySQL has, what justifies each and what it finds.
 use crate::{
     capture_dataset::MysqlCaptureDataset,
+    conflict_losers::{CONFLICT_LOSERS_SOURCE, ConflictLosersAnswer},
     facts::MysqlFact,
+    incidents::MysqlChannelFailure,
+    member_history::ReplicationMemberInterval,
     member_log::{MEMBER_LOG_SOURCE, MemberLogAnswer},
     member_loss::GroupMemberLoss,
     metadata_locks::queue::{MetadataQueueCandidate, valid_projection},
+    replica_writers::{REPLICA_WRITERS_SOURCE, ReplicaWritersAnswer},
 };
 use culprit_model::{ActivityKey, NativeIdentity, SharedResourceKind, SourceState, i18n::Message, message};
 use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
 use culprit_protocol::blocking::queue::MetadataQueueEvidence;
 use culprit_protocol::own_datasets::OwnQuestions;
 use culprit_protocol::source_read::{
-    QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotReceipts, SnapshotRows,
+    QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SameAs, SnapshotQuestion, SnapshotReceipts, SnapshotRows,
 };
 use culprit_protocol::{
     CollectionStop, DatasetFields, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_BLOCKING_PARTICIPANTS,
@@ -23,6 +27,7 @@ use ts_rs::TS;
 
 mod answers;
 mod followups;
+mod reasons;
 mod scopes;
 
 pub const MYSQL_METADATA_LOCK_CONTEXT_SOURCE: &str = "mysql-metadata-lock-context";
@@ -34,16 +39,26 @@ pub enum MysqlQuestion {
     MetadataLockContext,
     /// What the server logged about a member that its group lacks.
     GroupMemberLog,
+    /// Which logins have changed rows on a replica whose rows aren't its source's.
+    ReplicaWriters,
+    /// Whose changes a group or a cluster gave up.
+    ConflictLosers,
 }
 
 impl<Row, Read, Focus> OwnQuestions for MysqlFact<Row, Read, Focus> {
-    const QUESTIONS: &'static [MysqlQuestion] = &[MysqlQuestion::MetadataLockContext, MysqlQuestion::GroupMemberLog];
+    const QUESTIONS: &'static [MysqlQuestion] = &[
+        MysqlQuestion::MetadataLockContext,
+        MysqlQuestion::GroupMemberLog,
+        MysqlQuestion::ReplicaWriters,
+        MysqlQuestion::ConflictLosers,
+    ];
 
     fn definition(question: MysqlQuestion) -> QuestionDefinition<DatasetFields<MysqlCaptureDataset>> {
         match question {
             MysqlQuestion::MetadataLockContext => QuestionDefinition::Activity(ReadPolicy {
                 order: 9,
                 authority: ReadAuthority::Local,
+                needs_same: SameAs::Run,
                 source: ReadSource::Selected(MYSQL_METADATA_LOCK_CONTEXT_SOURCE),
                 needs_live_episode: true,
                 prompt: None,
@@ -56,12 +71,43 @@ impl<Row, Read, Focus> OwnQuestions for MysqlFact<Row, Read, Focus> {
                 policy: ReadPolicy {
                     order: 11,
                     authority: ReadAuthority::LocalOrShared(&[SharedResourceKind::Instance]),
+                    needs_same: SameAs::Run,
                     source: ReadSource::Selected(MEMBER_LOG_SOURCE),
                     // The entries stay in the log when the member is back.
                     needs_live_episode: false,
                     prompt: Some(|| message!("incident.mysql.group.log.question")),
                     missing_right: Some(|| message!("incident.mysql.group.log.missing_right")),
                     without_answer: |why| message!("incident.mysql.group.log.without_answer", why = why),
+                },
+            }),
+            MysqlQuestion::ReplicaWriters => QuestionDefinition::Snapshot(SnapshotQuestion {
+                dataset: DatasetFields::Native(MysqlCaptureDataset::ReplicaWriters),
+                rows: SnapshotRows::Restricted,
+                policy: ReadPolicy {
+                    order: 14,
+                    authority: ReadAuthority::Local,
+                    needs_same: SameAs::Run,
+                    source: ReadSource::Selected(REPLICA_WRITERS_SOURCE),
+                    // The server counts on when the channel runs again.
+                    needs_live_episode: false,
+                    prompt: Some(|| message!("incident.mysql.replica_writers.question")),
+                    missing_right: Some(|| message!("incident.mysql.replica_writers.missing_right")),
+                    without_answer: |why| message!("incident.mysql.replica_writers.without_answer", why = why),
+                },
+            }),
+            MysqlQuestion::ConflictLosers => QuestionDefinition::Snapshot(SnapshotQuestion {
+                dataset: DatasetFields::Native(MysqlCaptureDataset::ConflictLosers),
+                rows: SnapshotRows::Restricted,
+                policy: ReadPolicy {
+                    order: 15,
+                    authority: ReadAuthority::LocalOrShared(&[SharedResourceKind::Instance]),
+                    needs_same: SameAs::Run,
+                    source: ReadSource::Selected(CONFLICT_LOSERS_SOURCE),
+                    // The changes are over when somebody counts them, and the server keeps whose they were.
+                    needs_live_episode: false,
+                    prompt: Some(|| message!("incident.mysql.conflict_losers.question")),
+                    missing_right: Some(|| message!("incident.mysql.conflict_losers.missing_right")),
+                    without_answer: |why| message!("incident.mysql.conflict_losers.without_answer", why = why),
                 },
             }),
         }
@@ -87,6 +133,14 @@ pub enum MysqlPrerequisite<Focus> {
     MemberGone {
         loss: Box<GroupMemberLoss>,
     },
+    /// A change of the source didn't fit the rows of the replica.
+    ReplicaDiffers {
+        failure: Box<MysqlChannelFailure>,
+    },
+    /// A member had to give up changes between two reads.
+    WritesGivenUp {
+        interval: Box<ReplicationMemberInterval>,
+    },
 }
 
 impl<Focus> MysqlPrerequisite<Focus> {
@@ -94,22 +148,26 @@ impl<Focus> MysqlPrerequisite<Focus> {
         match self {
             Self::ObservedMetadataLockWait { .. } => MysqlQuestion::MetadataLockContext,
             Self::MemberGone { .. } => MysqlQuestion::GroupMemberLog,
+            Self::ReplicaDiffers { .. } => MysqlQuestion::ReplicaWriters,
+            Self::WritesGivenUp { .. } => MysqlQuestion::ConflictLosers,
         }
     }
 
     /// The request that waits for the metadata lock.
     pub fn waiting_request(&self) -> Option<&Focus> {
-        match self {
-            Self::ObservedMetadataLockWait { request } => Some(request),
-            Self::MemberGone { .. } => None,
-        }
+        if let Self::ObservedMetadataLockWait { request } = self { Some(request) } else { None }
     }
 
     pub fn member_loss(&self) -> Option<&GroupMemberLoss> {
-        match self {
-            Self::MemberGone { loss } => Some(loss),
-            Self::ObservedMetadataLockWait { .. } => None,
-        }
+        if let Self::MemberGone { loss } = self { Some(loss) } else { None }
+    }
+
+    pub fn stopped_channel(&self) -> Option<&MysqlChannelFailure> {
+        if let Self::ReplicaDiffers { failure } = self { Some(failure) } else { None }
+    }
+
+    pub fn given_up_writes(&self) -> Option<&ReplicationMemberInterval> {
+        if let Self::WritesGivenUp { interval } = self { Some(interval) } else { None }
     }
 }
 
@@ -140,7 +198,8 @@ impl MetadataLockContextAnswer {
         let NativeRecordIdentity::Activity(subject) = &self.basis.native_key else { return false };
         let mut record_ids = BTreeSet::new();
         let mut cohort = BTreeSet::new();
-        self.result.follows_local_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
+        let authority = ReadAuthority::Local;
+        self.result.follows_local_read(crate::ID, authority, &self.basis, &self.basis_context, &self.result_context)
             && self.basis.stream == TelemetryStream::ActivityObservations
             && self.observations.len() <= MAX_BLOCKING_PARTICIPANTS as usize
             && self.observations.iter().enumerate().all(|(ordinal, reference)| {
@@ -196,24 +255,34 @@ culprit_protocol::own_answers! {
     pub enum MysqlAnswer to MysqlQuestion {
         MetadataLockContext(MetadataLockContextAnswer) => MetadataLockContext,
         GroupMemberLog(MemberLogAnswer) => GroupMemberLog,
+        ReplicaWriters(ReplicaWritersAnswer) => ReplicaWriters,
+        ConflictLosers(ConflictLosersAnswer) => ConflictLosers,
     }
     {
+        /// They are about a request that waits for a lock, a member of the group, the rows of a replica and changes that
+        /// are over.
+        fn came_too_late(&self) -> bool {
+            false
+        }
+
         fn next_step(&self) -> Option<Message> {
             None
         }
 
         fn history(&self) -> Vec<Message> {
-            vec![match self {
-                Self::MetadataLockContext(_) => crate::incident_history::metadata_lock_context(),
-                Self::GroupMemberLog(answer) => answer.words(),
-            }]
+            match self {
+                Self::MetadataLockContext(_) => vec![crate::incident_history::metadata_lock_context()],
+                Self::GroupMemberLog(answer) => vec![answer.words()],
+                Self::ReplicaWriters(answer) => answer.words(),
+                Self::ConflictLosers(answer) => answer.words(),
+            }
         }
 
-        /// The answer about a member has what the log said.
+        /// The others have what the server said.
         fn without_capture(&self) -> Option<Message> {
             match self {
                 Self::MetadataLockContext(_) => Some(crate::incident_history::missing_metadata_lock_context()),
-                Self::GroupMemberLog(_) => None,
+                Self::GroupMemberLog(_) | Self::ReplicaWriters(_) | Self::ConflictLosers(_) => None,
             }
         }
     }

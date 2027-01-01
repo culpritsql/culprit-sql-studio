@@ -7,18 +7,20 @@ use crate::catalog::{
 };
 use crate::reads::session::Value;
 use crate::{
+    names::CountedTables,
     operations::ReplicationStatusQuery,
     probe::{GrantSource, Probe},
     reads::Flavor,
-    reads::native::catalog::{self, Kind},
+    reads::native::catalog::{self, HeldTables, Kind},
     reads::session::{QueryRead, SameConnection},
     reads::session::{Rec, query, query_one, query_with},
     reads::sources,
     reads::variables as vars,
 };
 use culprit_model::{
-    Capability, Coverage, MissingCapability, Result,
+    Capability, Coverage, ErrorCode, MissingCapability, Result,
     catalog::{ColumnInfo, ForeignKey, IndexStat, Setting, TableStat},
+    coverage::UnopenedTables,
     message,
 };
 use culprit_protocol::CollectionStop;
@@ -34,30 +36,63 @@ fn unique_measurements<K: Eq + Hash, V>(rows: impl Iterator<Item = (K, Option<V>
     measurements
 }
 
-/// The counters come from performance_schema. A table without them is still listed, and `coverage` says why.
-pub async fn tables(
-    conn: &mut impl crate::reads::session::QueryRead,
+/// The rows of a statement for which MySQL 8 opens the tables. A login that may not see who holds one gets them too, but the
+/// server waits for each table that somebody holds.
+pub(super) async fn numbers_of_tables(
+    conn: &mut impl QueryRead,
     db: &str,
-    coverage: &mut Coverage,
-) -> Result<Vec<TableStat>> {
-    let sql = catalog::tables_query();
-    let rows = query_with(conn, &sql, schema_parameters(&sql, db)).await?;
-    let io = query_with(conn, TABLE_IO_SUMMARY_SQL, vec![Value::from(db)]).await;
+    (flavor, version): (Flavor, &str),
+    statement: impl Fn(HeldTables) -> String,
+) -> Result<Vec<Rec>> {
+    let without_held = statement(HeldTables::LeftOut);
+    let answer = query_with(conn, &without_held, schema_parameters(&without_held, db)).await;
+    let may_see_them = !matches!(&answer, Err(error) if error.code == ErrorCode::PermissionDenied);
+    if may_see_them || !HeldTables::exist_on(flavor, version) {
+        return answer;
+    }
+    let every = statement(HeldTables::Asked);
+    query_with(conn, &every, schema_parameters(&every, db)).await
+}
+
+async fn counters_of(conn: &mut impl QueryRead, probe: &Probe, sql: &str) -> Result<Vec<Rec>> {
+    query_with(conn, sql, vec![Value::from(probe.names().listed()?)]).await
+}
+
+/// The counters come from performance_schema. A table without them is still listed, and `coverage` says why.
+pub async fn tables(conn: &mut impl QueryRead, probe: &Probe, coverage: &mut Coverage) -> Result<Vec<TableStat>> {
+    let db = probe.database.as_str();
+    let server = (probe.flavor, probe.version.as_str());
+    let mut rows = numbers_of_tables(conn, db, server, |held| catalog::tables_query(server.0, server.1, held)).await?;
+    // Such a row says nothing more than the name. Without this the table would seem to have no primary key.
+    let mut unopened = vec![];
+    rows.retain(|row| match catalog::unopened(Kind::Tables, row, db) {
+        Ok(Some(table)) => {
+            unopened.push(table);
+            false
+        }
+        _ => true,
+    });
+    if !unopened.is_empty() {
+        let tables = UnopenedTables::new(unopened.len() as u64, unopened);
+        coverage.partial(&sources::TABLES, tables.message(Kind::Tables.source()));
+    }
+    let counted = probe.names().tables(rows.iter().map(|row| row.string("name")));
+    let io = counters_of(conn, probe, TABLE_IO_SUMMARY_SQL).await;
     let io = unique_measurements(
         coverage
             .read_rows(&sources::TABLE_WRITES, io)
             .unwrap_or_default()
             .into_iter()
-            .map(|r| (r.string("name"), Some(r))),
+            .filter_map(|r| Some((counted.in_the_catalog(&r.string("name"))?, Some(r)))),
     );
     // Rows read without any index: performance_schema files full scans under a NULL index name.
-    let scans = query_with(conn, TABLE_FULL_SCAN_SQL, vec![Value::from(db)]).await;
+    let scans = counters_of(conn, probe, TABLE_FULL_SCAN_SQL).await;
     let scans = unique_measurements(
         coverage
             .read_rows(&sources::FULL_SCANS, scans)
             .unwrap_or_default()
             .into_iter()
-            .map(|r| (r.string("name"), r.number("read_rows"))),
+            .filter_map(|r| Some((counted.in_the_catalog(&r.string("name"))?, r.number("read_rows")))),
     );
     rows.iter()
         .map(|r| {
@@ -164,7 +199,7 @@ pub async fn indexes(
     probe: &Probe,
     writes: &HashMap<&str, f64>,
 ) -> Result<(Vec<IndexStat>, Option<MissingCapability>)> {
-    let sql = catalog::indexes_query(probe.flavor, &probe.version, true);
+    let sql = catalog::index_definitions_query(probe.flavor, &probe.version);
     let rows = query_with(conn, &sql, vec![Value::from(db)]).await?;
     let mut engines = crate::catalog::TableEngines::default();
     for row in query_with(conn, TABLE_ENGINES, vec![Value::from(db)]).await? {
@@ -172,13 +207,14 @@ pub async fn indexes(
         let engine = row.native_text("engine")?.unwrap_or_default();
         engines.record(&table, &engine);
     }
+    let counted = probe.names().tables(rows.iter().map(|row| row.string("table_name")));
     let (usage, missing_usage) = if probe.performance_schema {
-        match query_with(conn, INDEX_USAGE_SQL, vec![Value::from(db)]).await {
+        match counters_of(conn, probe, INDEX_USAGE_SQL).await {
             Ok(rows) => (
-                unique_measurements(rows.into_iter().map(|row| {
-                    let key = (row.string("t"), row.string("i").to_ascii_lowercase());
+                unique_measurements(rows.into_iter().filter_map(|row| {
+                    let key = (counted.in_the_catalog(&row.string("t"))?, row.string("i").to_ascii_lowercase());
                     let writes = writes.get(key.0.as_str()).copied();
-                    (key, Some(IndexUsage { reads: row.number("read_count"), writes }))
+                    Some((key, Some(IndexUsage { reads: row.number("read_count"), writes })))
                 })),
                 None,
             ),
@@ -192,7 +228,7 @@ pub async fn indexes(
             }
         }
     } else if probe.userstat == Some(true) {
-        match userstat_usage(conn, db, &rows).await {
+        match userstat_usage(conn, probe, &counted, &rows).await {
             Ok(usage) => (usage, None),
             Err(error) => {
                 let reason = message!("provider.mysql.indexes.userstat_failed", error = error.message_source());
@@ -418,21 +454,20 @@ async fn index_pages(conn: &mut impl QueryRead, schema: &str, keys: &mut IndexPa
 /// INDEX_STATISTICS on a table that has been read was not used; on a table nobody has touched, usage is unknown.
 async fn userstat_usage(
     conn: &mut impl crate::reads::session::QueryRead,
-    db: &str,
+    probe: &Probe,
+    counted: &CountedTables,
     statistics: &[Rec],
 ) -> Result<UsageByIndex> {
     let tables = unique_measurements(
-        query_with(conn, USERSTAT_TABLE_SQL, vec![Value::from(db)])
+        counters_of(conn, probe, USERSTAT_TABLE_SQL)
             .await?
             .into_iter()
-            .map(|row| (row.string("t"), Some(row.number("changed")))),
+            .filter_map(|row| Some((counted.in_the_catalog(&row.string("t"))?, Some(row.number("changed"))))),
     );
-    let read = unique_measurements(
-        query_with(conn, USERSTAT_INDEX_SQL, vec![Value::from(db)])
-            .await?
-            .into_iter()
-            .map(|row| ((row.string("t"), row.string("i").to_ascii_lowercase()), row.number("rows_read"))),
-    );
+    let read = unique_measurements(counters_of(conn, probe, USERSTAT_INDEX_SQL).await?.into_iter().filter_map(|row| {
+        let table = counted.in_the_catalog(&row.string("t"))?;
+        Some(((table, row.string("i").to_ascii_lowercase()), row.number("rows_read")))
+    }));
     let mut out = HashMap::new();
     for row in statistics {
         let key = (row.string("table_name"), row.string("index_name").to_ascii_lowercase());
@@ -515,4 +550,4 @@ pub async fn settings(conn: &mut impl crate::reads::session::QueryRead, flavor: 
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

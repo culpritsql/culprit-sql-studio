@@ -3,103 +3,55 @@
 //! every server collects nothing at all, and a test that opens the reader without a profile can't see that.
 
 use super::*;
-use crate::mssql::{activity_routes::replication, scripted::catalog::scheduled as catalog};
 use culprit_core::telemetry::TelemetryCollection;
-use culprit_model::{Result, SharedResourceKind, error_detail::CollectionStop};
+use culprit_model::{Result, SharedResourceKind, error::SourceRefusal, error_detail::CollectionStop};
+use culprit_mssql::platform::ENGINE_EDITION_AZURE_SQL_DATABASE;
 use culprit_mssql_provider::{
     MssqlProvider,
-    capture_recipes::{DECLARED, Reader},
-    native_test_support::pool_operational_fixture,
+    capture_recipes::{CaptureRead, DECLARED, releases},
+    native_test_support::scripted::recorded::{self, Recorded},
 };
 use culprit_protocol::{RecipePurpose, SourceDomain, recipes::RecipeSubject};
 use futures_util::FutureExt;
-use state::{counters_and_processors as counters, fixtures, operational, settings_and_points as points};
+use state::fixtures;
 use std::panic::AssertUnwindSafe;
 
-/// An approved capture first looks at the load. The scripts of the ordinary captures don't answer that.
-fn under_load(mut replies: Replies, position: usize, load: NativeRow) -> Replies {
-    replies.insert(position, Ok(vec![load]));
-    replies
+/// The built-in approval covers every release that Microsoft maintains. On an older one a person has to ask.
+pub(super) fn is_approved(server: &Recorded) -> bool {
+    releases::is_approved(server.product.release())
 }
 
 /// One provider for each kind of server that answers the capture in its own way. Each binds another approval.
 fn servers(id: &str, subject: RecipeSubject) -> Vec<MssqlProvider> {
-    let instance = subject == RecipeSubject::Shared(SharedResourceKind::Instance);
-    let replies = match id {
-        "mssql.query-history" => {
-            vec![query_history::empty_replies(), query_history::boxed::complete_replies(3, true, vec![], vec![])]
-        }
-        "mssql.resource-history" => vec![under_load(resources::database::replies(), 2, query_history::pressure())],
-        "mssql.pool-resource-history" => {
-            vec![under_load(resources::pool::replies(), 2, scripted::pool_pressure("2020-01-01T06:02:00Z"))]
-        }
-        "mssql.deadlock-history" => vec![events::quiet_replies(false)],
-        "mssql.system-health-deadlocks" => vec![events::quiet_replies(true)],
-        "mssql.settings" => vec![points::azure_settings_replies(), points::boxed_settings_replies()],
-        "mssql.memory-failures" if instance => vec![counters::instance_memory_failure_replies()],
-        "mssql.memory-failures" => vec![counters::pool_memory_failure_replies(pool_member())],
-        "mssql.wait-counters" => vec![points::azure_wait_replies()],
-        "mssql.pool-wait-counters" => vec![counters::pool_wait_replies()],
-        "mssql.instance-wait-counters" => [3, 8].map(counters::instance_wait_replies).into(),
-        "mssql.plan-cache-summary" => vec![points::plan_cache_replies()],
-        "mssql.missing-indexes" => {
-            vec![points::azure_missing_index_replies(true, true, true), points::boxed_missing_index_replies()]
-        }
-        "mssql.cleanup" => {
-            vec![cleanup::azure_replies(true), cleanup::azure_replies(false), cleanup::cleanup_adr_replies(true)]
-        }
-        "mssql.operational" => {
-            vec![points::azure_operational_replies(), operational::full_local_replies(3, true)]
-        }
-        "mssql.shared-operational" => vec![operational::shared_operational_replies(instance_metadata())],
-        "mssql.pool-operational" => {
-            return vec![pool_operational_fixture(22, SourceShutdown::Quiescent).unwrap().2];
-        }
-        "mssql.replication" => {
-            vec![replication::without_replicas(5), under_load(replication::without_replicas(3), 3, instance_pressure())]
-        }
-        "mssql.activity" => {
-            let nobody = |edition| {
-                replace(
-                    &activity_metadata_row(42),
-                    &[
-                        ("session_id", Val::Null),
-                        ("edition", Val::Int(edition)),
-                        ("major", Val::Int(if edition == 3 { 16 } else { 12 })),
-                    ],
-                )
-            };
-            let azure = [azure_platform(), database_context(5), nobody(5), database_context(5)];
-            vec![azure.map(|row| Ok(vec![row])).into(), activity::script(3, vec![nobody(3)])]
-        }
-        id => {
-            let read = DECLARED.iter().find(|read| read.id == id).unwrap();
-            let Reader::Catalog(read) = read.reader() else { return Vec::new() };
-            return catalog::EDITIONS
-                .map(|edition| catalog::script(read, edition, vec![]).provider("fixture.invalid", 1433).unwrap().0)
-                .into();
-        }
-    };
-    let provider = |replies| scripted::provider("fixture.invalid", 1433, Some(1), replies).unwrap().0;
-    replies.into_iter().map(provider).collect()
+    let read = DECLARED.iter().find(|read| read.id == id).unwrap();
+    let servers = Recorded::of(read).into_iter().filter(|server| subject.accepts(&server.subject));
+    servers.filter(is_approved).map(|server| recorded::provider(&server, None).0).collect()
 }
 
-fn request(recipe: &RecipeDescriptor, subject: RecipeSubject) -> CollectionRequest {
-    let (from, until) = ("2020-01-01T06:00:00Z".to_owned(), "2020-01-01T06:01:00Z".to_owned());
+fn subject_of(subject: RecipeSubject) -> CollectionSubject {
+    match subject {
+        RecipeSubject::Database | RecipeSubject::DatabaseWhenAsked => CollectionSubject::Database,
+        RecipeSubject::Shared(SharedResourceKind::Pool) => fixtures::pool_subject(),
+        RecipeSubject::Shared(_) => fixtures::instance_subject(),
+    }
+}
+
+pub(super) fn request(recipe: &RecipeDescriptor, subject: CollectionSubject) -> CollectionRequest {
+    // They are recorded, and nobody asks a server for later events or samples than it has.
+    let (from, until) = ("2020-01-01T05:59:00Z".to_owned(), "2020-01-01T06:00:00Z".to_owned());
     CollectionRequest {
-        subject: match subject {
-            RecipeSubject::Database => CollectionSubject::Database,
-            RecipeSubject::Shared(SharedResourceKind::Pool) => fixtures::pool_subject(),
-            RecipeSubject::Shared(_) => fixtures::instance_subject(),
-        },
+        subject,
         selection: match recipe.selector.discoverable_collection().unwrap() {
             TelemetryCollection::QueryHistory => {
-                CollectionSelection::QueryHistory { from, until: "2020-01-01T07:00:00Z".into() }
+                CollectionSelection::QueryHistory { from: "2020-01-01T05:00:00Z".into(), until }
             }
             TelemetryCollection::ResourceHistory => CollectionSelection::ResourceHistory { from, until },
             TelemetryCollection::DeadlockHistory => CollectionSelection::DeadlockHistory { from, until, after: None },
             TelemetryCollection::Activity => CollectionSelection::plain_activity(),
-            TelemetryCollection::Snapshot(dataset) => CollectionSelection::plain_snapshot(dataset),
+            TelemetryCollection::Snapshot(dataset) => match &recipe.selector {
+                RecipeSelector::Source { source, .. } => CollectionSelection::source_snapshot(dataset, &**source),
+                _ => CollectionSelection::plain_snapshot(dataset),
+            },
             other => panic!("the collector doesn't schedule {other:?}"),
         },
         // What a collector without a budget of its own allows. The driver refuses each statement beyond it.
@@ -107,15 +59,22 @@ fn request(recipe: &RecipeDescriptor, subject: RecipeSubject) -> CollectionReque
     }
 }
 
-/// Describe, drain and complete one capture under its approval, as the collector does.
-async fn capture(source: &mut TelemetrySource, request: &CollectionRequest) -> Result<()> {
+/// Describe, drain and complete one capture, as the collector does.
+pub(in crate::bindings::mssql) async fn capture(
+    source: &mut TelemetrySource,
+    request: &CollectionRequest,
+) -> Result<(CollectionDescription, Vec<TelemetryRecord>)> {
     let description = source.describe().await?;
     description.matches_request(request)?;
+    let mut saved = Vec::new();
     for &stream in BuiltinCaptureFiles::source_streams(request) {
         let mut cursor = None;
         loop {
             match source.read_page(stream, cursor.as_deref()).await? {
-                CollectionRead::Page { next_cursor, .. } => cursor = next_cursor,
+                CollectionRead::Page { next_cursor, records } => {
+                    saved.extend(records);
+                    cursor = next_cursor;
+                }
                 CollectionRead::Stopped(reason) => return Err(reason.error()),
             }
             if cursor.is_none() {
@@ -124,7 +83,7 @@ async fn capture(source: &mut TelemetrySource, request: &CollectionRequest) -> R
         }
     }
     let completed = description.completed(source.finish().await?)?;
-    completed.map(|_| ()).ok_or_else(|| CollectionStop::SourceChanged.error())
+    completed.map(|completed| (completed, saved)).ok_or_else(|| CollectionStop::SourceChanged.error())
 }
 
 #[tokio::test]
@@ -132,12 +91,15 @@ async fn every_capture_that_the_collector_can_schedule_passes_its_own_guard() {
     let (mut covered, mut wrong) = (0, Vec::new());
     for recipe in &crate::mssql::declaration().recipes {
         let RecipeAdmission::BuiltinSafety(_) = &recipe.admission else { continue };
-        if recipe.purpose != RecipePurpose::Baseline {
+        if !recipe.purpose.serves(RecipePurpose::Baseline) {
             continue;
         }
         for &subject in &recipe.subjects {
+            let request = request(recipe, subject_of(subject));
+            if !recipe.is_scheduled_for(&request.subject) {
+                continue;
+            }
             covered += 1;
-            let request = request(recipe, subject);
             let profile = builtin_admission(&request, || true);
             let servers = servers(&recipe.id, subject);
             if servers.is_empty() {
@@ -148,13 +110,79 @@ async fn every_capture_that_the_collector_can_schedule_passes_its_own_guard() {
                 // The panic's own message says what the script lacks.
                 let captured = AssertUnwindSafe(capture(source.as_mut(), &request)).catch_unwind().await;
                 match captured {
-                    Ok(Ok(())) => assert_eq!(source.close().await, SourceShutdown::Quiescent, "{}", recipe.id),
+                    Ok(Ok(_)) => assert_eq!(source.close().await, SourceShutdown::Quiescent, "{}", recipe.id),
                     Ok(Err(error)) => wrong.push(format!("{} / {subject:?} / {position}: {error:?}", recipe.id)),
                     Err(_) => wrong.push(format!("{} / {subject:?} / {position} asked for more", recipe.id)),
                 }
             }
         }
     }
-    assert_eq!(covered, 29);
+    let scheduled = DECLARED.iter().filter(|read| read.builtin_safety && read.purpose.serves(RecipePurpose::Baseline));
+    let subjects = scheduled.flat_map(|read| read.subjects).filter(|one| **one != RecipeSubject::DatabaseWhenAsked);
+    assert_eq!(covered, subjects.count());
     assert!(wrong.is_empty(), "{} of them don't:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// No address says what kind of server answers there. So a read that only one product has asks the server first, and any
+/// other one gets no other statement. That also goes for a read of Azure SQL Database that a collector may schedule and
+/// nobody does yet, because a person can ask any server for it.
+#[tokio::test]
+async fn a_read_that_the_server_doesnt_have_ends_after_the_question_for_its_edition() {
+    let declaration = crate::mssql::declaration();
+    let is_scheduled = |read: &&CaptureRead| read.builtin_safety && read.purpose.serves(RecipePurpose::Baseline);
+    let of_a_database = |read: &&CaptureRead| read.subjects.contains(&RecipeSubject::Database);
+    // Without a list a read answers everywhere.
+    let not_everywhere = DECLARED.iter().filter(of_a_database).filter(|r| r.builtin_safety && !r.editions.is_empty());
+    let mut said = std::collections::BTreeMap::new();
+    for read in not_everywhere {
+        let id = read.id;
+        let recipe = declaration.recipes.iter().find(|recipe| recipe.id == id).unwrap();
+        let is_scheduled = is_scheduled(&read);
+        let is_only_on_azure = read.editions == [ENGINE_EDITION_AZURE_SQL_DATABASE];
+        if !is_scheduled && (!is_only_on_azure || recipe.selector.discoverable_collection().is_none()) {
+            continue;
+        }
+        let request = request(recipe, CollectionSubject::Database);
+        for edition in [2, 3, 4, 5, 8].into_iter().filter(|edition| !read.editions.contains(edition)) {
+            let own = NativeRow::of(&[("edition", Val::Int(edition))]);
+            // An address that looks like Azure's proves nothing either.
+            let (provider, trace) =
+                scripted::provider("shop.database.windows.net", 1433, Some(1), vec![Ok(vec![own])]).unwrap();
+            let binding = MssqlBinding::bind(provider);
+            let source = if is_scheduled {
+                super::scheduled_source(&binding, &request, &builtin_admission(&request, || true))
+            } else {
+                binding.telemetry_source(TelemetryRequest::Ordinary(&request))
+            };
+            let mut source = source.unwrap();
+            let error = source.describe().await.err().unwrap();
+            assert!(error.diagnostic().is_some_and(|d| d.is_not_offered()), "{id} on {edition}: {error:?}");
+            said.insert(id, error.message.clone());
+            assert_eq!(source.close().await, SourceShutdown::Quiescent);
+            assert_eq!(trace.calls().len(), 1, "{id} on {edition}");
+        }
+    }
+    // These two ask for something that every server has. So it isn't enough to say that this one lacks it.
+    let elsewhere = [
+        (
+            "mssql.plan-cache-summary",
+            "This server has a plan cache, but Culprit doesn't collect its history from this kind of server yet. A scan \
+             shows what is in the plan cache now.",
+        ),
+        (
+            "mssql.wait-counters",
+            "This server counts waits only for all of its databases together, so this database has no history of its own \
+             waits. Add the whole server as a target of the collector to get the history of the server's waits.",
+        ),
+    ];
+    for (id, words) in &said {
+        let general = SourceRefusal::NOT_OFFERED.message().render();
+        let expected = elsewhere.iter().find(|(read, _)| read == id).map_or(general.as_str(), |(_, words)| *words);
+        assert_eq!(words, expected, "{id}");
+    }
+    assert!(elsewhere.iter().all(|(id, _)| said.contains_key(id)), "{said:?}");
+    assert!(
+        said.contains_key("mssql.database-native-failures") && said.contains_key("mssql.suspect-pages"),
+        "{said:?}"
+    );
 }

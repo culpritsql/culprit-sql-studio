@@ -17,6 +17,7 @@ mod counter_history;
 pub(super) mod machines;
 pub(super) mod replication;
 mod selection;
+pub(super) mod storage;
 
 // This bounds retained enrichment freshness, not native sampling/causal duration or source cost.
 const MAX_POINT_DISTANCE_SECONDS: i64 = 300;
@@ -128,12 +129,20 @@ enum Purpose {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "purpose", rename_all = "kebab-case", deny_unknown_fields)]
 enum PointWitness {
-    CommitWait { row: Box<DiagnosticEvidenceRef> },
-    TransactionWait { row: Box<DiagnosticEvidenceRef> },
+    CommitWait {
+        row: Box<DiagnosticEvidenceRef>,
+    },
+    TransactionWait {
+        row: Box<DiagnosticEvidenceRef>,
+    },
     TransactionMetadata,
     StatementWorkload,
     ReplicationHistory,
-    MachinesAtTheBeginning { read: ReadInterval },
+    MachinesAtTheBeginning {
+        read: ReadInterval,
+    },
+    /// The statements that ran on a server before its files were read.
+    StatementsOfTheServer,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -218,6 +227,7 @@ impl FrozenPoint {
                 return Ok(series.preceding.contains(&0));
             }
             PointWitness::MachinesAtTheBeginning { read } => return Ok(machines::belongs(point, original, read)),
+            PointWitness::StatementsOfTheServer => return storage::belongs(point.source(), original),
         };
         Ok(matches_bound_anchor(point, Ok(binding)))
     }

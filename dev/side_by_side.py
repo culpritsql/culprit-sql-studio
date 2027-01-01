@@ -6,6 +6,7 @@ import shutil
 import signal
 import sys
 import tempfile
+import threading
 import time
 import traceback
 from typing import Callable, NamedTuple
@@ -65,7 +66,11 @@ class Running:
 @contextmanager
 def recorded_signals():
     stopped = []
-    before = {number: signal.signal(number, lambda *_: stopped.append(True)) for number in (signal.SIGINT, signal.SIGTERM)}
+    if threading.current_thread() is not threading.main_thread():
+        # Python gives every signal to the main thread, so none arrives here.
+        yield stopped
+        return
+    before = {number: signal.signal(number, lambda number, _: stopped.append(number)) for number in (signal.SIGINT, signal.SIGTERM)}
     try:
         yield stopped
     finally:
@@ -75,11 +80,14 @@ def recorded_signals():
 
 @contextmanager
 def uninterrupted():
-    """For the removal of a container: a signal that arrives meanwhile counts as soon as the container is gone."""
+    """A signal that arrives meanwhile counts as soon as this is done: a container is gone, or a command that just started
+    has somebody who stops it. Inside another `uninterrupted` it waits until that one is done too."""
     with recorded_signals() as stopped:
         yield
-    if stopped:
-        raise KeyboardInterrupt
+    for number in stopped:
+        if not callable(signal.getsignal(number)):
+            raise KeyboardInterrupt
+        signal.raise_signal(number)
 
 
 def one_after_another(groups):

@@ -6,9 +6,10 @@ use crate::catalog::reads::settings::*;
 use crate::catalog::settings::SettingRow;
 use crate::probe::QueryStoreProbe;
 use crate::row::invalid_data;
+use crate::scan::areas::replication::{record_replica, record_state};
 use crate::session::SqlServerSession;
 use culprit_model::Result;
-use culprit_model::catalog::Setting;
+use culprit_model::catalog::{READ_ONLY_SETTING, Setting};
 use culprit_protocol::CollectionStop;
 
 pub struct CollectedSettings {
@@ -71,7 +72,7 @@ pub async fn collect_with<R: SqlServerSession>(
     let settled = crate::session::finish(reader, Ok(())).await;
     let mut settings = Vec::new();
     let mut properties = Err(CollectionStop::InvalidPage.error());
-    let mut failed = false;
+    let (mut failed, mut of_replica) = (false, false);
     for (kind, result) in pending {
         let Some(result) = result else {
             coverage.not_applicable(kind.source(), culprit_model::message!("provider.mssql.settings.not_applicable"));
@@ -83,10 +84,16 @@ pub async fn collect_with<R: SqlServerSession>(
         if kind == Kind::Database {
             properties =
                 result.as_ref().map_err(Clone::clone).and_then(|read| read.properties.clone().ok_or_else(invalid_data));
+            of_replica = properties.as_ref().is_ok_and(DatabasePropertiesObservation::is_readable_replica);
         }
         let result = result.map_err(|error| crate::sources::permission_hint(error, || grant));
         match coverage.read_rows(kind.source(), result.map(|read| read.values)) {
-            Some(rows) => settings.extend(rows.iter().filter_map(SettingRow::application)),
+            Some(mut rows) => {
+                if of_replica {
+                    settle_for_replica(&mut rows);
+                }
+                settings.extend(rows.iter().filter_map(SettingRow::application));
+            }
             None => failed = true,
         }
     }
@@ -96,6 +103,11 @@ pub async fn collect_with<R: SqlServerSession>(
         coverage.partial(&crate::sources::SETTINGS, culprit_model::message!("provider.mssql.settings.partial"));
     } else {
         coverage.completed(&crate::sources::SETTINGS, settings.len());
+    }
+    if of_replica {
+        record_replica(&mut settings);
+    } else if properties.as_ref().is_ok_and(|point| point.catalog_read_only == Some(true)) {
+        record_state(&mut settings, READ_ONLY_SETTING, "on");
     }
     let database_properties = retain_properties(target, properties, started, std::time::SystemTime::now(), coverage);
     CollectedSettings { settings, database_properties }
@@ -131,7 +143,7 @@ pub fn retain_properties(
             (
                 StateSourceCoverage::unavailable(
                     DATABASE_PROPERTIES_SOURCE.into(),
-                    culprit_model::SourceFailure::of(&error, crate::rights::OPEN),
+                    culprit_model::SourceFailure::of(&error, crate::rights::OPEN.named),
                     Some(CollectionStop::from_error(&error)),
                 ),
                 None,

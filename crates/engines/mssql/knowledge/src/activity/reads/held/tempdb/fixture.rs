@@ -1,6 +1,9 @@
-use crate::activity::reads::held::fixture::{details, metadata};
+use super::MAX_NATIVE_ROWS;
+use crate::activity::reads::held::fixture::of_procedure;
+use crate::activity::reads::held::fixture::{details, metadata, procedure};
 use crate::activity::reads::held::page_targets::fixture::participant;
 use crate::activity::reads::held::{ActivityReader, IdentityDetail, ReadOptions};
+use crate::reads::{Answers, CUSTOMER_VALUE};
 use crate::row::{NativeRow, Val, replace};
 use crate::session::ReadResult;
 use crate::session::scripted::FakeRead;
@@ -27,6 +30,38 @@ pub fn task(execution: i64) -> NativeRow {
         ("internal_deallocated_pages", Val::Int(9007199254740993)),
     ]);
     NativeRow::of(&values)
+}
+
+/// What the server answers if no task fits.
+pub fn no_task() -> NativeRow {
+    replace(&task(0), &[("task_session_id", Val::Null)])
+}
+
+/// Two tasks of one request, which runs a statement of its client first and one of a procedure then. The third answer is cut,
+/// so the task that holds much is asked for on its own.
+pub fn recordings() -> Vec<Answers> {
+    let sql = format!("SELECT '{CUSTOMER_VALUE}'");
+    let answers = |handle: Val, text| {
+        let task = |execution| replace(&task(execution), &[("sql_handle", handle.clone())]);
+        vec![
+            (&["checked_session_id"] as &[_], vec![participant(0, &task(0))]),
+            (&["sys.dm_exec_sql_text("], vec![text]),
+            (&["sys.dm_db_task_space_usage"], vec![task(0), task(1)]),
+        ]
+    };
+    let handle = Val::Text("AB".repeat(64));
+    let of_a_client = answers(handle.clone(), details(0, &sql));
+    let mut cut = of_a_client.clone();
+    cut.pop();
+    // It holds 1 GB, so it opens an incident.
+    let holds_much = [
+        ("sql_handle", handle),
+        ("user_allocated_pages", Val::Int(131_072)),
+        ("internal_allocated_pages", Val::Int(9_007_199_254_740_993)),
+    ];
+    cut.push((&["sys.dm_db_task_space_usage", ">=@P2"], vec![replace(&task(500), &holds_much)]));
+    cut.push((&["sys.dm_db_task_space_usage"], (0..=MAX_NATIVE_ROWS as i64).map(task).collect()));
+    vec![of_a_client, answers(procedure(), of_procedure(0, &sql)), cut]
 }
 
 pub fn reader(replies: Vec<ReadResult<Vec<NativeRow>>>) -> ActivityReader<FakeRead> {

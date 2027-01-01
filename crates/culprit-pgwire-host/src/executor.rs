@@ -6,6 +6,7 @@ use culprit_model::{
     Environment, Error, Result,
     interactive::{ExplainMode, ResultSet},
     plan::{ExecutionProtection, NativePlanFacts, PlanKind, PlanWire},
+    statement_end::{LeftBehind, PersonsStatement},
     t,
 };
 use culprit_pgwire::{WireClient, rows::tagged};
@@ -14,7 +15,9 @@ use tokio_postgres::types::Type;
 
 use crate::{
     QueryRead,
-    connect::{AdmittedSession, Connector, EXECUTION, INTERACTIVE, SessionLimits, map_error, sql_state},
+    connect::{
+        AdmittedSession, Connector, EXECUTION, INTERACTIVE, SessionLimits, is_cancelled_there, map_error, sql_state,
+    },
     generic, results,
     rows::query,
     trust,
@@ -39,6 +42,7 @@ impl SqlExecutor {
     pub async fn read_with_limits(&self, sql: &str, limit: usize, limits: SessionLimits) -> Result<ResultSet> {
         let statement = culprit_model::sql::single_statement_for_grammar(sql, self.connector.owner().grammar())?;
         let session = self.connector.connect_settled(limits).await?;
+        let sent = PersonsStatement::sent_now(limits.statement_timeout);
         let outcome = session
             .work(async {
                 let client = session.client();
@@ -52,7 +56,7 @@ impl SqlExecutor {
                 Ok(result)
             })
             .await;
-        session.finish(outcome).await
+        session.finish(outcome).await.map_err(|error| told(sent, error, LeftBehind::OnlyRead))
     }
 
     pub async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
@@ -71,6 +75,7 @@ impl SqlExecutor {
     pub async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         let statement = culprit_model::sql::single_statement_for_grammar(sql, self.connector.owner().grammar())?;
         let session = self.connector.connect_settled(EXECUTION).await?;
+        let sent = PersonsStatement::sent_now(EXECUTION.statement_timeout);
         let outcome = session
             .work(async {
                 let client = session.client();
@@ -82,7 +87,16 @@ impl SqlExecutor {
                 Ok(result)
             })
             .await;
-        session.finish(outcome).await
+        session.finish(outcome).await.map_err(|error| {
+            let left = self.left_by(statement, &error);
+            told(sent, error, left)
+        })
+    }
+
+    /// Only the server's own answer proves anything.
+    fn left_by(&self, statement: &str, error: &Error) -> LeftBehind {
+        let is_rolled_back = is_cancelled_there(error) && (self.connector.policy().rolled_back_if_cancelled)(statement);
+        if is_rolled_back { LeftBehind::RolledBack } else { LeftBehind::Unknown }
     }
 
     /// Plan or measure one statement. The owner can enrich an estimated plan on the same settled session.
@@ -110,6 +124,7 @@ impl SqlExecutor {
         decoder: DecodePlan<F>,
     ) -> Result<(PlanWire<F>, Option<AdmittedSession>)> {
         let session = self.connector.connect_settled(INTERACTIVE).await?;
+        let sent = PersonsStatement::sent_now(INTERACTIVE.statement_timeout);
         let outcome = session
             .work(async {
                 let client = session.client();
@@ -121,7 +136,7 @@ impl SqlExecutor {
             .await;
         match outcome.value() {
             Ok(plan) => Ok((plan, Some(session))),
-            Err(failed) => Err(session.finish(failed).await.unwrap_err()),
+            Err(failed) => Err(told(sent, session.finish(failed).await.unwrap_err(), LeftBehind::OnlyRead)),
         }
     }
 
@@ -131,6 +146,7 @@ impl SqlExecutor {
         decoder: DecodePlan<F>,
     ) -> Result<(PlanWire<F>, Option<AdmittedSession>)> {
         let session = self.connector.connect_settled(EXECUTION).await?;
+        let sent = PersonsStatement::sent_now(EXECUTION.statement_timeout);
         let outcome = session
             .work(async {
                 let client = session.client();
@@ -158,7 +174,8 @@ impl SqlExecutor {
                 Ok((plan, None))
             })
             .await;
-        session.finish(outcome).await
+        // A change that was only measured is rolled back in any case.
+        session.finish(outcome).await.map_err(|error| told(sent, error, LeftBehind::OnlyRead))
     }
 
     async fn estimated<F: NativePlanFacts>(
@@ -237,6 +254,11 @@ impl SqlExecutor {
         .await;
         trust::reset_experiment(&mut reader, &reset_sql, result).await
     }
+}
+
+fn told(sent: PersonsStatement, error: Error, left: LeftBehind) -> Error {
+    let by_server = is_cancelled_there(&error);
+    sent.ended(error, by_server, left)
 }
 
 /// An indeterminate parameter type proves a placeholder is present but says nothing about its count.
@@ -324,6 +346,7 @@ pub async fn run_in_transaction(client: &WireClient, statement: &str, limit: usi
 mod tests {
     use super::*;
     use crate::fixture as engine_ids;
+    use culprit_model::error_detail::CollectionStop;
     use serde_json::Value;
 
     #[test]
@@ -341,6 +364,108 @@ mod tests {
         let grammar = owner.grammar();
         assert_eq!(culprit_model::sql::single_statement_for_grammar("  select 1 ;  ", grammar).unwrap(), "select 1");
         assert!(culprit_model::sql::single_statement_for_grammar(" ; ", grammar).is_err());
+    }
+
+    /// The server confirms each stop with the same code. The engine and the kind of statement decide what that proves.
+    #[tokio::test]
+    async fn a_person_reads_what_their_stopped_statement_left() {
+        use culprit_model::error::{DatabaseFailure, FailureClass};
+        use culprit_pgwire::scripted_server::{Reply, Server};
+        let (rolled_back, check) = (
+            "The server rolled this statement back. Only what it did outside its own transaction can remain, for example \
+             on another server.",
+            "The change may have been made, all of it or a part. Check that before you run it again.",
+        );
+        let stopped = "The statement was stopped before it had finished.";
+        let change = "UPDATE stock SET amount = 1";
+        let told = |error: &Error| format!("{} {}", error.message, error.hint.as_deref().unwrap_or("-"));
+        let started = |engine: culprit_model::EngineId, reply: Reply| async move {
+            let is_mine = |sql: &str| sql.contains("stock");
+            let server = Server::start(move |sql| if is_mine(sql) { reply.clone() } else { Reply::Empty }).await;
+            let connector = crate::connect::loopback_of(engine, server.port);
+            (server, SqlExecutor::with_connector(&ConnectionSpec::default(), connector))
+        };
+        for (engine, statement, left) in [
+            (engine_ids::POSTGRES, change, rolled_back),
+            (engine_ids::POSTGRES, "CALL move_stock()", check),
+            (engine_ids::YUGABYTE, change, check),
+        ] {
+            let (server, executor) = started(engine.clone(), Reply::RunUntilStopped).await;
+            let run = executor.execute(statement, 10);
+            let error = culprit_read::stoppable(server.statement_started(), run).await.unwrap().unwrap_err();
+            assert_eq!(told(&error), format!("{stopped} {left}"), "{engine}: {statement}");
+            assert_eq!(CollectionStop::from_error(&error), CollectionStop::Cancelled);
+            let run = executor.run("SELECT * FROM stock", 10);
+            let error = culprit_read::stoppable(server.statement_started(), run).await.unwrap().unwrap_err();
+            assert_eq!(told(&error), format!("{stopped} -"), "{engine}: a read has nothing to undo");
+
+            // Somebody else had it stopped, long before its limit.
+            let (_server, executor) = started(engine.clone(), Reply::Refuse("57014")).await;
+            let error = executor.execute(statement, 10).await.unwrap_err();
+            let words = told(&error);
+            assert!(words.starts_with("The server stopped the statement after ") && words.ends_with(left), "{words}");
+            let class = error.diagnostic().unwrap().class;
+            let class = class.unwrap();
+            assert!(matches!(class, FailureClass::Database { kind: DatabaseFailure::Cancelled, .. }), "{class:?}");
+        }
+        // Nobody confirmed the end, so nothing is said about it.
+        let (server, executor) = started(engine_ids::POSTGRES, Reply::RefuseStops).await;
+        let run = executor.execute(change, 10);
+        let error = culprit_read::stoppable(server.statement_started(), run).await.unwrap().unwrap_err();
+        assert_eq!(told(&error), told(&CollectionStop::CancellationUnconfirmed.error()));
+    }
+
+    /// The server's error proves that a statement has ended. How long the session then needs says nothing about it.
+    #[tokio::test]
+    async fn a_person_reads_how_their_statement_ended_although_the_session_gets_ready_late_or_never() {
+        use culprit_pgwire::{
+            READY_AFTER_ERROR,
+            scripted_server::{Reply, Server},
+        };
+        use culprit_protocol::SourceShutdown;
+        use std::time::Duration;
+        // Longer than a session has to close after a stop without an answer.
+        const LATER: Duration = Duration::from_millis(1_500);
+        let change = "UPDATE stock SET amount = 1";
+        let check = "The change may have been made, all of it or a part. Check that before you run it again.";
+        for later in [LATER, Duration::MAX] {
+            let server = Server::start(move |sql| match sql {
+                sql if sql.contains("stock") => Reply::ReadyAfter(later, Reply::RunUntilStopped.into()),
+                sql if sql.contains("secret") => Reply::ReadyAfter(later, Reply::Refuse("42501").into()),
+                _ => Reply::Empty,
+            })
+            .await;
+            let connector = crate::connect::loopback_of(engine_ids::YUGABYTE, server.port);
+            let executor = SqlExecutor::with_connector(&ConnectionSpec::default(), connector.clone());
+            let run = executor.execute(change, 10);
+            let error = culprit_read::stoppable(server.statement_started(), run).await.unwrap().unwrap_err();
+            assert_eq!(CollectionStop::from_error(&error), CollectionStop::Cancelled, "{later:?}: {error:?}");
+            assert_eq!(error.message, "The statement was stopped before it had finished.");
+            assert_eq!(error.hint.as_deref(), Some(check), "how it ended says nothing about what it did");
+            assert_eq!(server.stops(), ["asked"], "{later:?}");
+
+            let started = Instant::now();
+            let error = executor.execute("DELETE FROM secret", 10).await.unwrap_err();
+            assert_eq!(error.code, culprit_model::ErrorCode::PermissionDenied, "{later:?}: {error:?}");
+            assert!(started.elapsed() < READY_AFTER_ERROR + Duration::from_secs(1), "{later:?}");
+            assert_eq!(server.stops(), ["asked"], "{later:?}: nothing ran that somebody could stop");
+            if later == Duration::MAX {
+                server.left_behind().await;
+            }
+            assert_eq!(connector.source_shutdown(), SourceShutdown::Quiescent, "{later:?}");
+            executor.run("SELECT 1", 10).await.unwrap();
+        }
+        // A connection that is lost after the error leaves the same doubt as before.
+        let server = Server::start(|sql| match sql.contains("stock") {
+            true => Reply::RefuseAndLeave("57P01"),
+            false => Reply::Empty,
+        })
+        .await;
+        let connector = crate::connect::loopback_of(engine_ids::YUGABYTE, server.port);
+        let executor = SqlExecutor::with_connector(&ConnectionSpec::default(), connector.clone());
+        let error = executor.execute(change, 10).await.unwrap_err();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+        assert_eq!(connector.source_shutdown(), SourceShutdown::Unconfirmed);
     }
 
     #[tokio::test]

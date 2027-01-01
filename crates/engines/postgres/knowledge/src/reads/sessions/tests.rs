@@ -487,7 +487,7 @@ async fn view(reader: &mut Reader, environment: Environment) -> Result<LiveSessi
 fn a_view_with_too_many_waits_says_which_part_of_the_blocking_it_shows() {
     let said = |asked, not_asked| {
         let status = culprit_protocol::activity::BlockingClosureStatus::LookupLimit;
-        limited_walk(&native::activity::BlockingWalk { status, asked: (0..asked).collect(), not_asked })
+        limited_walk(&native::activity::BlockingWalk { status, asked: (0..asked).collect(), not_asked, left_out: 0 })
             .as_str()
             .to_owned()
     };

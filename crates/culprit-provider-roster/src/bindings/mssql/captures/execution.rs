@@ -25,7 +25,7 @@ fn admitted_work(focus: &SourceReadFocus) -> Result<&CurrentExecutionPrerequisit
 fn bind_execution_read(read: ExecutionProfileRead, request: &CollectionRequest) -> Result<FrozenObservation> {
     let coverage = read.coverage();
     let point = read.point;
-    let focus = request.selection.captured_read(&point.context)?;
+    let focus = request.selection.captured_read(&point.context, coverage.hidden_start.as_deref())?;
     let point = admitted_work(focus)?.bind_profile(*point)?;
     let description =
         culprit_core::adapter_capture::read_description(focus, QUESTION, point.context.clone(), coverage)?;
@@ -42,7 +42,7 @@ impl CaptureBinding for NativeExecutionFocus {
     const ENVELOPE_BYTES: Option<usize> = None;
 
     fn admit(request: &CollectionRequest) -> Result<Self> {
-        let (focus, scope) = request.selection.local_read(QUESTION)?;
+        let (focus, scope) = request.selection.selected_read(QUESTION)?;
         admitted_work(focus)?.native_focus(scope)
     }
 

@@ -1,12 +1,12 @@
 use super::fixture::{FakeRead, authority, baseline_reader, details, healthy, metadata, reader, replace};
 use super::*;
-use crate::activity::reads::held::rows;
+use crate::activity::reads::{held::rows, page_server_reads::Availability};
 use crate::row::{NativeRow, Val};
 use crate::session::scripted::refusal;
 use culprit_model::SourceState;
 use culprit_protocol::SourcePartition;
 
-mod census;
+mod hidden_start;
 mod replicas;
 mod request_page_server_reads;
 
@@ -38,7 +38,7 @@ async fn enriched(reader: &mut ActivityReader<FakeRead>) -> (ActivityDetailStatu
         .and_then(crate::activity::reads::held::ActivityBaseline::into_complete)
         .unwrap();
     let keys = frame.keys();
-    let status = reader.enrich(&mut frame, &keys, false, 16 * 1024).await.unwrap();
+    let status = reader.enrich(&mut frame, &keys, 16 * 1024).await.unwrap();
     (status, crate::activity::reads::held::census::redacted_points(frame.records))
 }
 
@@ -108,8 +108,10 @@ async fn a_text_belongs_to_the_statement_that_the_poll_saw() {
             let missing = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
             assert_eq!(observations[0].statement, missing);
         }
-        let SqlParameter::Text(xml) = &reader.session().calls[2].parameters[0] else { panic!() };
-        assert!(xml.contains(&format!("handle=\"{}\" begin=\"0\" end=\"-1\"", "AB".repeat(64))), "{xml}");
+        let SqlParameter::Text(asked) = &reader.session().calls[2].parameters[0] else { panic!() };
+        let (numbers, handle) = asked.split_at(crate::statement_texts::BEFORE_THE_HANDLE);
+        assert_eq!(numbers.split_whitespace().take(2).collect::<Vec<_>>(), ["0", "-1"], "{asked}");
+        assert_eq!(handle, "AB".repeat(64));
     }
 }
 /// The first thing that a person asks about a statement is where it stands. A batch has no name, so nothing is said there.
@@ -275,7 +277,10 @@ async fn baseline_retains_prefix_and_permission_limited_positives_without_absenc
     let frame = crate::activity::reads::held::census::capture(&mut restricted, None).await.unwrap();
     assert_eq!(frame.rows.len(), 1);
     assert_eq!(frame.snapshot.coverage.state, SourceState::Partial);
-    assert_eq!(frame.snapshot.coverage.failure(), Some(culprit_model::SourceFailure::missing(crate::rights::STATE)));
+    assert_eq!(
+        frame.snapshot.coverage.failure(),
+        Some(culprit_model::SourceFailure::missing(crate::rights::STATE.named))
+    );
     assert!(!frame.snapshot.coverage.complete_scope);
 }
 
@@ -364,7 +369,7 @@ async fn denied_optional_authority_retains_native_actors_but_cannot_authorize_fo
         assert_eq!(frame.rows.len(), 1);
         assert!(frame.snapshot.epoch.is_none());
         assert_eq!(frame.snapshot.coverage.state, SourceState::Partial);
-        let owner = culprit_model::SourceFailure::missing(crate::rights::SERVER_STATE);
+        let owner = culprit_model::SourceFailure::missing(crate::rights::AZURE_SERVER_STATE.named);
         assert_eq!(frame.snapshot.coverage.failure(), Some(owner));
         assert!(!frame.snapshot.coverage.complete_scope);
         assert_eq!(reader.query_count(), 4);
@@ -382,7 +387,7 @@ async fn selected_database_reader_keeps_the_existing_native_template_and_fixed_s
     baseline.into_complete().unwrap();
     let [everybody, chosen] = owner.session().calls.as_slice() else { panic!("two statements") };
     assert_eq!(everybody.sql, roster::query(None));
-    assert_eq!(chosen.sql, sql::chosen_sessions(IdentityDetail::Endpoint, sql::RequestFields::COMMON));
+    assert_eq!(chosen.sql, sql::chosen_sessions(IdentityDetail::Endpoint, Availability::Unknown));
     let of_this_database = SqlParameter::Integer(CURRENT_DATABASE_SCOPE);
     assert_eq!((&everybody.parameters[0], &chosen.parameters[1]), (&of_this_database, &of_this_database));
     assert_eq!(CURRENT_DATABASE_SCOPE, 1);
@@ -392,7 +397,7 @@ async fn selected_database_reader_keeps_the_existing_native_template_and_fixed_s
 #[test]
 fn current_activity_frames_keep_current_dmv_filters_and_select_catalog_context_by_original_name() {
     for identity in [IdentityDetail::Endpoint, IdentityDetail::AzureDatabase] {
-        let native = sql::chosen_sessions(identity, sql::RequestFields::COMMON);
+        let native = sql::chosen_sessions(identity, Availability::Unknown);
         assert_eq!(native.matches(crate::database_identity::catalog::BINDING).count(), 1);
         assert!(native.contains("FROM sys.databases WHERE name=@culprit_catalog_current_name) AS compatibility_level"));
         assert!(native.contains("FROM (SELECT @culprit_catalog_current_name AS database_name) d"));

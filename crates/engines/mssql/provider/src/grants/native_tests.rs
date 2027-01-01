@@ -3,6 +3,7 @@ use super::*;
 use culprit_model::Counter;
 use culprit_model::workload::StatementOrigin;
 use culprit_mssql_knowledge::plan_cache::runtime::CachedRuntimeMetric;
+use culprit_mssql_knowledge::reads::ReadRow;
 mod accounting;
 use crate::{
     conn::{Pool, SessionKind},

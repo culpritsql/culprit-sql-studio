@@ -5,22 +5,21 @@ use culprit_model::Counter;
 const OBJECT: &str = "sys.dm_exec_query_memory_grants";
 struct Field {
     name: &'static str,
-    optional: bool,
     assign: fn(&mut NativeExecutionGrant, Option<Counter>),
 }
 const FIELDS: &[Field] = &[
-    Field { name: "requested_memory_kb", optional: false, assign: |row, value| row.requested_kibibytes = value },
-    Field { name: "required_memory_kb", optional: false, assign: |row, value| row.required_kibibytes = value },
-    Field { name: "granted_memory_kb", optional: false, assign: |row, value| row.granted_kibibytes = value },
-    Field { name: "used_memory_kb", optional: false, assign: |row, value| row.used_kibibytes = value },
-    Field { name: "max_used_memory_kb", optional: false, assign: |row, value| row.maximum_used_kibibytes = value },
-    Field { name: "ideal_memory_kb", optional: false, assign: |row, value| row.ideal_kibibytes = value },
-    Field { name: "wait_time_ms", optional: false, assign: |row, value| row.wait_ms = value },
-    Field { name: "timeout_sec", optional: false, assign: |row, value| row.timeout_seconds = value },
-    Field { name: "dop", optional: false, assign: |row, value| row.degree_of_parallelism = value },
-    Field { name: "reserved_worker_count", optional: true, assign: |row, value| row.reserved_workers = value },
-    Field { name: "used_worker_count", optional: true, assign: |row, value| row.used_workers = value },
-    Field { name: "max_used_worker_count", optional: true, assign: |row, value| row.maximum_used_workers = value },
+    Field { name: "requested_memory_kb", assign: |row, value| row.requested_kibibytes = value },
+    Field { name: "required_memory_kb", assign: |row, value| row.required_kibibytes = value },
+    Field { name: "granted_memory_kb", assign: |row, value| row.granted_kibibytes = value },
+    Field { name: "used_memory_kb", assign: |row, value| row.used_kibibytes = value },
+    Field { name: "max_used_memory_kb", assign: |row, value| row.maximum_used_kibibytes = value },
+    Field { name: "ideal_memory_kb", assign: |row, value| row.ideal_kibibytes = value },
+    Field { name: "wait_time_ms", assign: |row, value| row.wait_ms = value },
+    Field { name: "timeout_sec", assign: |row, value| row.timeout_seconds = value },
+    Field { name: "dop", assign: |row, value| row.degree_of_parallelism = value },
+    Field { name: "reserved_worker_count", assign: |row, value| row.reserved_workers = value },
+    Field { name: "used_worker_count", assign: |row, value| row.used_workers = value },
+    Field { name: "max_used_worker_count", assign: |row, value| row.maximum_used_workers = value },
 ];
 struct Property {
     name: &'static str,
@@ -102,9 +101,7 @@ impl Layout {
                 return Err(invalid_data());
             }
         }
-        if FIELDS.iter().any(|field| !field.optional && !available.contains(field.name))
-            || PROPERTIES.iter().any(|field| !available.contains(field.name))
-        {
+        if names().any(|name| !available.contains(name)) {
             return Err(CollectionStop::SourceUnavailable.error());
         }
         Ok(Self::from_inventory(available, shared_scope, workload_group_scope))
@@ -119,24 +116,17 @@ impl Layout {
     }
 
     /// A database reports only the columns of its grants. An instance adds its semaphores and, from SQL Server 2025,
-    /// its workload groups and their limits. The oldest ones don't count the workers of a grant.
-    pub(crate) fn declared_layouts() -> [Self; 6] {
-        let columns = |worker_counts: bool| {
-            let fields = FIELDS.iter().filter(move |field| worker_counts || !field.optional).map(|field| field.name);
-            fields.chain(PROPERTIES.iter().map(|property| property.name)).map(str::to_owned).collect()
-        };
+    /// its workload groups and their limits.
+    pub(crate) fn declared_layouts() -> [Self; 4] {
         let adding = |columns: &BTreeSet<String>, views: &[String]| columns.iter().chain(views).cloned().collect();
         let semaphores: Vec<_> = resource::names().map(resource::inventory_name).collect();
         let groups: Vec<_> = workload_group::names().map(workload_group::inventory_name).collect();
         let limits: Vec<_> = workload_group::limit_names().map(workload_group::limit_inventory_name).collect();
-        let database = columns(true);
+        let database: BTreeSet<_> = names().map(str::to_owned).collect();
         let instance = adding(&database, &semaphores);
         let grouped = adding(&instance, &groups);
         let limited = adding(&grouped, &limits);
-        let oldest = columns(false);
-        let oldest_instance = adding(&oldest, &semaphores);
-        [database, instance, grouped, limited, oldest, oldest_instance]
-            .map(|columns| Self::from_inventory(columns, true, true))
+        [database, instance, grouped, limited].map(|columns| Self::from_inventory(columns, true, true))
     }
     pub fn projection(&self) -> String {
         let counters = names()

@@ -6,8 +6,9 @@ use super::{
     },
     runtime::Runtime,
     source_reads::{
-        answered_gateways, group_members, log_rates, output_grants, query_history, statement_plans, temporary,
-        that_answers, transaction_metadata, workers,
+        answered_gateways, group_conflicts, group_members, log_rates, node_work, output_grants, query_history,
+        statement_plans, stopped_replicas, subscription_writers, temporary, that_answers, transaction_metadata,
+        workers,
     },
     support::{Frame, Harness, boxed},
 };
@@ -16,18 +17,25 @@ use culprit_core::telemetry::*;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mysql_knowledge::source_question::MysqlQuestion;
 use culprit_postgres_portable::capture::PostgresQuestion;
+use culprit_yugabyte_knowledge::source_question::YugabyteQuestion;
 use futures_util::future::LocalBoxFuture;
 
 /// Each route to this question builds a fresh incident. Poll one at a time so the diagnostic pipeline
 /// runs after this match has returned and the previous runtime has been dropped.
 pub(super) fn incidents_that_ask(question: SourceReadQuestion) -> Vec<LocalBoxFuture<'static, Runtime>> {
-    use SourceReadQuestion::{Mssql, Mysql, Postgres, ReadableSecondaryRecovery};
+    use SourceReadQuestion::{Mssql, Mysql, Postgres, ReadableSecondaryRecovery, Yugabyte};
     let from = Runtime::from_fixture;
     let incident: LocalBoxFuture<'static, Runtime> = match question {
         ReadableSecondaryRecovery => boxed(|| readable_secondary_recovery::runtime(true)),
         Postgres(PostgresQuestion::TransactionMetadata) => boxed(transaction_metadata::second_poll),
+        Postgres(PostgresQuestion::SubscriptionWriters) => {
+            boxed(|| async move { from(subscription_writers::fixture().await).await })
+        }
         Mysql(MysqlQuestion::MetadataLockContext) => boxed(|| async move { from(metadata_lock(question).await).await }),
         Mysql(MysqlQuestion::GroupMemberLog) => boxed(|| async move { from(group_members::fixture().await).await }),
+        Yugabyte(YugabyteQuestion::NodeWork) => boxed(|| async move { from(node_work::fixture().await).await }),
+        Mysql(MysqlQuestion::ConflictLosers) => boxed(|| async move { from(group_conflicts::fixture().await).await }),
+        Mysql(MysqlQuestion::ReplicaWriters) => boxed(|| async move { from(stopped_replicas::fixture().await).await }),
         Mssql(question) => match question {
             MssqlQuestion::CompilationHistory => {
                 return vec![

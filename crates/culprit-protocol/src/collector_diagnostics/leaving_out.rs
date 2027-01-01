@@ -21,7 +21,7 @@ where
     /// had to make room isn't kept: that has to be decided again for what is left.
     pub fn without(self, previous: Option<&DiagnosticCheckpoint<E>>, incidents: &BTreeSet<String>) -> Result<Self> {
         let Self { step_id, analyzed_at, revisions, mut historical_episodes, checkpoint } = self;
-        let DiagnosticCheckpoint { target, input, mut watch, mut ended, recorded, .. } = checkpoint;
+        let DiagnosticCheckpoint { target, input, mut watches, mut ended, recorded, .. } = checkpoint;
         let is_left_out = |episode: &E| incidents.contains(&episode.history().id);
         let (left_out, revisions) =
             revisions.into_iter().partition::<Vec<_>, _>(|revision| is_left_out(&revision.episode));
@@ -33,16 +33,14 @@ where
         let didnt_end = histories().filter(|history| history.lifecycle == DiagnosticLifecycle::Resolved);
         let didnt_end = didnt_end.map(|history| history.id.as_str()).collect::<BTreeSet<_>>();
         ended.retain(|one| !didnt_end.contains(one.id.as_str()));
-        if let Some(watch) = &mut watch {
-            let known = previous.into_iter().flat_map(|checkpoint| &checkpoint.episodes);
-            let known = known.map(|episode| episode.history().id.as_str()).collect::<BTreeSet<_>>();
-            let didnt_open = histories().map(|history| history.id.as_str()).filter(|id| !known.contains(id));
-            watch.take_back(&didnt_end, &didnt_open.collect());
-        }
+        let known = previous.into_iter().flat_map(|checkpoint| &checkpoint.episodes);
+        let known = known.map(|episode| episode.history().id.as_str()).collect::<BTreeSet<_>>();
+        let didnt_open = histories().map(|history| history.id.as_str()).filter(|id| !known.contains(id));
+        watches.take_back(&didnt_end, &didnt_open.collect());
 
         let episodes = after(previous, &revisions).into_values().cloned().collect();
         let step_id = capture_digest(&("diagnostic-step-without-v1", step_id, incidents))?;
-        let commit = DiagnosticCommit::publish(&target, &input, watch, ended, recorded, episodes, revisions)?;
+        let commit = DiagnosticCommit::publish(&target, &input, watches, ended, recorded, episodes, revisions)?;
         let DiagnosticCommit { revisions, checkpoint, .. } = commit;
         Ok(Self { step_id, analyzed_at, revisions, historical_episodes, checkpoint })
     }

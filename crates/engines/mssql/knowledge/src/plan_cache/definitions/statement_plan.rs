@@ -1,11 +1,14 @@
 //! The plan that the cache has for a statement that an incident names.
 use super::MssqlCachedPayload;
 use crate::{
-    plan_cache::runtime::CachedStatementLocator, source_read::statement_definitions::MAX_SELECTED_STATEMENTS,
+    plan_cache::runtime::CachedStatementLocator,
+    reads::{MaskedText, ReadRow, Shared, Texts},
+    request_work::original::{MssqlRunsMissing, redact_showplan_payload},
+    source_read::statement_definitions::MAX_SELECTED_STATEMENTS,
     sql_time::native_time,
 };
-use culprit_model::{Counter, Result, locate_error};
-use culprit_protocol::CollectionStop;
+use culprit_model::{Counter, MeasurementScope, Result, locate_error};
+use culprit_protocol::{CollectionStop, DefinitionContentKind};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -40,7 +43,7 @@ pub struct LastRun {
 }
 
 impl FinishedRuns {
-    fn is_valid(&self) -> bool {
+    pub fn is_valid(&self) -> bool {
         let began = self.last.as_ref().map(|last| last.began_without_offset.as_str());
         self.runs.get() > 0 && began.is_none_or(|began| native_time(began).is_ok_and(|exact| exact == began))
     }
@@ -58,6 +61,35 @@ pub struct MssqlStatementPlan {
     pub plan: MssqlCachedPayload,
     /// `None` if no run has ended since the plan was compiled. The server counts a run only then.
     pub finished_runs: Option<FinishedRuns>,
+    /// Why nobody knows whether one has. The text and the plan are complete without it.
+    pub runs_missing: Option<MssqlRunsMissing>,
+}
+
+impl ReadRow for MssqlStatementPlan {
+    const TEXTS: Texts<Self> = Texts::Masked(&[
+        MaskedText {
+            kind: DefinitionContentKind::Sql,
+            at: "statement/payload",
+            text: |row| Some(&row.statement.payload),
+            mask: |row, grammar| row.statement.redact_sql(grammar),
+        },
+        MaskedText {
+            kind: DefinitionContentKind::Plan,
+            at: "plan/payload",
+            text: |row| Some(&row.plan.payload),
+            mask: |row, _| row.plan.redact(redact_showplan_payload),
+        },
+    ]);
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
+
+    fn key(&self) -> Result<String> {
+        self.key()
+    }
+
+    fn is_valid(&self) -> bool {
+        self.is_valid()
+    }
 }
 
 impl MssqlStatementPlan {
@@ -66,7 +98,12 @@ impl MssqlStatementPlan {
             && self.locator.is_valid()
             && self.statement.is_valid()
             && self.plan.is_valid()
-            && self.finished_runs.as_ref().is_none_or(FinishedRuns::is_valid)
+            && match (&self.finished_runs, &self.runs_missing) {
+                (Some(_), Some(_)) => false,
+                (Some(finished), None) => finished.is_valid(),
+                (None, Some(missing)) => missing.is_valid(),
+                (None, None) => true,
+            }
     }
 
     /// Every reader gets the same one, so it says nothing about the handles.
@@ -75,10 +112,5 @@ impl MssqlStatementPlan {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         culprit_protocol::capture_id(&("statement-plan-v1", self.place, &self.locator))
-    }
-
-    pub fn redact(&mut self) {
-        self.statement.redact_sql(culprit_mssql_portable::PROFILE.grammar());
-        self.plan.redact(crate::request_work::original::redact_showplan_payload);
     }
 }

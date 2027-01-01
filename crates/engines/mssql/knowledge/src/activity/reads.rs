@@ -74,12 +74,13 @@ impl ActivityContext {
             &text(row, "reader_login")?,
             &text(row, "reader_user")?,
         );
-        Ok(Error::new(
-            ErrorCode::PermissionDenied,
-            culprit_model::t!("provider.mssql.activity.visibility", grant = grant),
-        )
-        .with_refusal(SourceRefusal::missing_right(crate::rights::STATE))
-        .with_detail(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::SourceUnavailable)))
+        Ok(Self::hides_other_logins(&grant))
+    }
+    /// The login sees only its own requests until somebody gives it this right.
+    pub fn hides_other_logins(grant: &str) -> Error {
+        Error::new(ErrorCode::PermissionDenied, culprit_model::t!("provider.mssql.activity.visibility", grant = grant))
+            .with_refusal(SourceRefusal::missing_right(crate::rights::STATE.named))
+            .with_detail(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::SourceUnavailable))
     }
     pub fn observed(row: &NativeRow, host: &str, port: u16, identity: IdentityDetail) -> Result<(Self, bool)> {
         let version = crate::SqlServerVersion::from_native(integer(row, "edition")?, crate::row::code(row, "major")?)?;

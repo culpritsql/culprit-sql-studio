@@ -3,9 +3,14 @@
 //! A group takes out a member that it can't reach after some seconds, and nobody lists it any more. Most reads come too
 //! late to see that it failed, so two lists that lack it are all there is. They don't say why it's gone.
 use crate::{
+    diagnostic_incident::MysqlDiagnosticIncident,
     group_replication::{GroupMemberName, MYSQL_GROUP_MEMBERS_SOURCE, MysqlGroupMember, mysql_group_point_key},
-    incidents::group_recovered,
+    incidents::{MysqlIncidentFamily, group_member},
     own_members::only,
+};
+use culprit_check_kit::{
+    declared_incident::{CaseKind, CaseWords, DeclaredCase, IncidentCase},
+    incident_limit::{Extent, IncidentLimit},
 };
 use culprit_model::{
     ObservationBounds,
@@ -14,7 +19,10 @@ use culprit_model::{
     message,
 };
 use culprit_protocol::{
-    DiagnosticEvidenceRef, MAX_COUNTER_HISTORY_SPAN, NativeRecordIdentity, counter_history::CounterEvidence,
+    DiagnosticEvidenceRef, MAX_COUNTER_HISTORY_SPAN, NativeRecordIdentity,
+    counter_history::CounterEvidence,
+    diagnostic_revision::{AfterRestart, IncidentRecovery, TroubleOf},
+    recipes::Asks,
 };
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -42,7 +50,7 @@ impl ListedMember {
 
     /// It works in the group, or copies the data to do so. One that failed has an incident of its own.
     fn takes_part(&self) -> bool {
-        group_recovered(&self.member) || self.member.state == "RECOVERING"
+        group_member::recovered(&self.member) || self.member.state == "RECOVERING"
     }
 }
 
@@ -59,7 +67,7 @@ pub struct GroupList {
 impl GroupList {
     pub fn of(rows: Vec<ListedMember>) -> Option<Self> {
         let (own, others): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| row.is_own);
-        let own = only(own).filter(|own| group_recovered(&own.member))?;
+        let own = only(own).filter(|own| group_member::recovered(&own.member))?;
         let members = own.members.filter(|members| *members as usize == others.len() + 1);
         Some(Self { own, others, members })
     }
@@ -69,7 +77,7 @@ impl GroupList {
     }
 
     fn online(&self) -> u32 {
-        1 + self.others.iter().filter(|row| group_recovered(&row.member)).count() as u32
+        1 + self.others.iter().filter(|row| group_member::recovered(&row.member)).count() as u32
     }
 
     fn is_by_the_same_server(&self, other: &Self) -> bool {
@@ -137,6 +145,60 @@ pub struct GroupMemberLoss {
     pub still_missing: GroupListRead,
 }
 
+impl DeclaredCase for GroupMemberLoss {
+    const KIND: CaseKind<Self> = CaseKind {
+        of: TroubleOf::Server,
+        opened_by: &[crate::questions::GROUP_REPLICATION],
+        asks: Asks::Reads(&["mysql.group-member-log"]),
+        limit: IncidentLimit::Decided("two lists lack it that are farther apart than a restart takes"),
+        responsible: crate::who::MEMBER_GONE,
+        names: &[],
+        // The server is started again, but the other members are as they were.
+        over: IncidentRecovery::CompleteScope(AfterRestart::GoesOn),
+        shown_by: |loss| loss.is_valid().then(Extent::default),
+        words: CaseWords {
+            title: Self::title,
+            next_step: Self::guidance,
+            verify: |_| message!("incident.native.group.verify"),
+        },
+    };
+}
+
+impl IncidentCase for GroupMemberLoss {
+    type Incident = MysqlDiagnosticIncident;
+
+    fn family(&self) -> MysqlIncidentFamily {
+        MysqlIncidentFamily::Group
+    }
+
+    fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
+        identity.is_operational_from(MYSQL_GROUP_MEMBERS_SOURCE)
+    }
+
+    /// The incident is about the member, although the row of another one shows that it's gone.
+    fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool {
+        self.listed.reference.is_of(identity)
+    }
+
+    /// The group gets and loses other members in the meantime.
+    fn happens_to(&self) -> Option<Vec<&str>> {
+        Some(vec![&self.member.id])
+    }
+
+    /// A new member has an ID of its own, so the one that is gone never comes back when somebody replaces it.
+    fn whole_at(&self) -> Option<u32> {
+        Some(self.members)
+    }
+
+    fn unlisted(&self) -> Vec<Message> {
+        vec![self.end()]
+    }
+
+    fn recorded_details(&self) -> Vec<Message> {
+        self.who_still_takes_part()
+    }
+}
+
 impl GroupMemberLoss {
     /// Whether a row of the group's list is about this member.
     fn names(&self, member: &str, row: &NativeRecordIdentity) -> bool {
@@ -169,7 +231,7 @@ impl GroupMemberLoss {
         CounterEvidence::missing(&self.listed.reference, &self.missing.reference, &self.still_missing.reference)
     }
 
-    pub fn title(&self) -> Message {
+    fn title(&self) -> Message {
         message!(
             "incident.mysql.group.gone",
             member = self.member.shown(),
@@ -178,11 +240,11 @@ impl GroupMemberLoss {
         )
     }
 
-    pub fn guidance(&self) -> Message {
+    fn guidance(&self) -> Message {
         message!("incident.mysql.group.gone.next", member = self.member.shown())
     }
 
-    pub fn recorded_details(&self) -> Vec<Message> {
+    fn who_still_takes_part(&self) -> Vec<Message> {
         let count = |members: u32| MessageValue::Count(f64::from(members));
         vec![
             message!("incident.mysql.group.gone.count", members = count(self.members), online = count(self.online)),
@@ -191,7 +253,7 @@ impl GroupMemberLoss {
     }
 
     /// What ends the incident, as long as no list has the member again.
-    pub fn end(&self) -> Message {
+    fn end(&self) -> Message {
         let members = MessageValue::Count(f64::from(self.members));
         message!("incident.mysql.group.gone.end", member = self.member.shown(), members = members)
     }

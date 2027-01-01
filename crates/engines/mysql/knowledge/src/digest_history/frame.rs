@@ -43,6 +43,8 @@ impl<'a> DigestOriginal<'a> {
             disk_tables: exact(DigestCounter::DiskTables),
             rows_examined: exact(DigestCounter::RowsExamined),
             sort_merge_passes: exact(DigestCounter::SortMergePasses),
+            lock_picoseconds: exact(DigestCounter::LockPicoseconds),
+            cpu_picoseconds: exact(DigestCounter::CpuPicoseconds),
         })
     }
 }

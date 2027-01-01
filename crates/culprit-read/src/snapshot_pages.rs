@@ -6,7 +6,7 @@ use crate::{
 };
 use culprit_model::{
     Result,
-    coverage::{ListedTables, SourcePart, StateSourceCoverage},
+    coverage::{ListedTables, SourcePart, StateSourceCoverage, WhyPartial},
     error_detail::CollectionStop,
 };
 use culprit_protocol::{
@@ -31,7 +31,29 @@ impl SourceCount {
         self.rows > 0 || self.held || self.cut.is_some()
     }
 
+    /// What the source lacks, also because a row of it didn't fit.
+    fn lacks(&self, part: Option<SourcePart>) -> Option<SourcePart> {
+        match part {
+            // More tables came and went than one list can have, also of those rows that fit.
+            Some(SourcePart::Tables(ListedTables::Changed { .. })) => part,
+            Some(SourcePart::WithoutUnopened { tables, rest }) => {
+                let rest = self.lacks(rest.map(|rest| *rest)).map(Box::new);
+                Some(SourcePart::WithoutUnopened { tables, rest })
+            }
+            Some(SourcePart::WithoutUnmatched { tables, rest }) => {
+                let rest = self.lacks(rest.map(|rest| *rest)).map(Box::new);
+                Some(SourcePart::WithoutUnmatched { tables, rest })
+            }
+            // A row of this very source didn't fit, so it lacks more than the reader knows.
+            Some(SourcePart::UnknownRest | SourcePart::Tables(_) | SourcePart::WithoutValue(_)) | None => {
+                self.cut.clone().or(part)
+            }
+            known => known,
+        }
+    }
+
     fn coverage(&self, scope: SnapshotScope) -> Result<StateSourceCoverage> {
+        let is_whole = scope.is_whole();
         match scope {
             SnapshotScope::NotApplicable { source } if self.rows == 0 => {
                 Ok(StateSourceCoverage::not_applicable(source))
@@ -41,7 +63,6 @@ impl SourceCount {
             }
             SnapshotScope::Available {
                 source,
-                complete,
                 failure,
                 unread_counts,
                 part,
@@ -49,22 +70,24 @@ impl SourceCount {
                 unread_use,
                 other_members,
                 unproven_right,
+                unplaced,
+                hidden_start,
+                server_started_at,
             } => {
-                let part = match part {
-                    // More tables came and went than one list can have, also of those rows that fit.
-                    Some(SourcePart::Tables(ListedTables::Changed { .. })) => part,
-                    // A row of this very source didn't fit, so it lacks more than the reader knows.
-                    Some(SourcePart::UnknownRest | SourcePart::Tables(_)) | None => self.cut.clone().or(part),
-                    known => known,
-                };
-                Ok(StateSourceCoverage::observed(source, self.rows, complete && !self.incomplete_scope)
+                // A row can say that others are missing where the end of the read has no reason for it.
+                let unexplained = (is_whole && self.incomplete_scope).then_some(WhyPartial::LeftOut);
+                let part = part.or(unexplained.map(SourcePart::Because));
+                Ok(StateSourceCoverage::collected(source, self.rows)
                     .with_unread_counts(unread_counts)
-                    .with_part(part)
+                    .with_part(self.lacks(part))
                     .with_failure(failure)
                     .with_unread_texts(unread_texts)
                     .with_unread_use(unread_use.map(culprit_model::coverage::UnreadAnswer::Refused))
                     .with_other_members(other_members)
-                    .with_unproven_right(unproven_right))
+                    .with_unproven_right(unproven_right)
+                    .with_unplaced(unplaced.map(|answer| *answer))
+                    .with_hidden_start(hidden_start.map(|start| *start))
+                    .with_server_start(server_started_at.map(|at| *at)))
             }
             SnapshotScope::Unavailable { .. } | SnapshotScope::NotApplicable { .. } => Err(invalid_source()),
         }

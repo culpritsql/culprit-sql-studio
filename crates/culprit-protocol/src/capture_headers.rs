@@ -1,5 +1,5 @@
 //! Header shape is shared by all readers. Settings and focused-result evidence belong to their owners.
-use crate::{FileFeedRange, NativeReadContext, SourceCompletionFields};
+use crate::{FileFeedRange, NativeReadContext, SourceCompletionFields, SourcePartition};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -30,6 +30,11 @@ pub enum SnapshotCaptureHeader<Settings, Request> {
     /// Existing held local readers retain their actual native role; identity/bounds stay in the source/snapshot.
     LocalResource {
         database_writable: bool,
+        /// The partition of the resource whose process answered, if several databases share it: an elastic pool, as its
+        /// own reads name it. Missing if there is none, or if the server didn't say so.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        shared_with: Option<Box<SourcePartition>>,
     },
     SourceRead(SourceReadHeader),
     /// The dataset of the snapshot says what was asked about the request, and the target whose engine answered.

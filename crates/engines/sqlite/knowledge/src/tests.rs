@@ -10,10 +10,15 @@ use culprit_protocol::{
 };
 
 use crate::{
-    ID, catalog, checks,
+    ID,
+    catalog::{
+        self,
+        tables::{TableRow, Tables},
+    },
+    checks,
     evidence::SqliteFact,
     file::{self, FileHealth, FilePragma, JournalMode, PragmaValue},
-    reads::{self, DeclaredRead, FileDataset, FileScope, Read},
+    reads::{self, DeclaredRead, FileDataset, FileScope, Read, SqliteDataset},
 };
 
 mod reports;
@@ -30,7 +35,16 @@ fn publication_respects_each_dataset_ceiling_and_never_raises_the_native_budget(
         assert!(publication.page_rows <= read.max_rows);
     }
     let invalid = CollectionBudget { total_timeout_ms: 0, ..caller };
-    assert!(reads::Tables::READ.publication_budget(&invalid).is_err());
+    assert!(Tables::READ.publication_budget(&invalid).is_err());
+}
+
+/// A shared report hides the name of every other source.
+#[test]
+fn each_read_has_its_source_among_the_names_of_the_engine() {
+    let names: Vec<_> = reads::SCAN_SOURCES.names().collect();
+    for read in reads::READS {
+        assert!(names.contains(&read.source), "{} reads {}, and nobody declares that name", read.id, read.source);
+    }
 }
 
 #[test]
@@ -39,7 +53,18 @@ fn scan_and_retained_inventories_preserve_provider_names_and_refusals() {
         reads::SOURCES.iter().map(|source| source.name).collect::<Vec<_>>(),
         ["catalog", "statistics", "sizes", "settings", "query log", "wal_file", "foreign-key-check"]
     );
-    type Selection = culprit_protocol::collection_selection::CollectionSelection<(), (), FileScope, (), ()>;
+    /// A host has the datasets of other engines too.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum HostDataset {
+        Sqlite(SqliteDataset),
+        AnotherEngine,
+    }
+    impl From<SqliteDataset> for HostDataset {
+        fn from(own: SqliteDataset) -> Self {
+            Self::Sqlite(own)
+        }
+    }
+    type Selection = culprit_protocol::collection_selection::CollectionSelection<HostDataset, (), FileScope, (), ()>;
     let subject = CollectionSubject::Database;
     for read in reads::READS {
         assert_eq!(read.dataset.read().id, read.id);
@@ -50,7 +75,7 @@ fn scan_and_retained_inventories_preserve_provider_names_and_refusals() {
         Selection::plain_snapshot(DatasetFields::StatementCounters),
         Selection::plain_snapshot(DatasetFields::Replication),
         Selection::plain_snapshot(DatasetFields::Jobs),
-        Selection::plain_snapshot(DatasetFields::Native(())),
+        Selection::plain_snapshot(DatasetFields::Native(HostDataset::AnotherEngine)),
         Selection::source_snapshot(DatasetFields::Settings, reads::FILE_SOURCE),
         Selection::ResourceHistory { from: AT.into(), until: "2026-03-01T10:00:01Z".into() },
     ] {
@@ -106,12 +131,12 @@ fn sqlite_stat1_preserves_large_values_and_rejects_bad_native_rows() {
 
 #[test]
 fn a_declared_read_keeps_its_sources_and_needs_its_partition_incarnation_and_coverage() {
-    assert!(reads::has_source(reads::Operational::READ.source));
+    assert!(reads::has_source(file::operational::Operational::READ.source));
     assert!(!reads::has_source("another-source"));
 
     let database = DatabaseIdentity::file(ID, "orders", "/fixture/orders.db".into());
     let check = |database: DatabaseIdentity, partition, coverage: &[&str]| {
-        reads::Tables::READ.validate_scope(&database.into(), &partition, reads::SCHEMA_SOURCE, coverage)
+        Tables::READ.validate_scope(&database.into(), &partition, reads::SCHEMA_SOURCE, coverage)
     };
     let coverage = [reads::SCHEMA_SOURCE];
     assert!(check(database.clone(), SourcePartition::Target, &coverage).is_err());
@@ -206,11 +231,11 @@ fn a_shared_catalog_section_keeps_the_names_of_the_file() {
 fn captured_catalog_is_bound_to_the_file_and_its_declared_source() {
     let database = DatabaseIdentity::file(ID, "orders", "/fixture/orders.db".into());
     let at = UtcInstant::parse(AT).unwrap();
-    let read = CapturedRead::<reads::Tables> {
+    let read = CapturedRead::<Tables> {
         description: CollectionDescriptionFields {
             target: database.clone().into(),
             partition: SourcePartition::Target,
-            source: reads::Tables::READ.source_id().unwrap(),
+            source: Tables::READ.source_id().unwrap(),
             observation: ObservationFrame::Snapshot {
                 observed_from: at.clone(),
                 observed_until: at.clone(),
@@ -221,29 +246,32 @@ fn captured_catalog_is_bound_to_the_file_and_its_declared_source() {
             scope: FileScope { database },
         },
         rows: vec![Sample {
-            source: reads::Tables::READ.source_id().unwrap(),
+            source: Tables::READ.source_id().unwrap(),
             observed_at: at,
             key: "orders".into(),
-            row: catalog::SchemaRow {
-                kind: catalog::ObjectKind::Table,
-                name: "orders".into(),
-                table: "orders".into(),
-                root_page: Some(Counter::new(5)),
-                without_rowid: Some(false),
-                virtual_table: false,
-                definition: Some("CREATE TABLE orders (id INTEGER)".into()),
+            row: TableRow {
+                object: catalog::SchemaRow {
+                    kind: catalog::ObjectKind::Table,
+                    name: "orders".into(),
+                    table: "orders".into(),
+                    root_page: Some(Counter::new(5)),
+                    without_rowid: Some(false),
+                    virtual_table: false,
+                    definition: Some("CREATE TABLE orders (id INTEGER)".into()),
+                },
+                has_primary_key: Some(false),
             },
         }],
         read_complete: true,
     };
     let budget = CollectionBudget::default();
-    assert!(reads::Tables::validate(&read, &budget).is_ok());
+    assert!(Tables::validate(&read, &budget).is_ok());
     let mut wrong = read.clone();
     wrong.description.scope.database.engine = EngineId::from_static("another-owner");
-    assert!(reads::Tables::validate(&wrong, &budget).is_err());
+    assert!(Tables::validate(&wrong, &budget).is_err());
     let mut wrong = read.clone();
-    wrong.rows[0].row.kind = catalog::ObjectKind::View;
-    assert!(reads::Tables::validate(&wrong, &budget).is_err());
+    wrong.rows[0].row.object.kind = catalog::ObjectKind::View;
+    assert!(Tables::validate(&wrong, &budget).is_err());
 }
 
 #[test]

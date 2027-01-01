@@ -2,6 +2,7 @@ use super::pressure::{AskedRead, Looks};
 use super::*;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_protocol::{TelemetryCollection, collector_fleet::ActivityPolicy};
+mod not_offered;
 pub(super) mod pools;
 mod silent;
 

@@ -13,7 +13,7 @@ use crate::session::FrozenRequest;
 use crate::session::Opening;
 use crate::session::{ReadError, SqlServerSession, clock as native_clock};
 use crate::sql_parameter::SqlParameter;
-use culprit_model::coverage::UnreadCount;
+use culprit_model::coverage::{SourcePart, UnreadCount, WhyPartial};
 use culprit_model::time::ObservationBounds;
 use culprit_model::{ErrorCode, Result, SourceFailure, StateSourceCoverage};
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext};
@@ -155,21 +155,6 @@ pub struct Capture {
     context: Option<(Context, String)>,
     family: MssqlChangeCaptureFamily,
 }
-pub(crate) fn templates(family: MssqlChangeCaptureFamily) -> Vec<String> {
-    match family {
-        MssqlChangeCaptureFamily::Cdc => {
-            vec![cdc::sql::status(), cdc::sql::SCANS.to_owned(), cdc::sql::ERRORS.to_owned()]
-        }
-        MssqlChangeCaptureFamily::ChangeFeed => {
-            vec![
-                change_feed::sql::availability(),
-                change_feed::sql::SCANS.to_owned(),
-                change_feed::sql::ERRORS.to_owned(),
-            ]
-        }
-    }
-}
-
 impl FrozenRequest for MssqlChangeCaptureFamily {
     type Capture = Capture;
     fn capture(self, Opening { budget, host, port, .. }: Opening) -> Result<Capture> {
@@ -207,7 +192,11 @@ impl crate::session::FrozenDeclaration for Capture {
                 Some(status)
             }
             Err(error) => {
-                sources.push(crate::session::source_failure(self.family.sources()[0].into(), error, rights::STATE)?);
+                sources.push(crate::session::source_failure(
+                    self.family.sources()[0].into(),
+                    error,
+                    rights::STATE.named,
+                )?);
                 None
             }
         };
@@ -234,28 +223,24 @@ impl crate::session::FrozenDeclaration for Capture {
             let result = population.read(self.family, io, context.database_id, limit).await;
             match result {
                 Ok(Changes { points: rows, limited, unread_counts }) => {
-                    let mut coverage = StateSourceCoverage::observed(name.into(), rows.len() as u32, !limited)
+                    // Nothing says whether a readable copy has the change feed's rows, so no rows there prove nothing.
+                    let proves_nothing = rows.is_empty() && context.activity.writable != Some(true);
+                    let part = limited.then_some(SourcePart::FirstRows { of: None });
+                    let part = part.or(proves_nothing.then_some(SourcePart::Because(WhyPartial::PerhapsOnPrimary)));
+                    let coverage = StateSourceCoverage::collected(name.into(), rows.len() as u32)
+                        .with_part(part)
                         .with_unread_counts(unread_counts);
-                    if limited {
-                        coverage.stopped = Some(CollectionStop::RowLimit);
-                    }
                     sources.push(coverage);
                     points.extend(rows.into_iter().enumerate().map(|(index, row)| (row, index as u32 + 1)));
                 }
-                Err(error) => sources.push(crate::session::source_failure(name.into(), error, rights::STATE)?),
+                Err(error) => sources.push(crate::session::source_failure(name.into(), error, rights::STATE.named)?),
             }
         }
         let (until, _) = native_clock(io).await?;
         if ObservationBounds::new(&context.activity.at, &until).is_none() {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let read = NativeReadContext {
-            target: context.activity.database.clone().into(),
-            partition: context.source_partition()?,
-            observed_from: context.activity.at.clone(),
-            observed_until: until.clone(),
-            database_writable: context.activity.writable,
-        };
+        let read = context.database_read(&until)?;
         let records = points.into_iter().map(|(point, position)| point.bind(&read, position)).collect();
         self.context = Some((context, until));
         Ok(ChangeCaptureFrame { family: self.family, context: read, records, sources })
@@ -264,18 +249,14 @@ impl crate::session::FrozenDeclaration for Capture {
         let (original, until) = self.context.as_ref().ok_or_else(invalid_data)?;
         let after = original.recheck(io, &self.host, self.port).await?;
         require_owner(&after)?;
-        Ok(original.same_source(&after)
+        Ok(original.same_server_for_database(&after)
             && original.database_wide == after.database_wide
-            && original.completed(&after).is_ok()
             && ObservationBounds::new(until, &after.activity.at).is_some())
     }
 }
 fn require_owner(context: &Context) -> Result<()> {
-    context.require_server()?;
-    if !context.is_qualified()
-        || !context.source_partition()?.is_qualified()
-        || context.connection_generation().is_none_or(|generation| generation == 0)
-    {
+    context.require_database()?;
+    if context.connection_generation().is_none_or(|generation| generation == 0) {
         return Err(CollectionStop::SourceUnavailable.error());
     }
     Ok(())
@@ -322,7 +303,9 @@ fn cdc_unavailable(
     } else {
         None
     };
-    code.map(|code| StateSourceCoverage::unavailable(name.into(), SourceFailure::coded(code, rights::STATE), None))
+    code.map(|code| {
+        StateSourceCoverage::unavailable(name.into(), SourceFailure::coded(code, rights::STATE.named), None)
+    })
 }
 fn change_feed_unavailable(
     population: Population,
@@ -341,7 +324,7 @@ fn change_feed_unavailable(
     let supported = status.native_major >= 16
         || crate::platform::EngineEdition::from_native(status.native_edition)
             .is_ok_and(crate::platform::EngineEdition::is_managed);
-    let code = if !supported || writable != Some(true) {
+    let code = if !supported {
         Some(ErrorCode::Unsupported)
     } else if status.has_permission() != Some(true) {
         Some(ErrorCode::PermissionDenied)
@@ -350,5 +333,10 @@ fn change_feed_unavailable(
     } else {
         None
     };
-    code.map(|code| StateSourceCoverage::unavailable(name.into(), SourceFailure::coded(code, rights::STATE), None))
+    code.map(|code| {
+        StateSourceCoverage::unavailable(name.into(), SourceFailure::coded(code, rights::STATE.named), None)
+    })
 }
+
+#[cfg(test)]
+mod tests;

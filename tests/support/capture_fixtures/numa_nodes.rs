@@ -10,12 +10,12 @@ use culprit_model::{
     native_counters::{NativeCounterSample, NativeCounterSet},
     runtime_measurement::MeasurementValue,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::resources::{
     native_fields::MssqlNativeFieldKind,
     numa_nodes::{MSSQL_NUMA_NODES_SOURCE, MssqlNumaNodePoint, NumaNodeRead},
     processor_capture::ProcessorRead,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::instance::MssqlNumaNodeKind;
 use std::collections::BTreeMap;
 

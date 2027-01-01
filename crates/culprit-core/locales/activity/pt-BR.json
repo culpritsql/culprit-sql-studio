@@ -1,3 +1,8 @@
 {
-  "_meta": {}
+  "_meta": {
+    "source_hashes": {
+      "activity.cli.max_rows": "f7da01dc055af72264c72716ba9fd5c80122a85ea88292f0bdfec8081df8d877"
+    }
+  },
+  "activity.cli.max_rows": "O máximo de linhas que uma leitura traz. Se você omitir, são {sessions} para a lista de sessões e {rows} para todo o resto."
 }

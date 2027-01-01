@@ -20,12 +20,14 @@ use crate::{
     transaction_metadata::native_wait_class,
 };
 use culprit_model::{
-    ActivityScopeBasis, Error, ErrorCode, MeasurementScope, Result, SourceFailure, StateSourceCoverage, UtcInstant, t,
+    ActivityScopeBasis, Error, ErrorCode, MeasurementScope, Result, SourceFailure, StateSourceCoverage, UtcInstant,
+    coverage::{SourcePart, WhyPartial},
+    t,
 };
 use culprit_protocol::text_query::{QueryRead, ReadBinding};
 use culprit_protocol::{
     CollectionBudget, CollectionStop,
-    activity::{ActivityBlockingStatus, ActivityFrame, ActivityPopulation, ActivitySnapshotDescription},
+    activity::{ActivityBlockingStatus, ActivityFrame, ActivityPopulation, ActivitySnapshotDescription, MOST_SESSIONS},
 };
 
 pub const SOURCE: &str = "pg_stat_activity";
@@ -37,7 +39,7 @@ const POPULATION: &str = "client backend";
 /// Orders and counts take 1 to 3 ms more with 680 sessions. If somebody waits for a lock, the poll also goes once through
 /// the server's locks: 11 to 13 ms with 5 waiting sessions and 40,000 locks, and never more than the family's limit.
 pub(super) const LIMIT: CollectionBudget =
-    CollectionBudget { max_snapshot_rows: 500, page_rows: 500, max_queries: 8, ..TELEMETRY };
+    CollectionBudget { max_snapshot_rows: MOST_SESSIONS, page_rows: MOST_SESSIONS, max_queries: 8, ..TELEMETRY };
 
 /// Polls the sessions and checks at the end that it was the same server all the time. `Polled::with_last_question` comes
 /// after it: if that question takes too long, it costs the connection, and the poll no longer needs one.
@@ -84,16 +86,22 @@ pub async fn capture<R: QueryRead>(
     let qualified = context.has_qualified_local_owner();
     let observations: Vec<_> = read.records.into_iter().filter_map(|(_, point)| point).map(as_polled).collect();
     let dates_waits = before.version >= DATED_LOCK_WAITS && read.unread_lock_waits.is_none();
-    let mut coverage =
-        StateSourceCoverage::observed(SOURCE.into(), observations.len() as u32, visible && qualified && !read.limited)
-            .with_unread_lock_waits(read.unread_lock_waits)
-            .with_server_start(UtcInstant::parse(&before.started_at).ok());
+    let part = if read.limited {
+        Some(SourcePart::FirstRows { of: None })
+    } else if !qualified {
+        Some(SourcePart::Because(WhyPartial::UnknownServer))
+    } else {
+        // A login that lacks the right reads that instead.
+        (completion.full_visibility && !visible).then_some(SourcePart::Because(WhyPartial::LeftOut))
+    };
+    let mut coverage = StateSourceCoverage::collected(SOURCE.into(), observations.len() as u32)
+        .with_part(part)
+        .with_unread_lock_waits(read.unread_lock_waits)
+        .with_server_start(UtcInstant::parse(&before.started_at).ok());
     if !completion.full_visibility {
         coverage = coverage.with_failure(Some(SourceFailure::missing(ALL_STATS)));
     }
-    if read.limited {
-        coverage.stopped = Some(CollectionStop::RowLimit);
-    } else if !visible || !qualified {
+    if !read.limited && (!visible || !qualified) {
         coverage.stopped = Some(CollectionStop::SourceUnavailable);
     }
     let snapshot = ActivitySnapshotDescription {

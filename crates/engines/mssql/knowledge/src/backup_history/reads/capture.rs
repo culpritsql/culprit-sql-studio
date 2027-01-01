@@ -1,16 +1,34 @@
 //! Bound the native backup history and prove the same source still owns the captured frame.
 use super::{Authority, Metadata};
-use crate::backup_history::{
-    BackupHistoryCoverage, BackupHistoryFrame, BackupRow, BackupWitness, MAX_ROWS, MssqlBackupHistoryProfile, SOURCE,
-};
-use crate::session::FrozenRequest;
-use crate::session::Opening;
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::reads::Answers;
 use crate::{
+    activity::reads::IdentityDetail,
+    backup_history::{
+        BackupHistoryCoverage, BackupHistoryFrame, BackupRow, BackupWitness, MAX_ROWS, MssqlBackupHistoryObservation,
+        MssqlBackupHistoryProfile, SOURCE, history_sql, metadata_sql,
+    },
+    capture_recipes::{CaptureLimit, Reader, Selects},
+    dataset::{DatabaseAnalysis, MssqlDataset, PlainSubject, SAMPLES, Unscoped, UnscopedRead},
+    local_source::{self, Detail},
+    platform::CATALOG_EDITIONS,
+    reads::{
+        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, OnStandby, OwnRead, ReadId, ReadRow, Recipe, Repeats,
+        Shared, Texts, WithoutRights,
+    },
+    rights,
     row::invalid_data,
-    session::{ReadError, SqlServerSession, source_failure, stops_remaining_reads},
+    safety::{Admission, DeclaredSql, Owner, snapshot::under_load},
+    session::{FrozenRequest, Opening, ReadError, SqlServerSession, source_failure, stops_remaining_reads},
 };
-use culprit_model::{ObservationBounds, Result, StateSourceCoverage};
-use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext};
+use culprit_model::{
+    MeasurementScope, ObservationBounds, Result, StateSourceCoverage,
+    coverage::{SourcePart, WhyPartial},
+};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, DatasetFields, NativeReadContext, RecipePurpose, recipes::RecipeSubject,
+    saved_scan::ScanUse,
+};
 
 // Boxed/MI: first observed-platform1 +shared authority3, metadata before/after/final3,
 // admission1 +history1 +final shared authority3. Azure uses its existing logical/physical owner instead.
@@ -58,9 +76,88 @@ impl Capture {
 
 /// The recorded backups of the selected database.
 #[derive(Clone, Copy)]
-pub struct BackupHistoryRequest;
+pub struct BackupHistory;
 
-impl FrozenRequest for BackupHistoryRequest {
+impl DeclaredRecipe for BackupHistory {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.backup-history"),
+        version: 3,
+        purpose: RecipePurpose::Investigation,
+        subjects: &[RecipeSubject::Database],
+        editions: CATALOG_EDITIONS,
+        rights: rights::BACKUP_HISTORY,
+        without_rights: WithoutRights::Refused,
+        parts: &[],
+        limit: CaptureLimit::Source(bounded_budget),
+        cost: Cost::Unmeasured("not measured yet"),
+        repeats: Repeats::WhenAsked,
+        on_standby: OnStandby::Answers,
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::InstanceEpoch, Owner::AzureIdentity]),
+            statements: |_, _| Ok(statements()),
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        use crate::backup_history::fixture::{azure_row, metadata_row, msdb_row};
+        vec![vec![
+            (&["layout_available"], vec![metadata_row(5, crate::plan_cache::reads::cache_entry_memory::fixture::AT)]),
+            (&["sys.dm_database_backups"], vec![azure_row()]),
+            (&["msdb.dbo.backupset"], vec![msdb_row()]),
+        ]]
+    }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({
+            "backup_type": "database",
+            "initiator_user_name": "historical-user",
+            "size_bytes": "18446744073709551616",
+        })
+    }
+}
+
+impl OwnRead for BackupHistory {
+    const SELECTS: Selects = Selects::Dataset(DatasetFields::Native(MssqlDataset::BackupHistory));
+    const SOURCES: &'static [&'static str] = &[SOURCE];
+    const READER: Reader = Reader::BackupHistory;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
+}
+
+impl FillsDataset for BackupHistory {
+    const CAPTURES: Captures<Self> = Captures {
+        of: CapturesOf::THIS,
+        streams: SAMPLES,
+        plain_subject: PlainSubject::Any,
+        complete_without_scope: true,
+        unscoped: Unscoped::Always(UnscopedRead::Refused),
+        answered_by: None,
+        read_by: ScanUse::Read(DatabaseAnalysis::LastFullBackup),
+    };
+}
+
+impl ReadRow for MssqlBackupHistoryObservation {
+    const TEXTS: Texts<Self> = Texts::None;
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
+    fn key(&self) -> Result<String> {
+        self.key()
+    }
+    fn is_valid(&self) -> bool {
+        self.is_valid()
+    }
+}
+
+fn statements() -> Vec<String> {
+    let profiles = [MssqlBackupHistoryProfile::AzureSqlDatabase, MssqlBackupHistoryProfile::SqlServerMsdb];
+    let owners = [IdentityDetail::Endpoint, IdentityDetail::AzureDatabase];
+    let mut statements = owners.map(|owner| local_source::query(owner, Detail::Authority)).to_vec();
+    statements.extend(profiles.into_iter().flat_map(|profile| [metadata_sql(profile), history_sql(profile)]));
+    under_load(statements)
+}
+
+impl FrozenRequest for BackupHistory {
     type Capture = Capture;
     fn capture(self, Opening { budget, host, port, .. }: Opening) -> Result<Capture> {
         Ok(Capture { host, port, limit: budget.max_snapshot_rows, original: None })
@@ -107,13 +204,12 @@ impl crate::session::FrozenDeclaration for Capture {
                     .enumerate()
                     .map(|(position, point)| completed.into_original(point, &before.scope, position as u32 + 1))
                     .collect::<Result<Vec<_>>>()?;
-                let mut coverage = StateSourceCoverage::observed(SOURCE.into(), records.len() as u32, false);
-                if overflow {
-                    coverage.stopped = Some(CollectionStop::RowLimit);
-                }
+                let coverage =
+                    StateSourceCoverage::partial(SOURCE.into(), records.len() as u32, WhyPartial::KeptHistory)
+                        .with_part(overflow.then_some(SourcePart::FirstRows { of: None }));
                 (records, coverage)
             }
-            Err(error) => (Vec::new(), source_failure(SOURCE.into(), error, crate::rights::BACKUP_HISTORY)?),
+            Err(error) => (Vec::new(), source_failure(SOURCE.into(), error, crate::rights::BACKUP_HISTORY.named)?),
         };
         self.original = Some((authority, completed));
         Ok(BackupHistoryFrame { context, scope: before.scope, coverage, records })

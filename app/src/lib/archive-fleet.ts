@@ -42,7 +42,8 @@ function matchesChip(row: WarehouseFleetRow, chip: FleetChip): boolean {
   switch (chip) {
     case "all": return true;
     case "attention": return row.needs_attention;
-    case "incidents": return row.active_incidents > 0 || row.uncertain_incidents > 0;
+    case "incidents":
+      return row.active_incidents > 0 || row.uncertain_incidents > 0 || row.at_the_server !== undefined;
     case "changes": return row.recent_changes > 0;
     case "regressions": return row.recent_regressions > 0;
     case "high-findings": return row.high_findings > 0;

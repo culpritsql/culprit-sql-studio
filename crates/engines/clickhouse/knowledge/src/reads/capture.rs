@@ -9,13 +9,14 @@ use crate::evidence::{
 };
 use crate::reads::{
     self, Availability, CapturedRows, DeclaredRead, Effort, HISTORY_MINUTES, IDENTITY_READS, Identity, QueryFamilies,
-    Read, Session, Window, instant, scan_health_reads, shown,
+    Read, SendingStops, Session, Window, instant, node_work::NodeWorkRow, scan_health_reads, shown,
 };
 use culprit_model::{
     DatabaseIdentity, Error, Result, SharedResourceIdentity, SourceState, StateSourceCoverage, coverage::HiddenRows,
     error::Held,
 };
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, SourcePartition, SourceShutdown};
+use std::collections::BTreeSet;
 
 pub use activity::{ActivityFocus, ActivityFrame};
 
@@ -145,7 +146,29 @@ impl<S: Session> CaptureReader<S> {
             Ok(capture) => out.add(&families, capture)?,
             Err(error) => out.unavailable(&self.client, &families, error)?,
         }
+        self.read_stops(&mut out, owner, row_limit).await?;
         Ok(out)
+    }
+
+    /// Who stopped the queues that don't send their rows. A database without such a queue isn't asked.
+    async fn read_stops(&mut self, out: &mut CapturedSamples, owner: &Identity, row_limit: u32) -> Result<()> {
+        let rows = out.records.iter().filter_map(CapturedFact::observation);
+        let tables: BTreeSet<_> = rows.filter_map(ClickHouseObservation::stopped_table).map(str::to_owned).collect();
+        if tables.is_empty() {
+            return Ok(());
+        }
+        let read = SendingStops::READ;
+        if !self.effort.has_a_spare(self.effort.kept) {
+            out.skipped(&read, CollectionStop::QueryLimit);
+        } else if out.records.len() + tables.len() > row_limit as usize {
+            out.skipped(&read, CollectionStop::RowLimit);
+        } else {
+            match SendingStops::capture(&self.client, owner, &tables, &mut self.effort).await {
+                Ok(capture) => out.add(&read, capture)?,
+                Err(error) => out.unavailable(&self.client, &read, error)?,
+            }
+        }
+        Ok(())
     }
 }
 

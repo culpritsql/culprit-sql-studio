@@ -2,8 +2,9 @@
 //! continuous page identity, an allocation's origin or the request that owns a transient latch.
 pub mod budget;
 pub mod busy_page;
-use super::participant::RequestObservation;
+use super::{participant::RequestObservation, works_there};
 use crate::catalog::index_operations::MssqlIndexOperations;
+use crate::reads::ReadRow;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, Counter, NativeIdentity, Result, SharedResourceKind,
     dialect::GrammarProfile,
@@ -103,6 +104,7 @@ pub enum PageWaitResolution {
     ReadOnce,
 }
 
+use culprit_mssql_portable::reports::page_holders::PageWriterTargetState;
 pub use culprit_mssql_portable::reports::page_holders::{PageWaitRelation, PageWaitRequestState};
 
 pub trait RequestPageEvidence: Sized {
@@ -328,10 +330,13 @@ impl PageIndexOperations {
         bounds: &ObservationBounds,
     ) -> bool {
         let Some(address) = observation.observed_address else { return false };
-        if observation.request.scope() != ActivityScopeBasis::RequestDatabase {
+        if !works_there(observation.request.scope()) {
             return false;
         }
         let Self::Observed { observed_at, counters, partition_id, object, relation } = self else { return true };
+        if observation.request.scope() != ActivityScopeBasis::RequestDatabase {
+            return false;
+        }
         let identity = &counters.identity;
         counters.is_valid()
             && identity.database_id == address.database_id
@@ -347,11 +352,43 @@ impl PageIndexOperations {
     }
 }
 
-pub trait MappedPageIdentity {
+pub trait MappedPageIdentity: Sized {
     fn is_valid(&self) -> bool;
     /// A stable catalog/file relation at checked bounds, not proof of uninterrupted physical page identity.
     /// LSNs and next-page links may change during legitimate writes and do not supply an incarnation.
     fn writer_target_key(&self) -> Result<String>;
+    /// Whether anybody can tell later that the page still belongs to the same table or index.
+    fn is_identified(&self) -> bool;
+    /// Whether the page still belongs to what it belonged to. `None` if nobody can tell.
+    fn is_still(&self, original: &Self) -> Option<bool>;
+    /// The same as the answer to a question about the page says it.
+    fn state_since(&self, original: &Self) -> PageWriterTargetState {
+        match self.is_still(original) {
+            Some(true) => PageWriterTargetState::CurrentMapped,
+            Some(false) => PageWriterTargetState::ChangedTarget,
+            None => PageWriterTargetState::Unavailable,
+        }
+    }
+}
+
+/// What the header of a page says about where it belongs. Everybody who may read a page sees these numbers.
+fn numbers_key(target: &MappedPageTarget) -> Option<String> {
+    let header = &target.header;
+    let belongs_to = (
+        header.object_id.as_deref()?,
+        header.index_id.as_deref()?,
+        header.partition_id.as_deref()?,
+        header.allocation_unit_id.as_deref()?,
+    );
+    let is_of_a_table = matches!(
+        classify_sql_server_page_header(header),
+        PageWaitTargetKind::IndexLeaf | PageWaitTargetKind::IndexBranch | PageWaitTargetKind::HeapData
+    );
+    if !is_of_a_table || !target.is_valid() || !matches!(target.scope, PageTargetScope::RequestDatabase) {
+        return None;
+    }
+    let place = (&target.database, &target.file, header.database_id, header.file_id, header.page_id);
+    hash(&("mssql-page-numbers-v1", place, header.page_type, header.level, belongs_to)).ok()
 }
 
 impl MappedPageIdentity for MappedPageTarget {
@@ -361,13 +398,14 @@ impl MappedPageIdentity for MappedPageTarget {
             && self.file.is_valid()
             && matches_identities(&self.scope, &self.database, &self.file)
             && match self.identity_basis {
-                PageTargetIdentityBasis::LocalTempdbPrimaryFileEpoch => has_tempdb_primary_allocation_identity(self),
+                PageTargetIdentityBasis::LocalTempdbPrimaryFileEpoch => is_in_the_first_file_of_tempdb(self),
                 _ => !self.file.qualifiers.get("kind").is_some_and(|kind| kind == MSSQL_TEMPDB_PRIMARY_FILE_KIND),
             }
             && valid_header(&self.header)
             && (self.kind == PageWaitTargetKind::Unclassified
                 || self.kind == classify_sql_server_page_header(&self.header))
             && self.object.as_ref().is_none_or(names_a_table)
+            && self.object_lookup.as_ref().is_none_or(|lookup| self.object.is_none() && lookup.is_valid())
     }
     fn writer_target_key(&self) -> Result<String> {
         let Some(object) = &self.object else { return Err(culprit_model::locate_error!(invalid())) };
@@ -415,6 +453,20 @@ impl MappedPageIdentity for MappedPageTarget {
             object,
         ))
     }
+    fn is_identified(&self) -> bool {
+        // Without a name there has to be a reason for it. Otherwise the catalog and the header contradict each other.
+        self.writer_target_key().is_ok() || self.object_lookup.is_some() && numbers_key(self).is_some()
+    }
+    fn is_still(&self, original: &Self) -> Option<bool> {
+        if !self.is_identified() || !original.is_identified() {
+            return None;
+        }
+        // The names and dates of the catalog say more, and a login without VIEW DEFINITION sees neither.
+        match (self.writer_target_key(), original.writer_target_key()) {
+            (Ok(now), Ok(before)) => Some(now == before),
+            _ => Some(numbers_key(self)? == numbers_key(original)?),
+        }
+    }
 }
 
 fn names_a_table(object: &PageWaitObject) -> bool {
@@ -424,7 +476,8 @@ fn names_a_table(object: &PageWaitObject) -> bool {
         && object.index_name.as_deref().is_none_or(identifier)
 }
 
-fn has_tempdb_primary_allocation_identity(target: &MappedPageTarget) -> bool {
+/// SQL Server shows no GUID for that file, so the running server and its tempdb stand for it. Any kind of page can be in it.
+fn is_in_the_first_file_of_tempdb(target: &MappedPageTarget) -> bool {
     let PageTargetScope::SharedResource { context } = &target.scope else { return false };
     let CollectionTarget::Shared(resource) = &context.target else { return false };
     let SourcePartition::InstanceLocal { epoch: Some(epoch), .. } = &context.partition else { return false };
@@ -443,9 +496,6 @@ fn has_tempdb_primary_allocation_identity(target: &MappedPageTarget) -> bool {
         && ["file_guid", "create_lsn", "drop_lsn"].iter().all(|key| !target.file.qualifiers.contains_key(*key))
         && target.header.database_id == 2
         && target.header.file_id == 1
-        && target.header.object_id.is_none()
-        && target.object.is_none()
-        && matches!(target.kind, PageWaitTargetKind::Pfs | PageWaitTargetKind::Gam | PageWaitTargetKind::Sgam)
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
@@ -550,11 +600,12 @@ fn page_key(
 
 impl<Request: PageWaitRequest> PageWaitObservation<Request> {
     /// The page point shows the work of the original row, or what that has become since. A point that only failed to
-    /// confirm its statement still names one in its request, and proves nothing.
+    /// confirm its statement still names one in its request, and proves nothing. Nothing had to be confirmed about a page
+    /// that nobody could look at.
     pub fn continues(&self, original: RequestWork<'_>) -> bool {
-        let confirmed = self.statement_identity.as_ref().map(RequestWork::Statement);
-        let now = confirmed.unwrap_or_else(|| self.request.work());
-        original.goes_on_as(now) && (confirmed.is_some() || self.request.statement_identity().is_none())
+        let known = self.waiting_statement().map(RequestWork::Statement);
+        let now = known.unwrap_or_else(|| self.request.work());
+        original.goes_on_as(now) && (known.is_some() || self.request.statement_identity().is_none())
     }
 
     pub fn observed_wait(&self) -> PageWaitObservedWait<'_> {
@@ -628,10 +679,10 @@ impl<Request: PageWaitRequest> PageWaitObservation<Request> {
             && (self.resolution == PageWaitResolution::ObservedAtBothBounds) == self.target.is_some()
             && self.target.as_ref().is_none_or(|target| {
                 target.is_valid()
-                    && self.request.scope() == ActivityScopeBasis::RequestDatabase
+                    && works_there(self.request.scope())
                     && self.observed_address.as_ref().is_some_and(|address| address.matches_header(&target.header))
                     && match &target.scope {
-                        PageTargetScope::RequestDatabase => true,
+                        PageTargetScope::RequestDatabase => self.request.scope() == ActivityScopeBasis::RequestDatabase,
                         PageTargetScope::SharedResource { context } => {
                             let Some(shared) = ObservationBounds::new(&context.observed_from, &context.observed_until)
                             else {

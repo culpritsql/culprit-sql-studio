@@ -1,9 +1,11 @@
 //! How far the cause of a case is known. It is decided for each time at which somebody was at the end of a wait, because a
 //! proof from one look says nothing about another one.
-use super::{Case, DerivedParticipant, Role, Statement, Status, holders::had_it_likely, holds, proves};
+use super::{Case, DerivedParticipant, Role, Statement, Status, holders, holds, proves};
 use culprit_model::derived_diagnosis::DerivedWaitBasis;
 use culprit_protocol::derived_diagnosis::{
-    participants::{DerivedNarrowing, DerivedRelation, DerivedSighting, DerivedWaitEdge, DerivedWhen, ShownFor},
+    participants::{
+        DerivedNarrowing, DerivedRelation, DerivedSighting, DerivedWaitEdge, DerivedWhen, ResponsiblePart, ShownFor,
+    },
     responsibility::StatementEvidence,
 };
 
@@ -30,10 +32,25 @@ pub(super) struct Known<'c> {
 
 impl Case {
     /// Only the end of a chain can confirm why it formed. A proof further up explains the wait right behind it. If
-    /// something else is responsible, the statements that contributed most are named and aren't the cause.
+    /// something else is responsible, the statements that contributed most are named and aren't the cause. What only likely
+    /// had a part counts as long as nobody is known.
     pub(super) fn attribution(&self) -> Status {
-        let part = if self.participants.parts.is_empty() { Status::Unestablished } else { Status::PartConfirmed };
-        self.ends().iter().map(End::status).fold(part, Status::max)
+        let part = if self.has_a_proven_part() { Status::PartConfirmed } else { Status::Unestablished };
+        match self.ends().iter().map(End::status).fold(part, Status::max) {
+            Status::Unestablished if !self.participants.parts.is_empty() => Status::CandidatesOnly,
+            known => known,
+        }
+    }
+
+    /// What only likely had a part, if the case knows nothing better.
+    pub(super) fn likely_part(&self) -> Option<&ResponsiblePart> {
+        let is_known = |end: &End| end.status() != Status::Unestablished;
+        let part = self.participants.parts.first().filter(|_| !self.has_a_proven_part())?;
+        (!self.ends().iter().any(is_known)).then_some(part)
+    }
+
+    fn has_a_proven_part(&self) -> bool {
+        self.participants.parts.iter().any(|part| !part.is_only_likely())
     }
 
     /// What proves the statements that are responsible. Nothing, if none is.
@@ -52,7 +69,7 @@ impl Case {
     pub(super) fn places_of_ends(&self) -> impl Iterator<Item = (&DerivedParticipant, &DerivedWhen, Role)> {
         let blocks = [Role::HeadBlocker, Role::LastKnownBlocker, Role::IntermediateBlocker];
         let has_chain = self.participants.entries.iter().any(|entry| blocks.iter().any(|role| entry.is(*role)));
-        let is_free = !has_chain && self.participants.parts.is_empty();
+        let is_free = !has_chain && !self.has_a_proven_part();
         let roles = self.participants.entries.iter().flat_map(|entry| {
             entry.roles.iter().flat_map(move |at| at.roles.iter().map(move |role| (entry, &at.when, *role)))
         });
@@ -60,7 +77,7 @@ impl Case {
             Role::HeadBlocker | Role::LastKnownBlocker => true,
             // A ring has no end, so each of its members counts as one.
             Role::IntermediateBlocker => self.participants.waits_in_ring(entry.id(), when),
-            Role::Holder | Role::Contributor => is_free,
+            Role::Holder | Role::Retainer | Role::Contributor => is_free,
             Role::Affected | Role::Ended | Role::Context => false,
         })
     }
@@ -132,7 +149,21 @@ impl Case {
 impl End<'_> {
     /// Whether nobody knows for certain that it had some of what the others waited for.
     pub(super) fn is_likely_part(&self) -> bool {
-        matches!(self.role, Role::Holder | Role::Contributor) && had_it_likely(self.entry, self.when)
+        self.likely_had_some() || self.was_on_affected_object()
+    }
+
+    /// It had an amount, and that this was part of what ran short only follows from something else.
+    pub(super) fn likely_had_some(&self) -> bool {
+        self.can_have_a_part() && holders::had_it_likely(self.entry, self.when)
+    }
+
+    /// It was at work on the object that the trouble is about.
+    pub(super) fn was_on_affected_object(&self) -> bool {
+        self.can_have_a_part() && holders::was_on_affected_object(self.entry, self.when)
+    }
+
+    fn can_have_a_part(&self) -> bool {
+        matches!(self.role, Role::Holder | Role::Contributor)
     }
 
     pub(super) fn status(&self) -> Status {

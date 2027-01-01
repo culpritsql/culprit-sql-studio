@@ -4,6 +4,7 @@
 //! Header calls can perform I/O/latching, so this profile is opt-in and still requires native cost qualification.
 //! https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-db-page-info-transact-sql
 pub mod context;
+mod declared;
 pub mod fields;
 pub mod file_epoch;
 pub mod focus;
@@ -16,15 +17,20 @@ pub mod rows;
 
 pub mod shared_tempdb;
 pub mod sql;
-use sql::TaskRows;
+pub use declared::{
+    FocusedPageWait, FocusedSharedTempdbPageWait, PageWaitTargets, PageWaitTasks, SharedTempdbPageWaitTargets,
+};
 pub use sql::focused_observation;
+use sql::{PagesOf, TaskRows};
 pub mod task_waits;
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
 pub mod writers;
 
-use super::{ActivityContext, ActivityFrame, ActivityReader};
+use super::census_scope::CensusScope;
+use super::participants::Check;
+use super::{ActivityContext, ActivityFrame, ActivityReader, ActivityRecord};
 use crate::activity::reads::visibility::refused;
 use crate::row::invalid_data;
 use crate::session::{ReadError, SqlServerSession, stops_remaining_reads};
@@ -32,7 +38,9 @@ use crate::sql_parameter::SqlParameter;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::time::canonical_time;
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
-use culprit_model::{ActivityScopeBasis, Error, ErrorCode, NativeIdentity, Result, SharedResourceIdentity, t};
+use culprit_model::{
+    ActivityScopeBasis, Error, ErrorCode, NativeIdentity, Result, SharedResourceIdentity, request_code::NameLookup, t,
+};
 
 use crate::request_work::page_waits::capture::{ActivityPageRoster, ActivityRequestSelector};
 use crate::request_work::page_waits::holders::{
@@ -41,8 +49,8 @@ use crate::request_work::page_waits::holders::{
 use crate::request_work::page_waits::writers::{MssqlPageWritePlanProof, PageWriterTargetState};
 use crate::request_work::page_waits::{
     MAX_PAGE_WAIT_OBSERVATIONS, MappedPageIdentity, MappedPageTarget, MssqlPageTaskWait, PageHeaderFacts,
-    PageIndexOperations, PageScopeAdmission, PageTargetScope, PageWaitAddress, PageWaitObject, PageWaitRecheck,
-    PageWaitRelation, PageWaitRequestState, PageWaitResolution, PageWaitTargetKind, UnreadTasks,
+    PageIndexOperations, PageReadOnce, PageScopeAdmission, PageTargetScope, PageWaitAddress, PageWaitObject,
+    PageWaitRecheck, PageWaitRelation, PageWaitRequestState, PageWaitResolution, PageWaitTargetKind, UnreadTasks,
     classify_sql_server_page_header,
 };
 use crate::request_work::page_waits::{NativePageWait, NativePageWaitSnapshot};
@@ -51,7 +59,10 @@ use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 use culprit_protocol::activity::ActivityDetailStatus;
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 use rows::{HeaderRecord, PageAddress};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    pin::Pin,
+};
 
 pub(crate) const MAX_PAGES: usize = 8;
 const MAX_SQL_BYTES: u32 = 16 * 1024;
@@ -91,20 +102,21 @@ impl PageWaitCapture {
             limited: self.limited,
             unread_counts: self.unread_counts,
             unread_tasks,
+            long_waits_failure: self.guard.0.long_waits_failure.clone(),
             focus,
         };
         Ok((read, self.guard))
     }
     pub fn collection_target(&self) -> CollectionTarget {
-        match &self.guard.0.shared {
-            Some(shared) if self.guard.0.shared_only => shared.target(),
-            _ => self.context.database.clone().into(),
+        match self.guard.0.server() {
+            Some(server) => CollectionTarget::Shared(server.identity.clone()),
+            None => self.context.database.clone().into(),
         }
     }
     pub fn source_partition(&self) -> Result<SourcePartition> {
-        match &self.guard.0.shared {
-            Some(shared) if self.guard.0.shared_only => Ok(shared.partition()),
-            _ => self.guard.0.authority.source_partition(),
+        match self.guard.0.server() {
+            Some(server) => server.partition(),
+            None => self.guard.0.authority.source_partition(),
         }
     }
     /// The connected application's updateability is not the role of an independently scoped shared tempdb.
@@ -137,12 +149,27 @@ struct Candidate {
 }
 enum LookupState {
     Pending,
+    /// A page of any database, for a question about a server, or a page of tempdb. Nobody can say of which incarnation of
+    /// the database it is, so it's read once.
+    Elsewhere,
     Unresolved(PageWaitResolution),
-    Observed { target: Box<MappedPageTarget>, file_epoch: Box<file_epoch::FileEpoch> },
+    /// Without anything read if the number of the page says what it is.
+    Once(Option<Box<PageReadOnce>>),
+    Observed {
+        target: Box<MappedPageTarget>,
+        file_epoch: Box<file_epoch::FileEpoch>,
+    },
 }
 impl Candidate {
     fn is_pending(&self) -> bool {
         matches!(self.state, LookupState::Pending)
+    }
+    fn is_elsewhere(&self) -> bool {
+        matches!(self.state, LookupState::Elsewhere)
+    }
+    /// Whether its request is still worth a look.
+    fn is_open(&self) -> bool {
+        matches!(self.state, LookupState::Pending | LookupState::Elsewhere | LookupState::Once(_))
     }
     fn withhold(&mut self, resolution: PageWaitResolution) {
         if resolution == PageWaitResolution::UnverifiedSource {
@@ -150,6 +177,22 @@ impl Candidate {
             self.plan_identity = None;
         }
         self.state = LookupState::Unresolved(resolution);
+    }
+}
+
+impl Candidate {
+    /// Its request ran the same statement at both looks, and its task waited for the page at both.
+    fn confirm_statement(&mut self, record: &ActivityRecord, before: &Check, after: &Check) {
+        let checks = [&self.before_check, &self.after_check];
+        let always = |is: fn(&PageWaitRecheck) -> bool| checks.into_iter().all(|check| check.as_ref().is_some_and(is));
+        if always(|check| check.request == PageWaitRequestState::SameStatement)
+            && matches!(record.current_sql, super::NativeStatement::Available(_))
+            && (self.task_wait.is_none() || always(|check| check.wait == PageWaitRelation::OriginalObserved))
+            && let Some((statement, plan)) = after.identities(before)
+        {
+            self.statement_identity = Some(statement);
+            self.plan_identity = plan;
+        }
     }
 }
 
@@ -170,8 +213,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
     ) -> Result<PageWaitCapture> {
         if !ActivityRequestSelector::is_canonical(requests)
             || !original.has_qualified_local_owner()
-            || original.target.database().is_none()
-            || original.database_writable.is_none()
+            || original.missing_part().is_some()
         {
             return Err(invalid_data());
         }
@@ -184,29 +226,30 @@ impl<R: SqlServerSession> ActivityReader<R> {
         original: Option<(&NativeReadContext, &[ActivityRequestSelector])>,
         wanted: TaskRows,
     ) -> Result<PageWaitCapture> {
-        let initial = context::initial_scan(self, include_shared).await?;
+        let server = original.and_then(|(original, _)| original.target.shared());
+        let initial = match server {
+            Some(server) => {
+                self.select_census_scope(CensusScope::Instance(Box::new(server.clone())));
+                context::initial_of_a_server(self, server).await?
+            }
+            None => context::initial_scan(self, include_shared).await?,
+        };
         if let Some((original, _)) = original {
-            let current = initial.capture_context()?;
-            let context = NativeReadContext {
-                target: current.database.into(),
-                partition: initial.authority.source_partition()?,
-                observed_from: current.at.clone(),
-                observed_until: current.at,
-                database_writable: current.writable,
-            };
-            if !context.has_qualified_local_owner() || context.database_writable.is_none() {
+            initial.authority.require_run()?;
+            let current = self.census_scope.native_context(&initial.authority, &initial.authority)?;
+            if current.missing_part().is_some() {
                 return Err(CollectionStop::SourceUnavailable.error());
             }
-            if !context.matches_earlier_scope(original) {
+            if !current.matches_earlier_scope(original) {
                 return Err(CollectionStop::SourceChanged.error());
             }
         }
-        let mut population = self.page_population(wanted).await?;
+        let mut population = self.page_population(wanted, original.map(|(_, requests)| requests)).await?;
         if !initial.matches_initial(&population.frame) {
             return Err(CollectionStop::SourceChanged.error());
         }
         let admission = if let Some((_, requests)) = original {
-            population.retain_requests(requests, initial.authority.database_id);
+            population.retain_requests(requests, server.is_none().then_some(initial.authority.database_id));
             // The existing participant/wait recheck still precedes deep work. Original Activity need not
             // have had this wait; this guards the currently selected point without borrowing old wait facts.
             LookupAdmission::OriginalFocus
@@ -222,8 +265,9 @@ impl<R: SqlServerSession> ActivityReader<R> {
         &mut self,
         resource: &SharedResourceIdentity,
     ) -> Result<PageWaitCapture> {
+        self.select_census_scope(CensusScope::Instance(Box::new(resource.clone())));
         let initial = context::initial_shared(self, resource).await?;
-        let population = self.page_population(TaskRows::Documented).await?;
+        let population = self.page_population(TaskRows::Documented, None).await?;
         if !initial.matches_initial(&population.frame) {
             return Err(CollectionStop::SourceChanged.error());
         }
@@ -236,9 +280,9 @@ impl<R: SqlServerSession> ActivityReader<R> {
         mut initial: context::LookupContext,
         admission: LookupAdmission,
     ) -> Result<PageWaitCapture> {
-        let task_waits::Population { mut frame, tasks, limited, unread, refusal } = population;
-        initial.unread_tasks = unread;
-        let (mut candidates, selection_limited) = select(&frame, &tasks, &initial);
+        let task_waits::Population { mut frame, tasks, limited, unread, refusal, long_waits_failure } = population;
+        (initial.unread_tasks, initial.long_waits_failure) = (unread, long_waits_failure);
+        let (mut candidates, selection_limited) = select(&frame, &tasks, &initial, admission);
         let limited = limited || selection_limited;
         let keys = candidates.iter().map(|candidate| frame.records[candidate.record].facts.key.clone()).collect();
         if candidates.is_empty() {
@@ -250,32 +294,35 @@ impl<R: SqlServerSession> ActivityReader<R> {
             return self.finish_page_capture(frame, candidates, limited, initial).await;
         }
         for candidate in &mut candidates {
-            if candidate.is_pending()
-                && let Some(unavailable) = candidate.address.and_then(|address| initial.unavailable_for(address))
-            {
+            let unavailable = match candidate.state {
+                LookupState::Pending => candidate.address.and_then(|address| initial.unavailable_for(address)),
+                LookupState::Elsewhere => initial.unavailable_elsewhere(),
+                _ => None,
+            };
+            if let Some(unavailable) = unavailable {
                 candidate.withhold(unavailable);
             }
         }
-        if !candidates.iter().any(Candidate::is_pending) {
+        if !candidates.iter().any(Candidate::is_open) {
             if admission == LookupAdmission::ObservedPopulation {
                 self.enrich_page_participants(&mut frame, &keys).await?;
             }
             return self.finish_page_capture(frame, candidates, limited, initial).await;
         }
 
-        let indices = pending_indices(&candidates);
+        let indices = open_indices(&candidates);
         let before = match self.page_participants(&frame, &indices, &candidates).await {
             Ok(rows) => rows,
             Err(error) if stops_remaining_reads(&error) => return Err(error),
             Err(error) => {
-                mark_pending(&mut candidates, error_resolution(error.code));
+                withhold_open(&mut candidates, error_resolution(error.code));
                 return self.finish_page_capture(frame, candidates, limited, initial).await;
             }
         };
         apply_request_checks(&frame, &mut candidates, &before);
         if admission == LookupAdmission::OriginalFocus {
             for candidate in &mut candidates {
-                if candidate.is_pending()
+                if candidate.is_open()
                     && !candidate.before_check.as_ref().is_some_and(|check| {
                         check.request == PageWaitRequestState::SameStatement
                             && check.wait == PageWaitRelation::OriginalObserved
@@ -285,19 +332,20 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 }
             }
         }
-        let addresses = admitted_addresses(&candidates);
-        if addresses.is_empty() {
+        if !candidates.iter().any(Candidate::is_open) {
             if admission == LookupAdmission::ObservedPopulation {
                 self.enrich_page_participants(&mut frame, &keys).await?;
             }
             return self.finish_page_capture(frame, candidates, limited, initial).await;
         }
         self.admit_page_headers(&initial).await?;
+        self.read_pages_elsewhere(&mut candidates, &frame.context.at, &initial).await?;
+        let addresses = admitted_addresses(&candidates);
         let headers_before = match self.page_headers(&addresses, &initial).await {
             Ok(rows) => rows,
             Err(error) if stops_remaining_reads(&error) => return Err(error),
             Err(error) => {
-                mark_pending(&mut candidates, error_resolution(error.code));
+                withhold_open(&mut candidates, error_resolution(error.code));
                 self.enrich_page_participants(&mut frame, &keys).await?;
                 return self.finish_page_capture(frame, candidates, limited, initial).await;
             }
@@ -325,7 +373,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             Ok(rows) => rows,
             Err(error) if stops_remaining_reads(&error) => return Err(error),
             Err(error) => {
-                mark_pending(&mut candidates, error_resolution(error.code));
+                withhold_open(&mut candidates, error_resolution(error.code));
                 return self.finish_page_capture(frame, candidates, limited, initial).await;
             }
         };
@@ -333,7 +381,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             Ok(rows) => rows,
             Err(error) if stops_remaining_reads(&error) => return Err(error),
             Err(error) => {
-                mark_pending(&mut candidates, error_resolution(error.code));
+                withhold_open(&mut candidates, error_resolution(error.code));
                 return self.finish_page_capture(frame, candidates, limited, initial).await;
             }
         };
@@ -343,13 +391,23 @@ impl<R: SqlServerSession> ActivityReader<R> {
         }
         initial.shared = final_context.shared.clone();
         for candidate in &mut candidates {
-            if !candidate.is_pending() {
+            if !candidate.is_open() {
                 continue;
             }
             let record = &frame.records[candidate.record];
             let checked = after.get(&candidate.record).ok_or_else(invalid_data)?;
             candidate.after_check = Some(checked.recheck(record, &candidate.resource, candidate.task_wait.as_ref()));
             let original = before.get(&candidate.record).ok_or_else(invalid_data)?;
+            candidate.confirm_statement(record, &original.request, &checked.request);
+            if let LookupState::Once(read) = &candidate.state {
+                let read_at = read.as_ref().map_or(&original.request.at, |read| &read.observed_at);
+                let until = &final_context.authority.activity.at;
+                let moments = [&frame.context.at, &original.request.at, read_at, &checked.request.at, until];
+                if !chronological(&moments.map(String::as_str)) {
+                    return Err(CollectionStop::SourceChanged.error());
+                }
+                continue;
+            }
             let address = candidate.address.ok_or_else(invalid_data)?;
             let header_before = headers_before.get(&address).ok_or_else(invalid_data)?;
             let header_after = headers_after.get(&address).ok_or_else(invalid_data)?;
@@ -371,19 +429,6 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 &final_context.authority.activity.at,
             ]) {
                 return Err(CollectionStop::SourceChanged.error());
-            }
-            if [&candidate.before_check, &candidate.after_check]
-                .into_iter()
-                .all(|check| check.as_ref().is_some_and(|check| check.request == PageWaitRequestState::SameStatement))
-                && matches!(record.current_sql, super::NativeStatement::Available(_))
-                && (candidate.task_wait.is_none()
-                    || [&candidate.before_check, &candidate.after_check].into_iter().all(|check| {
-                        check.as_ref().is_some_and(|check| check.wait == PageWaitRelation::OriginalObserved)
-                    }))
-                && let Some((statement, plan)) = checked.request.identities(&original.request)
-            {
-                candidate.statement_identity = Some(statement);
-                candidate.plan_identity = plan;
             }
             if !address.matches(&header_before.header)? || !address.matches(&header_after.header)? {
                 candidate.withhold(PageWaitResolution::Unavailable);
@@ -440,23 +485,25 @@ impl<R: SqlServerSession> ActivityReader<R> {
             && chronological(&[&guard.0.authority.activity.at, &checked.authority.activity.at]))
     }
 
-    async fn finish_page_capture(
+    /// Many places end with this, so it comes in a box.
+    fn finish_page_capture(
         &mut self,
         frame: ActivityFrame,
         candidates: Vec<Candidate>,
         limited: bool,
-        initial: context::LookupContext,
-    ) -> Result<PageWaitCapture> {
-        let checked = context::read(self, &initial).await?;
-        if !initial.same_observed_source(&checked)
-            || !chronological(&[&initial.authority.activity.at, &frame.context.at, &checked.authority.activity.at])
-        {
-            return Err(CollectionStop::SourceChanged.error());
-        }
-        let until = checked.observed_until().to_owned();
-        let mut initial = initial;
-        initial.shared = checked.shared;
-        finish(frame, candidates, limited, initial, until)
+        mut initial: context::LookupContext,
+    ) -> Pin<Box<impl Future<Output = Result<PageWaitCapture>>>> {
+        Box::pin(async move {
+            let checked = context::read(self, &initial).await?;
+            if !initial.same_observed_source(&checked)
+                || !chronological(&[&initial.authority.activity.at, &frame.context.at, &checked.authority.activity.at])
+            {
+                return Err(CollectionStop::SourceChanged.error());
+            }
+            let until = checked.observed_until().to_owned();
+            initial.shared = checked.shared;
+            finish(frame, candidates, limited, initial, until)
+        })
     }
 
     pub async fn page_headers(
@@ -464,55 +511,31 @@ impl<R: SqlServerSession> ActivityReader<R> {
         addresses: &BTreeSet<PageAddress>,
         context: &context::LookupContext,
     ) -> Result<BTreeMap<PageAddress, HeaderRecord>> {
-        if addresses.is_empty()
-            || addresses.len() > MAX_PAGES
-            || addresses.iter().any(|address| !context.accepts(*address))
-        {
+        if addresses.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        if addresses.len() > MAX_PAGES || addresses.iter().any(|address| !context.accepts(*address)) {
             return Err(invalid_data());
         }
-        let shared = addresses.iter().any(|address| context.shared_for(*address).is_some());
-        let request_database = addresses.iter().any(|address| context.shared_for(*address).is_none());
-        let groups: &[(&str, Option<bool>)] = if shared && request_database {
-            &[("request_database", Some(false)), ("shared_tempdb", Some(true))]
-        } else {
-            &[("", None)]
+        let is_shared = |address: &PageAddress| context.shared_for(*address).is_some();
+        let (shared, own): (Vec<_>, Vec<_>) = addresses.iter().copied().partition(is_shared);
+        let (of, asked) = match (own.is_empty(), shared.is_empty()) {
+            (false, false) => (PagesOf::Both, vec![&own, &shared]),
+            (true, _) => (PagesOf::SharedTempdb, vec![&shared]),
+            (_, true) => (PagesOf::RequestDatabase, vec![&own]),
         };
-        let mut xml = String::from("<pages>");
-        for (name, shared_group) in groups {
-            if !name.is_empty() {
-                xml.push_str(&format!("<{name}>"));
-            }
-            for (ordinal, address) in addresses.iter().enumerate() {
-                if shared_group.is_some_and(|shared| shared != context.shared_for(*address).is_some()) {
-                    continue;
-                }
-                xml.push_str(&format!(
-                    "<page ordinal=\"{ordinal}\" database=\"{}\" file=\"{}\" page=\"{}\"/>",
-                    address.database, address.file, address.page
-                ));
-            }
-            if !name.is_empty() {
-                xml.push_str(&format!("</{name}>"));
-            }
-        }
-        xml.push_str("</pages>");
-        let sql = match (shared, request_database) {
-            (true, true) => sql::headers_with_shared_tempdb(),
-            (true, false) => sql::shared_tempdb_headers(),
-            _ => sql::headers(),
-        };
+        let parameters = asked.into_iter().map(|pages| sql::pages(pages)).collect::<Result<Vec<_>>>()?;
         let rows =
-            self.io.query(&sql, vec![SqlParameter::Text(xml)], addresses.len()).await.map_err(ReadError::into_error)?;
+            self.io.query(&sql::headers(of), parameters, addresses.len()).await.map_err(ReadError::into_error)?;
         if rows.len() != addresses.len() {
             return Err(invalid_data());
         }
-        let expected: Vec<_> = addresses.iter().copied().collect();
         let mut headers = BTreeMap::new();
         for row in &rows {
             let mut header = HeaderRecord::decode(row)?;
             header.file_epoch = file_epoch::FileEpoch::select(context, &header);
-            if expected.get(header.ordinal) != Some(&header.address) || headers.insert(header.address, header).is_some()
-            {
+            let asked = if is_shared(&header.address) { &shared } else { &own };
+            if asked.get(header.ordinal) != Some(&header.address) || headers.insert(header.address, header).is_some() {
                 return Err(invalid_data());
             }
         }
@@ -524,6 +547,7 @@ fn select(
     frame: &ActivityFrame,
     tasks: &[Option<MssqlPageTaskWait>],
     context: &context::LookupContext,
+    admission: LookupAdmission,
 ) -> (Vec<Candidate>, bool) {
     let mut candidates = Vec::new();
     let mut addresses = BTreeSet::new();
@@ -548,19 +572,17 @@ fn select(
             let address = PageAddress::parse(&resource.native.id);
             let state = match address {
                 None => LookupState::Unresolved(PageWaitResolution::UnrecognizedAddress),
-                Some(address)
-                    if !context.accepts(address) || record.facts.scope != ActivityScopeBasis::RequestDatabase =>
-                {
-                    LookupState::Unresolved(PageWaitResolution::OutsideDatabase)
-                }
-                Some(address) if !addresses.contains(&address) && addresses.len() == MAX_PAGES => {
-                    limited = true;
-                    LookupState::Unresolved(PageWaitResolution::Limit)
-                }
-                Some(address) => {
-                    addresses.insert(address);
-                    LookupState::Pending
-                }
+                Some(address) => match place_of(address, record.facts.scope, context, admission) {
+                    LookupState::Unresolved(reason) => LookupState::Unresolved(reason),
+                    _ if !addresses.contains(&address) && addresses.len() == MAX_PAGES => {
+                        limited = true;
+                        LookupState::Unresolved(PageWaitResolution::Limit)
+                    }
+                    open => {
+                        addresses.insert(address);
+                        open
+                    }
+                },
             };
             candidates.push(Candidate {
                 record: index,
@@ -579,10 +601,32 @@ fn select(
     }
     (candidates, limited)
 }
-fn pending_indices(candidates: &[Candidate]) -> Vec<usize> {
+
+/// Where the page of this request can be looked up. Everybody shares tempdb, so a page there is looked at alone. The list of
+/// everybody who waits is about no other database.
+fn place_of(
+    address: PageAddress,
+    request: ActivityScopeBasis,
+    context: &context::LookupContext,
+    admission: LookupAdmission,
+) -> LookupState {
+    match request {
+        ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::InstanceMember if context.accepts(address) => {
+            LookupState::Pending
+        }
+        _ if admission == LookupAdmission::ObservedPopulation => {
+            LookupState::Unresolved(PageWaitResolution::OutsideDatabase)
+        }
+        ActivityScopeBasis::InstanceMember => LookupState::Elsewhere,
+        ActivityScopeBasis::RequestDatabase if shared_tempdb::Context::accepts(address) => LookupState::Elsewhere,
+        _ => LookupState::Unresolved(PageWaitResolution::OutsideDatabase),
+    }
+}
+
+fn open_indices(candidates: &[Candidate]) -> Vec<usize> {
     candidates
         .iter()
-        .filter(|candidate| candidate.is_pending())
+        .filter(|candidate| candidate.is_open())
         .map(|candidate| candidate.record)
         .collect::<BTreeSet<_>>()
         .into_iter()
@@ -596,15 +640,16 @@ fn apply_request_checks(
     candidates: &mut [Candidate],
     checks: &BTreeMap<usize, participants::CheckedParticipant>,
 ) {
-    for candidate in candidates.iter_mut().filter(|candidate| candidate.is_pending()) {
+    for candidate in candidates.iter_mut().filter(|candidate| candidate.is_open()) {
         candidate.before_check = checks.get(&candidate.record).map(|checked| {
             checked.recheck(&frame.records[candidate.record], &candidate.resource, candidate.task_wait.as_ref())
         });
     }
 }
-fn mark_pending(candidates: &mut [Candidate], resolution: PageWaitResolution) {
+/// What was read of a page elsewhere stays, because nothing else has to confirm it.
+fn withhold_open(candidates: &mut [Candidate], resolution: PageWaitResolution) {
     for candidate in candidates {
-        if candidate.is_pending() {
+        if matches!(candidate.state, LookupState::Pending | LookupState::Elsewhere) {
             candidate.withhold(resolution);
         }
     }
@@ -645,10 +690,11 @@ fn finish(
     let observations = candidates
         .into_iter()
         .map(|candidate| {
-            let (resolution, target) = match candidate.state {
-                LookupState::Pending => (PageWaitResolution::Unavailable, None),
-                LookupState::Unresolved(resolution) => (resolution, None),
-                LookupState::Observed { target, .. } => (PageWaitResolution::ObservedAtBothBounds, Some(target)),
+            let (resolution, target, read_once) = match candidate.state {
+                LookupState::Pending | LookupState::Elsewhere => (PageWaitResolution::Unavailable, None, None),
+                LookupState::Unresolved(resolution) => (resolution, None, None),
+                LookupState::Once(read) => (PageWaitResolution::ReadOnce, None, read.map(|read| *read)),
+                LookupState::Observed { target, .. } => (PageWaitResolution::ObservedAtBothBounds, Some(target), None),
             };
             let mut request = records.get(&candidate.record).ok_or_else(invalid_data)?.clone();
             if candidate.task_wait.is_some()
@@ -660,7 +706,8 @@ fn finish(
             }
             Ok(NativePageWait {
                 source: crate::sources::PAGE_WAIT_TARGETS.name.into(),
-                observed_from: frame.context.at.clone(),
+                // A task can come from the second list, which is later than the first one.
+                observed_from: candidate.task_wait.as_ref().map_or(&frame.context.at, |task| &task.observed_at).clone(),
                 observed_until: until.clone(),
                 request,
                 task_wait: candidate.task_wait,
@@ -677,7 +724,7 @@ fn finish(
                 statement_identity: candidate.statement_identity,
                 plan_identity: candidate.plan_identity,
                 index_operations: candidate.index_operations,
-                read_once: None,
+                read_once,
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -716,6 +763,7 @@ pub fn mapped_target(context: &context::LookupContext, record: &HeaderRecord) ->
         kind: target_kind(&facts, record.catalog.index_type),
         header: facts,
         object,
+        object_lookup: object_lookup(record),
     };
     if target.is_valid() { Ok(target) } else { Err(invalid_data()) }
 }
@@ -764,6 +812,13 @@ fn object(record: &HeaderRecord) -> Option<PageWaitObject> {
         name: catalog.object_name.clone()?,
         index_name: catalog.index_name.clone(),
     })
+}
+/// How to find the name of an object that the catalog hides from the login.
+fn object_lookup(record: &HeaderRecord) -> Option<NameLookup> {
+    /// The pages that map the free space of a file carry this number, and no object has it.
+    const ALLOCATION: i32 = 99;
+    let id = record.header.object_id.filter(|&id| id != 0 && id != ALLOCATION)?;
+    record.catalog.object_id.is_none().then(|| crate::request_work::object_lookup(id, record.address.database))
 }
 fn target_kind(header: &PageHeaderFacts, index_type: Option<i32>) -> PageWaitTargetKind {
     // Native format meanings, not an elapsed/cause verdict. Allocation maps retain their separate mechanisms;

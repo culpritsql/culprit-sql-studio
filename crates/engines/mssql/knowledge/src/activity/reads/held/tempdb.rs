@@ -1,17 +1,21 @@
 //! Explicit task tempdb allocation/deallocation counters shared by scans and collection. Native request IDs are
 //! joined context, not a task incarnation or proof that the displayed statement allocated these pages.
 //! https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-db-task-space-usage-transact-sql
+mod declared;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
 pub mod sql;
+pub use declared::TaskSpace;
 
-use super::participants::{Check, RequestState};
+use super::participants::{Check, RequestState, withhold_conflicting_locators};
 use super::{
     ActivityContext, ActivityFrame, ActivityReader, ActivityRecord, NativeStatement, rows, visibility::refused,
 };
+use crate::local_source::HiddenServer;
+use crate::recorded_troubles::RecordedCase;
 use crate::request_work::task_space::{
-    NativeTaskSpace as TaskSpaceObservation, NativeTaskSpaceSnapshot as TaskSpaceSnapshot, TaskRequestCheck,
-    TaskRequestContext, TaskRequestState, TaskSpaceIdentity,
+    HeldTemporarySpace, NativeTaskSpace as TaskSpaceObservation, NativeTaskSpaceSnapshot as TaskSpaceSnapshot,
+    TaskRequestCheck, TaskRequestContext, TaskRequestState, TaskSpaceIdentity,
 };
 use crate::rights;
 use crate::row::{
@@ -19,13 +23,22 @@ use crate::row::{
 };
 use crate::session::{ReadError, SqlServerSession, stops_remaining_reads};
 use crate::sql_parameter::SqlParameter;
+use culprit_check_kit::incident_limit::IncidentLimit;
 use culprit_model::plan::PayloadUnavailable;
-use culprit_model::{ObservationBounds, Result, SourceFailure, coverage::UnreadCount};
-use culprit_protocol::{ActivityDetailStatus, CollectionStop, LocalResourceReadScope};
-use std::collections::{BTreeMap, BTreeSet};
+use culprit_model::{ActivityKey, ObservationBounds, Result, SourceFailure, coverage::UnreadCount};
+use culprit_protocol::{ActivityDetailStatus, CollectionStop, LocalResourceReadScope, SourcePartition};
+use std::collections::BTreeMap;
 
 pub const MAX_NATIVE_ROWS: usize = 200;
 const NATIVE_PAGE_BYTES: u32 = 8192;
+
+/// A task with so many pages is worth an incident, so no list may leave it out.
+fn much_space() -> i64 {
+    let IncidentLimit::Bytes(bytes) = HeldTemporarySpace::KIND.limit else {
+        unreachable!("a task is judged by the space that it holds")
+    };
+    bytes.div_ceil(u64::from(NATIVE_PAGE_BYTES)) as i64
+}
 
 pub struct TaskSpaceCapture {
     pub context: super::database_context::Context,
@@ -34,6 +47,8 @@ pub struct TaskSpaceCapture {
     pub limited: bool,
     /// SQL Server answered a login without the documented right, so other tasks may be missing.
     pub partly_visible: bool,
+    pub partition: SourcePartition,
+    pub hidden: HiddenServer,
     pub context_complete: bool,
     pub failure: Option<SourceFailure>,
 }
@@ -72,23 +87,13 @@ impl<R: SqlServerSession> ActivityReader<R> {
             return Err(invalid_data());
         }
         self.observed = true;
+        // Without the documented right SQL Server decides. A real pool can show more than the page says.
         let (initial, documented) = self.task_space_context(None).await?;
-        // A regular read stays quiet without the documented right. One that was asked for lets SQL Server decide.
-        if !documented && matches!(profile, TaskSpaceProfile::Collection) {
-            return Err(hidden());
-        }
         admit_profile(&initial, profile)?;
-        if let Some(expected) = expected
-            && !expected.matches_context(&initial.completed(&initial)?)
-        {
-            return Err(CollectionStop::SourceChanged.error());
+        if let Some(expected) = expected {
+            initial.require_place(expected)?;
         }
         self.options.identity = super::IdentityDetail::for_native_edition(initial.activity.edition);
-        if initial.activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE
-            && !matches!(profile, TaskSpaceProfile::Question)
-        {
-            crate::row::require_primary(initial.activity.writable)?;
-        }
         let limit = (self.options.budget.max_snapshot_rows as usize).min(MAX_NATIVE_ROWS);
         let native = self
             .io
@@ -112,35 +117,18 @@ impl<R: SqlServerSession> ActivityReader<R> {
             return Err(CollectionStop::SourceChanged.error());
         }
         let limited = native.len() > limit;
-        let mut observations = Vec::new();
-        let mut requests = BTreeMap::new();
-        let mut identities = BTreeSet::new();
-        let mut unread_counts = Vec::new();
-        let tasks = decode_rows(native.iter().take(limit), &mut unread_counts, |row| {
-            if context != ActivityContext::decode(row, &self.host, self.port, self.options.identity)? {
-                return Err(CollectionStop::SourceChanged.error().into());
-            }
-            decode(row, &context)
-        })?;
-        for (task, request) in tasks.into_iter().flatten() {
-            if !identities.insert(task.task.clone()) {
-                return Err(invalid_data());
-            }
-            if let Some(request) = request {
-                let key = request.facts.key.clone();
-                if let Some(previous) = requests.get(&key) {
-                    // Independently read parallel rows cannot silently select conflicting statement locators.
-                    if !same_statement(previous, &request) {
-                        return Err(CollectionStop::SourceChanged.error());
-                    }
-                } else {
-                    requests.insert(key, request);
-                }
-            }
-            observations.push(task);
+        let mut listed = ListedTasks::default();
+        let mut failure = None;
+        if limited {
+            failure = self.add_tasks_with_much_space(&mut listed, &initial, &context, limit).await?;
         }
-        // An empty part of the tasks can't mean that none of them uses tempdb.
-        if !documented && observations.is_empty() {
+        let others: Vec<_> = native.iter().filter(|row| !listed.has(row)).take(limit - listed.tasks.len()).collect();
+        listed.add(others, |row| self.decode_task(row, &context))?;
+        let ListedTasks { tasks: mut observations, requests, unread_counts } = listed;
+        // An empty part of the tasks can't mean that none of them uses tempdb. A regular read keeps it as such a part and
+        // comes again at its usual time. Whoever asked for the tasks has no answer.
+        let is_regular = matches!(profile, TaskSpaceProfile::Collection);
+        if !documented && observations.is_empty() && !is_regular {
             return Err(hidden());
         }
         let mut frame = ActivityFrame { context: context.clone(), records: requests.into_values().collect() };
@@ -153,23 +141,25 @@ impl<R: SqlServerSession> ActivityReader<R> {
             .filter(|(index, check)| check.request_state(&frame.records[**index]) == RequestState::SameStatement)
             .map(|(index, _)| frame.records[*index].facts.key.clone())
             .collect();
-        let details =
-            self.enrich(&mut frame, &selected, false, self.options.budget.max_sql_bytes.min(16 * 1024)).await?;
+        let details = self.enrich(&mut frame, &selected, self.options.budget.max_sql_bytes.min(16 * 1024)).await?;
         let after = self.task_space_checks(&frame, &indices).await?;
         attach_requests(&mut observations, frame, &before.rows, &after.rows)?;
         let (final_context, _) = self.task_space_context(Some(&initial)).await?;
-        if !initial.same_source(&final_context)
+        if !initial.same_database(&final_context)
             || ObservationBounds::new(&context.at, &final_context.activity.at).is_none()
         {
             return Err(CollectionStop::SourceChanged.error());
         }
         let detail_failure = match details {
-            ActivityDetailStatus::Unavailable { code } => Some(SourceFailure::coded(code, rights::STATE)),
+            ActivityDetailStatus::Unavailable { code } => Some(SourceFailure::coded(code, rights::STATE.named)),
             _ => None,
         };
         let context_failure = before.failure.or(after.failure).or(detail_failure);
         let context_complete = context_failure.is_none()
             && observations.iter().all(|row| row.request_context() == TaskRequestContext::CheckedAtBounds);
+        let sessions = observations.iter().filter_map(|row| Some(&row.request.as_ref()?.key.session));
+        let partition = initial.source_partition()?;
+        let hidden = initial.hides(&final_context, &sessions.collect::<Vec<_>>(), &partition)?;
         let snapshot = TaskSpaceSnapshot {
             source: crate::sources::TASK_SPACE.name.into(),
             observed_from: initial.activity.at.clone(),
@@ -185,13 +175,51 @@ impl<R: SqlServerSession> ActivityReader<R> {
             unread_counts,
             limited,
             partly_visible: !documented,
+            partition,
+            hidden,
             context_complete,
-            failure: context_failure.or_else(|| (!documented).then(|| SourceFailure::missing(rights::SERVER_STATE))),
+            failure: context_failure
+                .or(failure)
+                .or_else(|| (!documented).then(|| SourceFailure::missing(rights::SERVER_STATE.named))),
         })
     }
 
+    /// A cut list can have left out the tasks that matter, so those are asked for on their own.
+    ///
+    /// If only this fails, the first list is still true. It says that it was cut.
+    async fn add_tasks_with_much_space(
+        &mut self,
+        listed: &mut ListedTasks,
+        initial: &super::database_context::Context,
+        cut: &ActivityContext,
+        limit: usize,
+    ) -> Result<Option<SourceFailure>> {
+        let reads = initial.activity.request_page_server_read_capability;
+        let sql = sql::with_much_space(self.options.identity, reads);
+        let asked = vec![SqlParameter::Integer(limit as i64), SqlParameter::Integer(much_space())];
+        let rows = match self.io.query(&sql, asked, limit).await.map_err(ReadError::into_error) {
+            Ok(rows) => rows,
+            Err(error) if stops_remaining_reads(&error) => return Err(error),
+            Err(error) => return Ok(Some(SourceFailure::of(&error, rights::SERVER_STATE.named))),
+        };
+        let first = rows.first().ok_or_else(invalid_data)?;
+        let context = ActivityContext::decode(first, &self.host, self.port, self.options.identity)?;
+        if !cut.same_source(&context) || ObservationBounds::new(&cut.at, &context.at).is_none() {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        listed.add(&rows, |row| self.decode_task(row, &context))?;
+        Ok(None)
+    }
+
+    fn decode_task(&self, row: &NativeRow, context: &ActivityContext) -> Result<Option<ListedTask>, RowError> {
+        if *context != ActivityContext::decode(row, &self.host, self.port, self.options.identity)? {
+            return Err(CollectionStop::SourceChanged.error().into());
+        }
+        decode(row, context)
+    }
+
     async fn task_space_checks(&mut self, frame: &ActivityFrame, indices: &[usize]) -> Result<RequestChecks> {
-        match self.request_participants(frame, indices).await {
+        match self.listed_participants(frame, indices).await {
             Ok(rows) => Ok(RequestChecks { rows, failure: None }),
             Err(error) if stops_remaining_reads(&error) => Err(error),
             Err(error)
@@ -201,7 +229,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
                         culprit_model::ErrorCode::PermissionDenied | culprit_model::ErrorCode::Unsupported
                     ) =>
             {
-                Ok(RequestChecks { rows: BTreeMap::new(), failure: Some(SourceFailure::of(&error, rights::STATE)) })
+                Ok(RequestChecks {
+                    rows: BTreeMap::new(),
+                    failure: Some(SourceFailure::of(&error, rights::STATE.named)),
+                })
             }
             Err(error) => Err(error),
         }
@@ -213,7 +244,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         observed_until: &str,
     ) -> Result<bool> {
         let (after, _) = self.task_space_context(Some(initial)).await?;
-        Ok(initial.same_source(&after) && ObservationBounds::new(observed_until, &after.activity.at).is_some())
+        Ok(initial.same_database(&after) && ObservationBounds::new(observed_until, &after.activity.at).is_some())
     }
 
     async fn task_space_context(
@@ -229,11 +260,51 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if !context.database_wide {
             return Err(ActivityContext::visibility_error(&row, &context.activity)?);
         }
-        context.require_server()?;
-        if !context.is_qualified() {
-            return Err(CollectionStop::SourceUnavailable.error());
-        }
+        context.require_database()?;
         Ok((context, boolean(&row, "task_space_permission")?))
+    }
+}
+
+type ListedTask = (TaskSpaceObservation, Option<ActivityRecord>);
+
+/// Each task once, and each request that they work for.
+#[derive(Default)]
+struct ListedTasks {
+    tasks: Vec<TaskSpaceObservation>,
+    requests: BTreeMap<ActivityKey, ActivityRecord>,
+    unread_counts: Vec<UnreadCount>,
+}
+
+impl ListedTasks {
+    fn has(&self, row: &NativeRow) -> bool {
+        let task = identity(row).ok().flatten();
+        task.is_some_and(|task| self.tasks.iter().any(|listed| listed.task == task))
+    }
+
+    /// Adds the rows of one statement. A request that an earlier statement named can run something else by now. Then its
+    /// task is left out, because the list was cut anyway.
+    fn add<'r>(
+        &mut self,
+        rows: impl IntoIterator<Item = &'r NativeRow>,
+        decode: impl FnMut(&NativeRow) -> Result<Option<ListedTask>, RowError>,
+    ) -> Result<()> {
+        let mut tasks: Vec<_> = decode_rows(rows, &mut self.unread_counts, decode)?.into_iter().flatten().collect();
+        withhold_conflicting_locators(tasks.iter_mut().filter_map(|(_, request)| request.as_mut()));
+        for (task, request) in tasks {
+            if self.tasks.iter().any(|listed| listed.task == task.task) {
+                return Err(invalid_data());
+            }
+            if let Some(request) = request {
+                let key = request.facts.key.clone();
+                match self.requests.get(&key) {
+                    Some(previous) if same_statement(previous, &request) => {}
+                    Some(_) => continue,
+                    None => _ = self.requests.insert(key, request),
+                }
+            }
+            self.tasks.push(task);
+        }
+        Ok(())
     }
 }
 
@@ -246,14 +317,7 @@ fn hidden() -> culprit_model::Error {
 
 fn admit_profile(context: &super::database_context::Context, profile: TaskSpaceProfile) -> Result<()> {
     let activity = &context.activity;
-    let supported = match profile {
-        TaskSpaceProfile::Scan => activity.version()?.supports_catalog(),
-        TaskSpaceProfile::Collection | TaskSpaceProfile::Question => activity.version()?.supports_task_space(),
-    };
-    let unqualified_boxed_role = matches!(profile, TaskSpaceProfile::Collection)
-        && activity.edition != crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE
-        && activity.writable != Some(true);
-    if !supported || unqualified_boxed_role {
+    if !activity.version()?.supports_catalog() {
         return Err(culprit_model::Error::new(
             culprit_model::ErrorCode::Unsupported,
             culprit_model::t!("collection.unsupported"),
@@ -275,17 +339,20 @@ fn same_statement(before: &ActivityRecord, after: &ActivityRecord) -> bool {
     }
 }
 
-fn decode(
-    row: &NativeRow,
-    context: &ActivityContext,
-) -> Result<Option<(TaskSpaceObservation, Option<ActivityRecord>)>, RowError> {
-    let Some(session) = optional_counter(row, "task_session_id")? else {
+fn identity(row: &NativeRow) -> Result<Option<TaskSpaceIdentity>, RowError> {
+    let Some(session_id) = optional_counter(row, "task_session_id")? else {
         return Ok(None);
     };
-    let task = TaskSpaceIdentity {
-        session_id: session,
+    Ok(Some(TaskSpaceIdentity {
+        session_id,
         request_id: integer(row, "task_request_id")?.to_string(),
         execution_context_id: integer(row, "task_execution_context_id")?.to_string(),
+    }))
+}
+
+fn decode(row: &NativeRow, context: &ActivityContext) -> Result<Option<ListedTask>, RowError> {
+    let Some(task) = identity(row)? else {
+        return Ok(None);
     };
     let request = if optional_counter(row, "session_id")?.as_deref() == Some(task.session_id.as_str())
         && optional_counter(row, "request_id")?.as_deref() == Some(task.request_id.as_str())
@@ -352,7 +419,10 @@ fn attach_requests(
         row.after_check = after.get(index).map(|check| task_check(check, record));
         let mut current = (*record).clone();
         if row.request_context() == TaskRequestContext::CheckedAtBounds {
-            if matches!(current.current_sql, NativeStatement::Available(_))
+            // A request can begin its statement after the list. The text that was read is then the one around it, so the task
+            // names no statement.
+            if current.facts.statement_identity.is_some()
+                && matches!(current.current_sql, NativeStatement::Available(_))
                 && let (Some(before), Some(after)) = (before.get(index), after.get(index))
                 && let Some((statement, plan)) = after.identities(before)
             {

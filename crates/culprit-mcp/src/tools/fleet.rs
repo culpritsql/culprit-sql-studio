@@ -152,6 +152,7 @@ impl CulpritMcp {
                     "changes_omitted": omitted.map_or(0, |left| left.changes),
                     "active_incidents": row.active_incidents,
                     "uncertain_incidents": row.uncertain_incidents,
+                    "at_the_server": row.at_the_server.as_deref().map(|says| format::text_excerpt(says, 1024)),
                     "high_findings": row.high_findings,
                     "actionable_findings": row.actionable_findings,
                     "recent_changes": row.recent_changes,

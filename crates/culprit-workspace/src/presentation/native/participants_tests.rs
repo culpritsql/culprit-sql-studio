@@ -101,6 +101,7 @@ fn group_report() -> MemoryParticipantsReport {
             fixed_mebibytes: Some("0.5".into()),
             percent: Some("10.25".into()),
         }),
+        limits_need: None,
     });
     assert!(grant.is_valid());
     request_report(&source, &rows)

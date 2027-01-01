@@ -73,7 +73,6 @@ async fn original_observation_checks_native_dataset_and_siblings_before_admissio
         crate::capture_fixtures::cleanup::CleanupCase::LocalSnapshotProtector,
     );
     assert_eq!(cleanup.observation.snapshot().unwrap().dataset, SnapshotDataset::Cleanup);
-    let (_, memory_rows) = crate::capture_fixtures::observations::memory_failure_evidence();
     let failures = crate::capture_fixtures::native_failures::native_failure_evidence_cases();
     let (mysql, mysql_rows) = failures
         .iter()
@@ -87,7 +86,7 @@ async fn original_observation_checks_native_dataset_and_siblings_before_admissio
     let excluding = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
 
     for (seq, source, rows, foreign, replace_selected) in
-        [(401, &cleanup, &cleanup_rows, &memory_rows[0], true), (403, mysql, mysql_rows, &mssql_rows[0], false)]
+        [(401, &cleanup, &cleanup_rows, &mssql_rows[0], true), (403, mysql, mysql_rows, &mssql_rows[0], false)]
     {
         let archive = |rows| {
             ReadOnlyFixture::capture_selected(
@@ -120,13 +119,25 @@ async fn original_observation_checks_native_dataset_and_siblings_before_admissio
         let mut malformed = rows.clone();
         let position =
             rows.iter().position(|row| (row.operational().unwrap().key == *selected) == replace_selected).unwrap();
-        let foreign = foreign.operational().unwrap();
         let original_source = malformed[position].operational().unwrap().source.clone();
-        malformed[position] = TelemetryRecord::Operational(culprit_core::Observation::sample(
-            original_source,
-            foreign.key.clone(),
-            foreign.body.clone(),
-        ));
+        malformed[position] = foreign.clone();
+        let foreign = foreign.operational().unwrap();
+        // Under the source of another read it isn't even a row.
+        let renamed =
+            culprit_core::Observation::sample(original_source.clone(), foreign.key.clone(), foreign.body.clone());
+        assert!(!TelemetryRecord::Operational(renamed).is_valid());
+        // So the capture lists the row's own source, and only its dataset or its engine is wrong.
+        let mut source = source.clone();
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
+        for coverage in snapshot.sources.iter_mut().filter(|coverage| original_source == coverage.source) {
+            coverage.source = foreign.source.as_str().into();
+        }
+        for row in &mut malformed {
+            let TelemetryRecord::Operational(row) = row else { unreachable!() };
+            if row.source == original_source {
+                row.source = foreign.source.clone();
+            }
+        }
         use culprit_evidence::analytical::test_support::retained::OriginalRefusal;
         let refusal =
             if replace_selected { OriginalRefusal::UnscopedSample } else { OriginalRefusal::ForeignUnscopedSample };

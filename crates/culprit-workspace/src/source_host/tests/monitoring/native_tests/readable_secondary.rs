@@ -1,4 +1,4 @@
-//! Real PG18 physical recovery, normal default enrollment, selected source and canonical Gold publication.
+//! Real physical recovery, normal default enrollment, selected source and canonical Gold publication.
 
 use culprit_core::telemetry::{ActivityRequestFocus, RequestFocusPolicy};
 use culprit_postgres_knowledge::secondary_recovery::{
@@ -26,6 +26,8 @@ type ReplicaPoint =
 
 const QUESTION: SourceReadQuestion = SourceReadQuestion::ReadableSecondaryRecovery;
 const ACTIVITY: &str = "postgres.activity";
+/// The release that gets the whole case. The short test runs on others as well.
+const MEASURED: i32 = 18;
 /// The operator of this server wants to know about a long request after two seconds, so the test needn't wait for five
 /// minutes. The server's clock counts them, and nobody can move that one on.
 const LONG_AFTER_MS: u32 = 2_000;
@@ -40,16 +42,20 @@ fn polls_until_the_incident() -> usize {
 #[tokio::test]
 #[ignore = "requires the explicit ownedPG18 physical pair and private receipt directory"]
 async fn real_physical_standby_reader_conflict_uses_normal_controller_and_gold_without_inventing_cancelled_sql() {
-    Box::pin(ReadableSecondaryFixture::run("readable-secondary", |fixture| Box::pin(prove(fixture)))).await;
+    Box::pin(ReadableSecondaryFixture::run("readable-secondary", MEASURED, |fixture| Box::pin(prove(fixture)))).await;
 }
 #[tokio::test]
-#[ignore = "requires the explicit ownedPG18 physical pair; short actual endpoint check without an adverse wait"]
+#[ignore = "requires the explicit owned physical pair; short actual endpoint check without an adverse wait"]
 async fn real_physical_standby_endpoint_decodes_actual_union_columns_before_adverse_waits() {
-    Box::pin(ReadableSecondaryFixture::run("readable-secondary-endpoint", |fixture| Box::pin(prove_endpoint(fixture))))
-        .await;
+    let release = std::env::var("CULPRIT_PG_RECOVERY_RELEASE").unwrap().parse().unwrap();
+    Box::pin(ReadableSecondaryFixture::run("readable-secondary-endpoint", release, |fixture| {
+        Box::pin(prove_endpoint(fixture))
+    }))
+    .await;
 }
 async fn prove_endpoint(fixture: &mut ReadableSecondaryFixture) {
     Box::pin(fixture.prepare()).await;
+    fixture.establish_database_statistics_epoch().await;
     let directory = owned::automatic_directory("readable-secondary-endpoint").unwrap();
     let (config, workspace, plan) =
         configured_spec(&fixture.specification, "CULPRIT_PG_REPLICATION_PASSWORD", &directory);
@@ -86,7 +92,7 @@ async fn prove_endpoint(fixture: &mut ReadableSecondaryFixture) {
         partition: baseline.source.partition.clone(),
         database_writable: snapshot.database_writable,
         source: baseline.source.source.clone(),
-        epoch: snapshot.epoch.clone().unwrap(),
+        epoch: snapshot.epoch.clone(),
         original_observed_at: snapshot.at.clone(),
         statement_identity: actor.statement_identity.clone(),
         original: actor.as_ref().clone(),
@@ -95,7 +101,7 @@ async fn prove_endpoint(fixture: &mut ReadableSecondaryFixture) {
     let (point, metrics, queries) = Box::pin(fixture.recovery_endpoint(focus.request_origin())).await;
     let metrics = ReadWorkMetrics::from(metrics);
     assert!(point.is_valid());
-    assert_eq!(point.native_epoch().as_deref(), Some(focus.epoch.as_str()));
+    assert_eq!(point.native_epoch().as_deref(), focus.epoch.as_deref());
     assert_eq!(point.conflicts.identity.id, "pg_stat_database_conflicts");
     assert_eq!(point.replay.measurements.identity.id, "pg_recovery");
     assert_eq!(queries, 6, "the same endpoint decoder pays setup, both native bounds and one endpoint");
@@ -121,6 +127,7 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
     let (timeout, cancelled): (ReadWorkMetrics, ReadWorkMetrics) = (timeout.into(), cancelled.into());
     assert!(timeout.is_valid() && cancelled.is_valid());
     Box::pin(fixture.prepare()).await;
+    fixture.establish_database_statistics_epoch().await;
     Box::pin(fixture.wait_until_the_reader_ran_for(LONG_AFTER_MS)).await;
     let directory = owned::automatic_directory("readable-secondary").unwrap();
     let (config, workspace, mut plan) =
@@ -384,7 +391,7 @@ fn native_recovery_orchestration_has_bounded_concrete_future_storage() {
     assert!(probe <= 32 * 1024, "actual endpoint probe future is {probe} bytes");
     assert!(output <= 8);
     let (outer, output) =
-        size(|()| ReadableSecondaryFixture::run("readable-secondary", |fixture| Box::pin(prove(fixture))));
+        size(|()| ReadableSecondaryFixture::run("readable-secondary", MEASURED, |fixture| Box::pin(prove(fixture))));
     assert!(outer <= 32 * 1024, "actual fixture outer future is {outer} bytes");
     assert!(output <= 8);
 }

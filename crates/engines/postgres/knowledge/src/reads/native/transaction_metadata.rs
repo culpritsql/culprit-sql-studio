@@ -72,10 +72,8 @@ pub async fn capture<R: QueryRead>(
     let opening_generation = reader.connection_generation();
     let before = Box::new(Box::pin(metadata::activity(reader, host, port)).await?);
     check_release(approved.clone()?, before.version)?;
-    if before.version < 160_000 {
-        // The server has no function for this question, so an approval of its own doesn't help.
-        check_release(Some(Route::TransactionMetadata.declared().approved), before.version)?;
-    }
+    // An older server has no function for this question, so an approval of its own doesn't help.
+    check_release(Some(Route::TransactionMetadata.declared().approved), before.version)?;
     if !before.full_visibility {
         return Err(Error::new(ErrorCode::PermissionDenied, culprit_model::t!("collection.invalid_source")));
     }
@@ -90,7 +88,7 @@ pub async fn capture<R: QueryRead>(
     );
     {
         let initial = owner.read_context()?;
-        if !execution.matches_context(&initial) {
+        if !execution.accepts_answer(&initial, None) {
             return Err(CollectionStop::SourceChanged.error());
         }
         if let Some((at, _)) = selection.continuation
@@ -111,10 +109,7 @@ pub async fn capture<R: QueryRead>(
     }
     let completion = Box::pin(local_context::complete(reader, host, port, &before, Some(&owner))).await?;
     let context = completion.context;
-    if !completion.full_visibility
-        || !execution.matches_context(&context)
-        || reader.connection_generation() != Some(generation)
-    {
+    if !completion.full_visibility {
         return Err(CollectionStop::SourceChanged.error());
     }
     Ok(TransactionRead { context, point })

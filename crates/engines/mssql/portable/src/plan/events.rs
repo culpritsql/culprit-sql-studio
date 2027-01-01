@@ -169,11 +169,7 @@ pub(super) fn normalize_raw_event(
                 let doc = doc.map_err(|_| NativeLogProblem::MalformedRecord)?;
                 let mut found = vec![];
                 for node in doc.descendants().filter(|node| node.has_tag_name("deadlock")) {
-                    let mut graph =
-                        super::deadlocks::parse_deadlock_node(node, raw.deadlock_source, timestamp_utc.clone())
-                            .ok_or(NativeLogProblem::NativeShape)?;
-                    super::deadlocks::redact(&mut graph);
-                    found.push(graph);
+                    found.extend(shared_deadlocks(node, raw.deadlock_source, timestamp_utc.clone())?);
                 }
                 if found.is_empty() {
                     return Err(NativeLogProblem::NativeShape);
@@ -185,6 +181,7 @@ pub(super) fn normalize_raw_event(
         }
         _ => return Err(NativeLogProblem::UnsupportedEvent),
     };
+    let statement = statement(&kind, action("sql_text", "sqlserver")?);
     let client = ActivityClient {
         application: action("client_app_name", "sqlserver")?.map(ClientName::from),
         user: action("username", "sqlserver")?.map(ClientName::from),
@@ -196,16 +193,14 @@ pub(super) fn normalize_raw_event(
         timestamp: raw.timestamp,
         timestamp_utc,
         event_sequence: action("event_sequence", "package0")?.map(str::to_owned),
+        is_told_elsewhere: false,
         session_id: action("session_id", "sqlserver")?.map(str::to_owned),
         request_id: action("request_id", "sqlserver")?.map(str::to_owned),
         transaction_id: action("transaction_id", "sqlserver")?.map(str::to_owned),
         database_id: action("database_id", "sqlserver")?.map(str::to_owned),
         database: action("database_name", "sqlserver")?.map(str::to_owned),
         client: (client.application.is_some() || client.user.is_some() || client.host.is_some()).then_some(client),
-        statement: action("sql_text", "sqlserver")?
-            .map_or(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }, |sql| {
-                DefinitionPayload::sql_with_grammar(sql, &crate::GRAMMAR)
-            }),
+        statement,
     };
     if !row.is_valid() {
         return Err(NativeLogProblem::NativeShape);
@@ -228,6 +223,7 @@ fn parse_event(
     let timestamp = event.attribute("timestamp").map(str::to_owned);
     let timestamp_utc = timestamp.as_deref().and_then(MssqlExtendedEventObservation::qualified_timestamp);
     let (kind, graphs) = native_kind(event, &fields, timestamp_utc.as_deref())?;
+    let statement = statement(&kind, fields.action("sql_text", "sqlserver")?);
     let client = ActivityClient {
         application: fields.action("client_app_name", "sqlserver")?.map(ClientName::from),
         user: fields.action("username", "sqlserver")?.map(ClientName::from),
@@ -239,22 +235,30 @@ fn parse_event(
         timestamp,
         timestamp_utc,
         event_sequence: fields.action("event_sequence", "package0")?.map(str::to_owned),
+        is_told_elsewhere: false,
         session_id: fields.action("session_id", "sqlserver")?.map(str::to_owned),
         request_id: fields.action("request_id", "sqlserver")?.map(str::to_owned),
         transaction_id: fields.action("transaction_id", "sqlserver")?.map(str::to_owned),
         database_id: fields.action("database_id", "sqlserver")?.map(str::to_owned),
         database: fields.action("database_name", "sqlserver")?.map(str::to_owned),
         client: (client.application.is_some() || client.user.is_some() || client.host.is_some()).then_some(client),
-        statement: fields
-            .action("sql_text", "sqlserver")?
-            .map_or(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }, |sql| {
-                DefinitionPayload::sql_with_grammar(sql, &crate::GRAMMAR)
-            }),
+        statement,
     };
     if !row.is_valid() {
         return Err(NativeLogProblem::NativeShape);
     }
     Ok((row, graphs))
+}
+
+/// The batch that was running. It's left out if nobody can say which parts of it are values.
+fn statement(kind: &MssqlExtendedEventKind, batch: Option<&str>) -> DefinitionPayload {
+    match batch {
+        None => DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+        Some(_) if !kind.is_batch_understood() => {
+            DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotUnderstood }
+        }
+        Some(batch) => DefinitionPayload::sql_with_grammar(batch, &crate::GRAMMAR),
+    }
 }
 
 fn native_kind(
@@ -277,20 +281,22 @@ fn native_kind(
         Some("xml_deadlock_report" | "database_xml_deadlock_report") => {
             let report = fields.data_node("xml_report").ok_or(NativeLogProblem::NativeShape)?;
             for node in report.descendants().filter(|node| node.has_tag_name("deadlock")) {
-                let mut graph = super::deadlocks::parse_deadlock_node(
-                    node,
-                    "supplied-extended-events-xml",
-                    timestamp_utc.map(str::to_owned),
-                )
-                .ok_or(NativeLogProblem::NativeShape)?;
-                super::deadlocks::redact(&mut graph);
-                graphs.push(graph);
+                let at = timestamp_utc.map(str::to_owned);
+                graphs.extend(shared_deadlocks(node, "supplied-extended-events-xml", at)?);
             }
             MssqlExtendedEventKind::DeadlockReport { graphs: graphs.len() as u32 }
         }
         _ => return Err(NativeLogProblem::UnsupportedEvent),
     };
     Ok((kind, graphs))
+}
+
+/// The deadlocks of one report, without the values in their statements.
+fn shared_deadlocks(node: Node<'_, '_>, source: &str, at: Option<String>) -> Parsed<Vec<Deadlock>> {
+    let report = super::deadlocks::parse_deadlock_node(node, source, at).ok_or(NativeLogProblem::NativeShape)?;
+    let mut found = super::deadlocks::separate(report);
+    found.iter_mut().for_each(super::deadlocks::redact);
+    Ok(found)
 }
 
 fn validate_field_sizes(event: Node<'_, '_>, max: usize) -> Parsed<()> {

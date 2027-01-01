@@ -1,8 +1,8 @@
 //! What proves that a read and a database are the ones they were before.
+use super::ordered;
 use super::{
     AzureDatabaseAuthority, LocalDatabaseAuthority, fixture, native_clock, native_datetime, native_guid, native_id,
 };
-use super::{ordered, within};
 use culprit_model::{DatabaseIdentity, EngineId, SharedResourceKind};
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
@@ -118,10 +118,7 @@ fn a_native_time_is_one_the_server_can_have_written() {
 }
 
 #[test]
-fn a_time_belongs_to_a_read_from_its_start_to_its_end() {
+fn a_read_can_end_when_it_starts_but_not_before() {
     let at = fixture::point;
     assert!(ordered(&at(1), &at(1)) && ordered(&at(1), &at(2)) && !ordered(&at(2), &at(1)));
-    assert!(within(&at(1), &at(1), &at(3)) && within(&at(3), &at(1), &at(3)));
-    assert!(!within(&at(0), &at(1), &at(3)) && !within(&at(4), &at(1), &at(3)));
-    assert!(!within(&at(2), &at(3), &at(1)), "a read that ends before it starts");
 }

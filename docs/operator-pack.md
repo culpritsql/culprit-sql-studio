@@ -91,6 +91,12 @@ The two examples are deliberately different:
   it arrived, the labels `SeenFrom` and `ArrivedAt` say both times. The linked dashboard has the cause, the action, and
   since when and until when it went on.
 
+  The alarm ends five minutes after the incident arrived, whether or not the incident is over. If your alerting system
+  says “resolved” then, that is no all-clear. The text of the alarm says so too, and you can turn these messages off at the
+  contact point (“Disable resolved message” in Grafana). `culprit collect notify` says when an incident is over. If a
+  database's incident goes on in the one of its server, its alarm ends too, and the server's incident has an alarm of its
+  own.
+
   Something that was over in a moment, such as a deadlock or a failed job, is an incident too and has no alarm of its own.
   If it is older than 24 hours when it arrives, it raises no alarm. It is in the answers and in the view of the time in
   which it happened. Each deadlock is an incident of its own. If a job fails again within 48 hours, that belongs to the same

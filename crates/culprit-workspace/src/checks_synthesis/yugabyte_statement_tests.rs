@@ -3,7 +3,7 @@
 use super::*;
 use crate::TelemetryRequest;
 use culprit_model::{Severity, derived_diagnosis::DerivedOutputCoverage, finding::Actionability};
-use culprit_pgwire::scripted_server::{Reply, Server};
+use culprit_pgwire::scripted_server::{Product, Reply, Server};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, NativeRecordIdentity, SourceShutdown,
@@ -21,6 +21,8 @@ struct Node {
     plan: &'static str,
 }
 
+/// As the node names itself to a login.
+const VERSION: &str = "15.2-YB-2025.2.0.0-b0";
 const READS_THE_WHOLE_TABLE: &str = r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"invoice_lines","Schema":"public",
     "Alias":"invoice_lines","Startup Cost":0.0,"Total Cost":5000.0,"Plan Rows":10,"Plan Width":8,
     "Storage Filter":"(invoice_id = 7)"}}]"#;
@@ -95,6 +97,7 @@ fn index(
 
 impl Node {
     fn answer(self, sql: &str) -> Reply {
+        let version = format!("PostgreSQL {VERSION}");
         let now = format!("2020-01-01T{}:00.000000Z", self.clock);
         let (calls, busy_ms) = (self.calls.to_string(), self.busy_ms.to_string());
         let scanned = (self.calls * 50_000).to_string();
@@ -105,7 +108,7 @@ impl Node {
         let on_disk = on_disk.map(|counter| (counter, "0"));
         match sql {
             sql if sql.contains("AS compatibility") => row(&[
-                ("version", "PostgreSQL 15.2-YB-2025.2.0.0-b0"),
+                ("version", &version),
                 ("compatibility", "150002"),
                 ("database", "shop"),
                 ("oid", "42"),
@@ -168,7 +171,8 @@ impl Node {
 async fn report(reads: &[(SnapshotDataset, Node)]) -> DerivedDiagnosis {
     let now = Arc::new(Mutex::new(reads[0].1));
     let asked = now.clone();
-    let server = Server::start(move |sql| asked.lock().unwrap().answer(sql)).await;
+    let product = Product { version: VERSION, in_front: None };
+    let server = Server::start_as(product, move |sql, _| asked.lock().unwrap().answer(sql)).await;
     let provider = crate::registry::provider(&ConnectionSpec {
         engine: Some(engine_ids::YUGABYTE),
         host: "127.0.0.1".into(),

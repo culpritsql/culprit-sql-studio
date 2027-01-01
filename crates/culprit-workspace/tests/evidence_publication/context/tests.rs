@@ -6,8 +6,8 @@ use culprit_model::{
     plan::{ActivityClient, DefinitionPayload, digest},
     time::SourceContinuity,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 mod blocking;
@@ -81,7 +81,7 @@ fn focused_source() -> CollectionDescription {
             parent,
             target: baseline.target.clone(),
             source: baseline.source.clone(),
-            epoch,
+            epoch: Some(epoch),
             original_observed_at: at,
             statement_identity: original.statement_identity.clone(),
             original,
@@ -264,7 +264,7 @@ fn automatic_lineage_preserves_approval_identity_without_its_private_scope_or_sq
     let RecipeCostScope::Activity(scope) = &mut intent.qualification.measured_mut().unwrap().scope else { panic!() };
     scope.target = intent.focus.target().clone();
     scope.source = intent.focus.activity_participant().unwrap().source.clone();
-    scope.native_epoch = Some(intent.focus.activity_participant().unwrap().epoch.clone());
+    scope.native_epoch = intent.focus.activity_participant().unwrap().epoch.clone();
     intent.qualification.measured_mut().unwrap().read_metrics.templates[0].statement =
         DefinitionPayload::sql_with_grammar(
             "SELECT private_qualification_query FROM private_cost_observer WHERE label='private-client'",

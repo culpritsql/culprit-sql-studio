@@ -246,6 +246,19 @@ async fn native_errors_and_late_result_errors_drain_ready_before_follow_up_reads
         assert_ne!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
         assert_eq!(reader.query("SELECT 7 AS n", 1).await.unwrap()[0].string("n"), "7");
     }
+    // The server refuses these two before they begin to run.
+    for sql in [
+        "SELECT culprit_has_no_such_function($1::text[])",
+        "SELECT 1 FROM pg_catalog.no_such_table WHERE $1::text[] IS NULL",
+    ] {
+        let error = reader
+            .query_array_rows(sql, culprit_pgwire_host::ArrayParameter::Text(vec!["a".into()]), 1)
+            .await
+            .unwrap_err();
+        assert_ne!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+        assert_eq!(reader.query("SELECT 7 AS n", 1).await.unwrap()[0].string("n"), "7");
+        assert_eq!(reader.connection_generation(), Some(1));
+    }
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 #[tokio::test]

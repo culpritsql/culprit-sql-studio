@@ -57,7 +57,7 @@ async fn owned_boxed_instance_census_preserves_native_member_idle_clients_recent
             "fixture_elapsed_ms":started.elapsed().as_secs_f64()*1000.0,
             "fixture_actor_cap":OWNED_IDLE_SESSIONS,"fixture_actor_identity_queries":OWNED_IDLE_SESSIONS,
             "instance_discovery_including_possible_setup":INSTANCE_DISCOVERY_QUERIES,
-            "production_source_max_queries":MAX_POLL_QUERIES,"production_source_max_rows":500,
+            "production_source_max_queries":MAX_POLL_QUERIES,"production_source_max_rows":culprit_protocol::activity::MOST_SESSIONS,
             "native_cpu_io_cost_qualified":false,"production_admission":"unqualified",
             "limitations":"only actual observed native edition/version accepted;no Azure/MI or active exact-template cancellation qualification"
         }),

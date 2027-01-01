@@ -7,16 +7,18 @@ use culprit_protocol::DiagnosticCaptureRef;
 mod cases;
 pub use cases::{
     CaseStep, LaterRead, WaitingCase, add_later_read, answers_since, cases_to_compare, closed_case, compared,
-    discard_later_read, follow_cases, is_owed, next_later_read,
+    discard_later_read, follow_cases, is_open_case, is_owed, next_later_read,
 };
 mod checkpoint;
 pub use checkpoint::{CheckpointPage, checkpoint_keys, checkpoint_page, replace_checkpoint, saved_checkpoint};
 mod history;
 mod hours;
+mod one_target;
 pub(in crate::outbox) mod retirement;
 mod seen_waits;
 pub use history::*;
 pub use hours::*;
+pub use one_target::{OtherPart, WatchedPart, other_parts, save_answer, save_part};
 pub use retirement::*;
 pub use seen_waits::{save_seen_waits, seen_waits_for, seen_waits_in};
 mod inputs;
@@ -99,4 +101,5 @@ CREATE INDEX diagnostic_cases_of ON diagnostic_cases(controller_key);
 CREATE TABLE diagnostic_later_reads(number INTEGER PRIMARY KEY AUTOINCREMENT,observation_id TEXT NOT NULL UNIQUE,controller_key TEXT NOT NULL,added_at INTEGER NOT NULL);
 CREATE TABLE diagnostic_seen_waits(controller_key TEXT NOT NULL,hour INTEGER NOT NULL,waited_for TEXT NOT NULL,longest INTEGER NOT NULL,page TEXT NOT NULL,PRIMARY KEY(controller_key,hour,waited_for));
 CREATE INDEX diagnostic_later_reads_of ON diagnostic_later_reads(controller_key,number);
+CREATE TABLE diagnostic_parts(server TEXT NOT NULL,database TEXT NOT NULL,read TEXT NOT NULL,controller_key TEXT NOT NULL,answers_until INTEGER NOT NULL,PRIMARY KEY(server,database,read));
 ";

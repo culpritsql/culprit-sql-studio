@@ -1,5 +1,7 @@
 use crate::deadlock_history::reads::database::read_with_parser;
-use crate::deadlock_history::reads::native::Event;
+use crate::deadlock_history::reads::native::{self, Event};
+use crate::event_files::played::at;
+use crate::reads::{Answers, CUSTOMER_VALUE};
 use crate::row::{NativeRow, Val, replace};
 use culprit_model::Result;
 
@@ -8,10 +10,9 @@ pub async fn read<R: crate::session::SqlServerSession>(
     database: &str,
     from: &str,
     until: &str,
-    limit: usize,
-    newest_first: bool,
 ) -> Result<Vec<Event>> {
-    read_with_parser(io, database, from, until, limit, newest_first).await.map_err(|failure| failure.error)
+    let window = (at(from), at(until));
+    read_with_parser(io, database, window).await.map(|(newest, _)| newest.events).map_err(|failure| failure.error)
 }
 
 pub fn configuration() -> NativeRow {
@@ -50,7 +51,32 @@ pub fn target_xml(xml: &str) -> NativeRow {
         ("target_bytes", Val::Int(xml.encode_utf16().count() as i64 * 2)),
         ("target_xml", Val::Text(xml.into())),
         ("execution_count", Val::Int(0)),
+        ("counted_at", Val::Text("2020-01-01T07:00:00Z".into())),
         ("dropped_event_count", Val::Int(0)),
         ("dropped_buffer_count", Val::Int(0)),
     ])
+}
+
+/// A deadlock half a minute before the recording's clock.
+pub fn recorded_event() -> String {
+    event(1)
+        .replace("2020-01-01T06:00:30.1533333Z", "2020-01-01T05:59:30.1533333Z")
+        .replace("private-deadlock-canary", CUSTOMER_VALUE)
+}
+
+/// A ring with one deadlock.
+pub fn recorded() -> Answers {
+    let server = NativeRow::of(&[
+        ("edition", Val::Int(5)),
+        ("db", Val::Text("shop".into())),
+        ("observed_at", Val::Text("2020-01-01T06:00:00Z".into())),
+    ]);
+    vec![
+        (&[native::SERVER], vec![server]),
+        (&["AS session_key"], vec![configuration()]),
+        (
+            &["AS target_xml"],
+            vec![replace(&target(&[recorded_event()]), &[("counted_at", Val::Text("2020-01-01T06:00:00Z".into()))])],
+        ),
+    ]
 }

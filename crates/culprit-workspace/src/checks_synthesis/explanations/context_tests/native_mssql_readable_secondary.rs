@@ -303,7 +303,7 @@ fn build_recovery_answer(
     else {
         panic!()
     };
-    Ok((answer, obs.clone(), (**point).clone()))
+    Ok((answer, obs.clone(), point.0.clone()))
 }
 
 fn resolve_episode(
@@ -326,7 +326,7 @@ fn resolve_episode(
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: episode.scope.target.clone(),
         input: episode.latest.capture_ref(),
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![episode.clone()],

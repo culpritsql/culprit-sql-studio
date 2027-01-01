@@ -512,31 +512,61 @@ async fn positive_native_unpartitioned_rows_keep_no_synthetic_group_and_own_the_
 }
 
 #[tokio::test]
-async fn denied_metadata_or_unknown_required_native_layout_stops_before_interval_or_body_work() {
-    for edition in [3, 8] {
-        for changes in [
-            vec![("metadata_visibility", Val::Int(0))],
-            vec![("metadata_visibility", Val::Null)],
-            vec![("replicas", Val::Null)],
-        ] {
-            let mut replies = description(edition, true);
-            let Ok(rows) = &mut replies[4] else { panic!() };
-            rows[0] = replace(&rows[0], &changes);
-            let mut reader =
-                history_reader(FakeRead::new(replies), CollectionBudget::default(), "fixture.invalid".into(), 1433)
-                    .unwrap();
-            assert!(reader.observe().await.is_err());
-            assert_eq!(reader.query_count(), 5);
-            assert!(
-                reader
-                    .read
-                    .session()
-                    .calls
-                    .iter()
-                    .all(|call| !call.sql.contains("FROM sys.query_store_runtime_stats_interval"))
-            );
-            assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+async fn a_login_that_sees_no_definitions_gets_the_history_with_the_numbers_of_the_procedures() {
+    for (edition, visible) in [3, 8].into_iter().flat_map(|edition| [Val::Int(0), Val::Null].map(|no| (edition, no))) {
+        let mut replies =
+            complete_replies(edition, true, vec![identified_runtime(7, 1_000)], vec![identified_wait(7, 7)]);
+        for row in replies.iter_mut().filter_map(|reply| reply.as_mut().ok()).flatten() {
+            for (name, value) in [("metadata_visibility", visible.clone()), ("object_id", Val::Int(12))] {
+                if row.columns().any(|(column, _)| column == name) {
+                    *row = replace(row, &[(name, value)]);
+                }
+            }
         }
+        let mut reader =
+            history_reader(FakeRead::new(replies), CollectionBudget::default(), "fixture.invalid".into(), 1433)
+                .unwrap();
+        let original = reader.observe().await.unwrap();
+        assert!(!original.settings.object_names);
+        let records = drain(&mut reader).await;
+        let [
+            HistoryRow::Fragment { .. },
+            HistoryRow::Fragment { .. },
+            HistoryRow::Definition(StoredDefinition::Query(query)),
+            HistoryRow::Definition(StoredDefinition::Plan(_)),
+        ] = records.as_slice()
+        else {
+            panic!("the counters, the waits, the query and the plan")
+        };
+        assert!(query.sql.is_available());
+        assert_eq!(query.context["object_lookup"], "SELECT OBJECT_NAME(12)".into());
+        assert!(!query.context.contains_key("object_name"));
+        let completed = reader.recheck().await.unwrap().complete_membership().unwrap().unwrap();
+        assert_eq!(completed.settings.native_properties()["object_names_visible"], "false");
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_required_native_layout_stops_before_interval_or_body_work() {
+    for edition in [3, 8] {
+        let mut replies = description(edition, true);
+        let Ok(rows) = &mut replies[4] else { panic!() };
+        rows[0] = replace(&rows[0], &[("replicas", Val::Null)]);
+        let mut reader =
+            history_reader(FakeRead::new(replies), CollectionBudget::default(), "fixture.invalid".into(), 1433)
+                .unwrap();
+        assert!(reader.observe().await.is_err());
+        assert_eq!(reader.query_count(), 5);
+        assert!(
+            reader
+                .read
+                .session()
+                .calls
+                .iter()
+                .all(|call| !call.sql.contains("FROM sys.query_store_runtime_stats_interval"))
+        );
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
 

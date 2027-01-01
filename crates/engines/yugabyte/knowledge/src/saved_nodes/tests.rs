@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    capture_dataset::YugabyteCaptureDataset,
     docdb::{NodeId, NodeResourceRow},
     evidence::{project_resources, unavailable_node},
     operational::decode_node_resource_counters,
@@ -14,7 +15,6 @@ use culprit_protocol::{
     own_rows::test_support::SavedRead,
 };
 use culprit_yugabyte_portable::reports::MemoryLimit;
-use std::convert::Infallible;
 
 type Fact = YugabyteFact<()>;
 
@@ -59,10 +59,10 @@ fn read(row: &NodeResourceRow) -> (NodeResource, Saved) {
     (node, Saved(ObservedSourceId::new(YB_SERVERS_METRICS_SOURCE), counters))
 }
 
-type Capture<'a> = SavedCapture<'a, Fact, SavedRead<Infallible>, Saved>;
+type Capture<'a> = SavedCapture<'a, Fact, SavedRead<YugabyteCaptureDataset>, Saved>;
 
 fn captured<Said>(rows: &[Saved], reads: Vec<StateSourceCoverage>, ask: impl FnOnce(&Capture<'_>) -> Said) -> Said {
-    let source = SavedRead::<Infallible> {
+    let source = SavedRead::<YugabyteCaptureDataset> {
         target: DatabaseIdentity::server(crate::ID, "shop", "yb.example.test", 5433, None).into(),
         partition: SourcePartition::Target,
         source: crate::evidence::ysql_operational_source(NODE),

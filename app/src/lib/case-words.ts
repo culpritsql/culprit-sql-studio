@@ -37,10 +37,13 @@ import type { RecordedShare } from "../gen/RecordedShare";
 import type { ResponsiblePart } from "../gen/ResponsiblePart";
 import type { TransactionWaitOwner } from "../gen/TransactionWaitOwner";
 import type { WaitClass } from "../gen/WaitClass";
+import type { StorageWork } from "../gen/StorageWork";
 import type { WorkMeasure } from "../gen/WorkMeasure";
+import type { UnplacedAnswer } from "../gen/UnplacedAnswer";
 import { nativeTextPreview } from "../components/NativeObservationFields";
 import { bytes, count, duration, percent } from "./format";
 import { key, t } from "./i18n";
+import { howToFindTheName } from "./request-code";
 
 // The same messages as in the command line and the tools (`culprit_checks::case::words`). Nothing is decided here: every
 // kind of the saved case has its sentence, and a new kind doesn't compile without one.
@@ -55,6 +58,7 @@ const ROLE: Record<DerivedParticipantRole, string> = {
   "head-blocker": key("view.case.role.head_blocker"),
   "last-known-blocker": key("view.case.role.last_known_blocker"),
   holder: key("view.case.role.holder"),
+  retainer: key("view.case.role.retainer"),
   contributor: key("view.case.role.contributor"),
   context: key("view.case.role.context"),
 };
@@ -115,7 +119,7 @@ const ANSWERED: Record<AnsweredStatementKind, string> = {
   current: STATEMENT.current,
   previous: STATEMENT.previous,
 };
-const SUPPORT: Record<Exclude<DerivedStatementSupport["kind"], "in-last-request">, string> = {
+const SUPPORT: Record<Exclude<DerivedStatementSupport["kind"], "in-last-request" | "used-storage">, string> = {
   "writes-blocked-object": key("view.case.support.writes_blocked_object"),
   "own-transaction": key("view.case.support.own_transaction"),
   "in-request": key("view.case.support.in_request"),
@@ -128,10 +132,16 @@ const SUPPORT: Record<Exclude<DerivedStatementSupport["kind"], "in-last-request"
   "measured-work": key("view.case.support.measured_work"),
   "found-by-check": key("view.case.support.found_by_check"),
 };
+const USED_STORAGE: Record<StorageWork, { words: string; amount: (value: number) => string }> = {
+  "pages-read": { words: key("view.case.support.read_from_storage"), amount: count },
+  "log-bytes": { words: key("view.case.support.wrote_to_log"), amount: bytes },
+};
 const PROOF: Record<Exclude<DerivedStatementProof["kind"], "statement-transaction">, string> = {
   "measured-work": key("view.case.proof.measured_work"),
   "running-task": key("view.case.proof.running_task"),
   "statement-reservation": key("view.case.proof.statement_reservation"),
+  "whole-transaction": key("view.case.proof.whole_transaction"),
+  "asked-for-it": key("view.case.proof.asked_for_it"),
 };
 const LOCK: Record<DerivedLockBasis, string> = {
   "server-listed": key("view.case.proof.listed_lock"),
@@ -164,6 +174,9 @@ const PART: Record<DerivedPartKind, string> = {
   "schema-change": key("view.case.part.schema_change"),
   maintenance: key("view.case.part.maintenance"),
   "service-limit": key("view.case.part.service_limit"),
+  application: key("view.case.part.application"),
+  login: key("view.case.part.login"),
+  member: key("view.case.part.member"),
 };
 
 // The branches of the message for the whole, as `culprit_checks::work_share` chooses them.
@@ -272,7 +285,9 @@ function shareWords({
   ];
 }
 
-export const participantName = ({ actor }: DerivedParticipant): string => actorName(actor);
+/** The server's log can have one run with who asked for it, and still no session. */
+export const participantName = ({ actor, client }: DerivedParticipant): string =>
+  actor == null && client != null ? t("view.case.who.recorded_run") : actorName(actor);
 
 function actorName(actor: DerivedParticipant["actor"]): string {
   switch (actor?.kind) {
@@ -324,11 +339,14 @@ function unseenWords(why: NonNullable<DerivedParticipant["unseen"]>): string {
 }
 
 /** If it did something else at another time, each part has its time. */
-export function partInCase({ roles, unseen }: DerivedParticipant): string {
+export function partInCase({ roles, sightings, unseen }: DerivedParticipant): string {
+  const held = sightings.flatMap((seen) => seen.held ?? []);
+  const isOnlyNear = held.length > 0 && held.every((part) => part.kind === "on-affected-object");
   const parts = (Object.keys(ROLE) as DerivedParticipantRole[]).flatMap((role) => {
     const times = roles.filter((at) => at.roles.includes(role)).map((at) => at.when);
     if (times.length === 0) return [];
-    return times.length < roles.length ? [t(ROLE[role]), seenAt(times)] : [t(ROLE[role])];
+    const said = t(role === "contributor" && isOnlyNear ? "view.case.role.at_affected_object" : ROLE[role]);
+    return times.length < roles.length ? [said, seenAt(times)] : [said];
   });
   return [...parts, ...(unseen ? [unseenWords(unseen)] : [])].join(" ");
 }
@@ -358,7 +376,7 @@ export function sightingWords(seen: DerivedSighting): string {
   for (const resource of seen.wait?.resources ?? []) {
     words.push(t("view.case.seen.resource", { resource: name(resource.native.id) }));
   }
-  const held = seen.held && seen.held.kind !== "not-measured" ? seen.held.data : null;
+  const held = seen.held && "data" in seen.held ? seen.held.data : null;
   if (held) words.push(partHeld(held));
   if (seen.held?.kind === "concluded") words.push(t("view.case.held.likely"));
   const reserved = Number(seen.reserved_memory_bytes ?? 0);
@@ -377,6 +395,11 @@ export function sightingWords(seen: DerivedSighting): string {
 
 function supportWords(reason: DerivedStatementSupport): string {
   if (reason.kind === "in-last-request") return t(LAST_REQUEST[reason.basis]);
+  if (reason.kind === "used-storage") {
+    const { work, own, listed } = reason.used;
+    const { words, amount } = USED_STORAGE[work];
+    return t(words, { own: amount(own), listed: amount(listed) });
+  }
   return t(SUPPORT[reason.kind], reason.kind === "seen-on-object" ? { at: reason.observed_at } : {});
 }
 
@@ -460,8 +483,16 @@ export function historyWords(found: DerivedHistoryMatch): string {
     case "recorded": {
       const { members, omitted } = found.family;
       const n = members.length + (omitted?.members ?? 0), plans = members.flatMap((member) => member.plans);
-      const all = t("view.case.history.recorded", { n, count: count(n), queries: listed(members.map((member) => member.query)) });
-      return plans.length === 0 ? all : `${all} ${t("view.case.history.plans", { plans: plans.map((plan) => name(plan.plan_id)).join(", ") })}`;
+      const words = [t("view.case.history.recorded", { n, count: count(n), queries: listed(members.map((member) => member.query)) })];
+      const objects = [...new Set(members.flatMap(({ object }) => object ?? []))].sort();
+      if (objects.length > 0) words.push(t("view.case.history.objects", { objects: objects.map(name).join(", ") }));
+      // It names one of them, because the same right shows the others.
+      const hidden = members.find((member) => member.object_lookup !== null);
+      if (hidden?.object_lookup) {
+        words.push(t("check.work_share.caveat.unnamed_object", { id: name(hidden.query.query_id) }), howToFindTheName(hidden.object_lookup));
+      }
+      if (plans.length > 0) words.push(t("view.case.history.plans", { plans: plans.map((plan) => name(plan.plan_id)).join(", ") }));
+      return words.join(" ");
     }
   }
 }
@@ -490,8 +521,11 @@ function refusalWords(refusal: Extract<DerivedUnproven, { kind: "refused" }>["re
   switch (refusal.kind) {
     case "unapproved-release":
       return t("collection.read_refused.release", { found: name(refusal.found), approved: refusal.approved.map(name).join(", ") });
-    case "missing-right":
-      return t("collection.read_refused.right", { right: refusal.rights.map(name).join(", ") });
+    case "missing-right": {
+      const right = refusal.rights.map(name).join(", ");
+      if (refusal.every_read_asks === undefined) return t("collection.read_refused.right", { right });
+      return t("collection.read_refused.every_read", { view: name(refusal.every_read_asks), right });
+    }
     case "switched-off": {
       const setting = name(refusal.setting);
       if (refusal.switch_on === null) return t("collection.read_refused.switched_off", { setting });
@@ -499,9 +533,32 @@ function refusalWords(refusal: Extract<DerivedUnproven, { kind: "refused" }>["re
       const { words, at_once, configuration } = refusal.switch_on;
       return t(words, { setting, configuration: name(configuration), ...(at_once === null ? {} : { at_once: name(at_once) }) });
     }
-    case "read-only":
-      return t("collection.read_refused.read_only");
+    case "not-offered":
+      // The engine that has the read knows where the answer is on such a server.
+      return t(refusal.elsewhere ?? "collection.read_refused.not_offered");
+    case "hidden-server":
+      return hiddenServerWords(refusal.answer);
+    case "unproven-run": {
+      const { answers, asks_again } = refusal;
+      const right = refusal.right === null ? null : name(refusal.right);
+      if (asks_again) {
+        return right === null
+          ? t("collection.read_refused.unproven_run")
+          : t("collection.read_refused.unproven_run_right", { right });
+      }
+      return right === null
+        ? t("collection.read_refused.never_proven_run", { answers })
+        : t("collection.read_refused.never_proven_run_right", { answers, right });
+    }
+    case "only-on-primary":
+      return t(refusal.words);
   }
+}
+
+function hiddenServerWords(answer: UnplacedAnswer): string {
+  const missing = name(answer.missing);
+  if (answer.product === undefined) return t("collection.unplaced.value", { missing });
+  return t("collection.unplaced.product", { product: name(answer.product), missing });
 }
 
 function stopWords(stop: Extract<DerivedUnproven, { kind: "read-stopped" }>["stop"]): string {
@@ -520,6 +577,8 @@ function stopWords(stop: Extract<DerivedUnproven, { kind: "read-stopped" }>["sto
       return t("collection.admission_expired");
     case "no-connection":
       return t("collection.no_connection");
+    case "after-slow-part":
+      return t("collection.after_slow_part");
     default:
       return t("collection.source_stopped");
   }
@@ -585,8 +644,10 @@ function resourceWords(wait: DerivedSharedWait, args: { n: number; count: string
 }
 
 export function partWords(part: ResponsiblePart, participants: DerivedParticipants): string {
-  const words = [t(PART[part.kind], { name: name(part.name) })];
+  const isLikely = part.proof.kind === "likely";
+  const words = [t(isLikely ? "view.case.part.likely" : PART[part.kind], { kind: part.kind, name: name(part.name) })];
   if (part.value != null) words.push(t("view.case.part.value", { value: name(part.value) }));
+  if (part.reached != null) words.push(t("view.case.part.used", { used: name(part.reached) }));
   if (part.object != null) words.push(t("view.case.part.object", { object: name(part.object) }));
   switch (part.proof.kind) {
     case "engine-reported":
@@ -597,6 +658,9 @@ export function partWords(part: ResponsiblePart, participants: DerivedParticipan
       break;
     case "found-by-check":
       words.push(t("view.case.part.found_by_check"));
+      break;
+    case "listed":
+      words.push(t("view.case.part.listed", { at: part.proof.at }));
       break;
     case "ran-as-participant":
       words.push(t("view.case.part.ran_as", { who: nameOf(part.proof.participant, participants) }));

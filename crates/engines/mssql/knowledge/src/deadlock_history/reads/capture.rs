@@ -1,20 +1,21 @@
 //! Read a bounded retained-event window and verify its original owner before publication.
-use super::{ConfiguredDatabaseSession, continued::Limits, native, native::Covered, system_health};
+use super::{ConfiguredDatabaseSession, native, native::Covered, system_health};
 use crate::{
     activity::profile::ActivityReadApproval,
-    database_identity::profile,
+    database_identity::{azure::AzureDatabase, profile},
     deadlock_history::DeadlockHistoryHeader,
+    reads::DeclaredRecipe,
     resources::reads::{admission::admit_resources, instance_admission::admit_instance_resources},
     row::{integer, invalid_data, text},
     session::{ReadError, SqlServerSession},
 };
 use culprit_model::{
-    OriginalDigest, Result, SharedResourceKind,
+    OriginalDigest, Result, SharedResourceKind, parse_utc_instant,
     time::{ObservationBounds, canonical_time},
 };
 use culprit_protocol::{
     CollectionBudget, CollectionReadFields, CollectionStop, CollectionSubject, CollectionTarget, DeadlockEvent,
-    EventHistoryDescription, NativeReadContext, SourcePartition, SourceShutdown, TelemetryStream,
+    EventHistoryDescription, EventWindow, NativeReadContext, SourcePartition, SourceShutdown, TelemetryStream,
     text_query::ReadBinding,
 };
 use std::sync::Arc;
@@ -24,7 +25,8 @@ const ENVELOPE_ALLOWANCE: usize = 4096;
 
 pub struct EventRequest {
     subject: CollectionSubject,
-    bounds: (chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>),
+    /// On the clock of whoever asks.
+    bounds: EventWindow,
     after: Option<String>,
     budget: CollectionBudget,
 }
@@ -74,6 +76,8 @@ pub struct EventRead<R> {
     record_size: fn(&DeadlockEvent) -> Result<usize>,
     initial_at: Option<String>,
     description: Option<DeadlockHistoryHeader>,
+    /// What it looks at, on the server's clock.
+    window: Option<EventWindow>,
     owner: Option<EventOwner>,
     /// What was read, so that a second read can tell whether it's still there unchanged.
     proofs: Option<Vec<OriginalDigest>>,
@@ -83,7 +87,7 @@ pub struct EventRead<R> {
     offset: usize,
 }
 enum EventOwner {
-    Database { physical: String, session: Option<ConfiguredDatabaseSession> },
+    Database { owner: AzureDatabase, session: Option<ConfiguredDatabaseSession> },
     Instance { instance: Box<crate::instance::Context>, target: system_health::ConfiguredTarget },
 }
 
@@ -105,6 +109,7 @@ impl<R: SqlServerSession> EventRead<R> {
             record_size,
             initial_at: None,
             description: None,
+            window: None,
             owner: None,
             proofs: None,
             refused: None,
@@ -121,6 +126,7 @@ impl<R: SqlServerSession> EventRead<R> {
     fn retire_observation(&mut self) {
         self.initial_at = None;
         self.description = None;
+        self.window = None;
         self.owner = None;
         self.proofs = None;
         self.refused = None;
@@ -168,24 +174,23 @@ impl<R: SqlServerSession> EventRead<R> {
     }
 
     async fn read_native(&mut self) -> Result<Covered> {
-        let (from, until) = self.request.bounds;
+        let window = self.window.ok_or_else(invalid_data)?;
         let deadlocks = self.request.budget.max_snapshot_rows as usize;
         let covered = match self.owner.as_mut().ok_or_else(invalid_data)? {
-            EventOwner::Database { physical, session: Some(session) } => {
+            EventOwner::Database { owner, session: Some(session) } => {
                 admit_resources(&mut self.io).await.map_err(ReadError::into_error)?;
                 session
-                    .events(&mut self.io, physical, &from.to_rfc3339(), &until.to_rfc3339())
+                    .events(&mut self.io, owner.physical()?, window, self.request.after.as_deref(), deadlocks)
                     .await
                     .map_err(|failure| failure.error)?
             }
             EventOwner::Database { session: None, .. } => Covered::default(),
             EventOwner::Instance { instance, target } => {
                 admit_instance_resources(&mut self.io).await.map_err(ReadError::into_error)?;
-                // Half of the read's bytes, so that its other answers have room too.
-                let limits = Limits { deadlocks, bytes: self.request.budget.total_bytes / 2 };
+                let room = system_health::room(&self.request.budget);
                 let epoch = target.capture_epoch(instance)?;
                 let after = self.request.after.as_deref();
-                target.new_events(&mut self.io, &epoch, after, self.request.bounds, limits).await?
+                target.new_events(&mut self.io, &epoch, after, window, room).await?
             }
         };
         if covered.events.len() > deadlocks {
@@ -236,36 +241,21 @@ impl<R: SqlServerSession> EventRead<R> {
         let (target, partition, initial_from, at, unavailable_error, owner) = match &self.request.subject {
             CollectionSubject::ConfiguredConnection { .. } => return Err(invalid_data()),
             CollectionSubject::Database => {
-                profile::ensure_supported(&mut self.io).await?;
+                profile::ensure_offered(&mut self.io, super::database::DatabaseDeadlocks::RECIPE.editions).await?;
                 self.check_platform(5, 12)?;
-                let (database, physical) = profile::identity(&mut self.io, &self.host, self.port).await?;
+                let owner = AzureDatabase::read(&mut self.io, &self.host, self.port).await?;
                 let at = self
-                    .database_clock(&database.database)
+                    .database_clock(&owner.database().database)
                     .await?
                     .ok_or_else(|| CollectionStop::SourceChanged.error())?;
-                let target: CollectionTarget = database.into();
+                let context = owner.read_context(&at, &at)?;
                 if let Some(profile) = self.profile() {
-                    profile.bind_native(
-                        &NativeReadContext {
-                            target: target.clone(),
-                            partition: SourcePartition::Target,
-                            observed_from: at.clone(),
-                            observed_until: at.clone(),
-                            database_writable: Some(true),
-                        },
-                        self.io.connection_generation(),
-                    )?;
+                    profile.bind_server(&context, owner.unplaced().as_ref(), self.io.connection_generation())?;
                 }
+                let NativeReadContext { target, partition, .. } = context;
                 let session = ConfiguredDatabaseSession::probe(&mut self.io).await?;
                 let unavailable_error = session.is_none().then_some(culprit_model::ErrorCode::Unsupported);
-                (
-                    target,
-                    SourcePartition::Target,
-                    at.clone(),
-                    at,
-                    unavailable_error,
-                    EventOwner::Database { physical, session },
-                )
+                (target, partition, at.clone(), at, unavailable_error, EventOwner::Database { owner, session })
             }
             CollectionSubject::Shared { .. } => {
                 let (instance, initial_at) = crate::instance::read(&mut self.io).await?;
@@ -311,7 +301,10 @@ impl<R: SqlServerSession> EventRead<R> {
                 )
             }
         };
-        let (from, until) = self.request.bounds;
+        let now = parse_utc_instant(&at).map_err(|_| invalid_data())?;
+        let goes_on = self.request.after.is_some();
+        let window = EventHistoryDescription::window_on_the_servers_clock(self.request.bounds, goes_on, now);
+        let (from, until) = window.ok_or_else(invalid_data)?;
         let mut value = DeadlockHistoryHeader {
             partition,
             target,
@@ -328,6 +321,7 @@ impl<R: SqlServerSession> EventRead<R> {
         };
         self.initial_at = Some(initial_from);
         self.owner = Some(owner);
+        self.window = Some((from, until));
         self.refused = self.load(&mut value.history).await.err();
         self.description = Some(value.clone());
         Ok(value)
@@ -352,32 +346,24 @@ impl<R: SqlServerSession> EventRead<R> {
             profile.check_connection(self.io.connection_generation())?;
         }
         let database_owner = match self.owner.as_ref().ok_or_else(invalid_data)? {
-            EventOwner::Database { physical, session } => Some((physical.clone(), session.is_some())),
+            EventOwner::Database { owner, session } => Some((owner.clone(), session.is_some())),
             EventOwner::Instance { .. } => None,
         };
         if let Some((expected, configured)) = database_owner {
-            let (database, physical) = profile::identity(&mut self.io, &self.host, self.port).await?;
-            if expected != physical
-                || self.description.as_ref().is_none_or(|description| description.target.database() != Some(&database))
-            {
+            if expected != expected.recheck(&mut self.io, &self.host, self.port).await? {
                 return Ok(false);
             }
             if let Some(profile) = self.profile().cloned() {
-                let Some(final_at) = self.database_clock(&database.database).await? else { return Ok(false) };
+                let Some(final_at) = self.database_clock(&expected.database().database).await? else {
+                    return Ok(false);
+                };
                 let initial_at = self.initial_at.as_ref().ok_or_else(invalid_data)?;
                 if ObservationBounds::new(initial_at, &final_at).is_none() {
                     return Ok(false);
                 }
-                profile.verify_final(
-                    &NativeReadContext {
-                        target: database.clone().into(),
-                        partition: SourcePartition::Target,
-                        observed_from: initial_at.clone(),
-                        observed_until: final_at,
-                        database_writable: Some(true),
-                    },
-                    self.io.connection_generation(),
-                )?;
+                let context = expected.read_context(initial_at, &final_at)?;
+                let hidden = expected.unplaced();
+                profile.verify_server(&context, hidden.as_ref(), self.io.connection_generation())?;
             }
             if !configured {
                 let current_session = ConfiguredDatabaseSession::probe(&mut self.io).await?;

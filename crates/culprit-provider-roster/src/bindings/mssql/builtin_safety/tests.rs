@@ -1,11 +1,11 @@
 use super::*;
 use culprit_core::telemetry::{RecipeAdmission, RecipeSelector, TelemetryCollection};
 use culprit_model::plan::digest;
-use culprit_mssql::activity::profile::supports_builtin_census;
 
 #[test]
 fn only_bounded_dmv_and_catalog_metadata_readers_are_source_validated_and_page_headers_stay_unqualified() {
     let recipes = super::super::declaration().recipes;
+    let builtin = builtin_safety_ids();
     let policies = recipes
         .iter()
         .filter_map(|recipe| match &recipe.admission {
@@ -13,17 +13,11 @@ fn only_bounded_dmv_and_catalog_metadata_readers_are_source_validated_and_page_h
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert_eq!(policies.len(), BUILTIN_SAFETY_IDS.len());
+    assert_eq!(policies.len(), builtin.len());
     for (recipe, policy) in policies {
         assert!(recipe.is_valid());
         assert!(verify(policy).unwrap());
-        assert!(BUILTIN_SAFETY_IDS.contains(&recipe.id.as_str()), "{}", recipe.id);
-        for (edition, major) in [(3, 16), (2, 16), (5, 12), (8, 12), (8, 16)] {
-            assert!(supports_builtin_census(edition, major));
-        }
-        for (edition, major) in [(3, 15), (3, 17), (1, 16), (5, 11)] {
-            assert!(!supports_builtin_census(edition, major));
-        }
+        assert!(builtin.contains(recipe.id.as_str()), "{}", recipe.id);
         for fault in ["template", "component", "budget", "selector", "version", "recipe"] {
             let mut changed = policy.as_ref().clone();
             match fault {
@@ -44,7 +38,7 @@ fn only_bounded_dmv_and_catalog_metadata_readers_are_source_validated_and_page_h
     assert!(
         recipes
             .iter()
-            .filter(|recipe| !BUILTIN_SAFETY_IDS.contains(&recipe.id.as_str()))
+            .filter(|recipe| !builtin.contains(recipe.id.as_str()))
             .all(|recipe| matches!(recipe.admission, RecipeAdmission::Unqualified))
     );
 }

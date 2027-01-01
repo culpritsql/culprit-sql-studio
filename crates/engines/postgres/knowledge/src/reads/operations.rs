@@ -1,5 +1,6 @@
 //! Operational failures and allocation limits from the current database's catalogs and statistics.
 use crate::maintenance::FreezeAge;
+use crate::reads::native;
 use crate::scan::ScanOperations;
 use crate::scan_counters::*;
 use crate::scan_sources as sources;
@@ -51,13 +52,16 @@ pub async fn collect(client: &mut impl QueryRead, version: u32, database: &str) 
         );
     }
     if version >= 100_000 {
-        let result = query(client, &crate::catalog_scan::sequence_query(None)).await.and_then(|rows| {
-            rows.iter().map(crate::reads::native::sequences::decode).collect::<culprit_model::Result<Vec<_>>>()
-        });
-        if let Some(rows) = coverage.read_rows(&sources::SEQUENCE_CAPACITY, result) {
-            operations
-                .sequences
-                .extend(rows.iter().filter_map(|row| crate::catalog_scan::project_sequence(&row.catalog.properties)));
+        let (read, lacks) = match native::sequences::read(client, version, native::sequences::OF_A_SCAN).await {
+            Ok((rows, lacks)) => (Ok(rows), lacks),
+            Err(error) => (Err(error), None),
+        };
+        if let Some(rows) = coverage.read_rows(&sources::SEQUENCE_CAPACITY, read) {
+            if let Some(part) = lacks {
+                coverage.lacks(&sources::SEQUENCE_CAPACITY, rows.len(), part);
+            }
+            let properties = rows.iter().map(|row| &row.catalog.properties);
+            operations.sequences.extend(properties.filter_map(crate::catalog_scan::project_sequence));
         }
     } else {
         coverage.not_applicable(

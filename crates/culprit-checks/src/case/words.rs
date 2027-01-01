@@ -2,6 +2,7 @@
 //! print these. The app has the same messages.
 use super::looks::waiters;
 use crate::{blocking::transaction_name, work_share::kind};
+use culprit_check_kit::presentation::statement::how_to_find_the_name;
 use culprit_model::{
     ClientName, Counter, LocalizedText, NativeQueryIdentity, Unit,
     derived_diagnosis::{
@@ -14,7 +15,7 @@ use culprit_model::{
     message,
     workload::{
         family::{StatementFamily, WorkExtent},
-        share::RecordedShare,
+        share::{RecordedShare, StorageWork},
     },
 };
 use culprit_protocol::{
@@ -25,13 +26,14 @@ use culprit_protocol::{
         DerivedCase, DerivedClaim, DerivedConfidence, DerivedImpact, DerivedWaiting, ListedMember,
         participants::{
             DerivedActor, DerivedHistoryMatch, DerivedHolding, DerivedInnerLock, DerivedNarrowing, DerivedPartProof,
-            DerivedParticipant, DerivedParticipantStatement as Statement, DerivedParticipants, DerivedRelation,
-            DerivedSharedWait, DerivedSighting, DerivedSmallHolders, DerivedStatement, DerivedStatementIdentity,
-            DerivedStatementProof, DerivedStatementSupport, DerivedUnproven, DerivedWaitBlocker, DerivedWaitEdge,
-            DerivedWhen, HeldAmount, HeldUnit, ResponsiblePart,
+            DerivedParticipant, DerivedParticipantStatement as Statement, DerivedParticipants, DerivedReason,
+            DerivedRelation, DerivedSharedWait, DerivedSighting, DerivedSmallHolders, DerivedStatement,
+            DerivedStatementIdentity, DerivedStatementProof, DerivedStatementSupport, DerivedUnproven,
+            DerivedWaitBlocker, DerivedWaitEdge, DerivedWhen, HeldAmount, HeldUnit, ResponsiblePart,
         },
     },
 };
+use std::collections::BTreeSet;
 
 fn duration(elapsed: Counter) -> MessageValue {
     MessageValue::Duration(elapsed.get() as f64)
@@ -160,8 +162,13 @@ pub(super) fn contributed(sessions: usize, is_likely: bool) -> Message {
     }
 }
 
+/// Each of these sessions was at work on the object that the trouble is about, and one was enough for it.
+pub(super) fn one_contributed(sessions: usize) -> Message {
+    message!("view.case.status.one_contributed", count = sessions)
+}
+
 /// Those who waited for each other. Nobody is the head of a ring, so the sentence is about all of them.
-pub(super) fn ring(members: &[&DerivedParticipant], when: &DerivedWhen, who: Message) -> Message {
+pub(super) fn ring(members: &[&DerivedParticipant], when: &DerivedWhen, who: MessageValue) -> Message {
     let waited_with = |known: &Statement| match known {
         Statement::InRing { statement, relations } => {
             statement.is_known() && relations.iter().any(|ring| ring.when.is_same(when))
@@ -174,6 +181,11 @@ pub(super) fn ring(members: &[&DerivedParticipant], when: &DerivedWhen, who: Mes
     } else {
         message!("view.case.headline.ring_of_sessions", n = n, count = count, who = who)
     }
+}
+
+/// A server can report several deadlocks at once, and the sentence is only about the first one.
+pub(super) fn with_other_rings(said: Message) -> Message {
+    Message::append_paragraph(said, message!("view.case.headline.ring.others"))
 }
 
 /// What a list says of one of them, before the SQL if there is any.
@@ -194,7 +206,11 @@ pub fn more_in_ring(more: u32) -> Option<Message> {
 
 /// What a participant is called.
 pub fn who(participant: &DerivedParticipant) -> Message {
-    called(participant.actor.as_ref())
+    match (&participant.actor, &participant.client) {
+        // The server's log has this one run, with who asked for it.
+        (None, Some(_)) => message!("view.case.who.recorded_run"),
+        (actor, _) => called(actor.as_ref()),
+    }
 }
 
 fn called(actor: Option<&DerivedActor>) -> Message {
@@ -243,7 +259,8 @@ fn seen_at<'w>(times: impl IntoIterator<Item = &'w DerivedWhen>) -> Message {
 pub fn part_in_case(participant: &DerivedParticipant) -> Vec<Message> {
     let mut roles: Vec<Message> = Vec::new();
     for role in participant.all_roles() {
-        roles.push(role_message(role));
+        let is_only_near = role == Role::Contributor && participant.was_only_at_affected_object();
+        roles.push(if is_only_near { message!("view.case.role.at_affected_object") } else { role_message(role) });
         let times: Vec<_> = participant.roles.iter().filter(|at| at.roles.contains(&role)).map(|at| &at.when).collect();
         if times.len() < participant.roles.len() {
             roles.push(seen_at(times));
@@ -297,6 +314,7 @@ fn role_message(role: Role) -> Message {
         Role::HeadBlocker => message!("view.case.role.head_blocker"),
         Role::LastKnownBlocker => message!("view.case.role.last_known_blocker"),
         Role::Holder => message!("view.case.role.holder"),
+        Role::Retainer => message!("view.case.role.retainer"),
         Role::Contributor => message!("view.case.role.contributor"),
         Role::Context => message!("view.case.role.context"),
     }
@@ -528,7 +546,25 @@ fn support_message(support: &DerivedStatementSupport) -> Message {
         DerivedStatementSupport::OwnPlan => message!("view.case.support.own_plan"),
         DerivedStatementSupport::MeasuredWork => message!("view.case.support.measured_work"),
         DerivedStatementSupport::FoundByCheck => message!("view.case.support.found_by_check"),
+        DerivedStatementSupport::UsedStorage { used } => match used.work {
+            StorageWork::PagesRead => message!(
+                "view.case.support.read_from_storage",
+                own = MessageValue::Count(used.own),
+                listed = MessageValue::Count(used.listed)
+            ),
+            StorageWork::LogBytes => message!(
+                "view.case.support.wrote_to_log",
+                own = MessageValue::Bytes(used.own),
+                listed = MessageValue::Bytes(used.listed)
+            ),
+        },
     }
+}
+
+/// Whether all that is known about it is how much it needed of something that others needed too.
+pub(super) fn is_only_an_amount(known: &Statement) -> bool {
+    let is_amount = |reason: &DerivedReason| matches!(reason.why, DerivedStatementSupport::UsedStorage { .. });
+    matches!(known, Statement::Supported { support, .. } if support.iter().all(is_amount))
 }
 
 fn proof_message(proof: &DerivedStatementProof) -> Message {
@@ -536,6 +572,8 @@ fn proof_message(proof: &DerivedStatementProof) -> Message {
         DerivedStatementProof::MeasuredWork => message!("view.case.proof.measured_work"),
         DerivedStatementProof::RunningTask => message!("view.case.proof.running_task"),
         DerivedStatementProof::StatementReservation => message!("view.case.proof.statement_reservation"),
+        DerivedStatementProof::WholeTransaction => message!("view.case.proof.whole_transaction"),
+        DerivedStatementProof::AskedForIt => message!("view.case.proof.asked_for_it"),
         DerivedStatementProof::StatementTransaction { basis: DerivedLockBasis::ServerListed } => {
             message!("view.case.proof.listed_lock")
         }
@@ -579,16 +617,28 @@ fn more_queries(omitted: u32) -> Option<Message> {
     (omitted > 0).then(|| message!("view.case.history.more", n = omitted, count = omitted))
 }
 
-/// Each of its queries with the plans that it had.
+/// Says that a query is in a procedure whose name the login may not see, and how to see it. It names one of them, because
+/// the same right shows the others.
+pub(crate) fn unnamed_object(family: &StatementFamily) -> Option<Message> {
+    let (query, lookup) =
+        family.members.iter().find_map(|member| Some((&member.query, member.object_lookup.as_ref()?)))?;
+    let unnamed = message!("check.work_share.caveat.unnamed_object", id = MessageValue::name(&query.query_id));
+    Some(Message::paragraph(vec![unnamed, how_to_find_the_name(lookup)]))
+}
+
+/// Each of its queries, the procedures that have it and the plans that it had.
 fn recorded_as(family: &StatementFamily) -> Vec<Message> {
     let named: Vec<_> = family.members.iter().map(|member| member.query.query_id.clone()).collect();
     let queries = family.members.len() + family.omitted.as_ref().map_or(0, |rest| rest.members as usize);
     let all =
         message!("view.case.history.recorded", n = queries, count = queries, queries = MessageValue::names(&named));
+    let objects: BTreeSet<_> = family.members.iter().filter_map(|member| member.object.clone()).collect();
+    let objects = (!objects.is_empty())
+        .then(|| message!("view.case.history.objects", objects = MessageValue::names(&Vec::from_iter(objects))));
     let plans: Vec<_> =
         family.members.iter().flat_map(|member| &member.plans).map(|plan| plan.plan_id.clone()).collect();
     let plans = (!plans.is_empty()).then(|| message!("view.case.history.plans", plans = MessageValue::names(&plans)));
-    std::iter::once(all).chain(plans).collect()
+    [Some(all), objects, unnamed_object(family), plans].into_iter().flatten().collect()
 }
 
 /// The few statements that come into question, and for which times that is known.
@@ -770,18 +820,36 @@ pub fn shared_wait(wait: &DerivedSharedWait) -> Message {
 pub fn responsible_part(part: &ResponsiblePart, case: &DerivedParticipants) -> Vec<Message> {
     let name = MessageValue::name(part.name());
     let mut words = vec![match part.kind() {
+        kind if part.is_only_likely() => {
+            let kind = match kind {
+                DerivedPartKind::Login => "login",
+                DerivedPartKind::Application => "application",
+                DerivedPartKind::Setting => "setting",
+                _ => "other",
+            };
+            message!("view.case.part.likely", kind = MessageValue::keyword(kind), name = name)
+        }
         DerivedPartKind::Job => message!("view.case.part.job", name = name),
         DerivedPartKind::Setting => message!("view.case.part.setting", name = name),
         DerivedPartKind::SchemaChange => message!("view.case.part.schema_change", name = name),
         DerivedPartKind::Maintenance => message!("view.case.part.maintenance", name = name),
         DerivedPartKind::ServiceLimit => message!("view.case.part.service_limit", name = name),
+        DerivedPartKind::Application => message!("view.case.part.application", name = name),
+        DerivedPartKind::Login => message!("view.case.part.login", name = name),
+        DerivedPartKind::Member => message!("view.case.part.member", name = name),
     }];
     words.extend(part.value().map(|value| message!("view.case.part.value", value = MessageValue::name(value))));
+    words.extend(part.used().map(|used| message!("view.case.part.used", used = MessageValue::name(used))));
     words.extend(part.object().map(|object| message!("view.case.part.object", object = MessageValue::name(object))));
     words.push(match part.proof() {
+        // The first sentence says it.
+        DerivedPartProof::Likely => return words,
         DerivedPartProof::EngineReported => message!("view.case.part.engine_reported"),
         DerivedPartProof::ReachedLimit => message!("view.case.part.reached_limit"),
         DerivedPartProof::FoundByCheck => message!("view.case.part.found_by_check"),
+        DerivedPartProof::Listed { at } => {
+            message!("view.case.part.listed", at = MessageValue::Timestamp(at.clone()))
+        }
         DerivedPartProof::RanAsParticipant { participant, .. } => {
             let worker = case.get(participant).map_or_else(|| Message::from(participant.as_str()), who);
             message!("view.case.part.ran_as", who = worker)

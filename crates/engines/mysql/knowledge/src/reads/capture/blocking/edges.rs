@@ -25,6 +25,8 @@ pub(super) struct Roster {
     cut_short: bool,
     /// The threads whose own statement said which lock they wait for.
     by_name: BTreeSet<u64>,
+    /// So many transactions are in front too and have no edge here.
+    left_out: u64,
 }
 /// What the server can say about who has a metadata lock.
 #[derive(Clone, Copy)]
@@ -68,6 +70,7 @@ impl Roster {
         self.unnamed |= answer.unnamed;
         self.has_row_wait |= answer.has_row_wait;
         self.gap = self.gap.or(answer.gap);
+        self.left_out += answer.left_out;
         let proofs = selected::proofs(&answer.edges.iter().map(Edge::front).collect::<Vec<_>>());
         for (mut edge, proof) in answer.edges.into_iter().zip(proofs) {
             if !asked.contains(&edge.waiter_thread) {
@@ -120,6 +123,9 @@ impl Roster {
     pub fn gap(&self) -> Option<ListGap> {
         self.gap
     }
+    pub fn left_out(&self) -> u64 {
+        self.left_out
+    }
     /// Whether one of the edges has somebody with the lock, and not only somebody whose request comes first.
     pub fn names_a_holder(&self) -> bool {
         self.edges.iter().any(|edge| !edge.owner_waits_for_a_row)
@@ -149,6 +155,7 @@ pub(super) async fn read<R: QueryRead>(
         unnamed: false,
         has_row_wait: false,
         gap: None,
+        left_out: 0,
     };
     roster.add(selected::rows(reader, meta, root, limit).await?, &[thread])?;
     if record.is_list {

@@ -1,27 +1,35 @@
 //! Explicit database-local Operational families over the original held acquisition and final authority.
 //! Native SQL, decoders, pressure admission and per-family outcomes remain with their existing owners.
-use super::{point, subject};
+use super::{point, reads::InstanceOperational, subject};
+use crate::activity::reads::held::memory::CurrentRequestMemory;
 use crate::cleanup::capture::CleanupRow;
 use crate::operations::current::{OperationalBatch, OperationalPopulation};
+use crate::operations::queues::QueueKind;
 use crate::operations::reads as native;
-use crate::operations::reads::cleanup::CleanupFamily;
+use crate::operations::reads::cleanup::{Cleanup, CleanupFamily};
 use crate::operations::storage::OperationalRows;
+use crate::reads::DeclaredRecipe;
 use crate::resources::space::StoragePopulation;
 use crate::row::invalid_data;
+use crate::suspect_pages::SuspectPages;
 use culprit_model::native_counters::{CounterNature, CounterUnit};
 use culprit_model::resources::FileScope;
 use culprit_model::{MeasurementScope, Result};
 use culprit_protocol::CollectionStop;
 
 impl point::Family {
-    pub fn allowed_locally(self) -> bool {
-        matches!(
-            self,
-            point::Family::Operation(native::Kind::Log | native::Kind::Filegroups)
-                | point::Family::FileIo
-                | point::Family::Cleanup(CleanupFamily::Tempdb)
-                | point::Family::Cleanup(CleanupFamily::Persistent)
-        )
+    /// Which read has a source that the read of one database on a server of its own doesn't ask for. The whole server
+    /// shares the queues, so to ask for them in each database would only repeat the answer. `None` if it asks for the source.
+    pub fn read_elsewhere(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Operation(native::Kind::SuspectPages) => SuspectPages::RECIPE.id.name(),
+            Self::Queue(QueueKind::MemoryGrants) => CurrentRequestMemory::RECIPE.id.name(),
+            Self::Queue(QueueKind::WorkerTasks | QueueKind::CompilationRequests) => {
+                InstanceOperational::RECIPE.id.name()
+            }
+            Self::Cleanup(CleanupFamily::Horizon) => Cleanup::RECIPE.id.name(),
+            _ => return None,
+        })
     }
 }
 pub(super) fn validate(
@@ -30,7 +38,7 @@ pub(super) fn validate(
     result: &Result<Option<OperationalBatch>>,
 ) -> Result<()> {
     let subject::Identity::LocalDatabase(owner) = owner else { return Err(invalid_data()) };
-    if !family.allowed_locally() {
+    if family.read_elsewhere().is_some() {
         return Err(invalid_data());
     }
     let Ok(Some(batch)) = result else { return Ok(()) };
@@ -51,6 +59,10 @@ pub(super) fn validate(
         (point::Family::Operation(native::Kind::Log), OperationalPopulation::Storage(rows)) => {
             let OperationalRows::Spaces(rows) = rows.as_ref() else { return Err(invalid_data()) };
             rows.iter().all(|row| same_space(row, StoragePopulation::DatabaseTransactionLog))
+        }
+        // The names of a sequence don't include its database. It's the one of the connection, which is checked around the read.
+        (point::Family::Operation(native::Kind::Sequences), OperationalPopulation::Storage(rows)) => {
+            matches!(rows.as_ref(), OperationalRows::Sequences { .. })
         }
         (point::Family::FileIo, OperationalPopulation::Files(files)) => files.iter().all(|file| {
             file.scope == FileScope::Database

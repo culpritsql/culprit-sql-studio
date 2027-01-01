@@ -1,5 +1,5 @@
 use culprit_model::plan::{ContributionInput, PlanCurrentTypeSchemaView, PlanPageServerIoView, PlanView};
-use culprit_model::{Metric, Result, catalog_key, format, t};
+use culprit_model::{Metric, Result, catalog_key, error::SourceRefusal, format, i18n::Message, message, t};
 
 use super::{
     MssqlCurrentTableType, MssqlCurrentTypeIndex, MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus, MssqlPlanFacts,
@@ -105,7 +105,14 @@ fn explain_schema(schema: &MssqlCurrentTypeSchema) -> Option<PlanCurrentTypeSche
             count = format::count(schema.types.len() as f64),
             at = &schema.observed_at
         ),
-        MssqlCurrentTypeSchemaStatus::Restricted => t!("view.plan_type_schema.restricted"),
+        MssqlCurrentTypeSchemaStatus::Restricted => {
+            let right = |right: &String| {
+                SourceRefusal::MissingRight { rights: vec![right.clone()], every_read_asks: None }.message()
+            };
+            let mut words = vec![message!("view.plan_type_schema.restricted")];
+            words.extend(schema.missing_right.as_ref().map(right));
+            Message::paragraph(words).render()
+        }
         MssqlCurrentTypeSchemaStatus::NotCollected => t!("view.plan_type_schema.not_collected"),
         MssqlCurrentTypeSchemaStatus::Oversized => t!("view.plan_type_schema.oversized"),
         MssqlCurrentTypeSchemaStatus::Changed => t!("view.plan_type_schema.changed"),
@@ -145,3 +152,6 @@ fn metric(io: &PlanPageServerIo, metric: PlanPageServerMetric, key: culprit_mode
         io.value(metric).map_or_else(|| t!("view.plan_page_server_io.unknown"), |value| format::digits(value.into())),
     )
 }
+
+#[cfg(test)]
+mod tests;

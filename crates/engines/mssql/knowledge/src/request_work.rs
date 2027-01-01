@@ -17,8 +17,9 @@ mod identity;
 pub use identity::{
     StatementLocator, decode_statement_identity, matches_identity, mssql_code_phase, mssql_module, mssql_module_around,
     mssql_module_of_handle, mssql_request_code, mssql_request_code_identity, mssql_request_statement_identity,
-    mssql_text_identity, name_lookup,
+    mssql_text_identity, name_lookup, object_lookup,
 };
+pub(crate) use identity::{names_a_statement, own_object_lookup, works_there};
 mod run_key;
 pub(crate) use run_key::run_keys;
 
@@ -61,6 +62,32 @@ pub(crate) fn no_finished_run() -> Message {
     message!("view.current_request_work.mssql.no_finished_run")
 }
 
+impl original::MssqlRunsMissing {
+    /// Beside a plan that nothing is compared with.
+    pub(crate) fn of_a_plan(&self) -> Vec<Message> {
+        match self {
+            Self::Refused { refusal } => vec![message!("view.statement_plans.runs_hidden"), refusal.message()],
+            Self::NotInTime { limit_ms } => vec![message!(
+                "view.statement_plans.runs_not_in_time",
+                limit = MessageValue::Duration(f64::from(*limit_ms))
+            )],
+        }
+    }
+
+    /// Beside a request at work.
+    pub(crate) fn words(&self) -> Vec<Message> {
+        match self {
+            Self::Refused { refusal } => {
+                vec![message!("view.current_request_work.mssql.runs_hidden"), refusal.message()]
+            }
+            Self::NotInTime { limit_ms } => vec![message!(
+                "view.current_request_work.mssql.runs_not_in_time",
+                limit = MessageValue::Duration(f64::from(*limit_ms))
+            )],
+        }
+    }
+}
+
 impl culprit_check_kit::request_work::ExplainRequestWork for original::MssqlCurrentRequestWorkObservation {
     fn explain_request_work(&self) -> RequestWorkDetails {
         let work = &self.work;
@@ -94,6 +121,7 @@ impl culprit_check_kit::request_work::ExplainRequestWork for original::MssqlCurr
                 ),
             ]),
             original::MssqlCurrentRequestPlan::NoFinishedRun { .. } => words.push(no_finished_run()),
+            original::MssqlCurrentRequestPlan::RunsUnknown { missing, .. } => words.extend(missing.words()),
             original::MssqlCurrentRequestPlan::Unavailable { reason } => words.push(message!(
                 "view.current_request_work.mssql.plan_unavailable",
                 reason = MessageValue::keyword(match reason {
@@ -209,6 +237,7 @@ mod tests {
             statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
             work: Box::new(original::MssqlCurrentRequestWork {
                 native_database_id: 5,
+                database_writable: None,
                 checked_until: "2026-11-13T10:00:01Z".into(),
                 elapsed_ms,
                 cpu_ms,

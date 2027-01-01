@@ -27,6 +27,7 @@ mod given_up;
 mod long_runs;
 #[cfg(feature = "analytical-delivery")]
 mod lower_limits;
+mod opened_apart;
 mod original_groups;
 mod page_originals;
 mod page_writers;
@@ -193,7 +194,7 @@ fn update(input: &DiagnosticInput, episodes: Vec<DiagnosticEpisode>, step: &str)
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             target: input.source.target.clone(),
             input: input.parent.clone(),
-            watch: None,
+            watches: Default::default(),
             ended: vec![],
             recorded: vec![],
             episodes: episodes.into_iter().filter(DiagnosticEpisode::retained_in_checkpoint).collect(),
@@ -348,7 +349,7 @@ fn a_partial_or_empty_later_population_cannot_silently_drop_old_episodes() {
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             target: partial.source.target.clone(),
             input: partial.parent.clone(),
-            watch: None,
+            watches: Default::default(),
             ended: vec![],
             recorded: vec![],
             episodes: vec![],
@@ -726,7 +727,7 @@ fn a_large_checkpoint_is_packed_as_bounded_complete_parts_instead_of_one_oversiz
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: input.source.target.clone(),
         input: input.parent,
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![],

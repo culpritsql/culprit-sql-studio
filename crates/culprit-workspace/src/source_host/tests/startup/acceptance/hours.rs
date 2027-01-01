@@ -71,15 +71,9 @@ async fn a_statement_with_several_ids_is_the_first_answer_with_its_share_of_seve
     }
 }
 
-/// The first of the hours is about to end. The collector works at the end of each one and rests in between, because an
-/// idle collector takes most of the time that such a test needs. Nobody waits in any of them, so it misses nothing.
 async fn after_seven_hours(server: Server) -> Collector {
     let collector = Collector::new(vec![server]).await;
-    let start = tokio::time::Instant::now();
-    for hour in 0..7 {
-        tokio::time::sleep_until(start + Duration::from_secs(hour * 3_600)).await;
-        works(&collector, UNTIL_THE_HOUR_IS_READ).await;
-    }
+    works_at_the_end_of(&collector, 7).await;
     collector
 }
 

@@ -13,11 +13,16 @@ use culprit_model::{
 };
 use culprit_mssql_knowledge::capture_recipes::CaptureRead;
 #[cfg(test)]
-use culprit_mssql_knowledge::database_identity::profile;
+use culprit_mssql_knowledge::database_identity::azure::AzureDatabase;
 use culprit_mssql_knowledge::deadlock_history::{
     DeadlockHistoryHeader,
-    reads::capture::{EventRead, EventRequest},
+    reads::{
+        capture::{EventRead, EventRequest},
+        database::DatabaseDeadlocks,
+        system_health::SystemHealthDeadlocks,
+    },
 };
+use culprit_mssql_knowledge::reads::DeclaredRecipe;
 use culprit_protocol::{
     CollectionBudget, CollectionReadFields, CollectionSubject, DeadlockEvent, SourceShutdown, TelemetryStream,
 };
@@ -28,10 +33,10 @@ use std::sync::Arc;
 type EventPage = CollectionReadFields<DeadlockEvent, String>;
 
 pub fn shared_budget(requested: &CollectionBudget) -> CollectionBudget {
-    crate::capture_budgets::bind(culprit_mssql_knowledge::capture_recipes::limits::SHARED_DEADLOCKS, requested)
+    crate::capture_budgets::bind(SystemHealthDeadlocks::RECIPE.limit, requested)
 }
 pub fn database_budget(requested: &CollectionBudget) -> CollectionBudget {
-    crate::capture_budgets::bind(culprit_mssql_knowledge::capture_recipes::limits::DATABASE_DEADLOCKS, requested)
+    crate::capture_budgets::bind(DatabaseDeadlocks::RECIPE.limit, requested)
 }
 pub struct DeadlockSelection(EventRequest);
 impl DeadlockSelection {
@@ -193,13 +198,9 @@ fn fixture_after<R: NativeRead>(
 pub(super) mod tests {
     use super::*;
     use crate::resources::test_support::{FakeRead, replace};
-    use crate::telemetry::{
-        held::tests::{Captured, budget as declared_budget},
-        history_tests::declared::captured,
-        scripted_profile,
-    };
+
     use crate::value::{Rec, Val};
-    use culprit_mssql_knowledge::capture_recipes::CaptureRead;
+
     use culprit_mssql_knowledge::resources::reads::history::fixture::latest_row;
     const FROM: &str = "2020-01-01T06:00:00Z";
     const UNTIL: &str = "2020-01-01T06:01:00Z";
@@ -255,27 +256,6 @@ pub(super) mod tests {
             Ok(vec![pressure()]),
             Ok(verified),
         ]
-    }
-    /// The ring of a database's own event session, read with the approval that looks at the load first.
-    pub(in crate::telemetry) async fn database(read: &CaptureRead) -> Captured {
-        use culprit_mssql_knowledge::deadlock_history::reads::database::fixture::target;
-        let mut owner = culprit_model::DatabaseIdentity::server(culprit_mssql_knowledge::ID, "db", "host", 1433, None);
-        owner.incarnation = Some("logical".into());
-        let approval = scripted_profile::builtin(owner.into(), SourcePartition::Target, Some(true), || true);
-        let events = target(&[event(1)]);
-        let mut replies = ring_script(events.clone(), vec![events]);
-        // An approved recheck asks for the time after it has proved who owns the ring.
-        replies.insert(7, Ok(vec![server()]));
-        let io = FakeRead::new(replies).with_generation(1).with_binding(approval.guard().clone());
-        let subject = CollectionSubject::Database;
-        let budget = declared_budget(read);
-        let mut source =
-            fixture_with_approval(io, &subject, FROM, UNTIL, &budget, "host".into(), 1433, Some(approval)).unwrap();
-        source.observe().await.unwrap();
-        source.read_page(TelemetryStream::DeadlockEvents, None).await.unwrap();
-        assert!(source.recheck().await.unwrap());
-        assert_eq!(source.close().await, SourceShutdown::Quiescent);
-        captured(read, "a database", &source.read.session().calls)
     }
     /// While a server is too busy, one deadlock poll a minute asks whether that is over. The same goes for a database whose
     /// log is full.
@@ -379,8 +359,12 @@ pub(super) mod tests {
             .unwrap();
             let header = source.observe().await.unwrap();
             assert!(!header.history.history_complete);
-            let left = Some("2020-01-01T06:00:30.153333300Z");
-            assert_eq!(header.history.retained_from.as_deref(), left, "the ring overwrote what happened before it");
+            let whole_window = Some("2020-01-01T06:01:00+00:00");
+            assert_eq!(
+                header.history.retained_from.as_deref(),
+                whole_window,
+                "nobody knows when the session dropped one"
+            );
             let EventPage::Page { records, .. } =
                 source.read_page(TelemetryStream::DeadlockEvents, None).await.unwrap()
             else {
@@ -485,6 +469,61 @@ pub(super) mod tests {
         }
     }
 
+    /// It is 06:02 on the server. Somebody can ask up to this moment. A collector whose clock is ahead asks for a time that is
+    /// still to come there, even if it's only by a few milliseconds, and one whose clock is behind goes on from the place of
+    /// its last read.
+    #[tokio::test]
+    async fn a_server_with_another_clock_gives_its_deadlocks_at_once() {
+        for (from, until, after, covered) in [
+            (
+                "2020-01-01T06:01:00Z",
+                "2020-01-01T06:02:00Z",
+                None,
+                ("2020-01-01T06:01:00+00:00", "2020-01-01T06:02:00+00:00"),
+            ),
+            (
+                "2020-01-01T06:01:00Z",
+                "2020-01-01T06:02:00.005Z",
+                None,
+                ("2020-01-01T06:01:00+00:00", "2020-01-01T06:01:50+00:00"),
+            ),
+            (
+                "2020-01-01T06:01:11Z",
+                "2020-01-01T06:02:11Z",
+                None,
+                ("2020-01-01T06:01:11+00:00", "2020-01-01T06:01:50+00:00"),
+            ),
+            (
+                "2020-01-01T06:50:00Z",
+                "2020-01-01T07:00:00Z",
+                None,
+                ("2020-01-01T05:51:50+00:00", "2020-01-01T06:01:50+00:00"),
+            ),
+            (
+                "2020-01-01T05:20:00Z",
+                "2020-01-01T05:21:00Z",
+                Some("{}"),
+                ("2020-01-01T05:20:00+00:00", "2020-01-01T06:01:50+00:00"),
+            ),
+        ] {
+            let late = event(1).replace("06:00:30.1533333Z", "06:01:40Z");
+            let io = replies(vec![late.clone()], vec![late]);
+            let mut source = fixture_after(io, &CollectionSubject::Database, from, until, after, &budget()).unwrap();
+            let history = source.observe().await.unwrap().history;
+            assert!(history.is_valid(), "until {until}");
+            assert_eq!((history.from.as_str(), history.until.as_str()), covered);
+            let EventPage::Page { records, .. } =
+                source.read_page(TelemetryStream::DeadlockEvents, None).await.unwrap()
+            else {
+                panic!("a page")
+            };
+            let [record] = records.as_slice() else { panic!("the deadlock of 06:01:40") };
+            assert!(history.accepts(&record.at));
+            assert!(source.recheck().await.unwrap());
+            assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        }
+    }
+
     #[tokio::test]
     async fn late_or_changed_events_prevent_complete_observation_commit() {
         let mut source = fixture(
@@ -515,9 +554,17 @@ pub(super) mod tests {
             1433,
         )
         .unwrap();
-        source.observe().await.unwrap();
-        let error = source.read_page(TelemetryStream::DeadlockEvents, None).await.err().unwrap();
-        assert_eq!(CollectionStop::from_error(&error), CollectionStop::RowLimit);
+        let history = source.observe().await.unwrap().history;
+        // Both happened in the same moment. No window can tell them apart, so the next one begins behind both.
+        let behind_both = Some("2020-01-01T06:00:30.153333400+00:00");
+        assert_eq!((history.retained_from.as_deref(), history.read_until.as_deref()), (behind_both, behind_both));
+        assert!(!history.history_complete);
+        let EventPage::Page { records, next_cursor } =
+            source.read_page(TelemetryStream::DeadlockEvents, None).await.unwrap()
+        else {
+            panic!("the first one has room")
+        };
+        assert_eq!((records.len(), next_cursor), (1, None));
     }
 
     #[tokio::test]
@@ -538,7 +585,7 @@ pub(super) mod tests {
     ) -> (CollectionBudget, ActivityApproval) {
         let bounded = database_budget(&budget());
         let mut original = FakeRead::new(vec![Ok(vec![identity()])]);
-        let (database, _) = profile::identity(&mut original, "host", 1433).await.unwrap();
+        let database = AzureDatabase::read(&mut original, "host", 1433).await.unwrap().database().clone();
         let approval =
             crate::telemetry::scripted_profile::builtin(database.into(), SourcePartition::Target, Some(true), active);
         (bounded, approval)

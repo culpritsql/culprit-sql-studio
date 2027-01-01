@@ -12,8 +12,8 @@ use culprit_protocol::{
 };
 
 impl DiagnosticEpisode {
-    /// One fast question per case. A retained answer keeps its SQL while the more
-    /// expensive question can still ask about missing statements, locks and names.
+    /// The question who has the lock also brings the SQL of everybody in the chain, even after the wait. So the lookup of
+    /// that SQL alone is for a server that hasn't answered the other one, because it may not or because it took too long.
     pub(super) fn needs_blocking_statements(&self) -> bool {
         matches!(self.signal, DiagnosticSignal::LockWait { .. })
             && !self.has_every_text
@@ -22,7 +22,9 @@ impl DiagnosticEpisode {
     }
 
     pub fn matches_blocking_focus(&self, focus: &ActivityRequestFocus) -> bool {
-        self.matches_request_origin(focus) && self.signal.asks_about_those_involved() && self.waits_like(focus)
+        self.matches_request_origin(focus)
+            && (self.signal.asks_about_those_involved() && self.waits_like(focus)
+                || self.has_its_statement_from_a_chain())
     }
 
     /// Whether this request waits for what the incident is about.
@@ -68,7 +70,7 @@ impl DiagnosticEpisode {
         original: &ActivityObservation,
         reference: &DiagnosticEvidenceRef,
     ) -> Result<DiagnosticFocusPlan> {
-        if !self.owes_primary_analysis() || !self.signal.asks_about_those_involved() {
+        if !self.signal.asks_about_those_involved() {
             return Ok(DiagnosticFocusPlan::NotRequired);
         }
         // The server only counted those who wait, so there is nobody to ask about.

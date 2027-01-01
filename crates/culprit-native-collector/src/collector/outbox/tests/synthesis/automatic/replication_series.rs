@@ -20,7 +20,7 @@ fn without_an_incident(input: &DiagnosticInput) -> DiagnosticUpdate {
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             target: input.controller_target().unwrap().clone(),
             input: input.parent.clone(),
-            watch: None,
+            watches: Default::default(),
             episodes: vec![],
             ended: vec![],
             recorded: vec![],

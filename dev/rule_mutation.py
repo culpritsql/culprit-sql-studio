@@ -14,7 +14,6 @@ import argparse
 from collections import Counter, namedtuple
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, suppress
-import hashlib
 import json
 import os
 import queue
@@ -30,7 +29,8 @@ import traceback
 from pathlib import Path
 from typing import NamedTuple
 
-from boundary_rust import mask_tokens
+from boundary_rust import mask_tokens, production_views
+from budgets import compiled
 from shared_check_trial import BUILT, workplace
 from signature_probes import run_child
 
@@ -40,9 +40,9 @@ SURVIVORS = "dev/rule_mutation.toml"
 OWNERS = ("crates/culprit-checks", "crates/culprit-check-kit", "crates/culprit-plans", "crates/engines/*/knowledge",
           "crates/engines/*/portable", "crates/culprit-model", "crates/culprit-protocol", "crates/culprit-evidence",
           "crates/culprit-synthesis", "crates/culprit-core", "crates/culprit-pgwire-host")
-# One change in Core takes about two minutes, because it joins every engine. So the check that fails only asks for this
-# many of its changed rules, always the same ones, and names the others. `--package` picks from all of them.
-SAMPLED = {"culprit-core": 5}
+# One change in Core takes a minute or two, because it joins every engine. So guards.yml asks for its rules on another machine,
+# with `--package` and a list of their own. A run that names no package leaves them to that one.
+ON_THEIR_OWN = ("culprit-core",)
 # Every other package, by the reason why its rules aren't tried. A new package has to be in one of the two lists.
 LEFT_OUT = {
     "It is built on Core, so one change takes even longer there. Only its own tests cover what it hides.": (
@@ -64,11 +64,10 @@ LEFT_OUT = {
 }
 FLIPS = ((" >= ", " < "), (" <= ", " > "), (" > ", " <= "), (" < ", " >= "), (" == ", " != "), (" != ", " == "),
          (" && ", " || "), (" || ", " && "), (".is_some()", ".is_none()"), (".is_none()", ".is_some()"))
+# Without an operand before it, `||` begins a closure.
+NO_OPERAND = re.compile(r"(?:[(\[{,:;=|]|=>|\b(?:move|return))\s*$")
 CONSTANT = re.compile(r"\s*(?:pub(?:\([a-z]+\))? )?const \w+: (?:f64|u32|u64|i64|usize) = ([\d_]+(?:\.[\d_]+)?)")
 NOT_A_RULE = ("//", "#", "use ", "where", "impl", "assert", "debug_assert")
-TESTS_BEGIN = re.compile(r"^\s*#\[cfg\((?:all\()?test\b")
-TEST_MODULE = re.compile(r"^(?:pub(?:\([a-z]+\))? )?mod \w+ \{$")
-ITEM_ENDS = re.compile(r"^(?:\}|[^\s#/].*[;}]$)")
 
 AT_ONCE = 4  # CI has so many cores.
 COPIES = [f"copy-{number}/tree" for number in range(AT_ONCE)]
@@ -129,15 +128,10 @@ class Change(NamedTuple):
 
 
 def changes(path, source, lines=None):
-    """Every rule change to try in a file, or only those on the given line numbers."""
-    in_test_item = False
+    """Every rule change to try in a file, or only those on the given line numbers. What only tests compile has none."""
+    source = production_views(source).raw
+    uncommented = mask_tokens(source).split("\n")
     for number, (text, code) in enumerate(zip(source.split("\n"), mask_tokens(source, literals=True).split("\n")), 1):
-        if in_test_item or (TESTS_BEGIN.match(code) and not code.startswith(" ")):
-            if TEST_MODULE.match(code):
-                return
-            # A test-only declaration or function may come before the rules, so only skip as far as it goes.
-            in_test_item = not (ITEM_ENDS.match(text) and code.rstrip().endswith((";", "}")))
-            continue
         if (lines is not None and number not in lines) or not code.strip() or code.strip().startswith(NOT_A_RULE):
             continue
         if constant := CONSTANT.match(code):
@@ -148,7 +142,8 @@ def changes(path, source, lines=None):
         for old, new in FLIPS:
             start = code.find(old)
             while start >= 0:
-                yield Change(path, number, start, old, new, text.strip())
+                if old != " || " or not NO_OPERAND.search("\n".join([*uncommented[:number - 1], uncommented[number - 1][:start]])):
+                    yield Change(path, number, start, old, new, text.strip())
                 start = code.find(old, start + 1)
 
 
@@ -159,15 +154,9 @@ def name_once(rules):
     return {change: name for change, name in zip(rules, names) if counts[name] == 1}
 
 
-def fixed_sample(package, rules):
-    """The changed rules to ask for, and the others. A rule's place doesn't depend on what else changed."""
-    ranked = sorted(rules, key=lambda change: hashlib.sha256(change.rule.encode()).digest())
-    asked = set(ranked[:SAMPLED.get(package, len(rules))])
-    return [change for change in rules if change in asked], [change for change in rules if change not in asked]
-
-
 def is_test(path):
-    return "/tests/" in path or path.endswith(("tests.rs", "/fixture.rs", "/fixtures.rs")) or "/test_" in path
+    """Whether only tests compile a file. The `mod` lines that lead to it say so, not its name."""
+    return path not in compiled(ROOT)
 
 
 def git(*args):
@@ -239,7 +228,9 @@ def build(tree, package, seconds, again=True):
                                 "CARGO_INCREMENTAL": "0", "CARGO_PROFILE_DEV_DEBUG": "0"}
     done = run_child(command, cwd=tree, env=environment, timeout=seconds)
     if done.returncode:
-        sys.exit(f"{done.stderr[-4000:]}\n{package}: its own tests must compile before they can judge a change.")
+        # The compiler says what is wrong before its own call, which can fill a screen.
+        said = done.stderr[re.search(r"^error|\Z", done.stderr, re.M).start():][:4000] or done.stderr[-4000:]
+        sys.exit(f"{said}\n{package}: its own tests must compile before they can judge a change.")
     # Cargo shows the call as a shell would take it: first the variables that it sets, then the compiler.
     call, = re.findall(r"^ +Running `(.* --test .*)`$", done.stderr, re.M)
     words = shlex.split(call)
@@ -368,6 +359,14 @@ def silence(source, named):
     return edited, pairs
 
 
+def unexplained(verdicts, listed):
+    """What is wrong with the answers, each with whether a test noticed its silence. The list says why nobody can."""
+    gone = f"a test notices it now, or Core doesn't ask for it any more. Take it out of {SURVIVORS}."
+    return [*(f"{answer}: no test in {CORE} notices when this engine stops answering."
+              for answer, noticed in verdicts.items() if not noticed and answer not in listed),
+            *(f"{answer}: {gone}" for answer in listed if verdicts.get(answer, True))]
+
+
 def check_answers(tree):
     """Whether an engine could stop answering one of Core's questions without a test of Core that notices."""
     pairs = []
@@ -396,10 +395,11 @@ def check_answers(tree):
         verdicts = dict(zip(answers, pool.map(notices, answers)))
     for answer, noticed in verdicts.items():
         print(f"{'noticed' if noticed else 'silent':8} {answer} (asked by {len(asked.get(answer, ()))} tests)", file=sys.stderr)
-    print("\n".join(f"{answer}: no test in {CORE} notices when this engine stops answering."
-                    for answer, noticed in verdicts.items() if not noticed)
-          or f"Core's tests notice when any of {len(pairs)} engine answers goes silent.")
-    return not all(verdicts.values())
+    listed = [entry["answer"] for entry in tomllib.loads((ROOT / SURVIVORS).read_text(encoding="utf-8")).get("silent", ())]
+    wrong = unexplained(verdicts, listed)
+    print("\n".join(wrong) or f"Core's tests notice when any of {len(pairs)} engine answers goes silent, "
+                              f"except {len(listed)} with a reason.")
+    return bool(wrong)
 
 
 def fit_at_once(sources):
@@ -434,10 +434,14 @@ def measure(tree, found, minutes, after_each=lambda *_: None):
             yield package, list(tried.items()), [change for change in rules if change not in tried]
 
 
-def headline(package, tried):
-    outcomes = [outcome for _, outcome in tried]
-    counted = len(outcomes) - outcomes.count("didn't compile")
-    return f"### {package}: its tests noticed {outcomes.count('noticed')} of {counted} rule changes"
+def headline(package, tried, changed=(), left=0):
+    """What this run found. The rules that are left don't fail, so with the changed ones it says how far all runs are with them."""
+    how_far = f"{package}: {len(changed) - left} of {len(changed)} changed rules tried, {left} left"
+    if left and os.environ.get("GITHUB_ACTIONS"):  # The page of the pull request shows it beside the green check.
+        print(f"::warning title=Not every changed rule is tried::{how_far}. The next run goes on.")
+    outcomes = Counter(outcome for _, outcome in tried)
+    counted = f"### {package}: its tests noticed {outcomes['noticed']} of {outcomes['noticed'] + outcomes['passed']} rule changes"
+    return "\n".join([f"## {how_far}"] * bool(changed) + [counted] * bool(tried))
 
 
 def bullets(title, changes):
@@ -466,9 +470,12 @@ def report_sample(tree, packages, most, seed, minutes):
                  *bullets("No test noticed:", missed), ""])
 
 
-def starting_point(since):
-    """The commit to compare with. Rules that changed before the list of survivors was added aren't asked for."""
-    added = git("log", "--diff-filter=A", "--format=%H", "--", SURVIVORS).split()
+def starting_point(since, packages=None):
+    """The commit to compare with. Rules that changed before the list of survivors was added aren't asked for. The first list of a
+    package on a machine of its own begins where it got that."""
+    alone = since is None and packages == [*ON_THEIR_OWN]
+    begins = ("-SON_THEIR_OWN = ", "--", "dev/rule_mutation.py") if alone else ("--diff-filter=A", "--", SURVIVORS)
+    added = git("log", "--format=%H", *begins).split()
     first = added[-1] if added else git("rev-parse", "HEAD").strip()
     if since is None:
         return first
@@ -480,17 +487,17 @@ def check_changed(tree, since, packages, state, minutes):
     """Whether a changed rule has no test and no reason. The state file keeps what is left for the next run."""
     earlier = json.loads(state.read_text(encoding="utf-8")) if state and state.is_file() else {}
     done, stays = set(earlier.get("done", ())), since is not None
-    since = starting_point(since or earlier.get("since"))
+    since = starting_point(since or earlier.get("since"), packages)
     listed = {entry["rule"]: entry["reason"]
               for entry in tomllib.loads((ROOT / SURVIVORS).read_text(encoding="utf-8")).get("survivor", ())}
-    found, names = {}, {}
-    for package, changed in candidates(since, packages).items():
-        names |= name_once(changed)
-        rules, others = fixed_sample(package, changed)
-        if others:
-            publish(bullets(f"Not asked for, because a change in {package} takes so long:", others))
+    found, names, changed = {}, {}, candidates(since, packages)
+    elsewhere = [package for package in ON_THEIR_OWN if not packages and changed.pop(package, ())]
+    for package, rules in changed.items():
+        names |= name_once(rules)
         if left := [change for change in rules if names.get(change) not in done]:
             found[package] = left
+        else:
+            publish([headline(package, (), rules)])
 
     def keep(**now):
         if state:
@@ -505,12 +512,12 @@ def check_changed(tree, since, packages, state, minutes):
 
     keep()
     missed, needless, waiting = [], [], 0
-    # The packages with the fewest changes come first and the slow ones last, so a run that is cut short has asked most.
-    fewest_first = dict(sorted(found.items(), key=lambda item: (item[0] in SAMPLED, len(item[1]))))
+    # The packages with the fewest changes come first, so a run that is cut short has asked most.
+    fewest_first = dict(sorted(found.items(), key=lambda item: len(item[1])))
     for package, tried, left in measure(tree, fewest_first, minutes, after_each):
         survived = [change for change, outcome in tried if outcome == "passed"]
         unlisted = [change for change in survived if change.rule not in listed]
-        publish([headline(package, tried), *bullets("No test noticed:", unlisted),
+        publish([headline(package, tried, changed[package], len(left)), *bullets("No test noticed:", unlisted),
                  *bullets("No test noticed, and the list says why:",
                           [f"{change}: {listed[change.rule]}" for change in survived if change.rule in listed]),
                  ""], pending=left)
@@ -527,7 +534,9 @@ def check_changed(tree, since, packages, state, minutes):
     if not missed and not needless and not waiting:
         if not stays:
             keep(since=git("rev-parse", "HEAD").strip(), done=[])
-        publish([f"Every rule that changed since {since[:10]} has a test that notices, or a reason."])
+        publish([f"Every rule in this list that changed since {since[:10]} has a test that notices, or a reason."])
+    if elsewhere:
+        publish([f"The rules of {', '.join(elsewhere)} aren't in this result. They have a machine of their own."])
     return bool(missed or needless)
 
 

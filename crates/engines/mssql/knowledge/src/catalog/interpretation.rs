@@ -3,9 +3,12 @@ use crate::facts::{
     MssqlFact,
     snapshot::{FactIn, OwnSource, SnapshotSample},
 };
+use crate::{
+    dataset::is_about_the_database,
+    read_sources::catalog::{INDEXES, TABLES},
+};
 
 use super::{
-    capture::CatalogRead,
     indexes::{
         MssqlIndexSnapshot,
         configuration_report::{self as configuration, IndexConfigurationReport, invalid},
@@ -22,7 +25,7 @@ use culprit_model::{
 };
 use culprit_mssql_portable::reports::catalog::MssqlIndexParentKind;
 use culprit_protocol::{
-    CollectionStop, DatasetFields, NativeReadContext, ObservedSample, SourcePartition, StateSnapshotDescription,
+    CollectionStop, DatasetFields, NativeReadContext, ObservedSample, StateSnapshotDescription,
     captured_snapshot::CapturedSnapshotRead, own_rows::HostRow, saved_report::OwnRead,
 };
 use std::collections::BTreeSet;
@@ -136,19 +139,17 @@ impl<'a> CatalogOriginal<'a> {
             || !snapshot.is_valid()
             || context.observed_from != snapshot.observed_from
             || context.observed_until != snapshot.observed_until
-            || context.target.engine() != crate::ID
             || context.target.database().is_none()
-            || !matches!(context.partition, SourcePartition::Target)
+            || !is_about_the_database(&context.target, &context.partition)
             || count > coverage.records as usize
             || read_complete && count != coverage.records as usize
         {
             return Err(locate_error!(invalid()));
         }
         let source = source.resolve(coverage, count, read_complete)?;
-        let matches = |read: CatalogRead| coverage.source == read.source();
         let rows = match &snapshot.dataset {
-            DatasetFields::Tables if matches(CatalogRead::Tables) => CatalogRows::Tables(tables(observations)?),
-            DatasetFields::Indexes if matches(CatalogRead::Indexes) => CatalogRows::Indexes(indexes(observations)?),
+            DatasetFields::Tables if coverage.source == TABLES.id => CatalogRows::Tables(tables(observations)?),
+            DatasetFields::Indexes if coverage.source == INDEXES.id => CatalogRows::Indexes(indexes(observations)?),
             _ => return Err(locate_error!(invalid())),
         };
         Ok(Self { context, native_rows: coverage.records, source, read_complete, rows })
@@ -241,7 +242,7 @@ fn tables<'a>(
     for row in observations {
         let CatalogObservation::Table(observed, table) = row? else { return Err(locate_error!(invalid())) };
         if !observed.is_plain_at(culprit_model::MeasurementScope::Database)
-            || observed.source.as_str() != CatalogRead::Tables.source()
+            || observed.source.as_str() != TABLES.id
             || !table.is_valid()
             || !table.identity.key().is_ok_and(|key| key == observed.key)
             || !keys.insert(observed.key)
@@ -260,9 +261,7 @@ fn indexes<'a>(
     let mut rows = Vec::with_capacity(observations.len());
     for row in observations {
         let CatalogObservation::Index(observed, index) = row? else { return Err(locate_error!(invalid())) };
-        if !observed.is_plain_at(culprit_model::MeasurementScope::Database)
-            || observed.source.as_str() != CatalogRead::Indexes.source()
-        {
+        if !observed.is_plain_at(culprit_model::MeasurementScope::Database) || observed.source.as_str() != INDEXES.id {
             return Err(locate_error!(invalid()));
         }
         rows.push((observed.key, index));
@@ -280,7 +279,7 @@ mod tests {
 
     #[test]
     fn retained_gaps_preserve_denied_sources_and_qualify_readable_ones() {
-        let indexes = CatalogRead::Indexes.source();
+        let indexes = INDEXES.id;
         let unavailable = StateSourceCoverage::unavailable(indexes.into(), ErrorCode::PermissionDenied, None);
         let point = StateSourceCoverage::collected(indexes.into(), 1);
         for (capture, expected) in [
@@ -316,7 +315,7 @@ mod tests {
             decode(&replace(&row(), &ids), &Layout::new(true)).unwrap()
         };
         let accepted = |rows: [MssqlTableSnapshot; 2]| {
-            let source = culprit_protocol::ObservedSourceId::from(CatalogRead::Tables.source());
+            let source = culprit_protocol::ObservedSourceId::from(TABLES.id);
             let keys = rows.each_ref().map(|table| table.identity.key().unwrap());
             let observations = rows.iter().zip(&keys).map(|(table, key)| {
                 let sample = ObservedSample::plain(&source, key, culprit_model::MeasurementScope::Database);
@@ -330,9 +329,31 @@ mod tests {
     }
 
     #[test]
+    fn a_catalog_has_only_plain_rows_of_its_own_source() {
+        use crate::catalog::reads::tables::{Layout, decode, fixture::row};
+        use culprit_model::MeasurementScope::{self, Database, Server};
+        use culprit_protocol::ObservedSourceId;
+
+        let table = decode(&row(), &Layout::new(true)).unwrap();
+        let index = crate::test_support::indexed_views::view();
+        let keys = [table.identity.key().unwrap(), index.key().unwrap()];
+        let accepted = |source: &str, scope: MeasurementScope| {
+            let source = ObservedSourceId::from(source);
+            let sample = |key| ObservedSample::plain(&source, key, scope);
+            let of_tables = tables([Ok(CatalogObservation::Table(sample(&keys[0]), &table))].into_iter()).is_ok();
+            let of_indexes = indexes([Ok(CatalogObservation::Index(sample(&keys[1]), &index))].into_iter()).is_ok();
+            (of_tables, of_indexes)
+        };
+        assert_eq!(accepted(TABLES.id, Database), (true, false));
+        assert_eq!(accepted(INDEXES.id, Database), (false, true));
+        assert_eq!((accepted(TABLES.id, Server), accepted(INDEXES.id, Server)), ((false, false), (false, false)));
+    }
+
+    #[test]
     fn a_catalog_is_interpreted_only_for_its_own_database_and_source() {
         use crate::dataset::MssqlDataset;
         use culprit_model::{DatabaseIdentity, EngineId, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+        use culprit_protocol::SourcePartition;
         let bind = |engine: EngineId, partition, dataset: DatasetFields<MssqlDataset>, records, read_complete| {
             let context = NativeReadContext {
                 target: DatabaseIdentity::server(engine, "app", "fixture.invalid", 1433, None).into(),
@@ -341,7 +362,7 @@ mod tests {
                 observed_until: "2020-01-01T12:00:01Z".into(),
                 database_writable: Some(true),
             };
-            let coverage = StateSourceCoverage::collected(CatalogRead::Indexes.source().into(), records);
+            let coverage = StateSourceCoverage::collected(INDEXES.id.into(), records);
             let snapshot = StateSnapshotDescription::single_source(dataset, &context, coverage).unwrap();
             let none = std::iter::empty();
             CatalogOriginal::bind(&snapshot, context, CatalogSource::Recorded, read_complete, none).is_ok()
@@ -358,7 +379,10 @@ mod tests {
             namespace: NativeIdentity::new("machine"),
             native: NativeIdentity::new("instance"),
         };
-        let local = SourcePartition::InstanceLocal { member: Some(member), epoch: Some("start".into()) };
-        assert!(!bind(crate::ID, local, DatasetFields::Indexes, 0, true));
+        let by = |member| SourcePartition::InstanceLocal { member, epoch: Some("start".into()) };
+        assert!(bind(crate::ID, by(Some(member.clone())), DatasetFields::Indexes, 0, true), "a server of one's own");
+        let pool = SharedResourceIdentity { kind: SharedResourceKind::Pool, ..member };
+        assert!(!bind(crate::ID, by(Some(pool)), DatasetFields::Indexes, 0, true), "a pool has no indexes");
+        assert!(!bind(crate::ID, by(None), DatasetFields::Indexes, 0, true), "nobody knows who answered");
     }
 }

@@ -1,5 +1,6 @@
 use super::*;
 use crate::grants::Grants;
+use crate::names::{Names, Spelling};
 use crate::reads::capture::recipes::rights;
 use crate::reads::session::Value;
 use crate::reads::{
@@ -30,6 +31,8 @@ pub fn no_performance_schema() -> SourceRefusal {
 pub struct ConnectionContext {
     pub database: DatabaseIdentity,
     pub database_name: String,
+    /// How the server's lists have that name, see [`Names`].
+    pub spelling: Spelling,
     pub server_id: u64,
     pub server_name: String,
     pub connection_id: u64,
@@ -41,9 +44,14 @@ pub struct ConnectionContext {
     pub read_only: bool,
 }
 impl ConnectionContext {
+    pub(crate) fn names(&self) -> Names<'_> {
+        Names { database: &self.database_name, flavor: self.flavor, spelling: &self.spelling }
+    }
+
     pub fn same_source(&self, other: &Self) -> bool {
         self.database == other.database
             && self.database_name == other.database_name
+            && self.spelling == other.spelling
             && self.server_id == other.server_id
             && self.server_name == other.server_name
             && self.connection_id == other.connection_id
@@ -60,6 +68,7 @@ impl ConnectionContext {
         let Self {
             database,
             database_name,
+            spelling: _,
             server_id,
             server_name,
             connection_id: _,
@@ -155,54 +164,30 @@ impl Metadata {
 pub async fn read<R: QueryRead>(reader: &mut R, target: Target<'_>, before: Option<&Metadata>) -> Result<Metadata> {
     read_identity(reader, target, IdentityPurpose::Snapshot, before).await
 }
-/// Operational status needs a stable member on both sides of the read. The status query supplies its own reset age.
-pub async fn operational<R: QueryRead>(
-    reader: &mut R,
-    target: Target<'_>,
-    before: Option<&Metadata>,
-) -> Result<Metadata> {
-    read_identity(reader, target, IdentityPurpose::Operational, before).await
-}
 /// What the first of these reads sends: who asks and where, which server it is, and what the login may do.
 pub const IDENTITY_QUERIES: u32 = QUERIES_WITH_VALUES + 2;
-/// A login without Performance Schema can ask when the server started only with a statement of its own.
-pub const MOST_IDENTITY_QUERIES: u32 = IDENTITY_QUERIES + 1;
 /// The last one knows the rights of the login and when the server started.
 pub const CLOSING_IDENTITY_QUERIES: u32 = QUERIES_WITH_VALUES + 1;
 pub async fn activity<R: QueryRead>(reader: &mut R, target: Target<'_>, before: Option<&Metadata>) -> Result<Metadata> {
     read_identity(reader, target, IdentityPurpose::Activity, before).await
 }
-pub async fn settings<R: QueryRead>(reader: &mut R, target: Target<'_>, before: Option<&Metadata>) -> Result<Metadata> {
-    read_identity(reader, target, IdentityPurpose::Settings, before).await
-}
-pub async fn instance_snapshot<R: QueryRead>(
-    reader: &mut R,
-    target: Target<'_>,
-    before: Option<&Metadata>,
-) -> Result<Metadata> {
-    let held_start = before.and_then(|before| before.started_second);
-    read_identity(reader, target, IdentityPurpose::InstanceSnapshot { held_start }, before).await
+/// The same, and which process of which server answers. A paged read holds that one until its end.
+pub async fn process<R: QueryRead>(reader: &mut R, target: Target<'_>, before: Option<&Metadata>) -> Result<Metadata> {
+    read_identity(reader, target, IdentityPurpose::Process, before).await
 }
 #[derive(Clone, Copy)]
 enum IdentityPurpose {
     Snapshot,
-    Operational,
-    InstanceSnapshot { held_start: Option<u64> },
     Activity,
-    Settings,
+    Process,
 }
 impl IdentityPurpose {
-    fn needs_process_epoch(self, connection: &ConnectionContext) -> bool {
+    fn names_the_process(self, connection: &ConnectionContext) -> bool {
         match self {
-            Self::Snapshot | Self::Operational => false,
-            Self::InstanceSnapshot { .. } => match connection.flavor {
-                Flavor::Mysql => true,
-                Flavor::Mariadb => super::local_context::has_mariadb_uid(&connection.version),
-            },
+            Self::Snapshot => false,
             Self::Activity => connection.performance_schema,
-            // Both products retain the existing global-status clock while instrumentation is disabled.
-            // No statement consumer, instrumentation or workload source is enabled by this read.
-            Self::Settings => true,
+            // Everybody may read this clock, also while the instrumentation is off.
+            Self::Process => true,
         }
     }
 }
@@ -213,79 +198,29 @@ async fn read_identity<R: QueryRead>(
     before: Option<&Metadata>,
 ) -> Result<Metadata> {
     let connection = connection_context(reader, target).await?;
-    let (started_second, member) = match member_projection(&connection, purpose) {
-        None => (None, None),
-        Some(member) => started_member(reader, &connection, purpose, member).await?,
+    let (started_second, member) = if purpose.names_the_process(&connection) {
+        let (started_second, member) = started_member(reader, &connection).await?;
+        (Some(started_second), member)
+    } else {
+        (None, None)
     };
     let grants = match before.filter(|before| before.connection.connection_id == connection.connection_id) {
         Some(before) => before.grants.clone(),
-        None => Grants::read(reader, &connection.database_name).await?,
+        None => Grants::read(reader, connection.names()).await?,
     };
     Ok(Metadata { connection, grants, started_second, member })
 }
 
-/// When the server started, and which one it is.
+/// When the server started, and which one it is. A MariaDB release without a server UID doesn't say which.
 async fn started_member<R: QueryRead>(
     reader: &mut R,
     connection: &ConnectionContext,
-    purpose: IdentityPurpose,
-    member: &str,
-) -> Result<(Option<u64>, Option<SharedResourceIdentity>)> {
-    use crate::instance::{decode_process_started, member_sql, started_member_sql};
-    let (started_second, answer) = match purpose {
-        IdentityPurpose::Activity | IdentityPurpose::Settings => {
-            let answer = one(reader, &started_member_sql(connection.flavor, member), vec![]).await?;
-            (Some(decode_process_started(&answer)?), answer)
-        }
-        IdentityPurpose::InstanceSnapshot { held_start: None } => {
-            // SHOW GLOBAL STATUS is available to a monitoring account without a Performance Schema table grant.
-            // Read uptime once on the held transport. Its UTC bounds must give a single possible start second.
-            let uptime = observe_uptime(reader).await?;
-            let answer = one(reader, &member_sql(member, uptime.is_some()), vec![]).await?;
-            (uptime.map(|uptime| start_between_bounds(connection, &answer, uptime)).transpose()?.flatten(), answer)
-        }
-        IdentityPurpose::InstanceSnapshot { held_start } => {
-            (held_start, one(reader, &member_sql(member, false), vec![]).await?)
-        }
-        // Operational status supplies its own reset age.
-        IdentityPurpose::Operational | IdentityPurpose::Snapshot => {
-            let answer = one(reader, &member_sql(member, false), vec![]).await?;
-            return Ok((None, named_member(connection, &answer)?));
-        }
-    };
-    let member = if started_second.is_some() { named_member(connection, &answer)? } else { None };
-    // One without the other can't tell a server from the same server after a restart.
-    let started_second =
-        started_second.filter(|_| member.is_some() || !matches!(purpose, IdentityPurpose::InstanceSnapshot { .. }));
-    Ok((started_second, member))
-}
-
-fn named_member(connection: &ConnectionContext, answer: &Rec) -> Result<Option<SharedResourceIdentity>> {
+) -> Result<(u64, Option<SharedResourceIdentity>)> {
+    let member = super::instance::member_expression(connection.flavor, &connection.version);
+    let answer = one(reader, &crate::instance::started_member_sql(connection.flavor, member), vec![]).await?;
     let name = answer.native_text("native_member")?;
-    name.map(|name| super::instance::resource(connection.flavor, &name)).transpose()
-}
-
-/// `None` if the login may not read it.
-async fn observe_uptime<R: QueryRead>(reader: &mut R) -> Result<Option<u64>> {
-    match one(reader, crate::instance::UPTIME_SHOW_SQL, vec![]).await {
-        Ok(row) => crate::instance::decode_uptime_show(&row).map(Some),
-        Err(error) if error.code == culprit_model::ErrorCode::PermissionDenied && error.detail.is_none() => Ok(None),
-        Err(error) => Err(error),
-    }
-}
-
-/// The uptime was read between the time of the connection's context and that of this answer.
-fn start_between_bounds(connection: &ConnectionContext, answer: &Rec, uptime: u64) -> Result<Option<u64>> {
-    let before =
-        culprit_model::format::epoch_seconds(&connection.at).filter(|at| *at >= 0.0).ok_or_else(invalid)?.floor()
-            as u64;
-    let after = integer(answer, "observed_second")?;
-    Ok((before == after).then(|| before.checked_sub(uptime)).flatten())
-}
-
-fn member_projection(connection: &ConnectionContext, purpose: IdentityPurpose) -> Option<&'static str> {
-    let asked = matches!(purpose, IdentityPurpose::Operational) || purpose.needs_process_epoch(connection);
-    asked.then(|| super::instance::member_expression(connection.flavor, &connection.version))
+    let member = name.map(|name| super::instance::resource(connection.flavor, &name)).transpose()?;
+    Ok((crate::instance::decode_process_started(&answer)?, member))
 }
 
 /// Native connection/database identity and its own UTC clock, without inventing unqueried visibility facts.
@@ -297,6 +232,7 @@ pub async fn connection_context<R: QueryRead>(reader: &mut R, target: Target<'_>
     let flavor = Flavor::of_version(&version);
     Ok(ConnectionContext {
         database: DatabaseIdentity::server(crate::ID, &database_name, target.host, target.port, None),
+        spelling: Spelling::of(&row, &database_name, flavor),
         database_name,
         server_id: integer(&row, "server_id")?,
         server_name: text(&row, "server_name")?,
@@ -343,6 +279,11 @@ mod role_tests {
             // MariaDB without InnoDB.
             (vec![("innodb_read_only", Value::Null)], true),
             (vec![on("read_only"), ("innodb_read_only", Value::Null)], false),
+            // MariaDB 12 says a word.
+            (vec![("read_only", "OFF".into())], true),
+            (vec![("read_only", "ON".into())], false),
+            (vec![("read_only", "NO_LOCK".into())], false),
+            (vec![("read_only", "NO_LOCK_NO_ADMIN".into())], false),
         ] {
             let target = Target { host: "db.example", port: 3306, database: Some("shop") };
             let mut reader = Read::with(vec![Ok(vec![answer(&settings)])]);
@@ -354,7 +295,9 @@ mod role_tests {
             };
             assert_eq!(read.activity_context(&read).unwrap().database_writable, Some(writable), "{settings:?}");
         }
-        for (unread, value) in [("read_only", Value::Null), ("innodb_read_only", Value::UInt(2))] {
+        for (unread, value) in
+            [("read_only", Value::Null), ("read_only", "".into()), ("innodb_read_only", Value::UInt(2))]
+        {
             let row = answer(&[(unread, value)]);
             assert!(crate::instance::reads_only(&row, "read_only", "innodb_read_only").is_err(), "{unread}");
         }
@@ -380,22 +323,5 @@ mod role_tests {
                 !mariadb.contains("@@GLOBAL.innodb_read_only") && mariadb.contains("VARIABLE_NAME='INNODB_READ_ONLY'")
             );
         }
-    }
-}
-
-#[cfg(test)]
-mod replication_clock_tests {
-    use super::*;
-    use crate::reads::testing::Read;
-    use culprit_model::{Error, ErrorCode};
-    #[test]
-    fn denied_uptime_leaves_the_raw_channel_read_available_while_budget_stops_propagate() {
-        crate::reads::testing::complete(async {
-            let mut denied = Read::with(vec![Err(Error::new(ErrorCode::PermissionDenied, "denied"))]);
-            assert_eq!(observe_uptime(&mut denied).await.unwrap(), None);
-            let exhausted = CollectionStop::QueryLimit.error();
-            let mut limited = Read::with(vec![Err(exhausted.clone())]);
-            assert_eq!(observe_uptime(&mut limited).await.err().unwrap().detail, exhausted.detail);
-        });
     }
 }

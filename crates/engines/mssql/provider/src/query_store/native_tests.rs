@@ -23,6 +23,10 @@ use culprit_mssql_knowledge::{
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, TelemetryStream};
 use std::{sync::Arc, time::Duration};
 
+mod database_ids;
+mod index_askers;
+mod plan_commands;
+
 #[tokio::test]
 #[ignore = "requires disposable loopback SQL Server and CULPRIT_MSSQL_SOURCE_TEST_PORT / CULPRIT_MSSQL_SOURCE_TEST_PASSWORD"]
 async fn native_streaming_reuses_the_owned_decoder_and_drains_late_errors_or_cancellation_before_release() {
@@ -253,9 +257,9 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     let snapshots =
         reader.read(&costs::compilation_snapshot_sql(), vec![], costs::RECORDED_COMPILATIONS + 1).await.unwrap();
     let snapshots = snapshots.iter().map(costs::Compilation::decode).collect::<Result<Vec<_>, _>>().unwrap();
-    assert!(
-        snapshots.iter().any(|row| row.identity.query_id == query_id && row.count > 0 && row.observation().is_valid())
-    );
+    assert!(snapshots.iter().any(|row| row.identity.query_id == query_id
+        && row.count > 0
+        && row.observation(&culprit_protocol::QueryIdGeneration::InTarget).is_valid()));
     reader.read(&families::sql(), vec![Parameter::Integer(60)], families::MOST_ROWS).await.unwrap();
     let tuning = tuning::read(&mut reader).await;
     let definitions = reader.definitions(&plans, definitions::Kind::Plan, 2 * 1024 * 1024).await.unwrap();
@@ -279,7 +283,25 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     );
     let now = chrono::Utc::now();
     batch(&mut application,"CREATE SEQUENCE dbo.culprit_sequence AS bigint START WITH 9007199254740993 INCREMENT BY 1;SELECT NEXT VALUE FOR dbo.culprit_sequence;").await;
+    for (name, how) in [
+        ("culprit_nearly_used", "START WITH 2147480000 INCREMENT BY 1"),
+        ("culprit_counts_down", "START WITH -2147483000 INCREMENT BY -1"),
+        ("culprit_starts_over", "START WITH 2147480000 INCREMENT BY 1 CYCLE"),
+    ] {
+        batch(&mut application, &format!("CREATE SEQUENCE dbo.{name} AS int {how};SELECT NEXT VALUE FOR dbo.{name};"))
+            .await;
+    }
     let mut operations = crate::read::ReadSession::new(pool.clone(), CollectionBudget::default());
+    let sequences = crate::operations::native::Kind::Sequences;
+    let first = crate::operations::native::read(&mut operations, sequences, 2).await.unwrap();
+    let OperationalRows::Sequences { rows, all } = &first else { panic!() };
+    let first = rows.iter().map(|row| row.capacity.name.as_str()).collect::<Vec<_>>();
+    assert_eq!(first, ["dbo.culprit_counts_down", "dbo.culprit_nearly_used"], "the closest to their end come first");
+    assert!(*all >= 4, "the server counts also those that it doesn't show: {all}");
+    let every = crate::operations::native::read(&mut operations, sequences, 10_000).await.unwrap();
+    let OperationalRows::Sequences { rows, all: of_all } = &every else { panic!() };
+    assert_eq!((of_all, rows.len() as u64), (all, *all));
+    assert!(rows.last().unwrap().capacity.cycles, "one that starts over has no end");
     for kind in crate::operations::native::Kind::SCAN {
         let facts = crate::operations::native::read(&mut operations, kind, 10_000).await.unwrap();
         match &facts {
@@ -292,7 +314,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
                 );
                 assert!(files.iter().all(|file| file.is_valid() && file.key().is_ok()));
             }
-            OperationalRows::Sequences(rows) => {
+            OperationalRows::Sequences { rows, .. } => {
                 assert!(rows.iter().all(|row| {
                     culprit_model::ids::valid_evidence_key(&row.key)
                         && row.capacity.name.len() <= 2048
@@ -467,6 +489,16 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     let compared = crate::periods::collect(&mut reader, &baseline, &recent).await.unwrap().unwrap();
     assert_eq!(compared.baseline_coverage, 0.0);
     assert!(compared.recent_coverage.is_some_and(|share| share > 0.0 && share < 1.0), "{:?}", compared.recent_coverage);
+    // The one above already knew its group from a summary. Whoever only compares two periods starts without one.
+    let alone = culprit_mssql_knowledge::query_store::reads::periods::compare(
+        crate::query_store::reader::open(pool.clone()),
+        &baseline,
+        &recent,
+        None,
+    );
+    let alone = alone.await.unwrap().unwrap();
+    assert_eq!(alone.population, compared.population);
+    assert!(alone.recent_total.executions >= compared.recent_total.executions, "{:?}", alone.recent_total);
     reader.definitions(std::slice::from_ref(&query_id), definitions::Kind::Query, 256 * 1024).await.unwrap();
     let shutdown = reader.close().await;
     assert_eq!(shutdown, SourceShutdown::Quiescent);

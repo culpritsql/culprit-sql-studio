@@ -3,7 +3,7 @@
 use super::builtin_safety;
 use super::telemetry::{
     ReadProfile, activity, blocking, bound_source, invalid, job_source, progress, readable_secondary_recovery,
-    transaction_metadata,
+    subscription_writers, transaction_metadata,
 };
 use crate::SourceProfileAdmission;
 use culprit_core::telemetry::NativeDataset;
@@ -28,6 +28,9 @@ fn collection(route: Route) -> TelemetryCollection {
         Route::TransactionMetadata => TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Postgres(
             PostgresDataset::TransactionMetadata,
         ))),
+        Route::SubscriptionWriters => TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Postgres(
+            PostgresDataset::SubscriptionWriters,
+        ))),
         Route::ReadableSecondaryRecovery => TelemetryCollection::Snapshot(SnapshotDataset::ReadableSecondaryRecovery),
         Route::Snapshot(recipe) => TelemetryCollection::Snapshot(recipe.dataset()),
     }
@@ -48,22 +51,31 @@ fn open_profile(
 ) -> Result<Box<TelemetrySource>> {
     match route {
         Route::Activity => activity::profile_source(driver, request, profile),
-        Route::Snapshot(recipe) => {
-            request.subject.require_database()?;
+        Route::Jobs | Route::Snapshot(_) => {
             if route.bounded(&request.budget) != request.budget {
                 return Err(invalid());
             }
-            let guard = ReadProfile::bind(request, profile)?;
-            snapshot_source_with_profile(driver, request, recipe, Some(guard))
+            let guard = Some(ReadProfile::bind(request, profile)?);
+            match route {
+                Route::Snapshot(recipe) => {
+                    // Only this one is about the whole server.
+                    if recipe != Recipe::InstanceOperational {
+                        request.subject.require_database()?;
+                    }
+                    snapshot_source_with_profile(driver, request, recipe, guard)
+                }
+                _ => job_source(driver, request, guard),
+            }
         }
         _ => Err(unsupported()),
     }
 }
 fn open_route(route: Route, driver: &PostgresProvider, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
     match route {
-        Route::Jobs => job_source(driver, request),
+        Route::Jobs => job_source(driver, request, None),
         Route::Activity => activity::source(driver, request),
         Route::TransactionMetadata => transaction_metadata::source(driver, request),
+        Route::SubscriptionWriters => subscription_writers::source(driver, request),
         Route::ReadableSecondaryRecovery => readable_secondary_recovery::source(driver, request),
         Route::Blocking => blocking::source(driver, request),
         Route::MaintenanceProgress | Route::CurrentRequestWork => progress::source(driver, request),
@@ -113,16 +125,8 @@ fn bounded_request(registration: &Registration, request: &CollectionRequest) -> 
     request
 }
 
-/// The baseline captures that the built-in safety policy covers.
-pub(crate) fn profile_selectors() -> Vec<RecipeSelector> {
-    REGISTRATIONS
-        .iter()
-        .filter(|registration| guarded_baseline(registration))
-        .map(|registration| selector(registration.route))
-        .collect()
-}
 fn guarded_baseline(registration: &Registration) -> bool {
-    registration.purpose == RecipePurpose::Baseline && registration.is_guarded()
+    registration.purpose.serves(RecipePurpose::Baseline) && registration.is_guarded()
 }
 pub(crate) fn is_guarded_baseline(request: &CollectionRequest) -> bool {
     REGISTRATIONS.iter().any(|registration| guarded_baseline(registration) && accepts(registration, request))

@@ -1,8 +1,10 @@
 //! Separately admitted, original-roster investigation. Ordinary page collection never calls this reader.
+mod declared;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
 pub mod plan;
 pub mod sql;
+pub use declared::PageWaitWriters;
 
 use super::focus::Otherwise;
 use super::*;
@@ -16,6 +18,7 @@ use crate::request_work::page_waits::writers::{
     PageWaitWriterRequest, WriterLookup, WriterRead, WriterWireSize,
 };
 use culprit_model::plan::digest;
+use culprit_protocol::boxed;
 
 use crate::request_work::page_waits::budget::{record_limit, writer_record_limit};
 const PROOF_BYTES_PER_CANDIDATE: usize = 4096;
@@ -44,7 +47,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         wire_size: WriterWireSize,
     ) -> Result<PageWaitWriterCapture> {
         validate_native_selectors(focus)?;
-        let (captured, _) = self.follow_page_wait(&focus.waiter, None, Otherwise::Stop).await?;
+        let (captured, _) = boxed(|| self.follow_page_wait(&focus.waiter, None, Otherwise::Stop)).await?;
         let context = NativeReadContext {
             target: captured.collection_target(),
             partition: captured.source_partition()?,
@@ -138,7 +141,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         {
             observation.target_state = PageWriterTargetState::NoLongerObserved;
         } else {
-            observation.target_state = target_state(focus, &current_target);
+            observation.target_state = current_target.state_since(&focus.target);
         }
         observation.observed_until = context.observed_until.clone();
         if observation.target_state == PageWriterTargetState::CurrentMapped {
@@ -296,17 +299,7 @@ fn initial_target_state(focus: &WriterLookup, page: Option<&NativePageWait>) -> 
     }) {
         return PageWriterTargetState::NoLongerObserved;
     }
-    page.target.as_deref().map_or(PageWriterTargetState::Unavailable, |target| target_state(focus, target))
-}
-
-fn target_state(focus: &WriterLookup, target: &MappedPageTarget) -> PageWriterTargetState {
-    match target.writer_target_key() {
-        Err(_) => PageWriterTargetState::Unavailable,
-        Ok(current) if Some(&current) != focus.target.writer_target_key().ok().as_ref() => {
-            PageWriterTargetState::ChangedTarget
-        }
-        Ok(_) => PageWriterTargetState::CurrentMapped,
-    }
+    page.target.as_deref().map_or(PageWriterTargetState::Unavailable, |target| target.state_since(&focus.target))
 }
 
 pub fn unverified(original: &PageWaitWriterRequest) -> WriterCandidate<MssqlActivityPoint> {

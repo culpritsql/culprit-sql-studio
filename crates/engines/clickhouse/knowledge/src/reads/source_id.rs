@@ -28,4 +28,7 @@ pub const WORKLOAD: &str = "workload";
 pub const CLICKHOUSE_PART_RETENTION: &str = "system.parts.removal";
 pub const CLICKHOUSE_PLAN_COMPARISON: &str = "system.query_log.plan-comparison";
 pub const CLICKHOUSE_WORKER_POOL_WINDOW: &str = "system.metric_log.global-worker-queue";
+pub const CLICKHOUSE_SENDING_STOPS: &str = "system.query_log.sending-stops";
+pub const CLICKHOUSE_NODE_STATEMENTS: &str = "system.query_log.node-statements";
+pub const CLICKHOUSE_RUNNING_STATEMENTS: &str = "system.processes.node-statements";
 pub const CLICKHOUSE_EXECUTION_PRESSURE: &str = "system.query_log.execution-pressure";

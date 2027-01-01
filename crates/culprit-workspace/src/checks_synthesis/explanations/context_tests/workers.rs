@@ -3,6 +3,7 @@
 use crate::capture_fixtures::mssql_test_ext::MssqlDiagnosticSignal;
 use crate::capture_fixtures::mssql_test_ext::{MssqlAnswer, MssqlWorkerStarvationPoint};
 use culprit_core::telemetry::EngineSignal;
+use culprit_mssql::diagnostic_signal::WaitingRequest;
 use culprit_mssql::request_work::task_space::TaskRequestState;
 use culprit_mssql::request_work::workers::report::MAX_PRESENTED_WORKER_ACTORS;
 
@@ -47,11 +48,11 @@ async fn basis(shared: bool, sequence: u64) -> (EvidenceCapture, DiagnosticEpiso
         let TelemetryRecord::Activity(actor) = &original.records()[0].row().record else { panic!() };
         DiagnosticEpisode::start(
             original.source().diagnostic_scope().unwrap(),
-            DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::WorkerStarvation {
+            DiagnosticSignal::Engine(EngineSignal::Mssql(MssqlDiagnosticSignal::WorkerStarvation(WaitingRequest {
                 key: actor.key.clone(),
                 statement_identity: actor.statement_identity.clone(),
                 code: None,
-            })),
+            }))),
             culprit_model::UtcInstant::parse(&original.source().observation.activity().unwrap().at).unwrap(),
             reference,
         )
@@ -266,7 +267,9 @@ async fn sessionless_shared_trigger_never_invents_a_database_or_victim_and_retai
     let incident = &diagnosis.incidents[0];
     assert_eq!(incident.entry.episode_id, retained_revision.episode.id);
     assert!(incident.entry.original.as_ref().is_some_and(|reference| reference.capture == *history.capture()));
-    assert!(incident.database.is_none());
+    let target = &history.source().target;
+    assert!(target.database().is_none());
+    assert_eq!(incident.database, culprit_protocol::IncidentDatabaseSelector::of(target).unwrap());
     assert!(incident.case.participants.is_empty());
     assert!(
         incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.worker_starvation.unassigned", count = "1"))
@@ -548,7 +551,7 @@ async fn competing_blocking_parallel_and_preemptive_mechanisms_and_resolved_reco
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: active_rev.episode.scope.target.clone(),
         input: active_rev.episode.latest.capture_ref(),
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![active_rev.episode.clone()],

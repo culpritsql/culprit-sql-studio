@@ -11,7 +11,8 @@ use culprit_model::{
 };
 use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
 use culprit_mysql_knowledge::source_question::{MysqlAnswer, MysqlPrerequisite};
-use culprit_postgres_knowledge::transaction_metadata::{PostgresAnswer, TransactionMetadataWait};
+use culprit_postgres_knowledge::source_question::PostgresAnswer;
+use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
 use culprit_protocol::{derived_diagnosis::participants::DerivedParticipants, diagnostic_revision::Recurrence};
 
 use culprit_core::evidence::EvidenceCapture;

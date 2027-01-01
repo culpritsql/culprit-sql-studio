@@ -11,8 +11,8 @@ use culprit_model::{
     CaptureIdentity, CaptureRevision, NativeIdentity, SharedResourceIdentity, SourceContinuity, StateSourceCoverage,
 };
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::operations::table_memory::{self, MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_mssql_portable::reports::table_memory::MssqlTableMemoryMetadata;
 use culprit_protocol::capture_history::MAX_RECORDED_OPERATIONAL_READS;

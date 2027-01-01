@@ -1,12 +1,17 @@
-use super::fixture::{focus, native_rows, statement_row};
+use super::declared::CacheEntryMemory;
+use super::fixture::{AT, focus, native_rows, recorded_statement, statement_row};
 use super::*;
+use crate::capture_recipes::CaptureRead;
+use crate::local_source::Context;
 use crate::plan_cache::reads::cached_statements;
 use crate::row::{Val, replace};
 use crate::session::scripted::FakeRead;
 use crate::sql_parameter::SqlParameter;
+use crate::test_support::played::{Session, opening_of, take};
+use crate::test_support::recorded::{HOST, PORT, Recorded};
 use culprit_model::Counter;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
-use culprit_protocol::CollectionBudget;
+use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext};
 
 #[tokio::test]
 async fn the_selected_multi_statement_entry_is_counted_once_and_cache_lookups_are_not_executions() {
@@ -176,4 +181,37 @@ async fn a_single_selected_statement_is_checked_against_its_own_selection() {
     rows.remove(2);
     let point = decode(rows, &focus, &CollectionBudget::default()).unwrap();
     assert_eq!(point.entries[0].statements[0].context.identity, focus.statements[0].identity);
+}
+
+/// The number of a plan means something else in every database.
+#[tokio::test]
+async fn an_entry_is_looked_up_only_in_the_database_that_named_it() {
+    let read = CaptureRead::own::<CacheEntryMemory>();
+    for server in Recorded::of(&read) {
+        let owner = Context::read(&mut Session::new(&server), HOST, PORT).await.unwrap();
+        let its_number = [("database_id", Val::Int(owner.database_id.into()))];
+        let statement = cached_statements::context(&replace(&recorded_statement(), &its_number)).unwrap();
+        let of = |database: culprit_model::DatabaseIdentity| CacheEntryMemoryFocus {
+            context: NativeReadContext {
+                target: database.into(),
+                partition: owner.source_partition().unwrap(),
+                observed_from: AT.into(),
+                observed_until: AT.into(),
+                database_writable: owner.activity.writable,
+            },
+            statements: vec![statement.clone()],
+        };
+        let ask = async |focus: CacheEntryMemoryFocus| {
+            let mut io = Session::new(&server);
+            let taken = take(focus, opening_of(read.limit, &server), &mut io).await;
+            (taken.map(|taken| (taken.frame.entries.len(), taken.confirmed.unwrap())), io.sent())
+        };
+        assert_eq!(ask(of(owner.activity.database.clone())).await.0.unwrap(), (1, true), "{:?}", server.product);
+
+        let mut another = owner.activity.database.clone();
+        another.incarnation = Some("99999999-9999-9999-9999-999999999999".into());
+        let (refused, sent) = ask(of(another)).await;
+        assert_eq!(CollectionStop::from_error(&refused.unwrap_err()), CollectionStop::SourceChanged);
+        assert!(sent <= 2, "it asked {sent} times, and only who answers was needed");
+    }
 }

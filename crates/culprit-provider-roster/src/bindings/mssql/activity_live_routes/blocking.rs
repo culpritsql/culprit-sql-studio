@@ -18,7 +18,7 @@ use culprit_model::{
 };
 use culprit_mssql::activity::reads::held::blocking::fixture::{Answers, SESSIONS};
 use culprit_mssql::activity::reads::held::fixture::{details, with_session};
-use culprit_mssql::activity::reads::roster::fixture::position;
+use culprit_mssql::activity::reads::roster::{self, fixture::position};
 use culprit_mssql::resources::reads::history::fixture::instance_pressure_row;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourceShutdown, TelemetryStream,
@@ -185,7 +185,7 @@ async fn chain_of(sessions: Vec<NativeRow>) -> (ActivityRequestFocus, AskedChain
         partition: description.partition.clone(),
         database_writable: snapshot.database_writable,
         source: description.source.clone(),
-        epoch: snapshot.epoch.clone().unwrap(),
+        epoch: snapshot.epoch.clone(),
         original_observed_at: snapshot.at.clone(),
         statement_identity: current.statement_identity.clone(),
         original: current,
@@ -256,6 +256,32 @@ async fn bound_blocking_closure_proves_owner_and_sql_through_installed_binding()
     assert!(report.relationships[0].owner_observed);
     assert!(observations.iter().find(|row| row.key.session.id == "42").unwrap().statement.is_available());
     assert!(!observations.iter().find(|row| row.key.session.id == "55").unwrap().statement.is_available());
+}
+
+/// Session 55 works in another database. The details of a poll have no request of that database, but its list has one.
+#[tokio::test]
+async fn whoever_waits_in_another_database_is_not_reported_as_the_end_of_the_chain() {
+    let by_now = fields(&owner(), &[("session_database", Val::Text("warehouse".into()))]);
+    for (waits_for, may_go_on) in [(77, true), (0, false)] {
+        let elsewhere =
+            [("session_id", Val::Int(55)), ("scope_basis", Val::Int(6)), ("session_database_id", Val::Int(9))];
+        let waits = [("wait_type", Val::Null), ("blocking_session_id", Val::Int(waits_for))];
+        let listed = fields(&fields(&waiter(), &elsewhere), &waits);
+        let mut replies = blocking_replies(vec![waiter(), by_now.clone()], true, true);
+        replies.insert(SESSIONS, Ok(vec![roster::fixture::of(&[waiter(), listed])]));
+        let request = blocking_request(blocking_focus().await, CollectionBudget::default());
+        let (mut source, _) = open_source(replies, &request, Some(1));
+        let description = source.describe().await.unwrap();
+        let records = drain(&mut *source, TelemetryStream::ActivityObservations).await;
+        assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        let blocking = explain_blocking(&description, &records).blocking.unwrap();
+        let chain = &blocking.chains[0];
+        assert_eq!(chain.head, "55");
+        assert_eq!(chain.tree.context.as_ref().unwrap().database.as_deref(), Some("warehouse"));
+        let says = chain.headline.contains("Whether it was waiting itself isn't known.");
+        assert_eq!(says, may_go_on, "{}", chain.headline);
+    }
 }
 
 #[tokio::test]
@@ -330,14 +356,12 @@ async fn bound_missing_or_changed_blocking_participant_and_unverified_owner_keep
 #[tokio::test]
 async fn bound_blocking_refuses_unknown_role_prelogin_origin_and_foreign_target_before_or_during_read() {
     let original = blocking_focus().await;
-    for role in [None, Some(false)] {
-        let mut wrong = original.clone();
-        wrong.database_writable = role;
-        let request = blocking_request(wrong, CollectionBudget::default());
-        let (driver, trace) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();
-        assert!(MssqlBinding::bind(driver).telemetry_source(TelemetryRequest::Ordinary(&request)).is_err());
-        assert!(trace.calls().is_empty());
-    }
+    let mut without_role = original.clone();
+    without_role.database_writable = None;
+    let request = blocking_request(without_role, CollectionBudget::default());
+    let (driver, trace) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();
+    assert!(MssqlBinding::bind(driver).telemetry_source(TelemetryRequest::Ordinary(&request)).is_err());
+    assert!(trace.calls().is_empty());
     let mut prelogin = original.clone();
     prelogin.original.session_context = Some(Box::new(ActivitySessionContext {
         lifecycle: SessionLifecycle::PoolResetPrelogin,
@@ -363,8 +387,9 @@ async fn bound_blocking_refuses_unknown_role_prelogin_origin_and_foreign_target_
 }
 
 fn schema_actors() -> Vec<NativeRow> {
+    let object = ("wait_resource", Val::Text("OBJECT: 7:245575913:0 ".into()));
     vec![
-        replace(&waiter(), &[("wait_type", Val::Text("LCK_M_SCH_S".into()))]),
+        replace(&waiter(), &[("wait_type", Val::Text("LCK_M_SCH_S".into())), object.clone()]),
         replace(
             &waiter(),
             &[
@@ -372,6 +397,7 @@ fn schema_actors() -> Vec<NativeRow> {
                 ("sql_handle", Val::Text("CD".repeat(64))),
                 ("query_hash", Val::Text("FEDCBA9876543210".into())),
                 ("wait_type", Val::Text("LCK_M_SCH_M".into())),
+                object,
                 ("blocking_session_id", Val::Int(66)),
             ],
         ),
@@ -389,7 +415,7 @@ fn lock_entry(session: i32, mode: &str, status: &str, address: u64, context_id: 
                 "subtype": "",
                 "database_id": 7,
                 "description": "",
-                "associated_entity_id": "12345",
+                "associated_entity_id": "245575913",
                 "lock_partition": 0,
                 "created_without_offset": "2019-01-01T00:00:00",
             },
@@ -442,7 +468,6 @@ fn metadata_endpoint(entries: &[serde_json::Value]) -> Vec<NativeRow> {
         ("observed_at", Val::Text("2020-01-01T06:00:00Z".into())),
         ("population_visible", Val::Bool(true)),
         ("list", Val::Text("read".into())),
-        ("locks_held", Val::Int(43)),
         ("lock_payload", Val::Text(serde_json::to_string(entries).unwrap())),
     ])];
     let actors = schema_actors();
@@ -610,8 +635,11 @@ async fn bound_settlement_mutations_denial_and_limits_preserve_explicit_metadata
     assert!(evidence.issues.contains(&MetadataQueueIssue::NativeVisibilityUnavailable));
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 
+    // One more than the read asks for.
+    let recipes = crate::mssql::recipes::declarations();
+    let most = recipes.iter().find(|recipe| recipe.id == "mssql.blocking").unwrap().budget.max_snapshot_rows;
     let mut prefix = schema_entries();
-    while prefix.len() <= CollectionBudget::default().max_snapshot_rows as usize {
+    while prefix.len() <= most as usize {
         prefix.push(lock_entry(66, "IX", "GRANT", 1000 + prefix.len() as u64, 0));
     }
     let base = schema_entries();

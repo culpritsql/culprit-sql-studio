@@ -11,6 +11,7 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::{DefinitionPayload, digest},
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::request_work::page_waits::PageScopeAdmission;
 use culprit_mssql::request_work::page_waits::{MappedPageTarget, PageTargetScope};
 use culprit_mssql::{
@@ -21,7 +22,6 @@ use culprit_mssql::{
         PageWaitRequestState, PageWaitResolution, classify_sql_server_page_header,
     },
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_mssql_portable::reports::page_waits::{
     PageHeaderFacts, PageTargetIdentityBasis, PageWaitObject, PageWaitTargetKind,
@@ -271,7 +271,7 @@ pub fn shared_page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
             source: manifest.source.source.clone(),
             partition: manifest.source.partition.clone(),
             database_writable: Some(true),
-            epoch: "native-original-database-epoch".into(),
+            epoch: Some("native-original-database-epoch".into()),
             original_observed_at: original_at,
             parent: DiagnosticEvidenceRef::from_export(
                 &manifest.source,
@@ -608,6 +608,7 @@ fn observation(session: &str, address: &str, kind: WaitResourceKind, page: u32) 
                 name: "orders".into(),
                 index_name: Some("orders_id".into()),
             }),
+            object_lookup: None,
         })),
     }
 }

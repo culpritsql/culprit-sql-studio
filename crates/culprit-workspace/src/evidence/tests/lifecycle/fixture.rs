@@ -200,11 +200,23 @@ impl AnalyticalReadStore for Store {
     }
     async fn incident_candidates(
         &self,
-        _: &culprit_evidence::delivery::contract::Contract,
+        contract: &culprit_evidence::delivery::contract::Contract,
         request: &culprit_evidence::analytical::evidence::IncidentDiscoveryRequest,
         _: usize,
     ) -> Result<AnalyticalReadPage> {
         self.requests.fetch_add(1, Ordering::SeqCst);
+        if let culprit_evidence::analytical::evidence::IncidentCandidateSelection::Open { .. } = request.selection {
+            request.validate()?;
+            let schema = self.catalog.get(TelemetryStream::DerivedIncidents)?;
+            let saved = self.rows.lock().unwrap();
+            let known = saved.values().flatten().filter(|row| row.len() == schema.columns().len());
+            let known = known.map(|row| (row, schema.logical_values(row).unwrap()));
+            return Ok(culprit_evidence::analytical::test_support::incident_candidates(
+                known,
+                &contract.id()?,
+                request,
+            ));
+        }
         self.candidate_requests.lock().unwrap().push(request.clone());
         let rows = self.candidate_pages.lock().unwrap().pop_front().expect("unexpected discovery query");
         Ok(AnalyticalReadPage { response_bytes: serde_json::to_vec(&rows).unwrap().len(), rows })
@@ -249,10 +261,10 @@ impl AnalyticalReadStore for Store {
             }
             let selected = request.content.accepts_publication(&fields)
                 && fields["RecoveryStoreId"].as_str() == Some(request.recovery_store_id.as_str())
-                && request
-                    .database
-                    .as_ref()
-                    .is_none_or(|database| fields["DatabaseSelector"].as_str() == Some(database.key()))
+                && match &request.database {
+                    Some(database) => fields["DatabaseSelector"].as_str() == Some(database.key()),
+                    None => fields["ResourceKind"].as_str() == Some("database"),
+                }
                 && acquisition.accepts_acquisition(
                     fields["CollectedFrom"].as_str().unwrap(),
                     fields["CollectedUntil"].as_str().unwrap(),
@@ -374,16 +386,15 @@ impl Store {
         let schema = self.catalog.publication();
         rows.into_iter().map(|row| (row.clone(), schema.logical_values(&row).unwrap())).collect()
     }
-    /// The publications of the database that a question about a window names.
+    /// The publications of the database that a question about a window names, and of its servers.
     fn published_for(
         &self,
         request: &culprit_evidence::analytical::evidence::PublishedResourceQuery,
     ) -> Vec<Map<String, Value>> {
-        let database = request.database.as_ref().map(|database| database.key());
         let mut published: Vec<_> = self.published().into_iter().map(|(_, values)| values).collect();
         published.retain(|values| {
             values["RecoveryStoreId"].as_str() == Some(request.recovery_store_id.as_str())
-                && values["DatabaseSelector"].as_str() == database
+                && request.selectors().any(|own| values["DatabaseSelector"].as_str() == Some(own.key()))
         });
         published
     }

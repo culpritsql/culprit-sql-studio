@@ -11,6 +11,7 @@
   "mutation": "system.mutations",
   "node-minute": "system.asynchronous_metric_log",
   "node-pressure": "system.asynchronous_metric_log",
+  "node-statement": "system.query_log.node-statements",
   "part-event": "system.part_log",
   "part-limit": "system.parts.limits",
   "part-retention": "system.parts.removal",
@@ -21,6 +22,8 @@
   "query-sample": "system.query_metric_log",
   "replica": "system.replicas",
   "replication-task": "system.replication_queue",
+  "running-statement": "system.processes.node-statements",
+  "sending-stop": "system.query_log.sending-stops",
   "view-event": "system.query_views_log",
   "worker-execution": "system.query_log.workers",
   "worker-pool-window": "system.metric_log.global-worker-queue"

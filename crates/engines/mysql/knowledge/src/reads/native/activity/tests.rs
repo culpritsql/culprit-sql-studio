@@ -38,8 +38,9 @@ fn baseline_keeps_ordinary_sessions_and_short_native_requests_without_owner_or_s
         assert!(idle.open_transactions.is_none());
         assert_eq!(reader.queries.len(), 2);
         let sql = &reader.queries[1].0;
-        assert!(sql.contains("t.PROCESSLIST_DB=?") && sql.find("t.PROCESSLIST_DB=?") < sql.rfind("LIMIT"));
-        assert_eq!(reader.queries[1].1, vec![Value::from("shop")]);
+        let database = "t.PROCESSLIST_DB=CAST('shop' AS BINARY)";
+        assert!(sql.contains(database) && sql.find(database) < sql.rfind("LIMIT"));
+        assert!(reader.queries[1].1.is_empty(), "a statement with values costs two queries");
         assert!(reader.queries.iter().all(|(sql, _, _)| !sql.to_lowercase().contains("sql_text")
             && !sql.contains("data_lock")
             && !sql.contains("INNODB_LOCK")));
@@ -50,7 +51,8 @@ fn baseline_keeps_ordinary_sessions_and_short_native_requests_without_owner_or_s
 fn missing_native_current_statement_stays_session_context_with_partial_coverage() {
     crate::reads::testing::complete(async {
         for enabled in [false, true] {
-            let mut reader = Read::with(vec![Ok(consumers(enabled)), Ok(vec![row(1, "Query", false)])]);
+            let runs_for_long = row_with(1, "Query", false, &[("seconds", 40u64.into())]);
+            let mut reader = Read::with(vec![Ok(consumers(enabled)), Ok(vec![runs_for_long])]);
             let frame = observe(&mut reader, &metadata(), &CollectionBudget::default()).await.unwrap();
             assert_eq!(frame.observations.len(), 1);
             let row = frame.observations.into_iter().next().unwrap();
@@ -60,6 +62,30 @@ fn missing_native_current_statement_stays_session_context_with_partial_coverage(
             assert!(row.waiting_on_lock.is_none());
             assert!(!frame.coverage.complete_scope);
             assert_eq!(frame.coverage.state, culprit_model::SourceState::Partial);
+        }
+    });
+}
+
+/// Seen on MySQL 8.0 with eight sessions that ran short statements: one of 33 rows had no statement any more.
+#[test]
+fn a_statement_that_ends_between_the_two_lists_of_the_server_leaves_the_poll_complete() {
+    let ended = |changes: &[(&str, Value)]| row_with(2, "Query", false, changes);
+    let waits = ("state", Value::from("Waiting for table metadata lock"));
+    crate::reads::testing::complete(async {
+        for (recorded, row, is_complete) in [
+            (true, ended(&[]), true),
+            (true, ended(&[("seconds", 1u64.into())]), true),
+            // The first statement of a new session.
+            (true, ended(&[("event_id", Value::Null), ("end_event_id", Value::Null)]), true),
+            (true, ended(&[("seconds", 2u64.into())]), false),
+            (true, ended(&[("instrumented", "NO".into())]), false),
+            (true, ended(&[waits]), false),
+            (false, ended(&[]), false),
+        ] {
+            let mut reader = Read::with(vec![Ok(consumers(recorded)), Ok(vec![self::row(1, "Sleep", false), row])]);
+            let frame = observe(&mut reader, &metadata(), &CollectionBudget::default()).await.unwrap();
+            assert_eq!(frame.coverage.fully_observed(), is_complete, "{:?}", frame.observations[1]);
+            assert!(!frame.observations[1].idle && frame.observations[1].key.request.is_none());
         }
     });
 }
@@ -304,7 +330,10 @@ fn a_request_that_waits_is_found_also_while_the_list_of_the_transactions_is_old(
     let rows = |now| {
         let listed = in_transaction(after(1, 40, now), 421, 45_000, Some(40_000));
         let idle = row(2, "Sleep", false).with_fields(&[("elapsed_ps", 9_000_000_000_000u64.into())]);
-        vec![listed, idle, after(3, 5, now), after(4, 30, now), after(5, 0, now)]
+        // Its last statement has ended, and the next one hasn't begun.
+        let between = row_with(6, "Query", false, &[("elapsed_ps", 50_000_000_000_000u64.into())])
+            .with_fields(&[("row_waits_now", now.into()), ("row_waits_listed", 1u64.into())]);
+        vec![listed, idle, after(3, 5, now), after(4, 30, now), after(5, 0, now), between]
     };
     let answer = |thread: u64, waits| Rec::from_values(vec![("thread_id", thread.into()), ("waits", waits)]);
     crate::reads::testing::complete(async {
@@ -343,8 +372,8 @@ fn a_poll_does_without_the_list_while_the_queue_is_long_and_ends_no_wait_by_that
     // What the server answers, why the poll doesn't know everybody who waits, and who waits as far as it knows.
     for (row, stopped, waiting) in [
         (answer(3, 3u64.into()), None, 1),
-        (answer(1_500, Value::Null), Some(CollectionStop::Pressure), 0),
-        (answer(1_500, 1_017u64.into()), Some(CollectionStop::RowLimit), 1),
+        (answer(1_500, Value::Null), Some((CollectionStop::Pressure, WhyPartial::TooCostly)), 0),
+        (answer(1_500, 1_017u64.into()), Some((CollectionStop::SourceUnavailable, WhyPartial::LeftOut)), 1),
         (answer(3, 3u64.into()), None, 1),
     ] {
         crate::reads::testing::complete(async {
@@ -352,7 +381,8 @@ fn a_poll_does_without_the_list_while_the_queue_is_long_and_ends_no_wait_by_that
             let budget = CollectionBudget::default();
             let frame = super::observe(&mut reader, &server, &budget, &mut earlier).await.unwrap();
             assert_eq!(reader.queries.len(), 2, "the statement asks for the length of the queue itself");
-            assert_eq!((frame.coverage.stopped, frame.coverage.complete_scope), (stopped, stopped.is_none()));
+            assert_eq!(frame.coverage.stopped.zip(frame.coverage.why_partial), stopped);
+            assert_eq!(frame.coverage.complete_scope, stopped.is_none());
             assert_eq!(frame.counted.waiting_for_lock, stopped.is_none().then_some(1), "or it counts too few");
             assert_eq!(frame.observations.iter().filter(|row| row.wait.is_some()).count(), waiting);
         });
@@ -498,11 +528,11 @@ fn a_poll_at_its_limit_says_how_many_sessions_the_server_had() {
     let windows = sql.matches("OVER every_session").count();
     assert_eq!(
         (windows, sql.matches("OVER").count()),
-        (5, 5),
-        "MySQL reads the list again for each other window: {sql}"
+        (5, 6),
+        "MySQL reads the list again for each other window, and only the order needs one: {sql}"
     );
-    let window = sql.find("WINDOW every_session AS ()").unwrap();
-    assert!(sql.find("WHERE t.TYPE").unwrap() < window && window < sql.rfind("ORDER BY").unwrap(), "{sql}");
+    let window = sql.find("WINDOW every_session AS (), each_kind AS (PARTITION BY ").unwrap();
+    assert!(sql.find("WHERE t.TYPE").unwrap() < window && window < sql.rfind(") listed ORDER BY").unwrap(), "{sql}");
 
     let mut old = metadata();
     old.connection.version = "5.7.44".into();
@@ -558,7 +588,7 @@ fn the_poll_reads_each_list_of_the_server_once_and_not_again_for_every_session()
 #[test]
 fn a_session_inside_a_procedure_is_listed_once() {
     let poll = crate::activity::instrumented_query(Flavor::Mysql, "8.4.0", 501, true);
-    let request = selected_request_query("NULL AS info", 2);
+    let request = selected_request_query(Flavor::Mysql, "NULL AS info", 2);
     let chain = selected_participants_query(2, 3, InnodbLists::Cheap).unwrap();
     let live = crate::activity::live_query(Flavor::Mysql, "8.4.0", true);
     for sql in [poll, request, chain, live] {
@@ -568,17 +598,43 @@ fn a_session_inside_a_procedure_is_listed_once() {
 
 #[test]
 fn a_limit_cuts_off_the_sessions_that_explain_a_block_last() {
-    let sql = crate::activity::instrumented_query(Flavor::Mysql, "8.4.0", 501, true);
-    let order = &sql[sql.find("ORDER BY").unwrap()..];
-    let places = [
-        "WHEN trx.trx_state='LOCK WAIT' OR t.PROCESSLIST_STATE IN (",
-        "'Waiting for table metadata lock'",
-        "THEN 0 WHEN trx.trx_id IS NOT NULL THEN 1",
-        "WHEN t.PROCESSLIST_COMMAND<>'Sleep' THEN 2 ELSE 3 END",
-        "trx.trx_started, t.PROCESSLIST_ID LIMIT 501",
-    ]
-    .map(|part| order.find(part).unwrap_or_else(|| panic!("{part} in {order}")));
-    assert!(places.is_sorted(), "{order}");
+    let sql = |version, open| crate::activity::instrumented_query(Flavor::of_version(version), version, 501, open);
+    let kinds = |open| {
+        let states = culprit_mysql_portable::LOCK_WAIT_STATES.iter().map(|state| format!("'{state}'"));
+        let states = states.collect::<Vec<_>>().join(",");
+        let (row, holds) = match open {
+            true => (
+                "trx.trx_state='LOCK WAIT' OR ",
+                "WHEN trx.trx_id IS NOT NULL THEN IF(t.PROCESSLIST_COMMAND<>'Sleep',1,2) ",
+            ),
+            false => ("", ""),
+        };
+        format!(
+            "CASE WHEN {row}t.PROCESSLIST_STATE IN ({states}) THEN 0 {holds}\
+             WHEN t.PROCESSLIST_COMMAND<>'Sleep' THEN 3 ELSE 4 END"
+        )
+    };
+    let oldest =
+        |open| format!("{}t.PROCESSLIST_TIME DESC,t.PROCESSLIST_ID", if open { "trx.trx_started," } else { "" });
+    for version in ["8.4.6", "8.0.46", "10.6.27-MariaDB", "11.8.9-MariaDB"] {
+        for open in [true, false] {
+            let (sql, kinds, oldest) = (sql(version, open), kinds(open), oldest(open));
+            assert!(sql.ends_with(") listed ORDER BY kind=4 OR place>50,kind,place LIMIT 501"), "{version}: {sql}");
+            assert!(
+                sql.contains(&format!(", {kinds} AS kind, ROW_NUMBER() OVER each_kind AS place,")),
+                "{version}: {sql}"
+            );
+            assert!(
+                sql.contains(&format!("each_kind AS (PARTITION BY {kinds} ORDER BY {oldest})")),
+                "{version}: {sql}"
+            );
+        }
+    }
+    // It can't number the sessions of a kind.
+    for open in [true, false] {
+        let end = format!(" ORDER BY {},{} LIMIT 501", kinds(open), oldest(open));
+        assert!(sql("5.7.44", open).ends_with(&end), "{}", sql("5.7.44", open));
+    }
 }
 
 #[test]
@@ -613,6 +669,15 @@ fn an_idle_session_says_when_it_began_its_last_statement_and_how_long_that_took(
     assert_eq!(last("Query", false, &[]), unknown, "nobody knows what it does now");
     let row = row_with(1, "Sleep", false, &[]);
     assert!(decode(&row, "shop", false).unwrap().unwrap().last_request_age_ms.is_none(), "the server records nothing");
+}
+
+#[test]
+fn a_statement_that_an_ended_session_left_behind_isnt_told_as_one_of_the_new_session() {
+    for (thread, is_its_own) in [(107u64, true), (55, false)] {
+        let changes = [("statement_thread_id", thread.into()), ("elapsed_ps", 0u64.into())];
+        let point = decode_point(&row_with(7, "Sleep", false, &changes), "shop");
+        assert_eq!((point.query_hash.is_some(), point.last_request_age_ms.is_some()), (is_its_own, is_its_own));
+    }
 }
 
 #[test]
@@ -685,7 +750,7 @@ fn every_statement() -> impl Iterator<Item = (Flavor, &'static str, String)> {
     servers.into_iter().flat_map(|version| {
         let flavor = Flavor::of_version(version);
         let lists = InnodbLists::of(flavor, version);
-        let server = Server { flavor, version, profiled: true };
+        let server = Server { flavor, version };
         let declared = DECLARED.iter().flat_map(move |read| read.statements(server).unwrap());
         let interactive = [
             crate::activity::live_query(flavor, version, true),
@@ -695,6 +760,20 @@ fn every_statement() -> impl Iterator<Item = (Flavor, &'static str, String)> {
         ];
         declared.chain(interactive).map(move |sql| (flavor, version, sql))
     })
+}
+
+/// The session of a read has chosen no database, so `DATABASE()` is NULL there and nothing is equal to it. The server gives no
+/// error then: the poll had no session at all, and the scripted servers of the other tests don't notice. Only the editor asks
+/// in a session that has chosen one.
+#[test]
+fn no_statement_of_a_read_asks_for_the_database_of_its_session() {
+    for (_, version, sql) in every_statement() {
+        let upper = sql.to_ascii_uppercase();
+        // The second name is a synonym.
+        for name in ["DATABASE()", "SCHEMA()"] {
+            assert!(!upper.contains(name), "{version}: {name} is empty in {sql}");
+        }
+    }
 }
 
 /// MySQL 8 makes its lists in 6 to 12 ms for 1,000 who wait. The others need seconds, and everybody else has to wait.
@@ -724,4 +803,55 @@ fn a_joined_list_names_every_column_that_the_statement_takes_from_it() {
             }
         }
     }
+}
+
+#[test]
+fn the_name_of_a_database_is_written_as_one_text_into_its_only_place() {
+    let sql = "SELECT 1 FROM t WHERE db=CAST(? AS BINARY) AND id=1";
+    for (name, written) in [("shop", "'shop'"), (r"o'brien\", r"'o''brien\\'"), ("why?", "'why?'")] {
+        let expected = format!("SELECT 1 FROM t WHERE db=CAST({written} AS BINARY) AND id=1");
+        assert_eq!(crate::activity::of_database(sql, name).unwrap(), expected);
+    }
+    let twice = format!("{sql} AND db=?");
+    let compares_otherwise = ["db=?", "db=CAST(? AS CHAR)", "db<>CAST(? AS BINARY)"];
+    let compares_otherwise = compares_otherwise.map(|names| format!("SELECT 1 FROM t WHERE {names} AND id=1"));
+    let refused = ["SELECT 1", &twice].into_iter().chain(compares_otherwise.iter().map(String::as_str));
+    for (sql, name) in refused.map(|sql| (sql, "shop")).chain([(sql, "sh\0p")]) {
+        assert!(crate::activity::of_database(sql, name).is_err(), "{sql} {name:?}");
+    }
+}
+
+/// The catalog has `Shop` with the setting 2. MySQL lists its sessions under `shop`, and MariaDB as each client wrote it.
+#[test]
+fn a_poll_finds_the_sessions_of_a_database_that_the_server_lists_under_another_spelling() {
+    use crate::names::Spelling;
+    let as_listed = |id: u64, db: &str| row_with(id, "Query", true, &[("db", db.into()), ("request_db", db.into())]);
+    for (flavor, version, listed) in
+        [(Flavor::Mysql, "8.4.0", ["shop", "shop"]), (Flavor::Mariadb, "11.8.0", ["Shop", "SHOP"])]
+    {
+        let mut meta = metadata();
+        (meta.connection.flavor, meta.connection.version) = (flavor, version.into());
+        (meta.connection.database_name, meta.connection.spelling) = ("Shop".into(), Spelling::Folded("shop".into()));
+        let sessions = vec![as_listed(7, listed[0]), as_listed(8, listed[1])];
+        let mut reader = Read::with(vec![Ok(consumers(true)), Ok(sessions)]);
+        let budget = CollectionBudget::default();
+        let polled = observe(&mut reader, &meta, &budget);
+        let frame = crate::reads::testing::complete(polled).unwrap();
+        let shown = frame.observations.iter().map(|row| (row.key.session.id.as_str(), row.database.as_deref()));
+        assert_eq!(shown.collect::<Vec<_>>(), [("7", Some("Shop")), ("8", Some("Shop"))], "{version}");
+        assert!(reader.queries[1].0.contains("=CAST('shop' AS BINARY)"), "{}", reader.queries[1].0);
+    }
+}
+
+/// An empty list would look as if nobody were connected.
+#[test]
+fn a_poll_that_cannot_tell_who_is_in_the_database_says_so_and_shows_no_empty_list() {
+    let mut meta = metadata();
+    (meta.connection.database_name, meta.connection.spelling) = ("ẞtore".into(), crate::names::Spelling::RareLetter);
+    let mut reader = Read::with(vec![Ok(consumers(true))]);
+    let budget = CollectionBudget::default();
+    let polled = observe(&mut reader, &meta, &budget);
+    let unknown = crate::reads::testing::complete(polled).err().expect("nobody can say who is connected to it");
+    assert_eq!(unknown.code, ErrorCode::Unsupported);
+    assert!(unknown.message.starts_with("The name ẞtore has a letter"), "{}", unknown.message);
 }

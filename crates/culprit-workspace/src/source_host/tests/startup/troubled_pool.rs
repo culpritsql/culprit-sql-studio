@@ -3,14 +3,17 @@
 //! health output tells the three apart. The collector's own disk is slow all the time, so the analysis has to fit
 //! between the polls.
 
+use super::super::monitoring::when_busy;
 use super::shard::{Accepted, Reads, Shard, free_address, get, metrics, schedule};
 use super::*;
 use culprit_admission::disk::slow::{self, Disk};
 use culprit_core::telemetry::{
     BuiltinCaptureFiles, CollectionDescription, ReadWorkMetrics, SourceCompletion, TelemetryCollection, TelemetrySource,
 };
-use culprit_model::{ErrorCode, LimitedResource, MeasuredLoad, MeasurementScope, error::PressureReading};
+use culprit_model::ErrorCode;
+use culprit_mssql::resources::reads::admission::fixture::check_on_a_server_at;
 use culprit_protocol::{CaptureSource, CollectionStatus, HeldCaptures, SourceShutdown, TelemetryStream};
+use culprit_protocol::{read_metrics::ReadLoads, recipes::WhenBusy};
 use std::{collections::BTreeMap, ops::Range, sync::Mutex};
 use tokio::time::Instant;
 
@@ -58,44 +61,40 @@ impl CaptureSource<BuiltinCaptureFiles> for Broken {
     }
 }
 
-fn cpu_of(scope: MeasurementScope) -> MeasuredLoad {
-    MeasuredLoad { scope, resource: LimitedResource::Cpu }
+/// A source that looks at the load before any read but an activity poll. What it found comes from SQL Server's own check.
+struct Measured {
+    source: Box<TelemetrySource>,
+    found: ReadLoads,
 }
-
-/// A source that asks for the load before any read but an activity poll.
-struct Measured(Box<TelemetrySource>);
 #[async_trait::async_trait]
 impl CaptureSource<BuiltinCaptureFiles> for Measured {
     async fn describe(&mut self) -> Result<CollectionDescription> {
-        self.0.describe().await
+        self.source.describe().await
     }
     fn query_count(&self) -> u32 {
-        self.0.query_count()
+        self.source.query_count()
     }
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
         Some(ReadWorkMetrics {
             connection_work: None,
             active_tasks: 0,
             untracked_tasks: 0,
-            measured_loads: culprit_protocol::read_metrics::ReadLoads::passed(vec![
-                cpu_of(MeasurementScope::Database),
-                cpu_of(MeasurementScope::Server),
-            ]),
+            measured_loads: self.found.clone(),
             templates: vec![],
             native_session_work: None,
         })
     }
     fn stopped_read(&self) -> Option<culprit_model::error::StoppedRead> {
-        self.0.stopped_read()
+        self.source.stopped_read()
     }
     async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
-        self.0.read_page(stream, cursor).await
+        self.source.read_page(stream, cursor).await
     }
     async fn finish(&mut self) -> Result<SourceCompletion> {
-        self.0.finish().await
+        self.source.finish().await
     }
     async fn close(&mut self) -> SourceShutdown {
-        self.0.close().await
+        self.source.close().await
     }
 }
 
@@ -169,15 +168,19 @@ async fn a_broken_read_and_a_busy_server_delay_no_poll_that_they_do_not_concern(
     let windows = Arc::new(Mutex::new(BTreeMap::<_, Vec<(String, String)>>::new()));
     let read_windows = windows.clone();
     let tries = std::sync::atomic::AtomicUsize::new(0);
+    let idle = check_on_a_server_at(10.0, WhenBusy::WaitsForRoom).await.unwrap();
+    let refused = check_on_a_server_at(97.0, WhenBusy::WaitsForRoom).await.unwrap_err();
+    let still_busy = check_on_a_server_at(97.0, WhenBusy::GoesAnyway).await.unwrap();
     let answer = move |database: &str, request: &CollectionRequest| {
         let now = start.elapsed().as_secs();
         let is_measured = request.collection() != TelemetryCollection::Activity;
-        if is_measured && BUSY.contains(&now) && ["broken", "sibling"].contains(&database) {
-            let (scope, metric) = (MeasurementScope::Server, Some("avg_instance_cpu_percent".to_owned()));
-            let (value, limit, sample_age_seconds) = (Some(97.0), Some(70.0), Some(12));
-            let resource = Some(LimitedResource::Cpu);
-            return Err(PressureReading { scope, resource, metric, value, limit, sample_age_seconds }.refusal());
-        }
+        let is_busy = BUSY.contains(&now) && ["broken", "sibling"].contains(&database);
+        let found = match (is_busy, when_busy()) {
+            (false, _) => idle.clone(),
+            (true, WhenBusy::GoesAnyway) => still_busy.clone(),
+            (true, WhenBusy::WaitsForRoom) if is_measured => return Err(refused.clone().refusal()),
+            (true, WhenBusy::WaitsForRoom) => ReadLoads::default(),
+        };
         let window = match &request.selection {
             CollectionSelection::ResourceHistory { from, until } => Some(("resources", from, until)),
             CollectionSelection::DeadlockHistory { from, until, .. } => Some(("deadlocks", from, until)),
@@ -194,7 +197,7 @@ async fn a_broken_read_and_a_busy_server_delay_no_poll_that_they_do_not_concern(
         let source = reads.answer(database, request)?;
         let is_broken = columns && database == "broken" && BROKEN.contains(&now);
         if !is_broken {
-            return Ok(if is_measured { Box::new(Measured(source)) } else { source });
+            return Ok(if is_measured { Box::new(Measured { source, found }) } else { source });
         }
         let is_slow = tries.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0;
         Ok(Box::new(Broken { source, is_slow }))
@@ -291,12 +294,23 @@ async fn a_broken_read_and_a_busy_server_delay_no_poll_that_they_do_not_concern(
             assert!(pair[0] == pair[1] || pair[0].1 == pair[1].0, "{pair:?}");
         }
         if ["broken", "sibling"].contains(&database) {
+            // It is due a minute after the last one, and a load puts it off for three more. The other database of the pool
+            // may go first, and after that the pool rests for up to a minute.
+            let (apart, other_first) = (4 * 60, 60);
+            let ends = shard.log.of(database, "deadlocks").into_iter();
+            let past = ends.filter(|(at, status)| {
+                BUSY.contains(&(*at - start).as_secs()) && *status == CollectionStatus::Complete
+            });
+            assert_eq!(
+                past.count() as u64,
+                (BUSY.end - BUSY.start) / apart,
+                "deadlock reads of {database} past the load"
+            );
             let at = |time: &str| culprit_model::parse_utc_instant(time).unwrap();
             let lengths =
                 all[&(database.to_owned(), "deadlocks")][1..].iter().map(|(from, until)| at(until) - at(from));
-            let longest = lengths.max().unwrap().num_seconds();
-            let busy = (BUSY.end - BUSY.start) as i64;
-            assert!((busy..busy + 150).contains(&longest), "one deadlock read covers the busy time: {longest} s");
+            let longest = lengths.max().unwrap().num_seconds() as u64;
+            assert!((apart..=apart + other_first).contains(&longest), "a deadlock read covers {longest} s");
         }
         let windows = &all[&(database.to_owned(), "resources")];
         let caught_up = culprit_model::parse_utc_instant(&windows.last().unwrap().1).unwrap();

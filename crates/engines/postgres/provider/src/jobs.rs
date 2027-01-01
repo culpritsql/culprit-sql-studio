@@ -5,11 +5,11 @@ use crate::{
     read::{NativeRead, ReadSession},
 };
 use culprit_model::Result;
-use culprit_postgres_knowledge::reads::recipes::Route;
+use culprit_postgres_knowledge::reads::recipes::{Releases, Route};
 use culprit_postgres_knowledge::timescale::jobs::acquisition::{JobRead, SettledJobs};
 use culprit_protocol::read_metrics::ClientReadMetrics;
-use culprit_protocol::{CollectionBudget, SourceShutdown};
-use culprit_read::NativeFrozenCapture;
+use culprit_protocol::{CollectionBudget, NativeReadContext, SourceShutdown, text_query::ReadBinding};
+use culprit_read::{NativeFrozenCapture, NativeProfileGuard};
 
 pub(crate) use culprit_postgres_knowledge::reads::freshness::FreshnessObjectives;
 
@@ -29,7 +29,7 @@ async fn collect_from<R: NativeRead>(
     budget: &CollectionBudget,
     freshness: &FreshnessObjectives,
 ) -> SettledJobs {
-    let result = native::jobs::capture_with_objectives(reader, host, port, budget, freshness).await;
+    let result = native::jobs::capture_with_objectives(reader, host, port, budget, freshness, None, None).await;
     SettledJobs { original: result, shutdown: reader.close().await, byte_limit: budget.total_bytes as usize }
 }
 
@@ -38,19 +38,26 @@ pub struct JobReader<R = ReadSession> {
     host: String,
     port: u16,
     budget: CollectionBudget,
-    observed: bool,
+    profile: Option<NativeProfileGuard>,
+    approved: Option<Releases>,
+    /// The server and the connection of a read that is complete.
+    observed: Option<(NativeReadContext, Option<u64>)>,
     freshness: FreshnessObjectives,
 }
 impl JobReader {
-    pub(crate) fn new(connector: Connector, budget: CollectionBudget, freshness: FreshnessObjectives) -> Self {
-        Self {
-            host: connector.host.clone(),
-            port: connector.port,
-            io: ReadSession::new(connector, budget.clone()),
-            budget,
-            observed: false,
-            freshness,
+    pub(crate) fn new(
+        connector: Connector,
+        budget: CollectionBudget,
+        freshness: FreshnessObjectives,
+        profile: Option<NativeProfileGuard>,
+        approved: Option<Releases>,
+    ) -> Self {
+        let (host, port) = (connector.host.clone(), connector.port);
+        let mut io = ReadSession::new(connector, budget.clone());
+        if let Some(guard) = &profile {
+            io = io.with_profile(guard.clone());
         }
+        Self { io, host, port, budget, profile, approved, observed: None, freshness }
     }
 }
 #[async_trait::async_trait]
@@ -58,14 +65,28 @@ impl<R: NativeRead> NativeFrozenCapture for JobReader<R> {
     type Frame = JobRead;
     type Work = ClientReadMetrics;
     async fn observe(&mut self) -> Result<JobRead> {
-        let captured =
-            native::jobs::capture_with_objectives(&mut self.io, &self.host, self.port, &self.budget, &self.freshness)
-                .await?;
-        self.observed = true;
+        self.observed = None;
+        let binding = self.profile.as_ref().map(|guard| guard as &dyn ReadBinding);
+        let captured = native::jobs::capture_with_objectives(
+            &mut self.io,
+            &self.host,
+            self.port,
+            &self.budget,
+            &self.freshness,
+            binding,
+            self.approved,
+        )
+        .await?;
+        self.observed = Some((captured.context.clone(), self.io.connection_generation()));
         Ok(captured)
     }
     async fn verify(&mut self) -> Result<bool> {
-        Ok(self.observed)
+        let Some((context, generation)) = &self.observed else { return Ok(false) };
+        let current = self.io.connection_generation();
+        if let Some(profile) = &self.profile {
+            profile.verify_final(context, current)?;
+        }
+        Ok(*generation == current)
     }
     fn query_count(&self) -> u32 {
         self.io.queries()
@@ -88,9 +109,16 @@ impl<R> JobReader<R> {
             host: "fixture.invalid".into(),
             port: 9,
             budget,
-            observed: false,
+            profile: None,
+            approved: None,
+            observed: None,
             freshness: FreshnessObjectives::default(),
         }
+    }
+
+    pub fn approved_for(mut self, profile: NativeProfileGuard, releases: Releases) -> Self {
+        (self.profile, self.approved) = (Some(profile), Some(releases));
+        self
     }
 }
 #[cfg(any(test, feature = "native-test-support"))]

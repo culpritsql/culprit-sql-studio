@@ -25,6 +25,9 @@ pub struct StatementDefinition {
     pub text_bytes: Option<Counter>,
 }
 
+/// What the server calls a session whose transaction failed. It refuses every statement until the transaction ends.
+const ABORTED: &str = "idle in transaction (aborted)";
+
 /// Native text can be observed independently of a statement's identity or counters.
 pub enum NativeStatementText {
     Present { text: String, cut: bool },
@@ -85,9 +88,17 @@ impl NativeStatementText {
         })
     }
 
-    /// The text that the server shows for a session that runs nothing. It ended, so nobody may read it as current.
-    pub fn previous(&self, grammar: &GrammarProfile) -> PreviousRequest {
-        PreviousRequest::Statement { text: self.payload(grammar) }
+    /// The text that the server shows for a session that runs nothing. It ended, so nobody may read it as current. In an
+    /// aborted transaction it failed or was refused, and the server doesn't say why. So nobody knows whether it understood
+    /// the text, for example `name = Mary`, and the masking leaves names readable.
+    pub fn previous(&self, state: &str, grammar: &GrammarProfile) -> PreviousRequest {
+        let text = match self {
+            Self::Present { .. } if state == ABORTED => {
+                DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotUnderstood }
+            }
+            _ => self.payload(grammar),
+        };
+        PreviousRequest::Statement { text }
     }
 
     pub fn payload(&self, grammar: &GrammarProfile) -> DefinitionPayload {

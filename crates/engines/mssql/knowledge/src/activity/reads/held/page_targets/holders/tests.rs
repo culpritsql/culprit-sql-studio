@@ -1,7 +1,7 @@
 use super::fixture::{point, replies, task_row};
 use super::*;
 use crate::activity::reads::held::fixture::metadata;
-use crate::activity::reads::held::page_targets::fixture::{context, header, reader};
+use crate::activity::reads::held::page_targets::fixture::{context, header, reader, without_objects};
 use crate::request_work::page_waits::holders::PageTaskHolderRelation;
 use crate::request_work::page_waits::writers::PageWriterTargetState;
 use crate::request_work::page_waits::{MappedPageIdentity, PageWaitRelation, PageWaitRequestState, PageWaitResolution};
@@ -9,6 +9,7 @@ use crate::row::{NativeRow, Val, lacks, replace};
 use crate::session::ReadError;
 use crate::session::scripted::FakeRead;
 use crate::sql_parameter::SqlParameter;
+use crate::test_support::page_waits::hide_object;
 use culprit_model::Result;
 use culprit_model::time::ObservationBounds;
 use culprit_protocol::request_work::RequestOrigin;
@@ -56,7 +57,7 @@ async fn holder_lookup() -> HolderLookup {
         key: culprit_model::plan::digest(b"native-holder-focus"),
         address: page.observed_address.unwrap(),
         task: page.task_wait.clone().unwrap(),
-        target: page.target.clone().unwrap(),
+        target: page.target.clone(),
         original_observed_until: page.observed_until.clone(),
     }
 }
@@ -79,7 +80,7 @@ async fn exact_reported_task_holder_is_distinct_from_parallel_waiter_and_uses_on
     assert_eq!(page.request.wait.as_ref().unwrap().native_type.as_deref(), Some("CXCONSUMER"));
     assert_eq!(page.task_wait.as_ref().unwrap().wait_type, "PAGELATCH_EX");
     assert!(ObservationBounds::new(&page.observed_until, &captured.observation.after.observed_at).is_some());
-    assert_eq!(page.target, Some(focus.target.clone()), "the first mapping remains its original native point");
+    assert_eq!(page.target, focus.target.clone(), "the first mapping remains its original native point");
     assert!(captured.observation.final_target.is_some());
     assert_eq!(native.query_count(), 15);
     let query = &native.session().calls[1];
@@ -169,6 +170,18 @@ async fn native_sentinel_missing_owner_and_ambiguous_rows_never_choose_a_represe
     }
 }
 
+/// Its place names the run of the server that it was seen in, and so does the task. If they name two, nobody knows which one
+/// it was.
+#[tokio::test]
+async fn a_task_that_names_two_runs_of_its_server_gets_no_holder() {
+    let of_two_runs = HolderLookup { epoch: Some("another-run".into()), ..holder_lookup().await };
+    let mut native = reader(replies());
+    let error = native.read_page_task_holders(&of_two_runs, native_wire_size).await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+    assert_eq!(native.query_count(), 1);
+    assert_eq!(native.close().await, SourceShutdown::Quiescent);
+}
+
 #[tokio::test]
 async fn original_or_final_owner_context_change_stops_publication_without_another_reader_or_retry() {
     let focus = holder_lookup().await;
@@ -211,22 +224,15 @@ async fn terminal_budget_or_cancel_stops_have_no_followup_native_work_and_keep_c
 
 #[tokio::test]
 async fn unknown_original_scope_and_invalid_locator_are_zero_io_and_budget_clamps_never_widen_callers() {
-    let mut focus = holder_lookup().await;
-    let origin = focus.origin.as_origin();
-    let target_partition = SourcePartition::Target;
-    focus.origin = RequestOrigin {
-        target: origin.target,
-        partition: &target_partition,
-        database_writable: origin.database_writable,
-        observed_at: origin.observed_at,
-        actor: origin.actor,
-        statement_identity: origin.statement_identity,
-        code: origin.code,
-    }
-    .into_owned();
     let mut native = reader(Vec::new());
-    assert!(native.read_page_task_holders(&focus, native_wire_size).await.is_err());
-    assert_eq!(native.query_count(), 0);
+    // Several copies of the database can have the same run of a name, so a run alone doesn't say which server it was.
+    let of_a_run = SourcePartition::InstanceLocal { member: None, epoch: Some("run".into()) };
+    for partition in [SourcePartition::Target, of_a_run] {
+        let mut unplaced = holder_lookup().await;
+        unplaced.origin = RequestOrigin { partition: &partition, ..unplaced.origin.as_origin() }.into_owned();
+        assert!(native.read_page_task_holders(&unplaced, native_wire_size).await.is_err(), "{partition:?}");
+        assert_eq!(native.query_count(), 0, "{partition:?}");
+    }
     let mut bad_locator = holder_lookup().await;
     let origin = bad_locator.origin.as_origin();
     let invalid_identity = culprit_model::NativeIdentity::new("invalid-locator");
@@ -264,6 +270,31 @@ async fn unknown_original_scope_and_invalid_locator_are_zero_io_and_budget_clamp
 }
 
 #[tokio::test]
+async fn a_login_that_sees_no_objects_still_learns_who_holds_the_page() {
+    let mut focus = holder_lookup().await;
+    hide_object(focus.target.as_mut().unwrap());
+    let mut native = reader(without_objects(replies()));
+    let observation = native.read_page_task_holders(&focus, native_wire_size).await.unwrap().read.observation;
+    assert!(observation.is_valid());
+    assert_eq!(observation.target_state, PageWriterTargetState::CurrentMapped);
+    for point in [&observation.before, &observation.after] {
+        assert_eq!(point.holder.relation, PageTaskHolderRelation::QualifiedRequest);
+        assert!(point.holder.request.as_ref().unwrap().statement.is_available());
+    }
+    assert!(observation.final_target.unwrap().target.object_lookup.is_some(), "the answer names the right");
+    assert_eq!(native.close().await, SourceShutdown::Quiescent);
+
+    let mut moved = without_objects(replies());
+    for row in moved[12].as_mut().unwrap() {
+        *row = replace(row, &[("object_id", Val::Int(9007200))]);
+    }
+    let mut native = reader(moved);
+    let observation = native.read_page_task_holders(&focus, native_wire_size).await.unwrap().read.observation;
+    assert_eq!(observation.target_state, PageWriterTargetState::ChangedTarget, "another object has the page now");
+    assert_eq!(native.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
 async fn unavailable_final_index_name_preserves_raw_task_and_mapping_without_original_index_attribution() {
     let focus = holder_lookup().await;
     let mut supplied = replies();
@@ -275,7 +306,7 @@ async fn unavailable_final_index_name_preserves_raw_task_and_mapping_without_ori
     assert!(page.task_wait.is_some());
     assert!(page.is_valid());
     assert_eq!(page.resolution, PageWaitResolution::ObservedAtBothBounds);
-    assert_eq!(page.target, Some(focus.target.clone()), "the first mapping is an immutable native point");
+    assert_eq!(page.target, focus.target.clone(), "the first mapping is an immutable native point");
     let final_target = &captured.observation.final_target.as_ref().unwrap().target;
     assert!(final_target.object.as_ref().unwrap().index_name.is_none());
     assert!(final_target.writer_target_key().is_err());

@@ -14,7 +14,9 @@ use culprit_collector::ending::Ending;
 use culprit_core::telemetry::*;
 use culprit_model::error_detail::{CollectionStop, OutboxProblem};
 use culprit_model::locate_error;
-use culprit_model::{CaptureIdentity, DatabaseIdentity, Error, ErrorCode, ErrorDetail, Result, StateSourceCoverage};
+use culprit_model::{
+    CaptureIdentity, DatabaseIdentity, Error, ErrorCode, ErrorDetail, Result, SourceState, StateSourceCoverage,
+};
 use culprit_protocol::read_metrics::ReadLoads;
 use culprit_protocol::{
     ChangedDatabase, CollectionStatus, CollectionTarget, FleetCollectionEvent, FleetWork, PoolRest, SourceWorkState,
@@ -189,14 +191,15 @@ pub(super) async fn execute(
         Ok(capture) => capture,
         Err(error) => {
             let mut failure = capture_failure(job, error, gap, backend)?;
-            if matches!(failure.outcome, Outcome::Pressure) && checkpoint.reopen_window() {
+            failure = answered(failure);
+            if matches!(failure.outcome, Outcome::Pressure | Outcome::NotOffered) && checkpoint.reopen_window() {
                 journal.save(&job.key, &checkpoint).await?;
                 failure.event.gap = None;
             }
             return Ok(failure);
         }
     };
-    let progress = match checkpoint.after_capture(job, &capture.manifest, now) {
+    let progress = match checkpoint.after_capture(job, &capture, now) {
         Ok(progress) => progress,
         Err(Refusal::Capture(error)) => return capture_failure(job, error, gap, backend),
         Err(Refusal::OtherDatabase(other)) => {
@@ -210,7 +213,24 @@ pub(super) async fn execute(
     if let Some(expired) = progress.expired {
         result.outcome = expired;
     }
-    Ok(result)
+    Ok(answered(result))
+}
+
+/// A server that doesn't have what the read asks for has answered it with that. So nothing failed and nothing is lost, and
+/// after another start of the server its window begins anew.
+fn answered(result: WorkResult) -> WorkResult {
+    // Without a confirmed end the read may still run, whatever the server said.
+    if !result.event.is_not_offered() || matches!(result.outcome, Outcome::Failed) {
+        return result;
+    }
+    let event = FleetCollectionEvent {
+        status: CollectionStatus::Complete,
+        native_coverage: Some(SourceState::NotApplicable),
+        error_code: None,
+        gap: None,
+        ..result.event
+    };
+    WorkResult { event, outcome: Outcome::NotOffered, ..result }
 }
 
 impl Checkpoint {
@@ -290,17 +310,19 @@ pub(super) fn completed_for(
     let of_snapshot = |is_named: fn(&&StateSourceCoverage) -> bool| {
         snapshot.map(|snapshot| snapshot.sources.iter().filter(is_named).cloned().collect()).unwrap_or_default()
     };
-    let unavailable_sources = of_snapshot(|source| source.state == culprit_model::SourceState::Unavailable);
+    let unavailable_sources = of_snapshot(|source| {
+        source.state == culprit_model::SourceState::Unavailable
+            || source.missing_right.is_some()
+            || source.unusable_entries().is_some()
+    });
     let is_list = snapshot.is_some_and(|snapshot| snapshot.dataset.is_catalog());
     let cut_lists = if is_list { of_snapshot(|source| source.cut_message().is_some()) } else { vec![] };
-    let untracked_sessions = manifest
-        .description
-        .as_ref()
-        .and_then(|description| Some((description, description.observation.activity()?)))
-        .and_then(|(description, poll)| {
-            let answer = poll.coverage.unplaced.clone();
-            description.partition.continuity_gap().map(|missing| UntrackedSessions { missing, answer })
-        });
+    let poll = manifest.description.as_ref().and_then(|read| Some((read, &read.observation.activity()?.coverage)));
+    let hidden_start = poll.and_then(|(_, coverage)| coverage.hidden_start.clone());
+    let untracked_sessions = poll.filter(|_| hidden_start.is_none()).and_then(|(read, coverage)| {
+        let answer = coverage.unplaced.clone();
+        read.partition.continuity_gap().map(|missing| UntrackedSessions { missing, answer })
+    });
     let diagnostic = diagnostic.filter(|_| manifest.status != CollectionStatus::Complete).map(|value| *value);
     Ok(WorkResult {
         source: manifest.description,
@@ -314,6 +336,7 @@ pub(super) fn completed_for(
             unavailable_sources,
             cut_lists,
             untracked_sessions,
+            hidden_start,
             resting_definitions: None,
             capture: Some(manifest.capture),
             error_code,
@@ -322,6 +345,7 @@ pub(super) fn completed_for(
             gap,
             refused_followup: None,
             followup_delay_ms: None,
+            past_load: false,
             times: Default::default(),
         },
         outcome,
@@ -428,6 +452,7 @@ pub(super) fn failure_for(
             unavailable_sources: vec![],
             cut_lists: vec![],
             untracked_sessions: None,
+            hidden_start: None,
             resting_definitions: None,
             capture: None,
             error_code: Some(error.code),
@@ -436,6 +461,7 @@ pub(super) fn failure_for(
             gap,
             refused_followup: None,
             followup_delay_ms: None,
+            past_load: false,
             times: Default::default(),
         },
         outcome,

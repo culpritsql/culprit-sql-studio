@@ -122,3 +122,19 @@ async fn a_login_without_server_state_records_every_source_that_it_cannot_ask() 
         }
     }
 }
+
+/// Edition 6 is Azure Synapse. Nobody has checked which of these views it has.
+#[tokio::test]
+async fn a_server_of_another_kind_is_not_asked_who_waits_to_compile_and_the_scan_says_why() {
+    for (edition, expected) in [
+        (3, SourceState::Unavailable),
+        (5, SourceState::Unavailable),
+        (8, SourceState::Unavailable),
+        (6, SourceState::NotApplicable),
+    ] {
+        let (state, reason) = recorded(edition, Val::Int(1)).await.remove(sources::COMPILATION_GATEWAYS.name).unwrap();
+        assert_eq!(state, expected, "edition {edition}");
+        let says_it_was_not_asked = reason.unwrap().ends_with("or it doesn't say which one it is.");
+        assert_eq!(says_it_was_not_asked, expected == SourceState::NotApplicable, "edition {edition}");
+    }
+}

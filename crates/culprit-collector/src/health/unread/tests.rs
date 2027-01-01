@@ -120,7 +120,7 @@ fn each_reason_has_a_word_of_its_own_and_none_of_them_makes_the_collector_unread
 
     // What a server refuses is told in its own words, also after a timeout in between.
     let health = two_pools();
-    let refusal = SourceRefusal::ReadOnly;
+    let refusal = SourceRefusal::switched_off("performance_schema");
     let error = refusal.clone().into_error();
     poll(&health, stopped(CollectionStop::SourceUnavailable), |event| event.diagnostic = error.diagnostic().cloned());
     poll(&health, stopped(CollectionStop::TimedOut), |_| {});
@@ -143,6 +143,42 @@ fn each_reason_has_a_word_of_its_own_and_none_of_them_makes_the_collector_unread
     assert_eq!(reason(&health), "unusable");
     health.source_notice(&unusable("without-reads")).unwrap();
     assert_eq!(lines(&health).len(), 2, "nothing of this one is scheduled, so only its connection is known");
+}
+
+/// Another product has what this read asks for. Nobody tries it again, and nobody has to do anything.
+#[test]
+fn a_read_that_its_server_doesnt_have_is_no_problem_however_long_nobody_asks_again() {
+    let health = two_pools();
+    let answered = |refusal: SourceRefusal, status| {
+        let error = refusal.into_error();
+        let change = |event: &mut FleetCollectionEvent| {
+            event.native_coverage = Some(SourceState::NotApplicable);
+            event.diagnostic = error.diagnostic().cloned();
+        };
+        poll(&health, status, change);
+    };
+    answered(SourceRefusal::NOT_OFFERED, CollectionStatus::Complete);
+    pass(&health, 60);
+    attempt(&health, "catalog", CollectionStatus::Complete, None);
+    is(&health, true, &[], "the other database is read");
+    assert_eq!((lines(&health), metrics(&health)), (vec![], vec![]));
+    let reply = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+    let of_the_read = |name: &str| {
+        let is_it = |line: &&str| line.starts_with(&format!("culprit_collector_schedule_{name}{{connection=\"poll\""));
+        reply.lines().filter(is_it).collect::<Vec<_>>()
+    };
+    assert!(of_the_read("native_coverage")[0].contains("state=\"not-applicable\""));
+    assert!(of_the_read("overdue")[0].ends_with(" 0") && of_the_read("failed")[0].ends_with(" 0"));
+    assert!(of_the_read("refused").is_empty() && reply.contains("culprit_collector_monitoring_gaps 0\n"));
+
+    // After another start the server has it, and refuses it. From then on it counts again.
+    answered(
+        SourceRefusal::switched_off("performance_schema"),
+        CollectionStatus::Incomplete(CollectionStop::SourceUnavailable),
+    );
+    pass(&health, 16);
+    attempt(&health, "catalog", CollectionStatus::Complete, None);
+    assert_eq!(lines(&health).len(), 1);
 }
 
 /// It counts what the server said, not whether the read was complete.
@@ -406,4 +442,46 @@ fn the_worst_comes_first_and_among_the_same_the_longest() {
     let unread = health.unread().unwrap();
     let names = unread.iter().map(|database| database.target.as_str()).collect::<Vec<_>>();
     assert_eq!(names, ["poll", "catalog", "watch"], "{unread:?}");
+}
+
+/// The reads are answered, so nothing else would tell it.
+#[test]
+fn a_database_whose_incidents_stand_still_is_named_with_the_time_what_is_lost_and_the_rule() {
+    let health = watched();
+    let began = crate::clock::now().timestamp_millis();
+    read(&health, "watch", CollectionStatus::Complete, None);
+    read(&health, "other", CollectionStatus::Complete, None);
+    let still = |why| BTreeMap::from([("watch".to_owned(), Standstill { since_ms: began, why })]);
+    let rule = || Some("diagnostic.commit.rows".to_owned());
+    let content = DiagnosisRefusal::Content { rule: rule() };
+    health.standstills(still(content.clone())).unwrap();
+    let (missing_part, reason) = missing(&health).unwrap();
+    assert_eq!((missing_part.as_str(), reason.as_str()), ("diagnoses", "rule"));
+    let since = format::iso_from_epoch(began as f64 / 1_000.0);
+    let expected = format!(
+        "The incidents of watch have stood still since {since}, and no new ones open. Its reads are answered, but none of \
+         its last samples could be used. Each of them breaks a rule of Culprit. Please report it: diagnostic.commit.rows\n"
+    );
+    assert_eq!(lines(&health), [expected]);
+    let [named] = &health.unread().unwrap()[..] else { panic!("one database") };
+    let cause = Some(UnreadCause::Unused { why: content });
+    assert_eq!((&named.missing, named.since_ms, &named.cause), (&MissingRead::Diagnoses, began, &cause));
+    assert!(named.incidents_unseen && health.ready().unwrap());
+
+    for (why, expected, said) in [
+        (DiagnosisRefusal::ClockWentBack, "clock", "The incidents go on once it has caught up."),
+        (DiagnosisRefusal::HistoryMissing, "history", "The archive lacks earlier samples that they continue."),
+        (DiagnosisRefusal::Quarantined { rule: rule() }, "damaged", "report this rule: diagnostic.commit.rows"),
+    ] {
+        health.standstills(still(why)).unwrap();
+        assert_eq!(missing(&health), is_missing("diagnoses", expected));
+        assert!(lines(&health)[0].contains(said), "{:?}", lines(&health));
+    }
+    // That nobody reads it any more is worse.
+    pass(&health, 16);
+    read(&health, "watch", CollectionStatus::Incomplete(CollectionStop::TimedOut), None);
+    assert_eq!(missing(&health), is_missing("everything", "late"));
+    health.standstills(BTreeMap::new()).unwrap();
+    read(&health, "watch", CollectionStatus::Complete, None);
+    assert!(health.unread().unwrap().is_empty());
 }

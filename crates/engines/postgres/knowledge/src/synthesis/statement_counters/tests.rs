@@ -342,7 +342,8 @@ fn all_work_of_an_interval_is_ranked_and_a_nested_statement_is_no_part_of_the_wh
             recorded.queries.iter().map(|query| (query.query.query_id.as_str(), query.work.calls)).collect();
         assert_eq!(ran, [("42", 15.0), ("44", 5.0)]);
         assert!(recorded.queries.iter().all(|query| query.text == Some("SELECT * FROM invoices")));
-        assert_eq!(recorded.undescribed.iter().map(|work| work.calls).collect::<Vec<_>>(), [3.0]);
+        let [nameless] = &recorded.undescribed[..] else { panic!("{:?}", recorded.undescribed) };
+        assert_eq!((nameless.query.unwrap().query_id.as_str(), nameless.work.calls), ("43", 3.0));
         let rest = recorded.unlisted.unwrap();
         assert_eq!((rest.statements, rest.work.calls, rest.unidentified.calls), (2, 5.0, 5.0));
         assert_eq!((rest.nested.calls, rest.unidentified_nested.calls), (7.0, 7.0));
@@ -356,7 +357,7 @@ fn all_work_of_an_interval_is_ranked_and_a_nested_statement_is_no_part_of_the_wh
             contended: None,
             growing: None,
         };
-        Some(RecognizedStatements { ranked, ids: vec![Some(id("first")), Some(id("second"))] })
+        Some(RecognizedStatements { ranked, ids: vec![Some(id("first")), Some(id("second"))], without_text: None })
     };
     let workload = project_population(point, &definitions, &point.intervals(None), scoped, rank).unwrap().workload;
     let workload = workload.unwrap();
@@ -406,7 +407,7 @@ fn an_interval_is_ranked_also_when_nothing_ran_or_no_text_is_known() {
             assert!(recorded.queries.is_empty());
             let mut ranked = RankedStatements::without_work(recorded.whole.interval.clone());
             ranked.whole = vec![recorded.whole];
-            Some(RecognizedStatements { ranked, ids: vec![] })
+            Some(RecognizedStatements { ranked, ids: vec![], without_text: None })
         };
         let read = project_population(point, &Definitions::default(), &point.intervals(None), scoped, rank).unwrap();
         assert!(read.workload.is_none());
@@ -433,8 +434,10 @@ fn a_nested_statement_without_a_text_is_left_out_and_not_forgotten() {
     let recorded =
         recorded::<Statements>(intervals.current.as_ref().unwrap(), &Definitions::default()).unwrap().unwrap();
     let rest = recorded.unlisted.unwrap();
-    assert_eq!((rest.statements, rest.work.calls, rest.nested.calls), (3, 5.0, 10.0));
+    assert_eq!((rest.statements, rest.work.calls, rest.nested.calls), (2, 5.0, 7.0));
     assert_eq!(rest.unidentified_nested, rest.nested);
+    let without_text: Vec<_> = recorded.undescribed.iter().map(|query| (query.work.calls, query.is_nested)).collect();
+    assert_eq!(without_text, [(15.0, false), (3.0, true)]);
     assert_eq!(recorded.whole.work.calls, 20.0, "its callers have its work");
 }
 
@@ -524,7 +527,8 @@ fn work_that_the_server_may_have_lost_is_at_least_that_much() {
         listed[0].0.reset = ResetMarker::At(since.into());
     };
     assert_eq!(extent(restarted), (WorkExtent::AtLeast, 2));
-    let silent: Edit = |listed, _| {
+    // Before version 1.11 of the extension, only the number of evictions says whether a statement has counted on.
+    fn silent(listed: &mut [(StatementCounterSample, EarlierTotals); 2]) {
         for (sample, earlier) in listed {
             sample.identity.qualifiers.remove("stats_since");
             sample.reset = ResetMarker::Unknown;
@@ -532,8 +536,23 @@ fn work_that_the_server_may_have_lost_is_at_least_that_much() {
                 *reset = ResetMarker::Unknown;
             }
         }
+    }
+    assert_eq!(extent(|listed, _| silent(listed)), (WorkExtent::Exact, 2));
+    let evicted: Edit = |listed, all| {
+        silent(listed);
+        all.removals = Some(Counter::new(5));
     };
-    assert_eq!(extent(silent), (WorkExtent::AtLeast, 2), "before version 1.11 of the extension");
+    assert_eq!(extent(evicted), (WorkExtent::AtLeast, 2));
+    let untold: Edit = |listed, all| {
+        silent(listed);
+        all.removals = None;
+    };
+    assert_eq!(extent(untold), (WorkExtent::AtLeast, 2), "a login that may not see the number");
+    let one_was_reset: Edit = |listed, all| {
+        silent(listed);
+        all.totals = work(799);
+    };
+    assert_eq!(extent(one_was_reset), (WorkExtent::AtLeast, 2), "a sum over all statements can't fall by itself");
 }
 
 #[test]

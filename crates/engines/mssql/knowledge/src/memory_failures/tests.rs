@@ -7,7 +7,8 @@ use crate::memory_failures::{MemoryFailureSnapshot, explain};
 use crate::test_support::memory_failures::observation;
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceId, SourceOutcome, SourceState};
 use culprit_protocol::{
-    DiagnosticInputIneligibility, DiagnosticInputQualification, reports::retained_failure_report::RetainedFailureReport,
+    DiagnosticInputQualification, derived_diagnosis::responsibility::PartName,
+    reports::retained_failure_report::RetainedFailureReport,
 };
 use serde_json::json;
 
@@ -177,26 +178,6 @@ fn a_memory_event_says_when_it_happened_and_only_the_sizes_that_sql_server_gave(
 }
 
 #[test]
-fn a_pool_whose_start_is_hidden_says_why_no_incident_opens_and_which_right_is_missing() {
-    let hidden =
-        DiagnosticInputQualification::Ineligible { reason: DiagnosticInputIneligibility::NativeEpochUnavailable };
-    let foreign =
-        DiagnosticInputQualification::Ineligible { reason: DiagnosticInputIneligibility::OriginalSourceUnavailable };
-    for (kind, input, said) in [
-        (SharedResourceKind::Pool, hidden, true),
-        (SharedResourceKind::Pool, QUALIFIED, false),
-        (SharedResourceKind::Pool, foreign, false),
-        (SharedResourceKind::Instance, hidden, false),
-    ] {
-        let limits = report(kind, vec![observation()], input).limitations;
-        let named = limits.iter().map(ToString::to_string).any(|limit| {
-            limit.contains("when the process of this pool started") && limit.contains("##MS_ServerStateReader##")
-        });
-        assert_eq!(named, said, "{kind:?} {input:?}");
-    }
-}
-
-#[test]
 fn an_empty_view_never_reads_as_enough_memory() {
     let recorded =
         "SQL Server recorded no such event here. It doesn't record every one, so memory can still have run out.";
@@ -211,4 +192,18 @@ fn an_empty_view_never_reads_as_enough_memory() {
         assert!(empty.entries.is_empty());
         assert_eq!(empty.summary.to_string(), words, "{state:?}");
     }
+}
+
+/// SQL Server names one of several causes. Only when it ran out of its own memory is that limit what was reached.
+#[test]
+fn an_incident_names_the_memory_limit_only_if_the_server_had_reached_it() {
+    let limit = |oom_cause, committed_memory_target_mb, committed_memory_mb| {
+        let row =
+            MssqlOutOfMemoryObservation { oom_cause, committed_memory_target_mb, committed_memory_mb, ..observation() };
+        row.limit()
+    };
+    let reached = PartName::new("committed_memory_target_mb").at("20000 MB").reached("19990 MB");
+    assert_eq!(limit(2, 20_000, 19_990), Some(reached));
+    assert_eq!(limit(1, 20_000, 19_990), None, "others on the same machine used it up");
+    assert_eq!((limit(2, 0, 19_990), limit(2, 20_000, 0)), (None, None), "the server gave no number");
 }

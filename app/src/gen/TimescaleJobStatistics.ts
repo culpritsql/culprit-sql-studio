@@ -3,4 +3,4 @@ import type { TimescaleJobLastRun } from "./TimescaleJobLastRun";
 import type { TimescaleJobTimestamp } from "./TimescaleJobTimestamp";
 import type { TimescaleReportedJobState } from "./TimescaleReportedJobState";
 
-export type TimescaleJobStatistics = { reported_job_state: TimescaleReportedJobState | null, last_run_status: TimescaleJobLastRun | null, last_run_started_at: TimescaleJobTimestamp | null, last_successful_finish: TimescaleJobTimestamp | null, last_run_duration: string | null, next_start: TimescaleJobTimestamp | null, total_runs: string | null, total_successes: string | null, total_failures: string | null, };
+export type TimescaleJobStatistics = { reported_job_state: TimescaleReportedJobState | null, last_run_status: TimescaleJobLastRun | null, last_run_started_at: TimescaleJobTimestamp | null, last_run_finished_at: TimescaleJobTimestamp | null, last_successful_finish: TimescaleJobTimestamp | null, last_run_duration: string | null, next_start: TimescaleJobTimestamp | null, total_runs: string | null, total_successes: string | null, total_failures: string | null, };

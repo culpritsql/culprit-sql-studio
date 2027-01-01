@@ -4,7 +4,7 @@ use culprit_mssql::query_store::compilation::baseline::{CompilationBaseline, Com
 fn point() -> CompilationCounterPoint {
     let native = super::super::tests::observation();
     let row = crate::Observation::sample(
-        "original-compiler-read",
+        culprit_mssql::read_sources::query_store::QUERY_COMPILATION.id,
         native.key().unwrap(),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlQueryCompilation(Box::new(native)),

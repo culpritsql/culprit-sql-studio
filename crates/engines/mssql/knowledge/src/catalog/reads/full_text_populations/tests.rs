@@ -1,8 +1,8 @@
 use super::fixture::{empty_row, row, selection};
 use super::*;
 use crate::ID;
-use crate::catalog::reads::full_text_populations::sql;
-use crate::row::{Val, replace};
+use crate::local_source::Context;
+use crate::row::replace;
 use crate::session::scripted::FakeRead;
 use culprit_model::{
     DatabaseIdentity, ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceState,
@@ -66,9 +66,9 @@ async fn original_native_scope_nulls_zero_and_unknown_status_are_retained_withou
     for status in [Some(5), Some(7), Some(11), Some(255), Some(-1), None] {
         let native = replace(&row(), &[("status", status.map(Val::Int).unwrap_or(Val::Null))]);
         let mut reader = FakeRead::new(vec![Ok(vec![native])]);
-        let read = read(&mut reader, &selected, 4, StatePermission::ServerPerformanceState).await.unwrap();
-        assert_eq!(read.coverage.state, SourceState::Collected);
-        let points = read.observations(&context, &selected).unwrap();
+        let (index, found) = read(&mut reader, &selected, 4, StatePermission::ServerPerformanceState).await.unwrap();
+        assert_eq!(found.coverage.state, SourceState::Collected);
+        let points = found.rows(&context, &selected, &index).unwrap();
         let point = &points[0];
         assert_eq!(point.status, status.map(|value| value as i32));
         assert_eq!(point.outstanding_batch_count, Some(0));
@@ -95,11 +95,12 @@ async fn permission_layout_unknown_and_empty_keep_distinct_availability_without_
             ],
         );
         let mut reader = FakeRead::new(vec![Ok(vec![native])]);
-        let result = read(&mut reader, &selection(), 4, StatePermission::ServerPerformanceState).await.unwrap();
+        let (index, result) =
+            read(&mut reader, &selection(), 4, StatePermission::ServerPerformanceState).await.unwrap();
         assert_eq!(result.coverage.error_code, expected);
         let named = |right: &culprit_model::MissingRight| *right != culprit_model::MissingRight::NotKnown;
         assert_eq!(result.coverage.missing_right.as_ref().is_some_and(named), permission == Some(0));
-        assert!(result.observations(&context(), &selection()).unwrap().is_empty());
+        assert!(result.rows(&context(), &selection(), &index).unwrap().is_empty());
         assert_eq!(reader.calls.len(), 1);
     }
 }
@@ -132,8 +133,9 @@ async fn malformed_counts_time_or_native_description_fail_binding_instead_of_bec
         ("status_description", Val::Text("hidden\n\u{1b}[31m".into())),
     ] {
         let mut reader = FakeRead::new(vec![Ok(vec![replace(&row(), &[(field, value)])])]);
-        let native = read(&mut reader, &selection(), 4, StatePermission::ServerPerformanceState).await.unwrap();
-        assert!(native.observations(&context(), &selection()).is_err(), "{field}");
+        let (index, native) =
+            read(&mut reader, &selection(), 4, StatePermission::ServerPerformanceState).await.unwrap();
+        assert!(native.rows(&context(), &selection(), &index).is_err(), "{field}");
     }
 }
 
@@ -158,5 +160,58 @@ async fn contradictory_nonnull_runtime_values_cannot_be_admitted_as_an_empty_or_
         let row = replace(&row(), &[("population_present", Val::Int(0)), ("can_read_state", Val::Int(permission))]);
         let mut reader = FakeRead::new(vec![Ok(vec![row])]);
         assert!(read(&mut reader, &selection(), 4, StatePermission::ServerPerformanceState).await.is_err());
+    }
+}
+
+#[tokio::test]
+async fn native_platform_permission_policy_preserves_boxed_managed_instance_and_azure_authority() {
+    for (edition, major, expected) in [
+        (3, 15, StatePermission::ServerState),
+        (3, 16, StatePermission::ServerPerformanceState),
+        (8, 15, StatePermission::ServerState),
+        (8, 16, StatePermission::ServerPerformanceState),
+        (5, 12, StatePermission::AzureDatabase),
+    ] {
+        let platform = replace(
+            &crate::instance::fixture::metadata(),
+            &[("edition", Val::Int(edition)), ("major", Val::Text(major.to_string()))],
+        );
+        let frame = replace(
+            &crate::activity::reads::held::database_context::fixture::row(edition),
+            &[("major", Val::Int(i64::from(major))), ("observed_at", Val::Text("2020-01-01T06:00:00Z".into()))],
+        );
+        let data = if edition == 5 {
+            vec![Ok(vec![platform]), Ok(vec![frame])]
+        } else {
+            vec![Ok(vec![platform]), Ok(vec![crate::instance::fixture::epoch(100)]), Ok(vec![frame])]
+        };
+        let mut reader = FakeRead::new(data).with_generation(1);
+        let context = Context::read(&mut reader, "original.invalid", 1433).await.unwrap();
+        assert!(FullTextPopulations::supports(&context.activity).unwrap(), "edition{edition}/major{major}");
+        assert_eq!(StatePermission::of(&context.activity), expected, "edition{edition}/major{major}");
+    }
+}
+
+#[tokio::test]
+async fn only_a_product_that_shows_the_status_of_a_population_is_asked() {
+    let mut server = crate::local_source::fixture::local_owner("2020-01-01T06:00:00Z").await.activity;
+    let mut supports = |edition, major| {
+        (server.edition, server.major) = (edition, major);
+        FullTextPopulations::supports(&server).unwrap()
+    };
+    assert!(supports(3, 11) && supports(ENGINE_EDITION_AZURE_SQL_DATABASE, 12));
+    assert!(!supports(3, 10) && !supports(ENGINE_EDITION_AZURE_SQL_DATABASE, 10));
+    assert!(!supports(6, 12), "Azure Synapse Analytics");
+}
+
+#[tokio::test]
+async fn every_row_of_one_answer_shows_the_same_rights_and_the_same_layout() {
+    let read_with = |second: NativeRow| async move {
+        let mut reader = FakeRead::new(vec![Ok(vec![row(), second])]);
+        read(&mut reader, &selection(), 4, StatePermission::ServerPerformanceState).await
+    };
+    for name in ["can_read_state", "layout_available"] {
+        let Err(refused) = read_with(replace(&row(), &[(name, Val::Int(0))])).await else { panic!("{name}") };
+        assert_eq!(CollectionStop::from_error(&refused), CollectionStop::SourceChanged, "{name}");
     }
 }

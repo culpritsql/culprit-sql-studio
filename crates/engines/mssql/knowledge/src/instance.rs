@@ -5,8 +5,8 @@ use crate::session::{SqlServerSession, one};
 use culprit_model::plan::digest;
 use culprit_model::time::canonical_time;
 use culprit_model::{Error, ErrorCode, NativeIdentity, Result, SharedResourceIdentity, SharedResourceKind};
+use culprit_protocol::SourcePartition;
 
-const MIN_SYSTEM_HEALTH_MAJOR: u32 = 14;
 pub use crate::platform::INSTANCE_RESOURCE_EDITIONS as SUPPORTED_EDITIONS;
 
 pub fn supports_profile(edition: i64, major: u32) -> bool {
@@ -60,7 +60,17 @@ impl Observation {
             && self.major == other.major
             && self.native.as_ref().zip(other.native.as_ref()).is_some_and(|(before, after)| before == after)
     }
+    /// Whoever asks this way has no answer without it, so a refusal says what to do about it.
     pub async fn context<R: SqlServerSession>(&self, reader: &mut R) -> Result<Option<Context>> {
+        let refused = |error: Error| match error.is_about_a_right() {
+            true => without_server_state(error, self.edition, self.major, None),
+            false => error,
+        };
+        self.context_or_refusal(reader).await.map_err(refused)
+    }
+
+    /// For a read that goes on without it.
+    pub async fn context_or_refusal<R: SqlServerSession>(&self, reader: &mut R) -> Result<Option<Context>> {
         if self.native.is_none() {
             return Ok(None);
         }
@@ -86,7 +96,8 @@ impl Observation {
 }
 impl Context {
     pub fn supports_system_health(&self) -> bool {
-        self.major >= MIN_SYSTEM_HEALTH_MAJOR
+        crate::SqlServerVersion::from_native(self.edition, self.major)
+            .is_ok_and(crate::SqlServerVersion::supports_system_health)
     }
 
     pub fn engine_edition(&self) -> i64 {
@@ -105,6 +116,22 @@ impl Context {
     pub fn capture_epoch(&self) -> Result<String> {
         serde_json::to_vec(&self.process()).map(|bytes| digest(&bytes)).map_err(|_| invalid_data())
     }
+
+    /// Where a row about the whole server comes from.
+    pub fn partition(&self) -> Result<SourcePartition> {
+        Ok(SourcePartition::InstanceLocal { member: Some(self.identity.clone()), epoch: Some(self.capture_epoch()?) })
+    }
+}
+
+/// What stands in a command for a login whose name nobody knows.
+pub(crate) const UNKNOWN_LOGIN: &str = "<login>";
+
+/// Every read that needs to know which server it asks ends here if the login may not see that. `login` is `None` if the
+/// server refused it before it said who asks.
+pub(crate) fn without_server_state(refused: Error, edition: i64, major: u32, login: Option<&str>) -> Error {
+    let login = login.unwrap_or(UNKNOWN_LOGIN);
+    let grant = crate::probe::monitoring_grant(edition, major, login, login);
+    refused.with_message(culprit_model::message!("provider.mssql.activity.server_state", grant = grant))
 }
 
 fn unsupported_platform() -> Error {

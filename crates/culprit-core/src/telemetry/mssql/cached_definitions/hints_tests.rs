@@ -16,13 +16,13 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::plan_cache::definitions::scope::bind_cached_relational_inputs;
 use culprit_mssql::plan_cache::{
     definitions::{MssqlCachedDefinition, MssqlCachedPayload, MssqlModuleParameters, MssqlRelationalInputBinding},
     runtime::CachedStatementContext,
 };
 use culprit_mssql::plan_capture::{CachedInputContext, PlanInputOrigin, parse_cached_statement};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::plan::sql::mssql_procedure_table_parameters;
 use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use culprit_portable_roster::engine_ids;

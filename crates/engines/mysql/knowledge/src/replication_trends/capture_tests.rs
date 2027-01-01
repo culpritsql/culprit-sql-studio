@@ -21,6 +21,7 @@ pub(crate) fn galera_point() -> MariadbGaleraPoint {
         observed_from: "2020-01-01T00:00:00Z".into(),
         observed_until: "2020-01-01T00:00:01Z".into(),
         available_variables: MARIADB_GALERA_FIELDS.map(str::to_owned).into(),
+        node_name: Some("db-2".into()),
         ready: Some(true),
         connected: Some(true),
         component_status: Some("Primary".into()),
@@ -38,6 +39,7 @@ pub(crate) fn galera_point() -> MariadbGaleraPoint {
         local_commits: Some(Counter::new(u64::MAX)),
         paused_fraction: Some("0.125000".into()),
         paused_nanoseconds: Some(Counter::new(123_456_789)),
+        pauses_sent: Some(Counter::new(5)),
     }
 }
 
@@ -124,6 +126,20 @@ fn galera() -> Saved {
         Fact::GaleraScope { metadata: Box::new(metadata) },
         vec![StateSourceCoverage::collected(MARIADB_GALERA_SOURCE.into(), 1)],
     )
+}
+
+/// A capture that is already in a warehouse can't be read again.
+#[test]
+fn an_older_capture_is_complete_without_the_one_variable_that_nobody_asked_for_then() {
+    let accepts = |missing: &str, change: fn(&mut MariadbGaleraPoint)| {
+        let mut point = galera_point();
+        point.available_variables.retain(|name| name != missing);
+        change(&mut point);
+        galera().accepts(Fact::MariadbGalera(Box::new(point)))
+    };
+    assert!(accepts("wsrep_flow_control_sent", |point| point.pauses_sent = None));
+    assert!(!accepts("wsrep_local_send_queue", |point| point.send_queue = None), "it says that it has all");
+    assert!(!accepts("wsrep_flow_control_sent", |_| ()), "it has a number of a variable that it doesn't have");
 }
 
 fn group() -> Saved {
@@ -291,7 +307,7 @@ fn a_row_counts_under_its_own_key_and_its_counters_only_for_the_server_that_was_
 /// The incident about a member remembers how many the group had, so that a new member in its place can end it.
 #[test]
 fn a_failed_member_knows_how_many_the_group_had() {
-    use crate::{diagnostic_incident::MysqlDiagnosticIncident as Incident, group_replication::MysqlGroupMember};
+    use crate::group_replication::MysqlGroupMember;
     use culprit_protocol::diagnostic_revision::NativeIncident;
 
     let failed = MysqlGroupReplicationPoint::Member(Box::new(MysqlGroupMember {
@@ -310,7 +326,7 @@ fn a_failed_member_knows_how_many_the_group_had() {
         saved.read.snapshot.sources[0] = listed;
         let (scope, context) = saved.bound().unwrap();
         let member = scope.group(&context, &failed, failed.source(), &failed.key().unwrap()).unwrap();
-        Incident::from_failure(member.failure().unwrap())
+        member.failure().unwrap()
     };
     let list = |members| StateSourceCoverage::observed(MYSQL_GROUP_MEMBERS_SOURCE.into(), members, true);
     let of_three = incident(list(3));

@@ -24,7 +24,7 @@ fn hour(before: i64, locks: f64, latches: f64) -> HourPage {
 
 fn of(pages: Vec<HourPage>) -> ContendedTime {
     let before = hour(-1, 0.0, 0.0).hour;
-    contended(&Ledger::of(pages, HoursBefore { before, hours: 25 }))
+    contended(&Ledger::of(pages, HoursBefore { before, hours: 25 }), |_| true)
 }
 
 fn waited(day: &ContendedTime) -> Vec<(WaitClass, f64)> {
@@ -39,6 +39,16 @@ fn a_day_adds_up_the_waits_for_others() {
     assert_eq!(day.ratio(), Some(0.15));
     let longest = day.waits[0].longest.as_ref().unwrap();
     assert_eq!((&longest.statement, longest.waited_ms), (&ranked(FROM, UNTIL, None).statements[0].id, 240.0 * SECOND));
+}
+
+#[test]
+fn the_longest_waiter_has_no_name_if_it_may_not_be_the_applications() {
+    let page = hour(0, 10.0, 0.0);
+    let day =
+        contended(&Ledger::of(vec![page.clone()], HoursBefore { before: UtcHour(page.hour.0 + 1), hours: 24 }), |_| {
+            false
+        });
+    assert_eq!((waited(&day)[0], &day.waits[0].longest), ((WaitClass::Lock, 10.0), &None));
 }
 
 #[test]

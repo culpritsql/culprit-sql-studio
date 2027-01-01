@@ -13,8 +13,8 @@ use culprit_core::telemetry::{
 use culprit_model::Counter;
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest, time::SourceContinuity};
 use culprit_postgres_knowledge::{
-    diagnostic_signal::PostgresDiagnosticSignal,
-    transaction_metadata::{PostgresAnswer, TransactionMetadataWait},
+    diagnostic_signal::PostgresDiagnosticSignal, source_question::PostgresAnswer,
+    transaction_metadata::TransactionMetadataWait,
 };
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, SourcePartition, collector_fleet::ActivityPolicy};
@@ -200,7 +200,7 @@ pub fn transaction_metadata_continuation_history(
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: episode.scope.target.clone(),
         input: episode.latest.capture_ref(),
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![episode],
@@ -261,7 +261,7 @@ pub fn transaction_metadata_continuation_history(
         input: capture.clone(),
         part: 0,
         parts: 1,
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![revision.episode.clone()],

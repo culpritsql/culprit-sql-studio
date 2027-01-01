@@ -49,7 +49,7 @@ async fn supported_native_profiles_reuse_the_same_query_and_decoder_without_more
         reader.native_layout().await.unwrap();
         let rows = reader.compilations(&["3".into()]).await.unwrap();
         assert_eq!(rows.len(), 1);
-        assert!(rows[0].observation().is_valid());
+        assert!(rows[0].observation(&culprit_protocol::QueryIdGeneration::InTarget).is_valid());
         assert_eq!(reader.queries(), 2);
         assert_eq!(reader.session().calls[1].sql, crate::query_store::reads::costs::compilation_sql());
     }
@@ -68,7 +68,7 @@ async fn compilation_reads_do_not_require_or_invent_a_runtime_replica_population
         reader.native_layout().await.expect("native compiler profile is independent of runtime replica membership");
         let rows = reader.compilations(&["3".into()]).await.unwrap();
         assert_eq!(rows.len(), 1);
-        assert!(rows[0].observation().is_valid());
+        assert!(rows[0].observation(&culprit_protocol::QueryIdGeneration::InTarget).is_valid());
         assert_eq!(reader.queries(), 2);
         assert_eq!(reader.session().calls[1].sql, crate::query_store::reads::costs::compilation_sql());
         assert!(reader.population_catalog().is_none(), "compiler metadata does not establish a runtime population");

@@ -21,7 +21,7 @@ use culprit_model::{
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
     time::SourceContinuity,
 };
-use culprit_protocol::{CollectionTarget, SourcePartition, own_rows::Lends};
+use culprit_protocol::{CollectionTarget, SourcePartition, diagnostic_revision::TroubleOf, own_rows::Lends};
 
 fn capture_holds(point: ClickHouseObservation, source: &CollectionDescription) -> bool {
     crate::telemetry::capture_holds(ClickhouseFact::Observation(Box::new(point)).into(), source)
@@ -103,6 +103,7 @@ fn investigation(failure: &ClickHouseFailure) -> (ClickHouseInvestigation, Colle
     let scope = ClickHouseInvestigation {
         target: target.clone(),
         request: failure.request(),
+        mentioned: None,
         table: Some("events".into()),
         earlier_request: None,
     };
@@ -298,7 +299,7 @@ fn node_warnings_require_consecutive_minutes_on_one_running_node_and_cannot_grad
             )),
         ));
         assert!(
-            matches!(DiagnosticOriginalCondition::from_record(&source,&record),Some(DiagnosticOriginalCondition::Engine(EngineCondition::Clickhouse(ClickhouseCondition::Recorded(ClickHouseOriginalCondition {incident,subject:Some(_)})))) if incident.is_shared_node())
+            matches!(DiagnosticOriginalCondition::from_record(&source,&record),Some(DiagnosticOriginalCondition::Engine(EngineCondition::Clickhouse(ClickhouseCondition::Recorded(ClickHouseOriginalCondition {incident,subject:Some(_)})))) if incident.declared().of == TroubleOf::Server)
         );
     }
     assert_eq!(source.diagnostic_scope().unwrap().measurement_scope, culprit_model::MeasurementScope::Node);
@@ -341,6 +342,7 @@ fn an_investigation_keeps_its_own_request_from_the_selection_to_the_retained_ran
         measurement_scope: culprit_model::MeasurementScope::Database,
         native_epoch: None,
         only_writer: false,
+        hidden_start: None,
     };
     assert!(RecordedExecutionFocus::is_asked_in(&diagnostic, SnapshotDataset::Operational, &selected));
     let CollectionTarget::Database(database) = &mut diagnostic.target else { unreachable!() };

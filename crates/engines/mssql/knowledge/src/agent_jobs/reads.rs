@@ -3,6 +3,7 @@ mod decode;
 pub mod inventory;
 pub mod layout;
 mod native;
+pub use inventory::AgentJobs;
 pub use native::{ReadSubject, capture};
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -23,7 +24,8 @@ pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
     caller.intersection(&CollectionBudget {
         page_rows: 64,
         max_snapshot_rows: crate::agent_jobs::MAX_ROWS,
-        max_queries: MAX_SOURCE_QUERIES,
+        // After a statement that ran out of time, the driver asks for the state of its session.
+        max_queries: MAX_SOURCE_QUERIES + 1,
         max_pages: 32,
         page_bytes: 256 * 1024,
         total_bytes: 2 * 1024 * 1024,

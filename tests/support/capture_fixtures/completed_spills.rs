@@ -12,8 +12,8 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     workload::StatementOrigin,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::plan_cache::definitions::{MssqlCachedDefinition, MssqlCachedPayload, MssqlRetainedPlanDefinition};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::statements::{CompletedSpillState, CompletedSpillStatementBinding};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 

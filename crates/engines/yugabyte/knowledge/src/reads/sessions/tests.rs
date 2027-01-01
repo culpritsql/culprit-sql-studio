@@ -142,6 +142,17 @@ async fn a_note_about_several_rows_is_said_once() {
     assert_eq!(live.notes.iter().map(|note| note.as_str()).collect::<Vec<_>>(), expected);
 }
 
+#[tokio::test]
+async fn a_release_without_views_of_the_whole_cluster_says_that_nobody_can_switch_them_on() {
+    let never = t!("provider.yugabyte.coverage.no_global_views");
+    for (setting, told) in [(None, 1), (Some("f"), 0)] {
+        let mut answers = answers(vec![backend("42", WAITING)], Ok(vec![lock()]));
+        answers[0] = Ok(vec![probe(&[("global_views", setting)])]);
+        let live = view(&mut Reader { replies: answers.into(), ..Default::default() }).await.unwrap();
+        assert_eq!(live.notes.iter().filter(|note| note.as_str() == never).count(), told, "{setting:?}");
+    }
+}
+
 /// The view used to fail as a whole if the server was too slow to list its locks.
 #[tokio::test]
 async fn sessions_stay_when_their_locks_do_not_come() {

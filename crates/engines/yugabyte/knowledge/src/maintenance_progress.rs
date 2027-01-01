@@ -99,6 +99,7 @@ impl YsqlMaintenanceProgressObservation {
 }
 
 use crate::family::maintenance_command::MaintenanceCommand;
+use crate::own_node::OwnNode;
 use crate::{
     activity::node_id,
     family::activity as family_activity,
@@ -135,7 +136,12 @@ pub const INDEX_PROGRESS_SOURCE: &str = "pg_stat_progress_create_index";
 
 /// Strictly validated scalars (`database > 0`, `pid > 0`, 32-hex `node`, canonical timestamps).
 /// Binds `[backend_start, query_start, node]` via `$1::text[]`.
-pub fn index_progress_sql(database: u32, node: &str, actor: &ActivityKey) -> Result<(String, Vec<String>)> {
+pub fn index_progress_sql(
+    own: OwnNode,
+    database: u32,
+    node: &str,
+    actor: &ActivityKey,
+) -> Result<(String, Vec<String>)> {
     let (actor_node, pid) = actor.session.id.split_once('/').ok_or_else(invalid)?;
     if actor_node != node || node_id(node).as_deref() != Some(node) || database == 0 {
         return Err(invalid());
@@ -150,7 +156,8 @@ pub fn index_progress_sql(database: u32, node: &str, actor: &ActivityKey) -> Res
          FROM pg_catalog.pg_stat_progress_create_index p JOIN pg_catalog.pg_stat_activity a ON a.pid=p.pid AND a.datid=p.datid \
          WHERE p.pid={pid} AND p.datid={database} AND a.backend_start=(($1::text[])[1])::timestamptz \
          AND a.query_start=(($1::text[])[2])::timestamptz AND a.state='active' \
-         AND replace(yb_get_local_tserver_uuid()::text,'-','')=(($1::text[])[3]) LIMIT 2",
+         AND {own}=(($1::text[])[3]) LIMIT 2",
+        own = own.text(),
         backend_start = timestamp("a.backend_start"),
         query_start = timestamp("a.query_start"),
         at = timestamp("clock_timestamp()"),
@@ -222,10 +229,10 @@ mod tests {
             }),
             transaction: None,
         };
-        let (sql, params) = index_progress_sql(16384, node, &actor).unwrap();
+        let (sql, params) = index_progress_sql(OwnNode::Function, 16384, node, &actor).unwrap();
         assert!(sql.contains("a.backend_start=(($1::text[])[1])::timestamptz"));
         assert!(sql.contains("a.query_start=(($1::text[])[2])::timestamptz"));
-        assert!(sql.contains("replace(yb_get_local_tserver_uuid()::text,'-','')=(($1::text[])[3])"));
+        assert!(sql.contains(&format!("{}=(($1::text[])[3])", OwnNode::Function.text())));
         assert!(!sql.contains(node));
         assert_eq!(params, ["2026-02-01T09:00:00.000001Z", "2026-02-01T10:00:00.000005Z", node]);
     }

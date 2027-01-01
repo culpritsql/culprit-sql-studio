@@ -1,9 +1,9 @@
 use crate::blocking::made_up_engine::ANYBODY;
 use crate::case::{
     Case, JudgedCase, Role, Statement, Status,
-    tests::{FIRST, LATER, affected, case, edge, head, look, native, responsible, seen, supported, with},
+    tests::{FIRST, LATER, affected, case, edge, head, look, native, responsible, saved, seen, supported, with},
 };
-use culprit_model::{derived_diagnosis::DerivedWaitBasis, finding::Confidence, i18n::Message};
+use culprit_model::{derived_diagnosis::DerivedWaitBasis, finding::Confidence};
 use culprit_protocol::derived_diagnosis::participants::{
     DerivedParticipant, DerivedStatementProof, DerivedWaitEdge, DerivedWhen,
 };
@@ -49,7 +49,7 @@ fn only_waits_that_lead_back_at_one_moment_are_a_ring() {
 }
 
 fn told(judged: &JudgedCase) -> String {
-    judged.verdict.headline.as_ref().map(Message::render).unwrap()
+    judged.verdict.headline.as_ref().map(saved).unwrap()
 }
 
 #[test]
@@ -69,6 +69,20 @@ fn a_ring_is_told_in_the_order_in_which_each_waited_for_the_next() {
         "These three statements waited for each other in a circle, so none could go on. They belong to Session 62, Session 63 \
          and Session 61."
     );
+}
+
+/// A server can find several deadlocks at once. The sentence is about the first ring, so it must not sound like the only one.
+#[test]
+fn a_second_ring_of_the_same_moment_is_mentioned() {
+    let waits = [("62", "61", FIRST), ("61", "62", FIRST), ("64", "63", FIRST), ("63", "64", FIRST)];
+    let two_rings = waiting([victim("62"), member("61"), victim("64"), member("63")], &waits);
+    let others = "At the same moment, other sessions waited for each other in deadlocks of their own.";
+    let said = told(&two_rings.judge(ANYBODY));
+    assert!(said.starts_with("These two statements waited for each other") && said.ends_with(others), "{said}");
+    // Whoever only waits for a member is in no ring.
+    let waits = [("62", "61", FIRST), ("61", "62", FIRST), ("60", "61", FIRST)];
+    let one_ring = waiting([victim("62"), member("61"), affected("60")], &waits);
+    assert!(!told(&one_ring.judge(ANYBODY)).contains(others));
 }
 
 /// A server that reports a deadlock has seen the ring itself. If somebody else puts it together from single waits, one of
@@ -126,7 +140,7 @@ fn what_each_member_waited_with_took_part_no_matter_who_was_rolled_back() {
         let [Statement::InRing { relations, .. }] = entry.statements.as_slice() else { panic!("{entry:?}") };
         assert_eq!(relations[..], [look(FIRST)]);
     }
-    let said = judged.verdict.headline.as_ref().map(Message::render).unwrap();
+    let said = judged.verdict.headline.as_ref().map(saved).unwrap();
     assert!(said.contains("Session 61") && said.contains("Session 62"), "{said}");
     assert!(judged.participants.is_valid() && judged.participants.allows(judged.verdict.status));
 }
@@ -168,7 +182,7 @@ fn the_headline_names_the_head_beside_a_ring_unless_more_is_known_of_the_ring() 
         let waits = [("62", "61", FIRST), ("61", "62", FIRST)];
         let judged = waiting([head, member("61"), member("62")], &waits).judge(ANYBODY);
         assert_eq!(judged.verdict.status, status);
-        let said = judged.verdict.headline.as_ref().map(Message::render).unwrap();
+        let said = judged.verdict.headline.as_ref().map(saved).unwrap();
         assert!(said.contains(named) && !said.contains(other), "{said}");
     }
 }

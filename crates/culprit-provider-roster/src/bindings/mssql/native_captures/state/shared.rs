@@ -14,7 +14,7 @@ use culprit_mssql::resources::{
     },
 };
 
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use culprit_mssql_portable::reports::performance::MssqlResourceGovernorCounterKind;
 
@@ -51,6 +51,9 @@ async fn instance(provider: &MssqlBinding) -> SharedResourceIdentity {
             TelemetryCollection::DeadlockHistory,
             TelemetryCollection::Activity,
             TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets))),
+            TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
+                MssqlDataset::CurrentRequestMemory,
+            ))),
             TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu))),
             TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes))),
             TelemetryCollection::Snapshot(SnapshotDataset::Operational),

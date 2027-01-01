@@ -15,5 +15,6 @@ pub fn row() -> NativeRow {
         ("shared_memory_committed_kb", Val::Text("0".into())),
         ("minimum_page_size_in_bytes", Val::Text("8192".into())),
         ("maximum_page_size_in_bytes", Val::Text("65536".into())),
+        ("all_groups", Val::Int(1)),
     ])
 }

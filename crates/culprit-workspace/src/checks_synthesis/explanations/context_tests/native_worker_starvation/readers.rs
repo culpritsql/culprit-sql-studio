@@ -87,12 +87,13 @@ pub(super) async fn start(
     })
 }
 
-/// What the server says about its load when a database's own state is read during the shortage.
+/// What the server says about its load when all columns of a database are read during the shortage. That read isn't approved, so
+/// it counts as using everything. An approved one that needs a single worker goes on.
 pub(super) async fn database_read(
     fixture: &WorkerStarvationFixture<'_>,
     cancellation: &CancellationToken,
 ) -> Result<PressureReading> {
-    let selection = CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
+    let selection = CollectionSelection::plain_snapshot(SnapshotDataset::Columns);
     let request = capture_request(CollectionSubject::Database, selection)?;
     let source = FixtureSource::new(&fixture.endpoint()?);
     let deadline = tokio::time::Instant::now() + SATURATION_TIMEOUT;
@@ -105,7 +106,7 @@ pub(super) async fn database_read(
             return Err(CollectionStop::CancellationUnconfirmed.error());
         }
         let Err(error) = described else {
-            panic!("a server without a free worker let a read of many statements go on")
+            panic!("a server without a free worker let a read go on that isn't approved")
         };
         // A statement can also end while it waits for its own worker. Then nobody has seen the load.
         if let Some(reading) = error.diagnostic().and_then(|diagnostic| diagnostic.pressure.clone()) {

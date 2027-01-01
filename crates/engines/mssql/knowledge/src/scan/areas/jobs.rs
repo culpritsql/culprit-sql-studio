@@ -3,7 +3,7 @@ use crate::agent_jobs::capture::AgentInventory;
 use crate::agent_jobs::reads::{ReadSubject, bounded_budget, capture};
 use crate::row::invalid_data;
 use crate::session::SqlServerSession;
-use culprit_model::{Coverage, Result};
+use culprit_model::{Coverage, Result, i18n::Message};
 use culprit_protocol::CollectionBudget;
 pub async fn collect(sessions: &impl crate::scan::ScanSessions) -> (Option<AgentInventory>, Coverage) {
     let budget = bounded_budget(&CollectionBudget::default());
@@ -54,7 +54,11 @@ fn source_coverage(read: &AgentInventory) -> Result<Coverage> {
             culprit_model::SourceState::Collected
             | culprit_model::SourceState::Empty
             | culprit_model::SourceState::NotApplicable => coverage.recorded(source, outcome.state, None),
-            _ => coverage.recorded(source, outcome.state, culprit_model::message!("view.mssql_agent_jobs.source.gap")),
+            _ => {
+                let gap = culprit_model::message!("view.mssql_agent_jobs.source.gap");
+                let said = [gap].into_iter().chain(outcome.missing_rows_message()).collect();
+                coverage.recorded(source, outcome.state, Message::paragraph(said));
+            }
         }
     }
     Ok(coverage)

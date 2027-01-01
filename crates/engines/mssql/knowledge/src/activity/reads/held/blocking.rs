@@ -1,13 +1,16 @@
 //! A focused closure reuses the held Activity reader; selected native details keep its original lifecycle.
 use super::capture::{CompletedActivityFrame, PendingActivityFrame};
+use super::census_scope::CensusScope;
 use super::participants::RequestState;
-use super::{ActivityFrame, ActivityReader, ActivityRecord, RequestLocator, SqlServerSession, participants};
+use super::{
+    ActivityBaseline, ActivityFrame, ActivityReader, ActivityRecord, RequestLocator, SqlServerSession, participants,
+};
 use crate::activity::{MssqlActivityPoint, reads::ActivityContext};
-use crate::platform::BLOCKING_RELEASES;
 use crate::session::missing_reason;
-use culprit_model::error::SourceRefusal;
 use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
-use culprit_model::{ActivityKey, NativeActivityIdentity, ObservationBounds, Result, StateSourceCoverage};
+use culprit_model::{
+    ActivityKey, NativeActivityIdentity, ObservationBounds, Result, StateSourceCoverage, coverage::WhyPartial,
+};
 use culprit_protocol::activity::{
     ActivityBlockingStatus, ActivityWaitOwner, AnswerPart, BlockingClosureDescription, BlockingClosureStatus,
     BlockingContextSelection, ChainAnswer, ChainMember, MAX_ACTIVITY_LOCK_RESOURCES, MAX_BLOCKING_DEPTH, MissingPart,
@@ -16,6 +19,7 @@ use culprit_protocol::activity::{
 use culprit_protocol::{CollectionBudget, CollectionStop, MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS};
 use std::collections::BTreeSet;
 
+mod declared;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
 mod last_change;
@@ -24,6 +28,7 @@ pub mod metadata_locks;
 pub mod output_context;
 mod recall;
 mod takers;
+pub use declared::BlockingChain;
 pub use locked_objects::WantedName;
 pub use recall::RecordedWork;
 pub use takers::ChainEnd;
@@ -42,16 +47,18 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if !RequestLocator::accepts(focus.origin.as_origin().work()) {
             return Err(invalid());
         }
+        // The chain can lead through every database that the poll saw.
+        self.select_census_scope(CensusScope::of_request(&focus.origin.as_origin())?);
         let mut pending = match profile {
             Some(profile) => PendingActivityFrame::begin_profiled_blocking(self, focus, profile).await?,
             None => PendingActivityFrame::begin_blocking(self, focus).await?,
         };
-        // A truncated/hidden census cannot prove that the original native request is absent.
+        // Only a complete list of everybody proves that the request is gone. Whoever has no row here isn't missing from it.
         pending.require_complete()?;
         let connection_generation = pending.native_authority()?.connection_generation();
         self.require_blocking_connection(connection_generation)?;
         let selected = if focus.waits_for_lock {
-            BlockingSelection::from_frame(&pending.baseline.frame, focus, &self.options.budget)?
+            BlockingSelection::from_poll(&pending.baseline, focus, &self.options.budget)?
         } else {
             BlockingSelection::of_nobody(&self.options.budget)
         };
@@ -105,19 +112,20 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let (mut answers, failed) = self.read_texts(&mut completed.frame, shown, &focus.recorded).await?;
         note(AnswerPart::Statements, failed);
         let mut gone_before = gone(self, failed);
+        let failed = self.find_lock_takers(&focus.ends, gone_before, &mut answers).await?;
+        note(AnswerPart::LockTaker, failed);
+        gone_before = gone_before.or(gone(self, failed));
+        let failed = self.name_locked_objects(&focus.locks, gone_before, &mut answers).await?;
+        note(AnswerPart::ObjectName, failed);
+        // The more locks the server holds, the longer their list takes. If it runs out of time and the session is lost with it,
+        // nothing else is left to ask.
         if let Some(locks) = locks {
-            let failed = match gone_before {
+            let failed = match gone_before.or(gone(self, failed)) {
                 Some(reason) => Some(reason),
                 None => locks.attach_to(self, completed).await.err().map(missing_reason).transpose()?,
             };
             note(AnswerPart::Locks, failed);
-            gone_before = gone(self, failed);
         }
-        let failed = self.find_lock_takers(&focus.ends, gone_before, &mut answers).await?;
-        note(AnswerPart::LockTaker, failed);
-        let gone_before = gone_before.or(gone(self, failed));
-        let failed = self.name_locked_objects(&focus.locks, gone_before, &mut answers).await?;
-        note(AnswerPart::ObjectName, failed);
         last_change::name_last_changes(&focus.ends, &mut answers);
         Ok((answers, missing))
     }
@@ -168,7 +176,8 @@ impl BlockingSelection {
         Self { binding: FocusedRequestBinding::Matched, context }
     }
 
-    fn from_frame(frame: &ActivityFrame, focus: &BlockingLookup, budget: &CollectionBudget) -> Result<Self> {
+    fn from_poll(poll: &ActivityBaseline, focus: &BlockingLookup, budget: &CollectionBudget) -> Result<Self> {
+        let (frame, left_out) = (&poll.frame, &poll.left_out);
         let actor = focus.origin.as_origin().actor;
         let binding = binding(focus, &frame.records)?;
         let max_participants = budget.max_snapshot_rows.min(MAX_BLOCKING_PARTICIPANTS);
@@ -182,9 +191,23 @@ impl BlockingSelection {
                 let goes_on = |row: &MssqlActivityPoint| {
                     row.blocking_status == ActivityBlockingStatus::Unknown && context.keys.contains(&row.key)
                 };
-                if context.closure.status == BlockingClosureStatus::Observed && facts().any(goes_on) {
-                    context.closure.status = BlockingClosureStatus::DepthLimit;
+                // By now one of them waits for a session that had no part in the chain before. Or the chain has more sessions
+                // than this read may have rows.
+                let waits_for_an_unread_one = |row: &MssqlActivityPoint| {
+                    let mut owners =
+                        row.wait.iter().flat_map(|wait| &wait.owners).filter_map(ActivityWaitOwner::session);
+                    context.keys.contains(&row.key)
+                        && owners.any(|owner| owner.id.parse().is_ok_and(|number| left_out.contains(&number)))
+                };
+                if context.closure.status == BlockingClosureStatus::Observed {
+                    if facts().any(waits_for_an_unread_one) {
+                        context.closure.status = BlockingClosureStatus::ParticipantLimit;
+                    } else if facts().any(goes_on) {
+                        context.closure.status = BlockingClosureStatus::DepthLimit;
+                    }
                 }
+                context.closure.missing =
+                    context.closure.is_limited().then(|| missing_from_chain(poll, &context.keys)).flatten();
                 context
             } else {
                 not_read(roots, max_participants)
@@ -200,12 +223,18 @@ impl BlockingSelection {
     fn restrict(&self, pending: &mut PendingActivityFrame) {
         pending.baseline.frame.records.retain(|row| self.context.keys.contains(&row.facts.key));
         let records = &pending.baseline.frame.records;
-        pending.baseline.coverage = StateSourceCoverage::observed(SOURCE.into(), records.len() as u32, false)
-            .with_unread_counts(crate::row::unread_counts(records.iter().map(|record| &record.unread)));
+        let unread = pending.baseline.coverage.unread_transactions.take().filter(|_| !records.is_empty());
+        pending.baseline.coverage = asked_for(records.len() as u32)
+            .with_unread_counts(crate::row::unread_counts(records.iter().map(|record| &record.unread)))
+            .with_unread_transactions(unread);
         if self.context.closure.is_limited() {
             pending.baseline.coverage.stopped = Some(CollectionStop::RowLimit);
         }
     }
+}
+/// The answer to a question about one blocked session. It never claims to have seen everybody.
+pub(super) fn asked_for(records: u32) -> StateSourceCoverage {
+    StateSourceCoverage::partial(SOURCE.into(), records, WhyPartial::OnlyAsked)
 }
 fn require_the_same_source(
     completed: &CompletedActivityFrame,
@@ -256,21 +285,19 @@ pub(super) enum BlockingScope {
 impl BlockingScope {
     pub(super) fn resolve(authority: &crate::local_source::Context, focus: &BlockingLookup) -> Result<Self> {
         let activity = &authority.activity;
-        let release = crate::SqlServerVersion::from_native(activity.edition, activity.major)?;
-        if !release.supports_blocking() {
-            return Err(SourceRefusal::unapproved_release(&release.product(), BLOCKING_RELEASES).into_error());
-        }
-        if activity.writable != Some(true) {
+        let origin = focus.origin.as_origin();
+        // Only a database is a primary or a copy of it. A server has databases of both kinds.
+        if CensusScope::of_request(&origin)?.is_database() && activity.writable.is_none() {
             return Err(culprit_model::Error::new(
                 culprit_model::ErrorCode::Unsupported,
                 culprit_model::t!("collection.unsupported"),
             ));
         }
-        authority.require_server()?;
-        if !authority.is_qualified() || !authority.database_wide {
+        authority.require_run()?;
+        if !authority.database_wide {
             return Err(CollectionStop::SourceUnavailable.error());
         }
-        participants::matches_owner(focus.origin.as_origin(), &focus.epoch, authority)?;
+        participants::matches_owner(origin, focus.epoch.as_deref(), authority)?;
         let azure = activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE;
         Ok(if azure { Self::AzureDatabase } else { Self::Instance })
     }
@@ -302,6 +329,20 @@ fn binding(focus: &BlockingLookup, rows: &[ActivityRecord]) -> Result<FocusedReq
         Some(_) => FocusedRequestBinding::ParticipantChanged,
     })
 }
+/// How many sessions of the chain are not shown. Nobody knows if one of those shown waits for a session that had no part in
+/// the chain when everybody was listed, because it is another chain by now.
+fn missing_from_chain(poll: &ActivityBaseline, shown: &BTreeSet<ActivityKey>) -> Option<u32> {
+    let number = |session: &NativeActivityIdentity| session.id.parse().ok();
+    let mut missing = poll.chain.clone();
+    for row in poll.frame.records.iter().map(|record| &record.facts).filter(|row| shown.contains(&row.key)) {
+        let mut owners = row.wait.iter().flat_map(|wait| &wait.owners).filter_map(ActivityWaitOwner::session);
+        if owners.any(|owner| number(&owner).is_some_and(|owner| !poll.chain.contains(&owner))) {
+            return None;
+        }
+        missing.remove(&number(&row.key.session)?);
+    }
+    u32::try_from(missing.len()).ok().filter(|missing| *missing > 0)
+}
 fn not_read(keys: BTreeSet<ActivityKey>, max_participants: u32) -> BlockingContextSelection {
     BlockingContextSelection {
         keys,
@@ -310,6 +351,7 @@ fn not_read(keys: BTreeSet<ActivityKey>, max_participants: u32) -> BlockingConte
             max_lookups: MAX_BLOCKING_LOOKUPS,
             max_depth: MAX_BLOCKING_DEPTH,
             max_participants,
+            missing: None,
         },
     }
 }
@@ -317,6 +359,8 @@ fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
 }
 
+#[cfg(test)]
+mod crowd_tests;
 #[cfg(test)]
 mod parts_tests;
 #[cfg(test)]

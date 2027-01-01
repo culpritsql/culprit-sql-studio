@@ -72,7 +72,7 @@ fn a_state_says_what_was_read_and_whether_its_end_is_known() {
 fn only_a_read_that_says_no_more_than_the_role_of_its_database_is_plain() {
     let header = asked();
     let question = ReadSays::Question(&header.execution);
-    let role = || Some(SnapshotCaptureHeader::LocalResource { database_writable: true });
+    let role = || Some(SnapshotCaptureHeader::LocalResource { database_writable: true, shared_with: None });
     let answer = || Some(SnapshotCaptureHeader::SourceRead(header.clone()));
     let page = || Some(PagedCaptureHeader::SourceRead(header.clone()));
     for (capture, says, plain) in [

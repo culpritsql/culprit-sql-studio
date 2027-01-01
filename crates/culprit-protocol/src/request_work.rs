@@ -1,6 +1,9 @@
 //! Portable capture framing shared by native request-work points.
-use crate::activity::{CodeIdentity, RequestWork};
-use crate::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
+use crate::activity::{CodeIdentity, RequestSubject, RequestWork};
+use crate::{
+    CollectionStop, CollectionTarget, NativeReadContext, SourcePartition, collector_fleet::MissingIdentity,
+    source_read::SourceReadExecutionScope,
+};
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, NativeIdentity, ObservationBounds, Result, SourceState, StateSourceCoverage,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
@@ -26,7 +29,12 @@ pub fn valid_request_work_fields(
         && !database.is_empty()
         && database.len() <= 1024
         && !database.chars().any(char::is_control)
-        && matches!(scope, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::SessionDatabase)
+        && matches!(
+            scope,
+            ActivityScopeBasis::RequestDatabase
+                | ActivityScopeBasis::SessionDatabase
+                | ActivityScopeBasis::InstanceMember
+        )
         && statement.is_valid()
         && match statement {
             DefinitionPayload::Available { text, .. } => text.len() <= MAX_CURRENT_REQUEST_WORK_SQL_BYTES,
@@ -138,22 +146,38 @@ impl RequestOrigin<'_> {
             && self.matches_owner(&context.target, &context.partition, context.database_writable)
     }
 
+    /// Whether the poll said enough about the place to ask there again: which server answered, and of a database also its
+    /// role. When the server started may be hidden, see [`Self::follows_scope`].
+    pub fn is_placed(&self) -> bool {
+        self.partition.member().is_some() && self.database_writable.is_some() == self.target.database().is_some()
+    }
+
+    /// Like [`Self::matches_scope`], also if the server hid both times when it started. Whoever reads there has to know that
+    /// a session of this server can be found again without that.
+    pub fn follows_scope(&self, context: &NativeReadContext) -> bool {
+        let hides_its_start = || {
+            context.is_valid()
+                && self.partition.hidden_part() == Some(MissingIdentity::Epoch)
+                && self.database_writable.is_some()
+                && self.is_owned_by(&context.target, &context.partition, context.database_writable)
+        };
+        self.matches_scope(context) || hides_its_start()
+    }
+
     /// Reject a contradictory lookup before opening a reader. A matching
     /// execution declaration does not replace the live context check.
-    pub fn matches_execution(&self, scope: &crate::LocalResourceReadScope) -> bool {
-        scope.is_valid()
-            && self.matches_owner(
-                &CollectionTarget::Database(scope.target.clone()),
-                &scope.partition,
-                Some(scope.database_writable),
-            )
+    pub fn matches_execution(&self, scope: &SourceReadExecutionScope) -> bool {
+        // A valid scope names its server, also if that hides its start.
+        scope.is_valid() && self.is_owned_by(&scope.target(), scope.partition(), scope.database_writable())
     }
 
     fn matches_owner(&self, target: &CollectionTarget, partition: &SourcePartition, writable: Option<bool>) -> bool {
         matches!(self.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) })
-            && self.target.same_resource(target)
-            && self.partition == partition
-            && self.database_writable == writable
+            && self.is_owned_by(target, partition, writable)
+    }
+
+    fn is_owned_by(&self, target: &CollectionTarget, partition: &SourcePartition, writable: Option<bool>) -> bool {
+        self.target.same_resource(target) && self.partition == partition && self.database_writable == writable
     }
 
     /// Whether a later row, which knows nothing but the statement, still shows the work of this request.
@@ -184,17 +208,26 @@ pub trait RequestWorkEvidence {
     const ENGINE: culprit_model::EngineId;
 
     fn point_in(&self, context: &NativeReadContext) -> Option<RequestWorkPoint<'_>>;
+
+    /// Whether the database that the request works in takes writes, if the answer says it. The poll of a whole server
+    /// doesn't know it of any database.
+    fn database_writable(&self) -> Option<bool> {
+        None
+    }
 }
 
 impl<'a> RequestWorkPoint<'a> {
-    /// Retain the selected native scope and statement only for the database that supplied them.
-    pub fn for_database<W: RequestWorkEvidence>(context: &NativeReadContext, work: &'a W) -> Option<Self> {
-        let database = context.target.database()?;
-        if database.engine != W::ENGINE {
+    /// Retain the selected native scope and statement only for the database or the server that supplied them.
+    pub fn in_context<W: RequestWorkEvidence>(context: &NativeReadContext, work: &'a W) -> Option<Self> {
+        if context.target.engine() != W::ENGINE {
             return None;
         }
         let point = work.point_in(context)?;
-        (database.database == point.database).then_some(point)
+        let is_of_here = match RequestSubject::of(&context.target, &context.partition, point.scope)? {
+            RequestSubject::Database => context.target.database()?.database == point.database,
+            RequestSubject::Server => true,
+        };
+        is_of_here.then_some(point)
     }
 }
 
@@ -250,7 +283,8 @@ pub struct FocusedRequestOutcome {
 impl FocusedRequestOutcome {
     pub fn fits_context(self, original: Option<RequestOrigin<'_>>, context: &NativeReadContext) -> bool {
         context.is_valid()
-            && context.target.database().is_some()
+            // Only the original says that a question is about a whole server.
+            && (context.target.database().is_some() || original.is_some())
             && match original {
                 None => self.binding == FocusedRequestBinding::Independent,
                 Some(original) => {
@@ -261,7 +295,7 @@ impl FocusedRequestOutcome {
                             FocusedRequestBinding::UnverifiedOriginalScope => {
                                 !context.has_qualified_local_owner() || *original.partition == SourcePartition::Target
                             }
-                            _ => original.matches_scope(context),
+                            _ => original.follows_scope(context),
                         }
                 }
             }
@@ -302,7 +336,7 @@ impl FocusedRequestOutcome {
         context: &NativeReadContext,
         work: &W,
     ) -> bool {
-        RequestWorkPoint::for_database(context, work).is_some_and(|point| {
+        RequestWorkPoint::in_context(context, work).is_some_and(|point| {
             self.matches_point(original, context, point.actor, Some(point.statement_identity), point.observed_at)
         })
     }
@@ -321,6 +355,8 @@ impl FocusedRequestOutcome {
             && original.is_none_or(|original| original.matches_point(actor, statement, observed_at))
     }
 }
+#[cfg(test)]
+mod place_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -390,6 +426,13 @@ mod tests {
         original.partition = &original_partition;
         original.database_writable = Some(true);
         assert!(original.matches_scope(&current));
+        let scope = crate::LocalResourceReadScope::from_context(&current).unwrap();
+        assert!(original.matches_execution(&scope.clone().into()));
+        let of_a_copy = crate::LocalResourceReadScope { database_writable: Some(false), ..scope.clone() };
+        assert!(!original.matches_execution(&of_a_copy.into()));
+        let without_start = Some(crate::source_read::WithoutStart::SameRequest);
+        let contradictory = crate::LocalResourceReadScope { without_start, ..scope };
+        assert!(!original.matches_execution(&contradictory.into()), "it says its start and that it hides it");
         let mut unknown = current.clone();
         let CollectionTarget::Database(database) = &mut unknown.target else { unreachable!() };
         database.database.clear();
@@ -400,6 +443,27 @@ mod tests {
         current.database_writable = Some(false);
         assert!(original.scope_changed(&current));
         assert!(!original.matches_scope(&current));
+
+        // Without the start of the server only a caller that can follow its sessions may go on.
+        let mut hidden = current.clone();
+        let SourcePartition::InstanceLocal { epoch, .. } = &mut hidden.partition else { unreachable!() };
+        let start = epoch.take();
+        assert!(!original.follows_scope(&hidden), "the question knows the start, and the server hides it now");
+        let hidden_partition = hidden.partition.clone();
+        original = RequestOrigin { partition: &hidden_partition, database_writable: Some(false), ..original };
+        assert!(original.follows_scope(&hidden) && !original.matches_scope(&hidden));
+        hidden.database_writable = Some(true);
+        assert!(!original.follows_scope(&hidden), "another role");
+        hidden.database_writable = Some(false);
+        let SourcePartition::InstanceLocal { epoch, .. } = &mut hidden.partition else { unreachable!() };
+        *epoch = start;
+        assert!(
+            !original.follows_scope(&hidden),
+            "the server shows its start now, and nobody knows whether it's the same"
+        );
+        hidden.partition = SourcePartition::InstanceLocal { member: None, epoch: None };
+        assert!(!original.follows_scope(&hidden), "nobody knows which server answers");
+
         assert!(original.matches_point(&actor, Some(&statement_identity), "2026-03-04T12:00:05Z"));
         assert!(!original.matches_point(&actor, Some(&statement_identity), "2026-03-04T12:00:04Z"));
         assert!(!original.matches_point(&actor, None, "2026-03-04T12:00:05Z"));

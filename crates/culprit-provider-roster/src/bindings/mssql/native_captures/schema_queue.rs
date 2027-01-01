@@ -172,7 +172,7 @@ fn focus(original: &Captured) -> Result<ActivityRequestFocus> {
             partition: source.partition.clone(),
             database_writable: native.database_writable,
             source: source.source.clone(),
-            epoch: native.epoch.clone().ok_or(unexpected())?,
+            epoch: Some(native.epoch.clone().ok_or(unexpected())?),
             original_observed_at: native.at.clone(),
             statement_identity: actor.statement_identity.clone(),
             original: actor.as_ref().clone(),

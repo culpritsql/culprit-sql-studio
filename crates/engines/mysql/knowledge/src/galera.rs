@@ -21,6 +21,7 @@ pub const MARIADB_SERVER_UID_NAMESPACE: &str = "mariadb-server-uid";
 
 pub const CONTEXT_SQL: &str = "SELECT @@GLOBAL.server_uid AS server_uid,
         (SELECT VARIABLE_VALUE FROM information_schema.GLOBAL_VARIABLES WHERE VARIABLE_NAME='WSREP_ON') AS wsrep_on,
+        (SELECT VARIABLE_VALUE FROM information_schema.GLOBAL_VARIABLES WHERE VARIABLE_NAME='WSREP_NODE_NAME') AS node_name,
         DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at";
 
 pub fn supported(flavor: Flavor, version: &str) -> bool {
@@ -54,7 +55,7 @@ const SCAN_FIELDS: [&str; 5] = [
     "wsrep_local_state_comment",
     "wsrep_flow_control_paused",
 ];
-pub const MARIADB_GALERA_FIELDS: [&str; 17] = [
+pub const MARIADB_GALERA_FIELDS: [&str; 18] = [
     "wsrep_ready",
     "wsrep_connected",
     "wsrep_cluster_status",
@@ -72,6 +73,7 @@ pub const MARIADB_GALERA_FIELDS: [&str; 17] = [
     "wsrep_local_commits",
     "wsrep_flow_control_paused",
     "wsrep_flow_control_paused_ns",
+    "wsrep_flow_control_sent",
 ];
 
 #[derive(Clone, Copy)]
@@ -216,13 +218,15 @@ impl Status {
         })
     }
 
-    pub fn point(&self, from: &str, until: &str) -> Result<MariadbGaleraPoint> {
+    /// `node_name` is what its configuration calls the node.
+    pub fn point(&self, from: &str, until: &str, node_name: Option<String>) -> Result<MariadbGaleraPoint> {
         if !matches!(self.read, GaleraRead::Selected) {
             return Err(invalid());
         }
         let point = MariadbGaleraPoint {
             observed_from: from.into(),
             observed_until: until.into(),
+            node_name: node_name.filter(|name| !name.is_empty()),
             ready: self.flag("wsrep_ready")?,
             connected: self.flag("wsrep_connected")?,
             local_state_comment: self.text("wsrep_local_state_comment").map(str::to_owned),
@@ -241,6 +245,7 @@ impl Status {
             local_commits: self.count("wsrep_local_commits")?,
             paused_fraction: self.fraction()?,
             paused_nanoseconds: self.count("wsrep_flow_control_paused_ns")?,
+            pauses_sent: self.count("wsrep_flow_control_sent")?,
         };
         point.is_valid().then_some(point).ok_or_else(invalid)
     }

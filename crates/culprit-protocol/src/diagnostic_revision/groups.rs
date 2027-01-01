@@ -1,11 +1,11 @@
 //! The original stream fixes the primary row, peer order and lifetime of a grouped observation.
 use super::{
-    DiagnosticReport, EpisodeHistory, GoodRun, Miss, Moment, OriginalAcquisition, RevisionEpisode, RevisionSignal,
-    WorkRow, history::observed_lifecycle, moments, runs::Work,
+    DiagnosticReport, EpisodeHistory, GoodRun, Miss, Moment, MomentTime, Often, OriginalAcquisition, RevisionEpisode,
+    RevisionSignal, WorkRow, history::observed_lifecycle, moments, runs::Work,
 };
 use crate::{
     DiagnosticCaptureRef, DiagnosticRecoveryProof,
-    blocking::SampledWait,
+    blocking::{CaseLink, SampledWait},
     replication_pressure::{ReplicationPressurePoint, ReplicationPressureTrigger},
 };
 use crate::{
@@ -14,7 +14,7 @@ use crate::{
     diagnostic_scope::{DiagnosticScope, DiagnosticSource},
     invalid_page,
 };
-use culprit_model::Result;
+use culprit_model::{Result, UtcInstant};
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet, btree_map::Entry},
@@ -79,11 +79,20 @@ fn group_key(
 }
 
 impl<S: DiagnosticSource, Signal: RevisionSignal, Report, Stages> EpisodeHistory<S, Signal, Report, Stages> {
+    /// The same for every incident of a trouble that was over at once, as far as its signal tells one from another.
+    pub fn trouble_key(&self) -> Result<Option<String>> {
+        self.moments.as_ref().map(|_| self.group_key()).transpose()
+    }
+
     pub fn original_group_key(&self) -> Result<Option<String>> {
         if !matches!(self.signal.original_span(), Some(OriginalSpan::Historical)) {
             return Ok(None);
         }
-        group_key(&self.scope, &self.signal, &self.signal.key()?).map(Some)
+        self.group_key().map(Some)
+    }
+
+    fn group_key(&self) -> Result<String> {
+        group_key(&self.scope, &self.signal, &self.signal.key()?)
     }
 }
 
@@ -122,11 +131,15 @@ pub struct GroupReport<'a, Signal, Verdict, Native> {
     pub key: &'a str,
     pub signal: &'a Signal,
     pub opens_a_case: bool,
-    /// How many new moments it takes.
-    pub least_times: usize,
-    pub sampled: Option<&'a SampledWait>,
+    /// The incident of the server that has this trouble. One that is open here goes on in it.
+    pub at_the_server: Option<&'a CaseLink>,
+    /// How many new moments it takes, and within which time. `None` if one is enough.
+    pub often: Option<Often>,
+    pub sampled: &'a [Option<SampledWait>],
     /// When it happened, the earliest first. Empty for everything that lasts.
     pub moments: &'a [Moment],
+    /// Set when the read left out older entries of the log. It has every entry since then.
+    pub read_back_to: Option<&'a MomentTime>,
     pub report: DiagnosticReport<Verdict, Native>,
 }
 
@@ -134,13 +147,16 @@ pub struct GroupReport<'a, Signal, Verdict, Native> {
 pub struct GroupExtent {
     /// It reaches the limit of its trigger. Below it a group only goes on with a case that is already open.
     pub opens_a_case: bool,
-    /// Each row is a moment of its own, also at the same time, and it takes so many new ones. `None` if one is enough: rows
-    /// of the same time then describe the same moment.
-    pub least_times: Option<usize>,
-    /// Many wait for the same thing at once. That opens a case only if the complete read before showed it too.
-    pub is_crowd: bool,
-    /// Its rows are samples of a wait that the polls can have seen as well.
-    pub sampled: Option<SampledWait>,
+    /// Each row is a moment of its own, also at the same time, and it takes so many new ones within a time. `None` if one is
+    /// enough: rows of the same time then describe the same moment.
+    pub often: Option<Often>,
+    /// Its time belongs to its name, as with a deadlock. So none that happened before is the same trouble.
+    pub is_named_by_its_time: bool,
+    /// Many wait for the same thing at once, or the server still tries again by itself. That opens a case only if the
+    /// complete read before showed it too.
+    pub opens_if_shown_again: bool,
+    /// One for each row that is a sample of a wait, `None` if no poll can have seen this wait.
+    pub sampled: Vec<Option<SampledWait>>,
 }
 
 struct Group<Signal, Verdict> {
@@ -150,11 +166,13 @@ struct Group<Signal, Verdict> {
     left_out: u32,
     verdict: Option<Verdict>,
     opens_a_case: bool,
-    least_times: usize,
-    /// The source that shows many who wait at once, if the read has all of it.
+    at_the_server: Option<CaseLink>,
+    often: Option<Often>,
+    /// The source that shows what the next read has to confirm, if the read has all of it.
     crowd_in: Option<String>,
-    sampled: Option<SampledWait>,
+    sampled: Vec<Option<SampledWait>>,
     moments: Vec<Moment>,
+    read_back_to: Option<MomentTime>,
     compared_with: Option<DiagnosticEvidenceRef>,
 }
 
@@ -168,10 +186,12 @@ impl<Signal, Verdict: Copy> Group<Signal, Verdict> {
             left_out: 0,
             verdict: None,
             opens_a_case,
-            least_times: 1,
+            at_the_server: None,
+            often: None,
             crowd_in: None,
-            sampled: None,
+            sampled: Vec::new(),
             moments: Vec::new(),
+            read_back_to: None,
             compared_with: None,
         }
     }
@@ -270,14 +290,14 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
             let mut listed = largest(rows, |(_, row)| share(row.record)).into_iter();
             let left_out = u32::try_from(all - listed.len()).unwrap_or(u32::MAX);
             let Some((signal, first)) = listed.next() else { continue };
-            let crowd_in = match &first.reference.native_key {
-                NativeRecordIdentity::Operational { source, .. }
-                    if extent.is_crowd && acquisition.has_all_of(source) =>
-                {
-                    Some(source.clone())
+            let read_back_to = match &first.reference.native_key {
+                NativeRecordIdentity::Operational { source, .. } if !extent.is_named_by_its_time => {
+                    acquisition.read_back_to(source).cloned()
                 }
                 _ => None,
             };
+            let whole = || acquisition.whole_source_of(&first.reference.native_key).map(str::to_owned);
+            let crowd_in = extent.opens_if_shown_again.then(whole).flatten();
             let group = Group {
                 verdict: verdict(&signal, first.record),
                 signal,
@@ -285,14 +305,12 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
                 peers: listed.map(|(_, row)| row.reference.clone()).collect(),
                 left_out,
                 opens_a_case: extent.opens_a_case,
-                least_times: extent.least_times.unwrap_or(1),
+                at_the_server: None,
+                often: extent.often,
                 crowd_in,
                 sampled: extent.sampled,
-                moments: if extent.least_times.is_some() {
-                    moments::one_by_one(moments)
-                } else {
-                    moments::in_order(moments)
-                },
+                moments: moments::of_rows(moments, extent.often),
+                read_back_to,
                 compared_with: None,
             };
             groups.insert(key, group);
@@ -305,7 +323,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
         &self.input
     }
 
-    pub fn observed_at(&self) -> Result<&culprit_model::UtcInstant> {
+    pub fn observed_at(&self) -> Result<&UtcInstant> {
         self.acquisition.observed_at()
     }
 
@@ -411,7 +429,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
         Ok(())
     }
 
-    /// The groups in which many wait at once: the source of each, and its key.
+    /// The groups that the next read has to confirm: the source of each, and its key.
     pub(super) fn crowds(&self) -> impl Iterator<Item = (&str, &str)> {
         self.groups.iter().filter_map(|(key, group)| Some((group.crowd_in.as_deref()?, key.as_str())))
     }
@@ -420,10 +438,23 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
         self.acquisition.has_all_of(source)
     }
 
-    /// `seen_before` says whether the last complete read of the same scope showed this crowd too.
+    /// `seen_before` says whether the last complete read of the same scope showed this group too.
     pub fn confirm_crowds(&mut self, seen_before: impl Fn(&str) -> bool) {
         for (key, group) in &mut self.groups {
             group.opens_a_case |= group.crowd_in.is_some() && seen_before(key);
+        }
+    }
+
+    /// `is_elsewhere` says whether another target has this trouble, and `at_the_server` finds the open incident of the
+    /// server about it. One that is open here only ends with that one.
+    pub fn leave_to_others(
+        &mut self,
+        is_elsewhere: impl Fn(&Signal) -> bool,
+        at_the_server: impl Fn(&Signal) -> Option<CaseLink>,
+    ) {
+        for group in self.groups.values_mut() {
+            group.opens_a_case &= !is_elsewhere(&group.signal);
+            group.at_the_server = at_the_server(&group.signal);
         }
     }
 
@@ -492,9 +523,11 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
             key,
             signal: &group.signal,
             opens_a_case: group.opens_a_case,
-            least_times: group.least_times,
-            sampled: group.sampled.as_ref(),
+            at_the_server: group.at_the_server.as_ref(),
+            often: group.often,
+            sampled: &group.sampled,
             moments: &group.moments,
+            read_back_to: group.read_back_to.as_ref(),
             report: group.report(),
         })
     }

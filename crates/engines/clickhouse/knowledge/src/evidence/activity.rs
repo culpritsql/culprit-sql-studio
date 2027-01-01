@@ -87,9 +87,13 @@ impl ClickHouseProcessInterval {
     const REQUEST_GRID: i64 = 15 * Self::SECOND;
 
     fn start_bounds(&self, elapsed_us: i64) -> Option<(i64, i64)> {
-        let upper = (i64::from(self.after_seconds) + 1) * Self::SECOND;
+        let upper = self.longest();
         (self.before_seconds <= self.after_seconds && elapsed_us > 0 && elapsed_us <= upper)
             .then(|| (self.observed_from() - elapsed_us - 1, upper - elapsed_us + 1))
+    }
+    /// No request has run for longer than its server.
+    fn longest(&self) -> i64 {
+        (i64::from(self.after_seconds) + 1) * Self::SECOND
     }
     fn observed_from(&self) -> i64 {
         i64::from(self.before_seconds) * Self::SECOND
@@ -368,6 +372,15 @@ impl CurrentRequestWork {
     }
 }
 
+/// Why a poll has no name for a request by which a later one could find it again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unnamed {
+    /// It has run for about 20 seconds at most, so no earlier poll had it either.
+    JustBegun,
+    /// It can have run for hours. Its client chose a `query_id` of more than 128 bytes, for example.
+    Unusable,
+}
+
 impl ProcessRow {
     pub fn matches_owner(&self, owner: &Identity) -> bool {
         self.node == owner.node && self.database == owner.database
@@ -409,10 +422,16 @@ impl ProcessRow {
         }
     }
 
-    pub fn activity(&self, interval: ClickHouseProcessInterval, observed_at: &str) -> Option<CurrentRequestWork> {
-        let witness = interval.original_witness(self.elapsed_us)?;
-        let actor = clickhouse_running_actor(&self.user, &self.query_id, &witness).ok()?;
-        self.work(actor, interval, observed_at)
+    pub fn activity(
+        &self,
+        interval: ClickHouseProcessInterval,
+        observed_at: &str,
+    ) -> std::result::Result<CurrentRequestWork, Unnamed> {
+        let Some(witness) = interval.original_witness(self.elapsed_us) else {
+            return Err(if self.elapsed_us <= interval.longest() { Unnamed::JustBegun } else { Unnamed::Unusable });
+        };
+        let actor = clickhouse_running_actor(&self.user, &self.query_id, &witness).ok();
+        actor.and_then(|actor| self.work(actor, interval, observed_at)).ok_or(Unnamed::Unusable)
     }
 
     pub fn focused(

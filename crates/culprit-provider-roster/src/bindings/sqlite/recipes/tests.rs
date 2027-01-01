@@ -7,6 +7,7 @@ use culprit_protocol::RecipePurpose;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::recipes::recipe_catalog_is_valid;
 use culprit_protocol::{CollectionBudget, CollectionSubject};
+use culprit_sqlite_knowledge::reads::READS;
 use std::path::PathBuf;
 
 fn unopened_path(label: &str) -> PathBuf {
@@ -31,7 +32,7 @@ fn the_file_catalog_drives_every_constructor_without_opening_or_creating_a_file(
         open(&ConnectionSpec { database: Some(path.to_string_lossy().into_owned()), ..Default::default() }).unwrap();
     let catalog = declarations();
     assert!(recipe_catalog_is_valid(&catalog));
-    assert_eq!(catalog.len(), 10);
+    assert_eq!(catalog.len(), READS.len());
     for recipe in &catalog {
         let RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset)) = recipe.selector else {
             panic!("SQLite must not advertise server sessions or retained query counters");
@@ -46,7 +47,11 @@ fn the_file_catalog_drives_every_constructor_without_opening_or_creating_a_file(
         assert!(source.read_metrics().is_none_or(|metrics| metrics.active_tasks == 0));
         assert!(!path.exists());
     }
-    assert_eq!(catalog.iter().filter(|recipe| recipe.purpose == RecipePurpose::Baseline).count(), 2);
+    let of_every_engine = catalog.iter().filter(|recipe| match recipe.selector {
+        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(_))) => false,
+        _ => recipe.purpose == RecipePurpose::Baseline,
+    });
+    assert_eq!(of_every_engine.count(), 2);
 }
 
 #[test]

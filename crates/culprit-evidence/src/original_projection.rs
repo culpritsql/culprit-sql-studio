@@ -26,7 +26,7 @@ pub mod settings;
 pub mod state;
 pub mod statements;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 pub mod wait_intervals;
 pub mod waits;
 pub mod window;

@@ -1,6 +1,6 @@
-use super::{DatabaseFailure, FailureClass};
+use super::{DatabaseFailure, FailureClass, UnplacedAnswer};
 use crate::{
-    Error, ErrorCode,
+    Error, ErrorCode, UtcInstant,
     i18n::{CatalogKey, Message, MessageValue, StoredCatalogKey, borrow_catalog_key, store_catalog_key},
 };
 use serde::{Deserialize, Serialize};
@@ -89,6 +89,11 @@ pub enum SourceRefusal {
     MissingRight {
         /// One for each kind of platform on which it has another name, with these platforms.
         rights: Vec<String>,
+        /// What the login may not read, if every read of this server asks it first. Then nothing can be collected without
+        /// the right.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        every_read_asks: Option<String>,
     },
     /// The server doesn't keep what the read asks for, because a setting of it is off.
     SwitchedOff {
@@ -97,8 +102,35 @@ pub enum SourceRefusal {
         /// `None` if the name of the setting is enough to go on.
         switch_on: Option<SwitchOn>,
     },
-    /// The read is approved on writable servers only.
-    ReadOnly,
+    /// This product or edition doesn't have what the read asks for, as the read declares. That's no problem of the server or
+    /// of its login, and only another server can change it.
+    NotOffered {
+        /// The key of the text that says where the answer is on such a server. It belongs to the engine that declares the
+        /// read. `None` if no such server has it.
+        #[ts(as = "Option<String>")]
+        elsewhere: Option<StoredCatalogKey>,
+    },
+    /// The read has to know which run of which server answers, and the server doesn't say it. No right would change that.
+    HiddenServer { answer: UnplacedAnswer },
+    /// The server answered, but it hides when it was started. So nobody knows whether this is still the run in which the
+    /// trouble was seen, and the answer doesn't count for that trouble. The next one can, once the trouble is seen again.
+    UnprovenRun {
+        /// The right that shows the start. `None` if the server names none.
+        right: Option<String>,
+        /// When the trouble was last seen before the question.
+        seen_at: UtcInstant,
+        /// So many answers to this question didn't count, with this one.
+        answers: u32,
+        /// Whether Culprit asks once more after the trouble is seen again.
+        asks_again: bool,
+    },
+    /// Only the writable primary of the database has what the read asks for. Another copy of it never does, until it becomes
+    /// the primary itself.
+    OnlyOnPrimary {
+        /// The key of the text, which belongs to the engine that has the read. It says what the copy lacks.
+        #[ts(as = "String")]
+        words: StoredCatalogKey,
+    },
 }
 
 /// What stays unknown while a setting is off, and how an administrator switches it on. Culprit never does that by itself.
@@ -128,12 +160,16 @@ impl SwitchOn {
         self.at_once.as_deref()
     }
 
-    /// `None` if this build doesn't have the engine's text, or if a saved one asks for something else.
     fn message(&self, setting: &str) -> Option<Message> {
         let mut said = vec![("setting", setting.into()), ("configuration", self.configuration.as_str().into())];
         said.extend(self.at_once().map(|statement| ("at_once", statement.into())));
-        Some(Message::catalog(borrow_catalog_key(&self.words), &said)).filter(Message::is_our_sentence)
+        engine_sentence(&self.words, &said)
     }
+}
+
+/// `None` if this build doesn't have the engine's text, or if a saved one asks for something else.
+fn engine_sentence(words: &StoredCatalogKey, said: &[(&str, MessageValue)]) -> Option<Message> {
+    Some(Message::catalog(borrow_catalog_key(words), said)).filter(Message::is_our_sentence)
 }
 
 impl SourceRefusal {
@@ -144,17 +180,82 @@ impl SourceRefusal {
     }
 
     pub fn missing_right(rights: &[DeclaredRight]) -> Self {
-        Self::MissingRight { rights: rights.iter().map(DeclaredRight::to_string).collect() }
+        Self::MissingRight { rights: rights.iter().map(DeclaredRight::to_string).collect(), every_read_asks: None }
+    }
+
+    /// The same for what every read of the server asks first, by its name there.
+    pub fn missing_for_every_read(asked: &str, rights: &[DeclaredRight]) -> Self {
+        let rights = rights.iter().map(DeclaredRight::to_string).collect();
+        Self::MissingRight { rights, every_read_asks: Some(asked.to_owned()) }
+    }
+
+    /// For a read that can't do without the part of its server that this answer names.
+    pub fn hidden_server(answer: &UnplacedAnswer) -> Self {
+        match &answer.right {
+            Some(right) => Self::MissingRight { rights: vec![right.clone()], every_read_asks: None },
+            None => Self::HiddenServer { answer: answer.clone() },
+        }
+    }
+
+    /// So many answers to one question may turn out not to count. By then a connection that stays open has been there since
+    /// before the newest report. If none stays open, the next answers wouldn't count either, and each costs the server a read.
+    const MAX_UNPROVEN_ANSWERS: u32 = 3;
+
+    /// For an answer of a server that hides its start, to a question about what was last seen at this time. `before` answers
+    /// to it didn't count either.
+    pub fn unproven_run(hidden: &UnplacedAnswer, seen_at: &UtcInstant, before: u32) -> Self {
+        let answers = before.saturating_add(1);
+        let asks_again = answers < Self::MAX_UNPROVEN_ANSWERS;
+        Self::UnprovenRun { right: hidden.right.clone(), seen_at: seen_at.clone(), answers, asks_again }
+    }
+
+    /// How many answers to the question didn't count so far.
+    pub fn unproven_answers(&self) -> u32 {
+        match self {
+            Self::UnprovenRun { answers, .. } => *answers,
+            _ => 0,
+        }
+    }
+
+    /// Whether Culprit has stopped asking, whatever happens next in this incident.
+    pub fn is_final(&self) -> bool {
+        matches!(self, Self::UnprovenRun { asks_again: false, .. })
+    }
+
+    /// Whether both say the same to a reader.
+    pub fn repeats(&self, earlier: &Self) -> bool {
+        match (self, earlier) {
+            (
+                Self::UnprovenRun { right, seen_at: _, answers: _, asks_again },
+                Self::UnprovenRun { right: before, asks_again: did, .. },
+            ) => (right, asks_again) == (before, did),
+            (now, before) => now == before,
+        }
     }
 
     /// For a machine: the kind of the refusal, and what would end it in the words of the server.
     pub fn labels(&self) -> (&'static str, String) {
         match self {
             Self::UnapprovedRelease { approved, .. } => ("unapproved-release", approved.join(", ")),
-            Self::MissingRight { rights } => ("missing-right", rights.join(", ")),
+            Self::MissingRight { rights, .. } => ("missing-right", rights.join(", ")),
             Self::SwitchedOff { setting, .. } => ("switched-off", setting.clone()),
-            Self::ReadOnly => ("read-only", String::new()),
+            Self::NotOffered { .. } => ("not-offered", String::new()),
+            Self::HiddenServer { answer } => ("hidden-server", answer.missing.clone()),
+            Self::UnprovenRun { right, .. } => ("unproven-run", right.clone().unwrap_or_default()),
+            Self::OnlyOnPrimary { .. } => ("only-on-primary", String::new()),
         }
+    }
+
+    /// Such a server doesn't have what the read asks for.
+    pub const NOT_OFFERED: Self = Self::NotOffered { elsewhere: None };
+
+    /// The server has it, but this read doesn't bring it. The text says who does.
+    pub fn offered_elsewhere(words: CatalogKey<'static>) -> Self {
+        Self::NotOffered { elsewhere: Some(store_catalog_key(words)) }
+    }
+
+    pub fn only_on_primary(words: CatalogKey<'static>) -> Self {
+        Self::OnlyOnPrimary { words: store_catalog_key(words) }
     }
 
     pub fn switched_off(setting: &str) -> Self {
@@ -172,7 +273,14 @@ impl SourceRefusal {
             Self::SwitchedOff { setting, switch_on } => {
                 switch_on.as_ref().is_none_or(|switch_on| switch_on.message(setting).is_some())
             }
-            Self::UnapprovedRelease { .. } | Self::MissingRight { .. } | Self::ReadOnly => true,
+            Self::NotOffered { elsewhere: Some(words) } | Self::OnlyOnPrimary { words } => {
+                engine_sentence(words, &[]).is_some()
+            }
+            Self::UnapprovedRelease { .. }
+            | Self::MissingRight { .. }
+            | Self::NotOffered { .. }
+            | Self::HiddenServer { .. }
+            | Self::UnprovenRun { .. } => true,
         }
     }
 
@@ -182,8 +290,15 @@ impl SourceRefusal {
                 let (found, approved) = (MessageValue::name(found), MessageValue::names_or(approved));
                 crate::message!("collection.read_refused.release", found = found, approved = approved)
             }
-            Self::MissingRight { rights } => {
-                crate::message!("collection.read_refused.right", right = MessageValue::names_or(rights))
+            Self::MissingRight { rights, every_read_asks } => {
+                let right = MessageValue::names_or(rights);
+                match every_read_asks {
+                    Some(view) => {
+                        let view = MessageValue::name(view);
+                        crate::message!("collection.read_refused.every_read", view = view, right = right)
+                    }
+                    None => crate::message!("collection.read_refused.right", right = right),
+                }
             }
             Self::SwitchedOff { setting, switch_on } => {
                 let words = switch_on.as_ref().and_then(|switch_on| switch_on.message(setting));
@@ -191,7 +306,24 @@ impl SourceRefusal {
                     crate::message!("collection.read_refused.switched_off", setting = setting.as_str())
                 })
             }
-            Self::ReadOnly => crate::message!("collection.read_refused.read_only"),
+            Self::NotOffered { elsewhere } => {
+                let words = elsewhere.as_ref().and_then(|words| engine_sentence(words, &[]));
+                words.unwrap_or_else(|| crate::message!("collection.read_refused.not_offered"))
+            }
+            Self::HiddenServer { answer } => answer.message(),
+            Self::UnprovenRun { right, answers, asks_again, .. } => match (right, asks_again) {
+                (Some(right), false) => {
+                    let right = MessageValue::name(right);
+                    crate::message!("collection.read_refused.never_proven_run_right", right = right, answers = *answers)
+                }
+                (None, false) => crate::message!("collection.read_refused.never_proven_run", answers = *answers),
+                (Some(right), true) => {
+                    crate::message!("collection.read_refused.unproven_run_right", right = MessageValue::name(right))
+                }
+                (None, true) => crate::message!("collection.read_refused.unproven_run"),
+            },
+            Self::OnlyOnPrimary { words } => engine_sentence(words, &[])
+                .unwrap_or_else(|| crate::message!("collection.read_refused.only_on_primary")),
         }
     }
 
@@ -201,9 +333,12 @@ impl SourceRefusal {
                 let class = FailureClass::Database { kind: DatabaseFailure::Permission, code: None };
                 Error::new(ErrorCode::PermissionDenied, self.message()).with_class(class)
             }
-            Self::UnapprovedRelease { .. } | Self::SwitchedOff { .. } | Self::ReadOnly => {
-                Error::new(ErrorCode::Unsupported, self.message())
-            }
+            Self::UnapprovedRelease { .. }
+            | Self::SwitchedOff { .. }
+            | Self::NotOffered { .. }
+            | Self::OnlyOnPrimary { .. }
+            | Self::HiddenServer { .. }
+            | Self::UnprovenRun { .. } => Error::new(ErrorCode::Unsupported, self.message()),
         };
         error.with_refusal(self)
     }

@@ -34,6 +34,14 @@ pub fn missing_reason(error: culprit_model::Error) -> Result<culprit_protocol::a
     })
 }
 
+/// The variable that each session of Culprit sets for itself. The server shows it to others, also of a session that does
+/// nothing, so a scan can say how many connections are Culprit's own. Anybody can set it, so it only counts: no session is
+/// left out of an answer because of it.
+///
+/// The name of the application says the same, but over an encrypted connection the driver announces it too late for the
+/// server. This goes away once a release of `mysql_async` has the repair, 41abc52c0575885a704d058b00dde43f7600d102.
+pub const OWN_SESSION: &str = "culprit_session";
+
 /// What the driver counts for the setup of a session, before the first statement of a read.
 pub const SESSION_SETUP_QUERIES: u32 = 7;
 /// The server prepares a statement with bound values, and then it executes it.
@@ -53,6 +61,20 @@ pub(crate) fn ended_at_time_limit(error: &culprit_model::Error) -> bool {
     let class = error.diagnostic().and_then(|diagnostic| diagnostic.class);
     matches!(class, Some(Database { code: Some(DatabaseCode::Number(MYSQL_TIME_LIMIT | MARIADB_TIME_LIMIT)), .. }))
 }
+/// The error behind a warning, if it's one that ends a statement. Whoever answers with a warning instead has left out rows.
+pub(crate) fn error_of_warning(code: u32) -> Option<culprit_model::Error> {
+    use culprit_model::error::{DatabaseCode, DatabaseFailure, Error, ErrorCode};
+    let (business_code, kind) = match code {
+        MYSQL_TIME_LIMIT | MARIADB_TIME_LIMIT | FOUND_LOCKED => (ErrorCode::Timeout, DatabaseFailure::Timeout),
+        INTERRUPTED => (ErrorCode::QueryFailed, DatabaseFailure::Cancelled),
+        _ => return None,
+    };
+    Some(Error::database(business_code, kind, Some(DatabaseCode::Number(code))))
+}
+/// `ER_LOCK_WAIT_TIMEOUT`.
+pub(crate) const FOUND_LOCKED: u32 = 1205;
+/// `ER_QUERY_INTERRUPTED`.
+const INTERRUPTED: u32 = 1317;
 /// `ER_QUERY_TIMEOUT` and `ER_STATEMENT_TIMEOUT`.
 const MYSQL_TIME_LIMIT: u32 = 3024;
 const MARIADB_TIME_LIMIT: u32 = 1969;
@@ -214,6 +236,20 @@ impl Rec {
         }
     }
 
+    /// Each column with its value, as a server sends them.
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub fn cells(&self) -> impl Iterator<Item = (&str, &Value)> {
+        self.columns.iter().map(String::as_str).zip(&self.values)
+    }
+
+    /// The row as it arrives if its statement has no parameters: then a server sends numbers as text, too.
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub fn sent_as_text(mut self) -> Self {
+        let numbers = self.values.iter_mut().filter(|value| !matches!(value, Value::Null | Value::Bytes(_)));
+        numbers.for_each(|value| *value = value_text(value).into());
+        self
+    }
+
     /// A server sends only the columns that a query selects. Commands such as `SHOW` name their columns themselves.
     #[cfg(any(test, feature = "native-test-support"))]
     pub fn selected_by(mut self, sql: &str) -> Self {
@@ -239,6 +275,12 @@ impl Rec {
             return Err(invalid_native_row());
         }
         Ok(row)
+    }
+
+    pub(crate) fn replace(&mut self, name: &str, value: Value) -> Result<()> {
+        let index = self.index_of(name).ok_or_else(invalid_native_row)?;
+        self.values[index] = value;
+        Ok(())
     }
 
     fn native_value(&self, name: &str) -> Result<Option<&Value>> {

@@ -232,7 +232,7 @@ fn select_original(capture: &Captured) -> Result<ActivityRequestFocus> {
             partition: source.partition.clone(),
             database_writable: context.database_writable,
             source: source.source.clone(),
-            epoch: native.epoch.clone().ok_or(unexpected())?,
+            epoch: Some(native.epoch.clone().ok_or(unexpected())?),
             original_observed_at: native.at.clone(),
             statement_identity: original.statement_identity.clone(),
             original: original.as_ref().clone(),

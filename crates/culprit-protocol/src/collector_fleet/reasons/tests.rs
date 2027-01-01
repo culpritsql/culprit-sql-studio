@@ -14,7 +14,7 @@ fn only_a_question_that_was_refused_or_is_tried_again_may_be_asked_again() {
     for refused in [
         failed(Some(ErrorCode::PermissionDenied)),
         failed(Some(ErrorCode::Unsupported)),
-        Issue::Refused { refusal: SourceRefusal::ReadOnly },
+        Issue::Refused { refusal: SourceRefusal::NOT_OFFERED },
     ] {
         assert_eq!(
             (refused.may_be_asked_again(), refused.is_tried_again(), refused.outlives_its_incident()),
@@ -85,7 +85,7 @@ fn all() -> Vec<DiagnosticAnalysisIssue> {
             Issue::SourceUnavailable { code: None, .. } => {
                 Issue::SourceUnavailable { code: Some(ErrorCode::PermissionDenied), stopped: None }
             }
-            Issue::SourceUnavailable { code: Some(_), .. } => Issue::Refused { refusal: SourceRefusal::ReadOnly },
+            Issue::SourceUnavailable { code: Some(_), .. } => Issue::Refused { refusal: SourceRefusal::NOT_OFFERED },
             Issue::Refused { .. } => put_off(None),
             Issue::PutOff { .. } => Issue::BudgetExhausted,
             Issue::BudgetExhausted => Issue::Unsupported,

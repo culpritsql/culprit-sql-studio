@@ -77,8 +77,6 @@ pub const ENGINE_EDITION_MANAGED_INSTANCE: i64 = 8;
 pub const ENGINE_EDITION_SERVERLESS_SYNAPSE: i64 = 11;
 
 pub const BOXED_EDITIONS: &[i64] = &[ENGINE_EDITION_STANDARD, ENGINE_EDITION_ENTERPRISE, ENGINE_EDITION_EXPRESS];
-pub const BOXED_VERSION_EDITIONS: &[u32] =
-    &[ENGINE_EDITION_STANDARD as u32, ENGINE_EDITION_ENTERPRISE as u32, ENGINE_EDITION_EXPRESS as u32];
 pub const INSTANCE_RESOURCE_EDITIONS: &[i64] =
     &[ENGINE_EDITION_STANDARD, ENGINE_EDITION_ENTERPRISE, ENGINE_EDITION_EXPRESS, ENGINE_EDITION_MANAGED_INSTANCE];
 pub const CATALOG_EDITIONS: &[i64] = &[
@@ -176,30 +174,35 @@ impl SqlServerVersion {
         self.engine_edition().is_boxed() && self.major.get() >= minimum_major
     }
 
+    /// Whether the counters of a database carry its name. In Azure they carry the ID that the service gave it.
     pub const fn supports_database_performance_counters(self) -> bool {
-        self.is_boxed_since(16)
+        self.engine_edition().is_boxed() && self.supports_catalog()
     }
 
+    /// Whether a server has what came with this version of SQL Server. A managed instance always calls itself version 12, so
+    /// it counts as one that has it. Whoever asks this has to know from Microsoft's pages that it does.
+    const fn is_instance_since(self, minimum_major: u32) -> bool {
+        self.engine_edition().is_managed_instance() || self.is_boxed_since(minimum_major)
+    }
+
+    /// Whether `system_health` keeps its events in files that a query can read.
+    pub const fn supports_system_health(self) -> bool {
+        self.is_instance_since(14)
+    }
+
+    /// Whether a table can be memory-optimized.
     pub const fn supports_table_memory(self) -> bool {
-        self.engine_edition().is_managed() || self.is_boxed_since(16)
+        self.is_azure_database() || self.is_instance_since(12)
     }
 
     pub const fn supports_worker_starvation(self) -> bool {
-        self.engine_edition().is_managed() || self.is_boxed_since(13)
+        self.is_azure_database() || self.is_instance_since(13)
     }
 
-    pub const fn supports_current_request_work(self) -> bool {
-        self.engine_edition().supports_instance() && self.major.get() >= 16
-            || self.is_azure_database() && self.major.get() >= 12
-    }
-
-    pub const fn supports_task_space(self) -> bool {
-        self.is_azure_database() && self.major.get() >= 11 || self.is_boxed_since(16)
-    }
-
-    /// The census shows who waits for whom. This read adds the text and the output of those sessions.
-    pub const fn supports_blocking(self) -> bool {
-        self.supports_builtin_census() || self.is_boxed_since(16)
+    /// The page names a managed instance, but not the right that it wants. On the other pages that is `VIEW SERVER STATE`:
+    /// https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-exec-query-optimizer-memory-gateways
+    pub const fn supports_optimizer_gateways(self) -> bool {
+        self.is_azure_database() || self.is_instance_since(13)
     }
 
     /// The product and its release, as a person knows them.
@@ -222,22 +225,9 @@ impl SqlServerVersion {
         };
         format!("SQL Server {release}")
     }
-
-    /// The built-in profile reflects versions qualified against a live server.
-    pub const fn supports_builtin_census(self) -> bool {
-        self.engine_edition().is_boxed() && self.major.get() == 16
-            || self.engine_edition().is_managed() && matches!(self.major.get(), 12..=17)
-    }
 }
 
-/// What [`SqlServerVersion::supports_builtin_census`] accepts, for whoever reads why another release was refused.
-pub const APPROVED_RELEASES: &[&str] = &["SQL Server 2022", "Azure SQL Database", "Azure SQL Managed Instance"];
-
-/// What [`SqlServerVersion::supports_blocking`] accepts, for whoever reads why another release was refused.
-pub const BLOCKING_RELEASES: &[&str] =
-    &["SQL Server 2022", "SQL Server 2025", "Azure SQL Database", "Azure SQL Managed Instance"];
-
-/// The list of schema locks and local recovery were read on this server only.
+/// The list of schema locks was read on this server only.
 pub const fn qualified_enterprise_2022(edition: i64, major: u32) -> bool {
     edition == ENGINE_EDITION_ENTERPRISE && major == 16
 }
@@ -502,29 +492,28 @@ mod tests {
 
     #[test]
     fn native_and_archived_capabilities_keep_the_same_qualified_boundaries() {
-        for (edition, major, catalog, census, table_memory, task_space, work, workers) in [
-            (3, 10, false, false, false, false, false, false),
-            (3, 11, true, false, false, false, false, false),
-            (3, 12, true, false, false, false, false, false),
-            (3, 13, true, false, false, false, false, true),
-            (3, 16, true, true, true, true, true, true),
-            (4, 17, true, false, true, true, true, true),
-            (5, 11, true, false, true, true, false, true),
-            (5, 12, true, true, true, true, true, true),
-            (8, 12, true, true, true, false, false, true),
-            (8, 15, true, true, true, false, false, true),
-            (8, 16, true, true, true, false, true, true),
-            (8, 18, true, false, true, false, true, true),
-            (6, 16, false, false, false, false, false, false),
-            (73, 16, false, false, false, false, false, false),
+        for (edition, major, catalog, table_memory, counters, workers, gateways) in [
+            (3, 10, false, false, false, false, false),
+            (3, 11, true, false, true, false, false),
+            (3, 12, true, true, true, false, false),
+            (3, 13, true, true, true, true, true),
+            (3, 16, true, true, true, true, true),
+            (4, 17, true, true, true, true, true),
+            (5, 11, true, true, false, true, true),
+            (5, 12, true, true, false, true, true),
+            (8, 12, true, true, false, true, true),
+            (8, 15, true, true, false, true, true),
+            (8, 16, true, true, false, true, true),
+            (8, 18, true, true, false, true, true),
+            (6, 16, false, false, false, false, false),
+            (73, 16, false, false, false, false, false),
         ] {
             let version = SqlServerVersion::from_native(edition, major).unwrap();
             assert_eq!(version.supports_catalog(), catalog, "{version:?}");
-            assert_eq!(version.supports_builtin_census(), census, "{version:?}");
             assert_eq!(version.supports_table_memory(), table_memory, "{version:?}");
-            assert_eq!(version.supports_task_space(), task_space, "{version:?}");
-            assert_eq!(version.supports_current_request_work(), work, "{version:?}");
+            assert_eq!(version.supports_database_performance_counters(), counters, "{version:?}");
             assert_eq!(version.supports_worker_starvation(), workers, "{version:?}");
+            assert_eq!(version.supports_optimizer_gateways(), gateways, "{version:?}");
             assert_eq!(version.is_local_instance(), crate::instance::supports_profile(edition, major));
             assert_eq!(version.engine_edition().supports_catalog(), CATALOG_EDITIONS.contains(&edition));
         }
@@ -567,17 +556,5 @@ mod tests {
         ] {
             assert_eq!(SqlServerVersion::from_native(edition, major).unwrap().product(), name);
         }
-    }
-
-    #[test]
-    fn the_approved_releases_are_the_ones_that_the_refusal_names() {
-        let versions =
-            [2, 3, 4, 5, 6, 8, 11].into_iter().flat_map(|edition| (10..=19).map(move |major| (edition, major)));
-        let approved: std::collections::BTreeSet<_> = versions
-            .map(|(edition, major)| SqlServerVersion::from_native(edition, major).unwrap())
-            .filter(|version| version.supports_builtin_census())
-            .map(SqlServerVersion::product)
-            .collect();
-        assert_eq!(approved, APPROVED_RELEASES.iter().map(|name| (*name).to_owned()).collect());
     }
 }

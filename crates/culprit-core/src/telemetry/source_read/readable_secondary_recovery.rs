@@ -13,12 +13,24 @@ pub use culprit_protocol::secondary_recovery::ReadableSecondaryRecoveryAnswer;
 use culprit_protocol::{
     ActivityCondition, CollectionTarget, DiagnosticCaptureRef, NativeReadContext, TelemetryStream,
     own_followups::{
-        CauseQuestions, FollowupCause, FollowupRecord, FreshRead, Nomination, OwnAnswers, OwnFollowups, ReadResponse,
-        RecordedAnswer, RecordedProof, StartsFrom,
+        CauseQuestions, FollowupCapture, FollowupCause, FollowupIncident, FollowupRecord, FreshRead, Nomination,
+        OwnAnswers, OwnFollowups, ReadResponse, RecordedAnswer, RecordedProof, StartsFrom,
     },
     secondary_recovery::{SecondaryReader, SecondaryRecovery},
     source_read::{FollowupOrigin, SeenWork},
 };
+
+/// The request that an answer found at work in a database that takes no writes.
+fn seen_on_a_secondary<'a>(
+    source: &'a CollectionDescription,
+    record: &TelemetryRecord,
+) -> Result<Option<&'a ActivityRequestFocus>> {
+    if !record.own_fact().is_some_and(EngineFact::reads_from_a_secondary) {
+        return Ok(None);
+    }
+    let request = source.found_request(record)?.map(|found| found.request);
+    Ok(request.filter(|request| request.is_readable_secondary_recovery_focus()))
+}
 
 fn is_long_running(episode: &DiagnosticEpisode) -> bool {
     matches!(episode.signal, DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. })
@@ -30,7 +42,7 @@ impl OwnFollowups<IncidentJournal> for SecondaryRecovery {
     fn questions_about(cause: &FollowupCause<'_>) -> CauseQuestions<()> {
         match cause {
             FollowupCause::CurrentWork(_) | FollowupCause::UnseenWork(_) => CauseQuestions::Asks(&[()]),
-            FollowupCause::LockWait(_) | FollowupCause::ClientOutput { .. } | FollowupCause::FailedRuns { .. } => {
+            FollowupCause::LockWait(_) | FollowupCause::ClientOutput { .. } | FollowupCause::StatementHour { .. } => {
                 CauseQuestions::NoQuestion
             }
         }
@@ -40,23 +52,38 @@ impl OwnFollowups<IncidentJournal> for SecondaryRecovery {
         None
     }
 
+    /// The poll of one database knows its role. After the poll of a whole server, the answer about the request says it.
     fn origin((): (), episode: &DiagnosticEpisode) -> Option<FollowupOrigin<'_>> {
-        is_long_running(episode).then_some(FollowupOrigin::First)
+        if episode.scope.target.database().is_some() {
+            return is_long_running(episode).then_some(FollowupOrigin::First);
+        }
+        let Some(FollowupCause::CurrentWork(work)) = episode.cause() else { return None };
+        Some(FollowupOrigin::Report(work))
     }
 
     fn from_input(
         (): (),
-        _: FollowupOrigin<'_>,
+        origin: FollowupOrigin<'_>,
         episode: &DiagnosticEpisode,
         source: &CollectionDescription,
         (reference, row): (&DiagnosticEvidenceRef, &ExportedRecord),
     ) -> Result<Option<Nomination<Self::Proof>>> {
-        let request = episode.request_from_activity_export(source, reference, row)?;
+        let (request, seen) = if let FollowupOrigin::Report(_) = origin {
+            let Some(request) = seen_on_a_secondary(source, &row.record)? else { return Ok(None) };
+            if !episode.matches_recorded_request_origin(request) {
+                return Err(culprit_model::locate_error!(invalid()));
+            }
+            reference.validate_export(source, row)?;
+            (Some(request.clone()), Some(Box::new(reference.clone())))
+        } else {
+            (episode.request_from_activity_export(source, reference, row)?, None)
+        };
         let reader = request.filter(RequestFocusPolicy::is_readable_secondary_recovery_focus);
-        Ok(reader.map(|request| Nomination::of_request(request, |request| SecondaryReader { request })))
+        Ok(reader.map(|request| Nomination::of_request(request, |request| SecondaryReader { request, seen })))
     }
 
-    /// The row of the poll has already started it.
+    /// The row of the poll has already started it. After the poll of a whole server, the role of the database of a request
+    /// that is over stays unknown.
     fn from_asked((): (), _: &DiagnosticEpisode, _: &ActivityRequestFocus) -> Result<Option<Nomination<Self::Proof>>> {
         Ok(None)
     }
@@ -73,22 +100,32 @@ impl OwnFollowups<IncidentJournal> for SecondaryRecovery {
     }
 
     fn matches_input(
-        _: &Self::Proof,
-        _: (&DiagnosticEvidenceRef, &CollectionDescription, &TelemetryRecord),
-        _: &CollectionDescription,
-        _: &[DiagnosticOriginalRow<'_>],
+        proof: &Self::Proof,
+        (basis, original_source, original): (&DiagnosticEvidenceRef, &CollectionDescription, &TelemetryRecord),
+        source: &CollectionDescription,
+        rows: &[DiagnosticOriginalRow<'_>],
     ) -> bool {
-        false
+        let (Some(original), [row]) = (original.activity(), rows) else { return false };
+        proof.request.matches_parent(original_source, original, basis)
+            && <Self as OwnFollowups<IncidentJournal>>::nominated_by(proof, source, row)
     }
 
-    fn nominated_by(_: &Self::Proof, _: &CollectionDescription, _: &DiagnosticOriginalRow<'_>) -> bool {
-        false
+    fn nominated_by(proof: &Self::Proof, source: &CollectionDescription, row: &DiagnosticOriginalRow<'_>) -> bool {
+        let Ok(Some(request)) = seen_on_a_secondary(source, row.record) else { return false };
+        *proof.request == *request
+            && proof.seen.as_deref() == Some(row.reference)
+            && row.reference.validate_canonical_record(source, row.record).is_ok()
     }
 
     fn fits_incident(proof: &Self::Proof, basis: &DiagnosticEvidenceRef, episode: &DiagnosticEpisode) -> bool {
-        *basis == episode.first
+        // The answer can be about a later poll than the one that opened the incident.
+        let starts_there = match &proof.seen {
+            None => proof.request.parent == episode.first,
+            Some(seen) => episode.cause() == Some(FollowupCause::CurrentWork(seen)),
+        };
+        *basis == proof.request.parent
+            && starts_there
             && is_long_running(episode)
-            && proof.request.parent == episode.first
             && proof.request.is_readable_secondary_recovery_focus()
             && episode.matches_recorded_request_origin(&proof.request)
     }
@@ -150,6 +187,7 @@ impl OwnAnswers<IncidentJournal> for SecondaryRecovery {
 impl RecordedProof<IncidentJournal> for SecondaryReader<ActivityObservation> {
     fn justifies(&self, basis: &DiagnosticEvidenceRef, target: &CollectionTarget) -> bool {
         self.request.is_readable_secondary_recovery_focus()
+            && self.reads_from_a_secondary()
             && basis.is_for_stream(TelemetryStream::ActivityObservations)
             && (&self.request.parent, &self.request.target) == (basis, target)
     }
@@ -167,11 +205,11 @@ impl RecordedProof<IncidentJournal> for SecondaryReader<ActivityObservation> {
     }
 
     fn references(&self) -> Vec<&DiagnosticEvidenceRef> {
-        vec![&self.request.parent]
+        std::iter::once(&self.request.parent).chain(self.seen.as_deref()).collect()
     }
 
     fn observation(&self) -> Option<&DiagnosticEvidenceRef> {
-        None
+        self.seen.as_deref()
     }
 
     fn selects_rows(&self) -> bool {
@@ -204,12 +242,17 @@ impl RecordedAnswer<IncidentJournal> for ReadableSecondaryRecoveryAnswer {
         ReadResponse { context: &self.result_context, state: self.source_state, saw_work_at: self.saw_work_at() }
     }
 
+    /// It is about one request that waits for a lock, and nobody asks about another one.
+    fn came_too_late(&self) -> bool {
+        false
+    }
+
     fn next_step(&self) -> Option<Message> {
         None
     }
 
     fn history(&self) -> Vec<Message> {
-        culprit_checks::views::secondary_recovery::answer_reasons(self.observation.is_some())
+        culprit_checks::views::secondary_recovery::answer_reasons(self.source_state, self.observation.is_some())
     }
 
     fn without_capture(&self) -> Option<Message> {
@@ -220,7 +263,7 @@ impl RecordedAnswer<IncidentJournal> for ReadableSecondaryRecoveryAnswer {
 impl SourceReadFocus {
     pub fn readable_secondary_request(&self) -> Option<&ActivityRequestFocus> {
         match &self.prerequisite {
-            SourceReadPrerequisite::ObservedReadableSecondaryReader(SecondaryReader { request })
+            SourceReadPrerequisite::ObservedReadableSecondaryReader(SecondaryReader { request, .. })
                 if self.question == SourceReadQuestion::ReadableSecondaryRecovery && self.is_valid() =>
             {
                 Some(request)

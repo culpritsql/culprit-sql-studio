@@ -4,7 +4,7 @@ use crate::replication::samples::{AvailabilityReplicaSample, GeoReplicationSampl
 use crate::row::{NativeRow, RowError, boolean, integer, invalid_data, only, optional_integer, text};
 use crate::session::{ReadError, SqlServerSession};
 use culprit_model::error::{ExpectedValue, FoundValue, RefusedAnswer};
-use culprit_model::{Coverage, Result};
+use culprit_model::{Coverage, Result, coverage::HiddenRows};
 use culprit_protocol::CollectionStop;
 use std::collections::BTreeSet;
 pub mod authority;
@@ -15,11 +15,12 @@ pub mod fixture;
 pub mod hyperscale;
 pub mod native;
 pub mod selection;
+pub use capture::Replication;
 pub use fields::{availability_replica, geo_link};
 pub use selection::read_selected;
 
 pub use crate::replication::{AvailabilityColumns, MAX_REPLICAS, availability_sql};
-use crate::replication::{GEO, LAYOUT, availability_sql_for_scope};
+use crate::replication::{GEO, LAYOUT, local_availability_sql};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Selection {
@@ -35,7 +36,7 @@ pub async fn read<R: SqlServerSession>(
     selection: Selection,
     limit: usize,
 ) -> Result<selection::Part> {
-    read_for_scope(reader, edition, selection, limit, false).await.map(|(part, _)| part)
+    read_for_scope(reader, edition, selection, limit, None).await.map(|(part, _)| part)
 }
 
 /// How a row of one kind of replication becomes a sample.
@@ -46,11 +47,11 @@ async fn read_for_scope<R: SqlServerSession>(
     edition: i64,
     selection: Selection,
     limit: usize,
-    local_only: bool,
+    local: Option<u32>,
 ) -> Result<(selection::Part, Option<String>)> {
     let limit = limit.min(MAX_REPLICAS);
-    let (sql, decode): (String, Decode) = match selection {
-        Selection::GeoLinks => (GEO.into(), geo_link),
+    let (sql, decode, hidden): (String, Decode, Option<HiddenRows>) = match selection {
+        Selection::GeoLinks => (GEO.into(), geo_link, None),
         Selection::Hyperscale | Selection::AzureLocalState => return Err(invalid_data()), // Requires the independent held Context.
         Selection::AvailabilityGroup => {
             let layout = match native::read(reader, LAYOUT, 1).await? {
@@ -83,19 +84,24 @@ async fn read_for_scope<R: SqlServerSession>(
                 read_write_routing: boolean(layout, "read_write_routing_column")?,
             };
             (
-                if local_only { availability_sql_for_scope(columns, true) } else { availability_sql(columns) },
+                if local.is_some() { local_availability_sql(columns) } else { availability_sql(columns) },
                 availability_replica,
+                hidden_names(layout)?,
             )
         }
     };
-    let rows = match native::read(reader, &sql, limit + 1).await? {
+    let rows = match local {
+        Some(database) => native::read_about(reader, &sql, database, limit + 1).await?,
+        None => native::read(reader, &sql, limit + 1).await?,
+    };
+    let rows = match rows {
         native::NativeRows::Available(rows) => rows,
         native::NativeRows::Unavailable(error) => return Ok((selection::Part::Unavailable { selection, error }, None)),
     };
     if rows.len() > limit {
         return Err(CollectionStop::RowLimit.error());
     }
-    let at = if local_only {
+    let at = if local.is_some() {
         rows.first().map(|row| crate::row::time(row, "recovery_observed_at")).transpose()?
     } else {
         None
@@ -103,7 +109,19 @@ async fn read_for_scope<R: SqlServerSession>(
     let mut unread = Vec::new();
     let facts = crate::row::decode_rows(&rows, &mut unread, decode)?;
     admit(&facts)?;
-    Ok((selection::Part::observed(selection, facts, unread), at))
+    let has_every_name = facts.iter().all(OwnedSample::names_observed);
+    let part = selection::Part::observed(selection, facts, unread);
+    Ok((part.without_names(hidden.filter(|_| !has_every_name)), at))
+}
+
+/// Why the two catalog views can leave out a group or a replica. They refuse nothing.
+fn hidden_names(layout: &NativeRow) -> Result<Option<HiddenRows>> {
+    let right = crate::rights::EVERY_OBJECT_OF_THE_SERVER;
+    Ok(match crate::row::optional_boolean(layout, "names_visible")? {
+        Some(true) => None,
+        Some(false) => Some(HiddenRows::Lacks(right)),
+        None => Some(HiddenRows::NotKnown(right)),
+    })
 }
 
 /// Each value can stand in its column, and no two rows are about the same member.
@@ -116,32 +134,33 @@ fn admit(facts: &[OwnedSample]) -> Result<()> {
     answer.map_or(Ok(()), |answer| Err(invalid_data().with_refused_answer(answer)))
 }
 
-/// Same layout/projection/decoder; this selected route observes only the current local AG database row.
+/// Same layout/projection/decoder; this selected route observes only the local AG row of one database. `None` if the database is
+/// in no group of this server. Then it takes no writes for another reason, for example because somebody set it to read-only.
 pub async fn local_secondary<R: SqlServerSession>(
     reader: &mut R,
     owner: &crate::local_source::Context,
-) -> Result<(AvailabilityReplicaSample, String)> {
-    owner.require_server()?;
-    if !crate::replication::permits_local_recovery(
-        owner.activity.edition,
-        owner.activity.major,
-        owner.activity.writable,
-    ) || !owner.is_qualified()
-    {
+    database: u32,
+) -> Result<Option<(AvailabilityReplicaSample, String, Option<HiddenRows>)>> {
+    owner.require_run()?;
+    // The caller knows from the database itself that it takes no writes.
+    let writable = Some(false);
+    if !crate::replication::permits_local_recovery(owner.activity.edition, writable) {
         return Err(CollectionStop::SourceUnavailable.error());
     }
-    let (part, at) = read_for_scope(reader, owner.activity.edition, Selection::AvailabilityGroup, 1, true).await?;
-    let row = match part {
-        selection::Part::Observed { mut facts, .. } if facts.len() == 1 => match facts.remove(0) {
-            OwnedSample::Availability(row) => row,
+    let (part, at) =
+        read_for_scope(reader, owner.activity.edition, Selection::AvailabilityGroup, 1, Some(database)).await?;
+    let (row, hidden) = match part {
+        selection::Part::Observed { facts, .. } if facts.is_empty() => return Ok(None),
+        selection::Part::Observed { mut facts, hidden, .. } if facts.len() == 1 => match facts.remove(0) {
+            OwnedSample::Availability(row) => (row, hidden),
             _ => return Err(invalid_data()),
         },
         selection::Part::Unavailable { error, .. } => return Err(error),
         _ => return Err(CollectionStop::SourceUnavailable.error()),
     };
-    if row.database_id != Some(owner.database_id)
+    if row.database_id != Some(database)
         || !crate::replication::confirms_local_secondary(
-            owner.activity.writable,
+            writable,
             row.is_local,
             row.progress.is_primary,
             row.replica.as_ref().and_then(|replica| replica.role),
@@ -149,7 +168,7 @@ pub async fn local_secondary<R: SqlServerSession>(
     {
         return Err(CollectionStop::SourceChanged.error());
     }
-    Ok((*row, at.ok_or_else(invalid_data)?))
+    Ok(Some((*row, at.ok_or_else(invalid_data)?, hidden)))
 }
 
 #[cfg(test)]

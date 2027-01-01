@@ -10,9 +10,12 @@ use culprit_mssql_knowledge::activity::reads::held::current_execution_profile_fi
     cache, guard, native_focus_for_role, native_focus_for_statement,
 };
 pub(crate) use culprit_mssql_knowledge::activity::reads::held::current_execution_profile_fixture::{
-    focus_on, layout, native_focus, profile, replies, task,
+    layout, native_focus, profile, replies, task,
 };
-use culprit_mssql_knowledge::request_work::execution_profile::{CurrentExecutionProfileEvidence, ExecutionTaskContext};
+use culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::{finished_runs, text_only};
+use culprit_mssql_knowledge::request_work::execution_profile::{
+    CurrentExecutionProfileEvidence, ExecutionProfileRead, ExecutionTaskContext,
+};
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 use std::sync::atomic::Ordering;
 
@@ -47,9 +50,9 @@ async fn exact_held_request_threads_and_selected_parser_context_reuse_native_own
         }
         let mut reader =
             reader(culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(native));
-        let point = reader.read_current_execution_profile(&focus).await.unwrap();
+        let point = reader.read_current_execution_profile(&focus).await.unwrap().point;
         assert!(point.is_valid());
-        assert_eq!(reader.query_count(), 15);
+        assert_eq!(reader.query_count(), 16);
         assert!(CurrentExecutionProfileEvidence::from_point(&point).unwrap().has_relational_input_context());
         let MssqlExecutionProfiles::Observed { rows, operators, .. } = &point.profiles else { panic!() };
         assert_eq!(rows[1].counters.rows_returned.as_deref(), Some("9007199254740993"));
@@ -77,7 +80,11 @@ async fn exact_held_request_threads_and_selected_parser_context_reuse_native_own
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         assert_eq!(reader.session().trace.closes.load(Ordering::SeqCst), 1);
         let calls = reader.session().trace.calls.lock().unwrap();
-        assert_eq!(calls.iter().filter(|sql| sql.contains("FROM sys.dm_exec_query_stats stats")).count(), 2);
+        let runs = calls.iter().position(|sql| sql.contains("FROM sys.dm_exec_query_stats stats")).unwrap();
+        assert_eq!(calls.iter().filter(|sql| sql.contains("sys.dm_exec_query_stats")).count(), 1);
+        let texts = calls.iter().rposition(|sql| sql.contains("sys.dm_exec_sql_text(b.sql_handle)")).unwrap();
+        assert_eq!(calls.iter().filter(|sql| sql.contains("sys.dm_exec_sql_text(b.sql_handle)")).count(), 2);
+        assert!(texts < runs, "a view that is too slow costs only the finished runs");
         assert_eq!(calls.iter().filter(|sql| sql.contains("worker.worker_address=task.worker_address")).count(), 2);
         assert_eq!(calls.iter().filter(|sql| sql.contains("FROM sys.dm_exec_query_profiles p")).count(), 1);
         assert!(calls.iter().all(|sql| !sql.contains("STATISTICS PROFILE ON")
@@ -97,7 +104,7 @@ async fn empty_hidden_and_absent_profiling_preserve_request_work_without_healthy
         }
         let mut reader =
             reader(culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(native));
-        let point = reader.read_current_execution_profile(&native_focus().await).await.unwrap();
+        let point = reader.read_current_execution_profile(&native_focus().await).await.unwrap().point;
         assert_eq!(point.work.as_ref().unwrap().reads, Some(Counter::new(9_007_199_254_740_993)));
         let evidence = CurrentExecutionProfileEvidence::from_point(&point).unwrap();
         assert!(evidence.nodes.is_empty());
@@ -106,13 +113,13 @@ async fn empty_hidden_and_absent_profiling_preserve_request_work_without_healthy
         } else {
             assert!(matches!(point.profiles, MssqlExecutionProfiles::Unavailable { .. }));
         }
-        assert_eq!(reader.query_count(), if unavailable == "empty" { 15 } else { 14 });
+        assert_eq!(reader.query_count(), if unavailable == "empty" { 16 } else { 15 });
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
 #[tokio::test]
 async fn native_errors_and_cancellation_stop_before_any_replacement_client_or_final_dispatch() {
-    for index in [4, 5, 6, 7, 8, 9, 10, 11, 14] {
+    for index in [4, 5, 6, 7, 8, 9, 10, 11, 12, 15] {
         let mut native = replies();
         native[index] = Err(refusal(ErrorCode::QueryFailed, 208));
         let mut reader =
@@ -138,7 +145,8 @@ async fn replaced_actor_plan_or_cache_generation_never_becomes_a_bound_operator_
     for defect in ["login", "request", "statement", "plan", "cache-generation", "guard-plan"] {
         let mut native = replies();
         if defect == "cache-generation" {
-            native[9] = Ok(vec![cache("2020-01-01T06:00:00.7Z", 5)]);
+            let later = [("compiled_later", Val::Bool(true))];
+            native[11] = Ok(vec![replace(&finished_runs(5), &later)]);
         } else if defect == "guard-plan" {
             native[7] =
                 Ok(vec![profile(1, 1), replace(&guard(), &[("checked_plan_handle", Val::Text("EEFF".into()))])]);
@@ -156,12 +164,16 @@ async fn replaced_actor_plan_or_cache_generation_never_becomes_a_bound_operator_
                 &changes,
             )]);
         }
-        if defect != "guard-plan" {
-            native.remove(11).unwrap();
-        }
+        // Without the finished runs of the same plan, nothing asks where the parameters came from.
+        let unasked = match defect {
+            "guard-plan" => 0,
+            "cache-generation" => 1,
+            _ => 2,
+        };
+        native.drain(13 - unasked..13);
         let mut reader =
             reader(culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(native));
-        let point = reader.read_current_execution_profile(&native_focus().await).await.unwrap();
+        let point = reader.read_current_execution_profile(&native_focus().await).await.unwrap().point;
         if matches!(defect, "login" | "request" | "statement") {
             assert_eq!(point.membership, FocusedRequestMembership::NotObserved);
             assert!(point.work.is_none());
@@ -176,7 +188,10 @@ async fn replaced_actor_plan_or_cache_generation_never_becomes_a_bound_operator_
                 MssqlExecutionProfiles::Unavailable { reason: MssqlExecutionProfilesUnavailable::PlanChanged }
             ));
         }
-        assert_eq!(reader.query_count(), if defect == "guard-plan" { 15 } else { 14 });
+        assert_eq!(
+            reader.query_count() as usize,
+            if matches!(defect, "guard-plan" | "cache-generation") { 16 - unasked } else { 14 }
+        );
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
 }
@@ -212,7 +227,7 @@ async fn reused_worker_tokens_and_unaligned_endpoint_clocks_withhold_attribution
         if matches!(defect, "clock" | "database" | "generation") {
             assert!(result.is_err(), "{defect}");
         } else {
-            let point = result.unwrap();
+            let point = result.unwrap().point;
             let evidence = CurrentExecutionProfileEvidence::from_point(&point).unwrap();
             assert_eq!(evidence.nodes[0].threads[0].task_context, ExecutionTaskContext::Changed);
             assert!(evidence.nodes[0].threads[0].endpoint_wait.is_none());
@@ -246,7 +261,7 @@ async fn profile_native_null_negative_width_duplicate_and_lookahead_have_explici
         if matches!(defect, "width" | "duplicate") {
             assert!(result.is_err(), "{defect}");
         } else {
-            let point = result.unwrap();
+            let point = result.unwrap().point;
             let evidence = CurrentExecutionProfileEvidence::from_point(&point).unwrap();
             if defect == "lookahead" {
                 assert!(evidence.profiles_limited);
@@ -273,7 +288,7 @@ fn selected_native_future_is_bounded_without_opening_or_polling_a_client() {
         },
     );
     assert!(size <= 4096, "selected held native future: {size}");
-    assert!(std::mem::size_of::<Result<Box<NativeExecutionPoint>>>() <= 4096);
+    assert!(std::mem::size_of::<Result<ExecutionProfileRead>>() <= 4096);
 }
 
 mod relational_inputs;
@@ -287,17 +302,17 @@ async fn unknown_or_internal_selected_origin_keeps_native_profiles_but_never_spe
         [("engine_internal", Val::Int(1)), ("cloud_internal", Val::Int(0))],
     ] {
         let mut native = replies();
-        native[6] = Ok(vec![replace(&cache("2020-01-01T06:00:00.2Z", 4), &flags)]);
-        native[9] = Ok(vec![replace(&cache("2020-01-01T06:00:00.7Z", 4), &flags)]);
-        native.remove(11).unwrap(); // The genuine source predicate refuses provenance before requesting its independent verifier.
+        native[6] = Ok(vec![text_only(&replace(&cache("2020-01-01T06:00:00.2Z", 4), &flags))]);
+        native[9] = Ok(vec![text_only(&replace(&cache("2020-01-01T06:00:00.7Z", 4), &flags))]);
+        native.remove(12).unwrap(); // The genuine source predicate refuses provenance before requesting its independent verifier.
         let mut reader =
             reader(culprit_mssql_knowledge::activity::reads::held::current_request_work_fixture::io(native));
-        let point = reader.read_current_execution_profile(&native_focus().await).await.unwrap();
+        let point = reader.read_current_execution_profile(&native_focus().await).await.unwrap().point;
         assert!(point.is_valid());
         assert!(matches!(point.profiles, MssqlExecutionProfiles::Observed { .. }));
         assert!(point.relational_inputs.is_none());
         assert!(!CurrentExecutionProfileEvidence::from_point(&point).unwrap().has_relational_input_context());
-        assert_eq!(reader.query_count(), 14);
+        assert_eq!(reader.query_count(), 15);
         assert!(
             reader.session().inner.calls.iter().all(|call| call.sql != crate::relational_inputs::binding_check_sql())
         );

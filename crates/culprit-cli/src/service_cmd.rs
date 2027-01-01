@@ -526,6 +526,9 @@ impl ServiceReporter for Reporter<'_> {
                 incident = incident,
                 incidents = culprit_model::format::count(samples as f64)
             ),
+            DiagnosisRefusal::ServerForgotten => {
+                culprit_model::t!("collector.server_forgotten", connection = connection)
+            }
         });
         Ok(())
     }
@@ -547,11 +550,11 @@ impl ServiceReporter for Reporter<'_> {
         Ok(())
     }
     fn work_failed(&self, work: &FailedWork) -> Result<()> {
-        let FailedWork { stage, piece, connection, rule, out_of_time, given_up } = work;
+        let FailedWork { stage, piece, connection, read_at, rule, out_of_time, given_up } = work;
         if self.out.format() == Format::Json {
             return self.out.event(serde_json::json!({
-                "kind":"work-failed","stage":stage,"piece":piece,"connection":connection,"rule":rule,"out_of_time":out_of_time,
-                "given_up":given_up
+                "kind":"work-failed","stage":stage,"piece":piece,"connection":connection,"read_at":read_at,"rule":rule,
+                "out_of_time":out_of_time,"given_up":given_up
             }));
         }
         self.out.warning(&work.sentence());
@@ -701,6 +704,10 @@ fn enrollment_gap(gap: &MonitoringGap) -> culprit_model::i18n::Message {
         MonitoringGapReason::Refused => {
             let cause = gap.cause.as_deref().unwrap_or("");
             culprit_model::message!("service.monitoring.refused", target = target, recipe = recipe, cause = cause)
+        }
+        MonitoringGapReason::LogNotRead => {
+            let cause = gap.cause.as_deref().unwrap_or("");
+            culprit_model::message!("service.monitoring.log_not_read", target = target, cause = cause)
         }
         MonitoringGapReason::Undeclared => {
             culprit_model::message!("service.monitoring.undeclared", target = target)
@@ -1266,6 +1273,7 @@ mod tests {
             stage: Stage::AskedQuestions,
             piece: "question".into(),
             connection: Some("orders".into()),
+            read_at: Some("2026-01-01T00:00:00Z".into()),
             rule: "fixture.rule".into(),
             out_of_time: given_up,
             given_up,
@@ -1276,7 +1284,7 @@ mod tests {
         let expected = [false, true].map(|given_up| {
             serde_json::json!({
                 "kind":"work-failed","stage":"asked-questions","piece":"question","connection":"orders",
-                "rule":"fixture.rule","out_of_time":given_up,"given_up":given_up
+                "read_at":"2026-01-01T00:00:00Z","rule":"fixture.rule","out_of_time":given_up,"given_up":given_up
             })
         });
         assert_eq!(read_events(output), expected);
@@ -1394,6 +1402,18 @@ mod tests {
     }
 
     #[test]
+    fn a_server_whose_last_polls_are_forgotten_is_reported_without_an_incident_or_a_rule() {
+        use super::*;
+        let output = tempfile::tempfile().unwrap();
+        let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
+        Reporter::new(&out).diagnosis_refused("orders", &DiagnosisRefusal::ServerForgotten, 3).unwrap();
+        let expected = serde_json::json!({
+            "kind":"diagnosis-refused","connection":"orders","reason":"server-forgotten","samples":3
+        });
+        assert_eq!(read_events(output), [expected]);
+    }
+
+    #[test]
     fn startup_reports_omitted_details_and_inclusive_rule_totals() {
         use super::*;
         let output = tempfile::tempfile().unwrap();
@@ -1491,6 +1511,15 @@ mod tests {
             enrollment_gap(&unusable).render(),
             "configured-target: nothing is read, because its saved connection can't be used. Correct it and restart the \
              collector. All other targets go on. Reason: No connection named 'orders'"
+        );
+        let unread = MonitoringGap {
+            reason: MonitoringGapReason::LogNotRead,
+            cause: Some("Only the log shows who failed.".into()),
+            ..unusable.clone()
+        };
+        assert_eq!(
+            enrollment_gap(&unread).render(),
+            "configured-target: the log of this server isn't read. Only the log shows who failed."
         );
         let refused = MonitoringGap {
             recipe_id: Some("native.baseline".into()),

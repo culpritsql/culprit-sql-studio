@@ -143,6 +143,9 @@ impl<R: NativeRead> SqlServerSession for Stepped<R> {
     fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
         self.session.declared_use()
     }
+    fn when_busy(&self) -> culprit_protocol::recipes::WhenBusy {
+        self.session.when_busy()
+    }
     fn measured_loads(&mut self, loads: culprit_protocol::read_metrics::ReadLoads) {
         self.session.measured_loads(loads);
     }
@@ -162,6 +165,9 @@ impl<R: NativeRead> SqlServerSession for Stepped<R> {
     }
     fn queries(&self) -> u32 {
         self.session.queries()
+    }
+    fn now(&self) -> std::time::Instant {
+        self.session.now()
     }
     fn connection_generation(&self) -> Option<u64> {
         self.session.connection_generation()

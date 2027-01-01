@@ -3,6 +3,7 @@
 use crate::{
     dataset::MssqlDataset,
     facts::MssqlFact,
+    reads::scopes_of_reads,
     resources::history::scope::ScopedHistory,
     suspect_pages::{READ, selected_description},
 };
@@ -77,18 +78,19 @@ where
                     .is_ok()
             }
             Self::DatabasePerformanceCountersScope { .. } => self.database_counter_read(snapshot, source).is_ok(),
-            Self::BackupHistoryScope { .. }
-            | Self::TableMemoryScope { .. }
-            | Self::ColumnstoreRowgroupsScope { .. }
-            | Self::FullTextPopulationsScope { .. } => self.selected_read(snapshot, source).is_ok(),
+            Self::BackupHistoryScope { .. } | scopes_of_reads!() => self.selected_read(snapshot, source).is_ok(),
             Self::MssqlAgentJobsScope { metadata } => {
                 SchedulerOriginal::of(source, snapshot).and_then(|read| metadata.original(read)).is_some()
             }
             Self::MssqlPoolSettingsScope { membership } => {
-                membership.fits_capture(source, snapshot) && partition.is_qualified_for(target)
+                // A readable copy can hide when it started. Its settings are then those of their own time.
+                let is_whole = snapshot.sources.iter().any(|source| source.complete_scope);
+                let is_known = partition.is_qualified_for(target)
+                    || !is_whole && crate::replica::is_database_copy(target, partition);
+                membership.fits_capture(source, snapshot) && is_known
             }
             Self::MssqlReplicationScope { scope, database_writable } => {
-                scope.fits_capture(source, snapshot, *database_writable) && partition.is_qualified_for(target)
+                scope.fits_capture(source, snapshot, *database_writable)
             }
             _ => self.focused_partition_is_consistent(source, snapshot),
         }

@@ -3,13 +3,15 @@ use crate::capture_budgets::bounded;
 use crate::instance::test_support::{epoch, metadata};
 use crate::read::ReadError;
 use crate::resources::test_support::refusal;
-use crate::resources::test_support::{FakeRead, replace};
+use crate::resources::test_support::{FakeRead, replace, with_native_role};
 use crate::telemetry::state::tests::clock;
 use crate::value::{Rec, Val};
 use culprit_model::Counter;
 use culprit_model::{ErrorCode, ResetMarker, SharedResourceKind, SourceState};
 use culprit_mssql_knowledge::query_store::reads::history::state_fixture::pressure;
-use culprit_mssql_knowledge::query_store::reads::tuning::native::fixture::{forced_row, layout_row, option_row};
+use culprit_mssql_knowledge::query_store::reads::tuning::native::fixture::{
+    forced_row, layout_row, option_row, replica_rows,
+};
 use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 use culprit_mssql_knowledge::{
     query_store::snapshot::{QueryPlanPoint, QueryPlanRows},
@@ -26,7 +28,7 @@ fn authority(at: &str) -> Rec {
         &[("observed_at", Val::Text(at.into()))],
     )
 }
-pub(super) fn replies() -> Replies {
+fn replies() -> Replies {
     let layout = replace(&layout_row(), &[("runtime_replica", Val::Int(0))]);
     let forced =
         replace(&forced_row(), &[("force_failure_count", Val::Int(0)), ("last_force_failure_reason_desc", Val::Null)]);
@@ -52,19 +54,7 @@ pub(super) fn replies() -> Replies {
         Ok(vec![authority("2020-01-01T06:00:02Z")]),
     ]
 }
-/// A server whose Query Store names the replicas of its hints and their sources, or neither.
-pub(super) fn layouts() -> impl Iterator<Item = Rec> {
-    [(0, 0), (0, 1), (1, 0), (1, 1)].into_iter().map(|(replica, source)| {
-        let columns = [
-            ("runtime_replica", Val::Int(0)),
-            ("forcing_type", Val::Int(replica)),
-            ("hint_replica", Val::Int(replica)),
-            ("hint_source", Val::Int(source)),
-        ];
-        replace(&layout_row(), &columns)
-    })
-}
-pub(super) fn azure_replies() -> Replies {
+fn azure_replies() -> Replies {
     let identity = crate::query_store::window_sql::tests::azure_row();
     let layout = replace(&layout_row(), &[("runtime_replica", Val::Int(0))]);
     let pressure = pressure(false);
@@ -160,11 +150,9 @@ async fn azure_tuning_keeps_its_existing_guid_physical_primary_and_pressure_auth
         original.trace.calls.lock().unwrap().iter().any(|call| call.sql.contains("sys.dm_user_db_resource_governance"))
     );
     assert!(original.trace.calls.lock().unwrap().iter().all(|call| !call.sql.contains("sys.database_recovery_status")));
-    for (field, value) in [
-        ("incarnation", Val::Null),
-        ("physical_incarnation", Val::Null),
-        ("updateability", Val::Text("READ_ONLY".into())),
-    ] {
+    for (field, value) in
+        [("incarnation", Val::Null), ("physical_incarnation", Val::Null), ("updateability", Val::Null)]
+    {
         let mut invalid = capture_with_replies(
             vec![Ok(vec![Rec::of(&[("edition", Val::Int(5))])]), Ok(vec![replace(&identity, &[(field, value)])])],
             &budget,
@@ -202,14 +190,23 @@ async fn cancellation_or_unconfirmed_native_work_stops_siblings_and_preserves_or
 }
 
 #[tokio::test]
-async fn missing_or_readonly_local_authority_never_dispatches_tuning_inventory() {
+async fn a_readable_member_answers_for_its_tuning_like_the_primary() {
     let budget = CollectionBudget::default();
-    for (field, value) in [
-        ("database_guid", Val::Null),
-        ("recovery_fork_guid", Val::Null),
-        ("updateability", Val::Null),
-        ("updateability", Val::Text("READ_ONLY".into())),
-    ] {
+    let mut capture = capture_with_replies(with_native_role(replies(), Some("READ_ONLY")), &budget);
+    let frame = capture.observe().await.unwrap();
+    let QueryPlanRows::Tuning(rows) = &frame.rows else { panic!("tuning rows") };
+    assert!(rows.iter().any(|row| matches!(row, TuningRow::ForcedPlan(_))));
+    assert!(capture.verify().await.unwrap());
+    assert_eq!(capture.query_count(), 19);
+    assert_eq!(capture.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn missing_local_authority_never_dispatches_tuning_inventory() {
+    let budget = CollectionBudget::default();
+    for (field, value) in
+        [("database_guid", Val::Null), ("recovery_fork_guid", Val::Null), ("updateability", Val::Null)]
+    {
         let mut rows = replies();
         rows[3] = Ok(vec![replace(&authority("2020-01-01T06:00:00Z"), &[(field, value)])]);
         let mut capture = capture_with_replies(rows, &budget);
@@ -274,6 +271,7 @@ async fn final_database_process_role_clock_or_socket_changes_withhold_source_com
 async fn unknown_replica_attribution_remains_a_partial_positive_fact() {
     let mut rows = replies();
     rows[6] = Ok(vec![layout_row()]);
+    rows.insert(7, Ok(replica_rows(2)));
     let mut capture = capture_with_replies(rows, &CollectionBudget::default());
     let frame = capture.observe().await.unwrap();
     let forced =
@@ -292,7 +290,7 @@ async fn unknown_replica_attribution_remains_a_partial_positive_fact() {
 #[test]
 fn native_query_row_byte_and_deadline_limits_intersect_the_callers_independent_bounds() {
     let upper = bounded(RECIPE, &CollectionBudget::upper_limits());
-    assert_eq!(upper.max_queries, 19 + crate::read::ReadSession::SESSION_SETUP_QUERIES);
+    assert_eq!(upper.max_queries, 20 + crate::read::ReadSession::SESSION_SETUP_QUERIES);
     assert_eq!(upper.max_snapshot_rows, 128);
     assert_eq!(upper.page_rows, 32);
     assert_eq!(upper.page_bytes, 64 * 1024);

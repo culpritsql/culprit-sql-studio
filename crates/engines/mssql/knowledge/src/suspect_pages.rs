@@ -1,27 +1,44 @@
 //! An editable retained aggregate, independent of both a page event feed and present integrity.
 
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::reads::Answers;
 use crate::{
     LocalDatabaseAuthority, SqlServerVersion,
     activity::reads::visibility::{is_missing_right, missing_right_errors},
     authority::{invalid, native_datetime, native_id},
-    declared_read::{CaptureRecipe, DatabaseRole, DeclaredRead, ReadRoute, ScanPolicy, SelectedRead, own},
+    capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses},
+    catalog::database_properties::DatabasePropertyCode,
+    dataset::{DatabaseAnalysis, MssqlDataset, PlainSubject, SAMPLES, Unscoped, UnscopedRead},
+    declared_read::{DeclaredRead, ReadRoute, ScanPolicy, SelectedRead, own},
     facts::{
         MssqlFact,
         snapshot::{FactIn, OwnRow, OwnSource},
     },
+    operations::reads::Kind,
     publication::LocalPointKind,
+    reads::{
+        Captures, CapturesOf, Cost, DeclaredRecipe, FillsDataset, ForeignRow, OnStandby, ReadId, ReadRow, Recipe,
+        Repeats, Shared, Texts, WithoutRights,
+    },
+    safety::{Admission, DeclaredSql, Owner},
+    sql_time::catalog_clock_is_checkdb_sentinel,
 };
 use culprit_model::{
-    Counter, Coverage, Error, ErrorCode, GenericSection, LocalizedText, Result, Source, SourceContinuity, SourceState,
-    StateSourceCoverage, UtcInstant, coverage::source_outcome, i18n::MessageValue, message,
+    Counter, Coverage, Error, ErrorCode, GenericSection, LocalizedText, MeasurementScope, Result, Source,
+    SourceContinuity, SourceState, StateSourceCoverage, UtcInstant,
+    coverage::{SourcePart, WhyPartial, source_outcome},
+    i18n::MessageValue,
+    message,
 };
 use culprit_mssql_portable::ID;
 use culprit_protocol::{
     CapturedRead, CollectionBudget, CollectionDescription, CollectionDescriptionFields, CollectionStop,
-    CollectionTarget, DatasetFields, EngineTypes, NativeReadContext, ObservationFrame, Sample, SourcePartition,
-    StateSnapshotDescription, TelemetryStream,
+    CollectionTarget, DatasetFields, EngineTypes, NativeReadContext, ObservationFrame, RecipePurpose, Sample,
+    SourcePartition, StateSnapshotDescription,
     own_rows::{HostRow, RowSource, StoredRow, describe},
+    recipes::RecipeSubject,
     saved_report::OwnRead,
+    saved_scan::ScanUse,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -37,15 +54,125 @@ pub const MSSQL_SUSPECT_PAGES_KIND: crate::own_reports::MssqlReportKind =
 pub const MAX_ROWS: u32 = 1;
 /// How many damaged pages the query names, the ones that were seen last. `TOP` in [`QUERY`] is the same number.
 pub const MAX_PAGES: usize = 10;
-const SELECTED_EDITIONS: &[u32] = crate::platform::BOXED_VERSION_EDITIONS;
-const SELECTED_MIN_MAJOR: u32 = 16;
 pub const QUERY: &str = concat!(
-    r#"BEGIN TRY EXEC /* culprit */ sys.sp_executesql N'SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+N''Z'' AS observed_at,DB_ID() AS native_database_id,DB_NAME() AS database_name,CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N''Updateability'')) AS updateability,0 AS native_error,COUNT_BIG(CASE WHEN event_type IN(1,2,3) THEN 1 END) AS count,COUNT_BIG(*) AS retained_rows,CONVERT(varchar(30),MAX(CASE WHEN event_type IN(1,2,3) THEN last_update_date END),126) AS last_native_at,(SELECT TOP(10) p.file_id,p.page_id,p.event_type,CONVERT(varchar(30),p.last_update_date,126) AS last_reported FROM msdb.dbo.suspect_pages p WHERE p.database_id=DB_ID() AND p.event_type IN(1,2,3) ORDER BY p.last_update_date DESC,p.file_id,p.page_id FOR JSON PATH) AS pages FROM msdb.dbo.suspect_pages WHERE database_id=DB_ID() OPTION(MAXDOP 1)'; END TRY BEGIN CATCH IF ERROR_NUMBER() NOT IN(207,208,916,"#,
+    r#"BEGIN TRY EXEC /* culprit */ sys.sp_executesql N'DECLARE /* culprit */ @created datetime,@verify int,@verify_name nvarchar(60);
+SELECT /* culprit */ @created=d.create_date,@verify=d.page_verify_option,@verify_name=d.page_verify_option_desc FROM sys.databases d WHERE d.database_id=DB_ID() OPTION(MAXDOP 1);
+SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+N''Z'' AS observed_at,DB_ID() AS native_database_id,DB_NAME() AS database_name,CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N''Updateability'')) AS updateability,0 AS native_error,COUNT_BIG(CASE WHEN event_type IN(1,2,3) THEN 1 END) AS count,COUNT_BIG(*) AS retained_rows,CASE WHEN (SELECT COUNT_BIG(*) FROM msdb.dbo.suspect_pages)>=1000 THEN 1 ELSE 0 END AS table_is_full,@verify AS page_verify_option,@verify_name AS page_verify_option_desc,CONVERT(varchar(23),CONVERT(datetime,DATABASEPROPERTYEX(DB_NAME(),N''LastGoodCheckDbTime'')),126) AS last_good_checkdb_without_offset,CONVERT(varchar(23),@created,126) AS database_created_without_offset,COUNT_BIG(CASE WHEN event_type IN(1,2,3) AND last_update_date<@created THEN 1 END) AS before_database,CONVERT(varchar(30),MAX(CASE WHEN event_type IN(1,2,3) THEN last_update_date END),126) AS last_native_at,(SELECT TOP(10) p.file_id,p.page_id,p.event_type,CONVERT(varchar(30),p.last_update_date,126) AS last_reported,CASE WHEN p.last_update_date<GETDATE() THEN DATEDIFF(minute,p.last_update_date,GETDATE()) ELSE 0 END AS minutes_ago FROM msdb.dbo.suspect_pages p WHERE p.database_id=DB_ID() AND p.event_type IN(1,2,3) ORDER BY p.last_update_date DESC,p.file_id,p.page_id FOR JSON PATH) AS pages FROM msdb.dbo.suspect_pages WHERE database_id=DB_ID() OPTION(MAXDOP 1)'; END TRY BEGIN CATCH IF ERROR_NUMBER() NOT IN(207,208,916,"#,
     missing_right_errors!(),
-    r#") THROW; SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+N'Z' AS observed_at,DB_ID() AS native_database_id,DB_NAME() AS database_name,CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N'Updateability')) AS updateability,ERROR_NUMBER() AS native_error,CAST(NULL AS bigint) AS count,CAST(NULL AS bigint) AS retained_rows,CAST(NULL AS varchar(30)) AS last_native_at,CAST(NULL AS nvarchar(max)) AS pages OPTION(MAXDOP 1); END CATCH;"#
+    r#") THROW; SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+N'Z' AS observed_at,DB_ID() AS native_database_id,DB_NAME() AS database_name,CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N'Updateability')) AS updateability,ERROR_NUMBER() AS native_error,CAST(NULL AS bigint) AS count,CAST(NULL AS bigint) AS retained_rows,CAST(NULL AS int) AS table_is_full,CAST(NULL AS int) AS page_verify_option,CAST(NULL AS nvarchar(60)) AS page_verify_option_desc,CAST(NULL AS varchar(23)) AS last_good_checkdb_without_offset,CAST(NULL AS varchar(23)) AS database_created_without_offset,CAST(NULL AS bigint) AS before_database,CAST(NULL AS varchar(30)) AS last_native_at,CAST(NULL AS nvarchar(max)) AS pages OPTION(MAXDOP 1); END CATCH;"#
 );
 
 pub struct SuspectPages;
+
+impl DeclaredRecipe for SuspectPages {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mssql.suspect-pages"),
+        version: 6,
+        purpose: RecipePurpose::Baseline,
+        subjects: &[RecipeSubject::Database],
+        editions: crate::platform::BOXED_EDITIONS,
+        rights: crate::rights::SUSPECT_PAGES,
+        without_rights: WithoutRights::Refused,
+        parts: &[],
+        limit: CaptureLimit::Inclusive(bounded_budget),
+        // The highest number of SQL Server 2017 to 2025, at any size. The pages and the log are those of the first read with
+        // empty caches.
+        cost: Cost::Measured(Uses {
+            workers: AtMost(1),
+            data_reads: AtMost(815),
+            log_writes: AtMost(2_494),
+            memory_grants: AtMost(1_024),
+            at_high_cpu: None,
+            at_busy_disk: None,
+        }),
+        repeats: Repeats::EverySeconds(900),
+        on_standby: OnStandby::Answers,
+        builtin_safety: true,
+        measured_profile: true,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::LocalDatabase]),
+            statements: |_, _| Ok(vec![Kind::SuspectPages.sql()]),
+        },
+    };
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<Answers> {
+        use crate::{
+            operations::reads::suspect_pages::fixture::row,
+            reads::WITHOUT_RIGHT,
+            row::{Val, replace},
+        };
+        let here = |row| vec![replace(&row, &[("database_name", Val::Text("shop".into()))])];
+        let refused = replace(&row(0, 0), &[("native_error", Val::Int(229))]);
+        vec![vec![
+            (&["msdb.dbo.suspect_pages"], here(row(2, 3))),
+            (&[WITHOUT_RIGHT, "msdb.dbo.suspect_pages"], here(refused)),
+        ]]
+    }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "active_rows": "2", "retained_rows": "3" })
+    }
+}
+
+impl crate::reads::OwnRead for SuspectPages {
+    const SELECTS: Selects = Selects::Dataset(DatasetFields::Native(MssqlDataset::SuspectPages));
+    const SOURCES: &'static [&'static str] = &[SOURCE];
+    const READER: Reader = Reader::LocalPoint;
+    const PLAIN_SUBJECT: PlainSubject = PlainSubject::Any;
+}
+
+impl FillsDataset for SuspectPages {
+    const CAPTURES: Captures<Self> = Captures {
+        of: CapturesOf::THIS,
+        streams: SAMPLES,
+        plain_subject: PlainSubject::Any,
+        complete_without_scope: true,
+        unscoped: Unscoped::Always(UnscopedRead::Refused),
+        answered_by: None,
+        read_by: ScanUse::Read(DatabaseAnalysis::DamagedPages),
+    };
+}
+
+/// What the server keeps about the damaged pages of a database, with the clock and the key of its own read.
+impl<Request, Source, Row> From<SuspectPageSample> for MssqlFact<Request, Source, Row> {
+    fn from(sample: SuspectPageSample) -> Self {
+        Self::SuspectPages(Box::new(sample.into()))
+    }
+}
+
+impl ReadRow for ForeignRow<SuspectPageSample> {
+    const TEXTS: Texts<Self> = Texts::None;
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
+    fn key(&self) -> Result<String> {
+        Ok(self.0.key.clone())
+    }
+    fn is_valid(&self) -> bool {
+        valid_sample(self)
+    }
+}
+
+/// What one capture may spend.
+pub const BUDGET: CollectionBudget = CollectionBudget {
+    page_rows: MAX_ROWS,
+    max_snapshot_rows: MAX_ROWS,
+    page_bytes: 64 * 1024,
+    total_bytes: 64 * 1024,
+    max_sql_bytes: CollectionBudget::upper_limits().max_sql_bytes,
+    max_plan_bytes: CollectionBudget::upper_limits().max_plan_bytes,
+    max_pages: 1,
+    max_queries: 12,
+    statement_timeout_ms: 1000,
+    total_timeout_ms: 5000,
+};
+
+pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+    CollectionBudget {
+        max_sql_bytes: requested.max_sql_bytes,
+        max_plan_bytes: requested.max_plan_bytes,
+        ..requested.intersection(&BUDGET)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
 #[serde(rename_all = "kebab-case")]
@@ -66,21 +193,22 @@ pub type SuspectPageSample = Sample<SuspectPageRow>;
 
 /// Keep the native acquisition timestamp in the same witness that goes to storage and meaning.
 pub fn sample(row: SuspectPageRow, observed_at: UtcInstant) -> Result<SuspectPageSample> {
-    let key = sample_key(&row, &observed_at)?;
+    let key = sample_key(&row)?;
     Ok(Sample { source: READ.source_id(), key, observed_at, row })
 }
 
-fn sample_key(row: &SuspectPageRow, observed_at: &UtcInstant) -> Result<String> {
+/// Each read of the same database has the same key, so an incident finds its row again.
+fn sample_key(row: &SuspectPageRow) -> Result<String> {
     if !row.is_valid() {
         return invalid();
     }
-    let bytes = serde_json::to_vec(&(&row.database, row.native_database_id.to_string(), observed_at))
+    let bytes = serde_json::to_vec(&(&row.database, row.native_database_id.to_string()))
         .map_err(|_| CollectionStop::InvalidPage.error())?;
     Ok(culprit_model::plan::digest(&bytes))
 }
 
 pub fn valid_sample(sample: &SuspectPageSample) -> bool {
-    sample.source.as_str() == SOURCE && sample_key(&sample.row, &sample.observed_at).is_ok_and(|key| key == sample.key)
+    sample.source.as_str() == SOURCE && sample_key(&sample.row).is_ok_and(|key| key == sample.key)
 }
 
 pub const READ: DeclaredRead<SuspectPages, SuspectPagesSection> = DeclaredRead {
@@ -88,31 +216,12 @@ pub const READ: DeclaredRead<SuspectPages, SuspectPagesSection> = DeclaredRead {
         name: SOURCE,
         reads: culprit_model::catalog_key!("provider.mssql.source.suspect_pages"),
         delivers: &[],
-        needs: crate::rights::SUSPECT_PAGES,
+        needs: SuspectPages::RECIPE.rights.named,
     },
     query: QUERY,
     scan: ScanPolicy::Always,
     available,
-    recipe: CaptureRecipe {
-        id: "mssql.suspect-pages",
-        version: 5,
-        stream: TelemetryStream::OperationalSamples,
-        database_role: DatabaseRole::WritablePrimary,
-        editions: SELECTED_EDITIONS,
-        budget: CollectionBudget {
-            page_rows: MAX_ROWS,
-            max_snapshot_rows: MAX_ROWS,
-            page_bytes: 64 * 1024,
-            total_bytes: 64 * 1024,
-            max_sql_bytes: CollectionBudget::upper_limits().max_sql_bytes,
-            max_plan_bytes: CollectionBudget::upper_limits().max_plan_bytes,
-            max_pages: 1,
-            max_queries: 12,
-            statement_timeout_ms: 1000,
-            total_timeout_ms: 5000,
-        },
-        dataset: || DatasetFields::declared(SuspectPagesDataset::SuspectPages),
-    },
+    max_rows: MAX_ROWS,
     selected: SelectedRead {
         source: CAPTURE_SOURCE,
         context: selected_context,
@@ -128,7 +237,7 @@ fn available(version: SqlServerVersion, route: ReadRoute) -> bool {
     match route {
         ReadRoute::Scan | ReadRoute::OptInScan => version.is_local_instance(),
         ReadRoute::Selected => {
-            SELECTED_EDITIONS.contains(&version.edition.get()) && version.major.get() >= SELECTED_MIN_MAJOR
+            version.is_local_instance() && SuspectPages::RECIPE.editions.contains(&i64::from(version.edition.get()))
         }
     }
 }
@@ -150,11 +259,41 @@ pub struct SuspectPageRow {
     pub database_writable: Option<bool>,
     pub active_rows: Counter,
     pub retained_rows: Counter,
+    /// All databases of the server share a table with room for 1,000 pages. The server records no more until somebody
+    /// deletes old ones.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub table_is_full: bool,
+    /// How SQL Server notices a damaged page of this database.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub page_verify: Option<DatabasePropertyCode>,
+    /// The last `DBCC CHECKDB` without an error that the server has on record, by its own clock. 1900 stands for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last_good_checkdb_without_offset: Option<String>,
+    /// Set if some of the damaged pages were last met before the database was created or renamed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub before_database: Option<PagesBeforeDatabase>,
     pub last_reported_time_without_offset: Option<String>,
     /// The pages that are still marked as damaged, the one that was seen last first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<SuspectPage>>", optional)]
     pub pages: Vec<SuspectPage>,
+}
+
+/// The server deletes the rows of a database that somebody drops, and a restore marks them as restored. A rename moves the
+/// date of the database, and its damaged pages stay damaged. So these rows count like all others. Only after a database was
+/// detached can another one get its number, and with it these rows.
+/// https://learn.microsoft.com/sql/relational-databases/backup-restore/manage-the-suspect-pages-table-sql-server
+/// https://learn.microsoft.com/sql/relational-databases/system-catalog-views/sys-databases-transact-sql
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, fixed = ID)]
+pub struct PagesBeforeDatabase {
+    pub pages: Counter,
+    pub database_since_without_offset: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
@@ -165,6 +304,18 @@ pub struct SuspectPage {
     pub page_id: u32,
     pub damage: PageDamage,
     pub last_reported_time_without_offset: String,
+    /// How long before the read that was, by the clock of the server. So nobody has to know its time zone, and at most the
+    /// hour of summer time is wrong.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub minutes_ago: Option<u32>,
+}
+
+impl SuspectPage {
+    /// Where it is in the database, as `DBCC` counts files and pages.
+    pub fn place(&self) -> (u32, u32) {
+        (self.file_id, self.page_id)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
@@ -197,9 +348,23 @@ impl SuspectPageRow {
             && self.retained_rows.get() <= i64::MAX as u64
             // last_update_date is datetime; the acquisition clock comes from datetime2.
             && self.last_reported_time_without_offset.as_deref().is_none_or(native_time)
+            && self.page_verify.as_ref().is_none_or(DatabasePropertyCode::is_valid)
+            && self
+                .last_good_checkdb_without_offset
+                .as_deref()
+                .is_none_or(|at| catalog_clock_is_checkdb_sentinel(at).is_some())
+            && self.before_database.as_ref().is_none_or(|before| {
+                (1..=self.active_rows.get()).contains(&before.pages.get())
+                    && native_time(&before.database_since_without_offset)
+            })
             && self.pages.len() <= MAX_PAGES
             && self.pages.iter().all(|page| native_time(&page.last_reported_time_without_offset))
             && (self.active_rows.get() != 0 || self.last_reported_time_without_offset.is_none())
+    }
+
+    /// What the answer lacks although nothing failed.
+    pub fn part(&self) -> Option<SourcePart> {
+        self.table_is_full.then_some(SourcePart::Because(WhyPartial::NotRecording))
     }
 
     /// The host checks the singleton row limit and translates native columns to this value.
@@ -227,7 +392,7 @@ pub trait PageHistorySample {
 impl<Row: OwnRow> PageHistorySample for Row {
     fn page_history(&self) -> Option<&SuspectPageSample> {
         let fact: &FactIn<Row> = self.lend()?;
-        let MssqlFact::MssqlSuspectPages(sample) = fact else { return None };
+        let MssqlFact::SuspectPages(sample) = fact else { return None };
         (StoredRow::is_valid(self) && self.sample().is_plain()).then_some(sample)
     }
 }
@@ -317,13 +482,13 @@ fn description_context(description: &CollectionDescription<SuspectPages>) -> Res
     }
     match &description.scope {
         SuspectPagesScope::Scan { .. } if description.partition == SourcePartition::Target => Ok(None),
-        SuspectPagesScope::Selected { native_database, database_writable: true } => {
+        SuspectPagesScope::Selected { native_database, database_writable } => {
             let context = NativeReadContext {
                 target: description.target.clone(),
                 partition: description.partition.clone(),
                 observed_from: observed_from.to_string(),
                 observed_until: observed_until.to_string(),
-                database_writable: Some(true),
+                database_writable: Some(*database_writable),
             };
             let encoded = serde_json::to_vec(native_database).map_err(|_| crate::row::invalid_data())?;
             let authority = LocalDatabaseAuthority {
@@ -418,8 +583,9 @@ pub fn validate_read(read: &SuspectPagesRead) -> Result<()> {
         SuspectPagesScope::Scan { database_writable } => {
             database_writable.zip(row.database_writable).is_none_or(|(scope, observed)| scope == observed)
         }
-        SuspectPagesScope::Selected { native_database, .. } => {
-            native_database.id == row.native_database_id.to_string() && row.database_writable == Some(true)
+        SuspectPagesScope::Selected { native_database, database_writable } => {
+            native_database.id == row.native_database_id.to_string()
+                && row.database_writable == Some(*database_writable)
         }
     };
     if !valid_sample(sample)
@@ -452,7 +618,8 @@ fn explain(read: Option<&CapturedRead<SuspectPages>>, coverage: &Coverage) -> Re
     section.source_state = if partial { SourceState::Partial } else { source.state };
     section.unavailable_reason = read_reason(source).or(section.unavailable_reason);
     if !read.read_complete || partial {
-        section.limitations.push(message!("view.suspect_pages.limit.read").into());
+        let known = source.missing_rows_message().filter(|_| !missing_rows);
+        section.limitations.push(known.unwrap_or_else(|| message!("view.suspect_pages.limit.read")).into());
     }
     if let Some(sample) = read.rows.first() {
         let row = &sample.row;
@@ -530,7 +697,7 @@ pub(crate) fn explain_saved<Row: HostRow>(read: &OwnRead<'_, FactIn<Row>>) -> Re
         },
     };
     let rows = read.rows.iter().map(|row| match row.own()? {
-        MssqlFact::MssqlSuspectPages(sample) if row.sample.is_plain() => Ok(&**sample),
+        MssqlFact::SuspectPages(sample) if row.sample.is_plain() => Ok(&sample.0),
         _ => invalid(),
     });
     (READ.selected.section)(&READ.retain(description, rows, read.is_complete())?)

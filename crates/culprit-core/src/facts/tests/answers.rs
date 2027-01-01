@@ -71,6 +71,47 @@ fn file_references_and_node_observations_do_not_publish_sql_definitions() {
     assert!(node.definition_fields("/fact").is_empty());
 }
 
+/// Who worked on a YugabyteDB node, with a statement whose value nobody has hidden yet.
+fn node_work() -> EngineFact {
+    let node = "aaaaaaaa111122223333bbbbbbbbbbbb";
+    let statement =
+        culprit_model::plan::DefinitionPayload::from_redacted_text("SELECT * FROM orders WHERE id = 4711".into());
+    let worker = json!({
+        "client": {"application": "billing", "user": "batch", "host": "10.2.3.4"}, "database": "shop",
+        "query": {"query_id": "42", "qualifiers": {"node": node}}, "statement": statement,
+        "session": format!("{node}/812"), "started_at": null, "sessions": 1, "amount": "5",
+        "same_tablets": null, "ended": false
+    });
+    let request = json!({
+        "node": node, "from": "2026-03-01T10:00:00Z", "until": "2026-03-01T10:00:30Z",
+        "trouble": {"kind": "killed-process", "query_id": null}
+    });
+    let work = json!({"request": request, "observed_at": "2026-03-01T10:01:00Z", "workers": [worker], "total": "9"});
+    fact("yugabyte", "node-work", work)
+}
+
+#[test]
+fn a_statement_on_a_yugabyte_node_loses_its_values_before_it_is_saved() {
+    let mut work = node_work();
+    work.redact_sample(culprit_yugabyte_portable::PROFILE.grammar());
+    let saved = serde_json::to_string(&work).unwrap();
+    assert!(saved.contains("orders") && saved.contains("billing") && !saved.contains("4711"), "{saved}");
+}
+
+#[test]
+fn a_statement_on_a_yugabyte_node_is_kept_as_a_definition() {
+    let work = node_work();
+    let [statement] = &work.definition_fields("/fact")[..] else { panic!("one statement") };
+    assert!(statement.pointer.ends_with("workers/0/statement"), "{}", statement.pointer);
+}
+
+/// Nobody but the engine knows what its fact holds for. A row without a scope belongs to no database.
+#[test]
+fn a_row_with_a_fact_of_a_file_holds_for_its_database() {
+    let row = Observation::engine_sample("wal_file", "", file_health());
+    assert_eq!(row.scope, culprit_model::MeasurementScope::Database);
+}
+
 #[test]
 fn the_health_an_engine_records_reaches_the_counters_summary() {
     let postgres = snapshot_with(multixact());
@@ -108,7 +149,8 @@ fn yugabyte_history_loses_its_recorded_wording_and_gets_it_back_in_the_reader_la
 #[test]
 fn a_retention_reading_belongs_to_its_own_database_and_a_termination_to_its_own_node() {
     use crate::telemetry::{
-        CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, capture_holds,
+        CollectionDescription, PagedSnapshotDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription,
+        capture_holds,
     };
     use culprit_protocol::redact::FactShareDisposition;
 
@@ -141,6 +183,18 @@ fn a_retention_reading_belongs_to_its_own_database_and_a_termination_to_its_own_
     assert_eq!(ended.incident_extent(), culprit_check_kit::incident_limit::Extent::times(1));
     assert!(capture_holds(ended.clone(), &source(engine_ids::YUGABYTE, &read, SnapshotDataset::Operational)));
     assert!(!capture_holds(ended.clone(), &source(engine_ids::YUGABYTE, "another-node", SnapshotDataset::Operational)));
+
+    // The collector keeps the rows before the read has its last page.
+    let while_it_reads = |observed_from: &str| CollectionDescription {
+        observation: SourceObservation::paged(PagedSnapshotDescription {
+            dataset: SnapshotDataset::Operational,
+            observed_from: observed_from.into(),
+            sources: vec![],
+        }),
+        ..source(engine_ids::YUGABYTE, &read, SnapshotDataset::Operational)
+    };
+    assert!(capture_holds(ended.clone(), &while_it_reads("2026-01-02T03:04:06Z")));
+    assert!(!capture_holds(ended.clone(), &while_it_reads("2026-01-02T03:04:04Z")), "it had not ended by then");
     assert!(
         matches!(ended.withdraw_for_sharing(&mut Default::default()), FactShareDisposition::OutsideSnapshot),
         "a saved row of the collector never enters a shared report"

@@ -9,6 +9,8 @@ impl ClickHouseObservation {
                 .qualified("node", &row.node)
                 .qualified("metric", row.metric.key())
                 .qualified("first_minute", row.first_minute.to_string()),
+            Self::NodeStatement(row) => row.identity("clickhouse-node-statement-v1"),
+            Self::RunningStatement(row) => row.identity("clickhouse-running-statement-v1"),
             Self::NodeMinute(row) => NativeIdentity::new("clickhouse-node-minutes-v1")
                 .qualified("node", &row.node)
                 .qualified("database", &row.database)
@@ -34,6 +36,7 @@ impl ClickHouseObservation {
                 .qualified("from", &row.from)
                 .qualified("until", &row.until),
             Self::Execution(row) => row.focus.identity(),
+            Self::SendingStop(row) => row.identity(),
             Self::ExecutionPressure(row) => row.request.identity().qualified("profile_event", row.event.native_name()),
             Self::DistributedRegression(row) => NativeIdentity::new("clickhouse-distributed-regression-v1")
                 .qualified("node", &row.node)
@@ -148,6 +151,7 @@ impl ClickHouseObservation {
             && match self {
                 Self::NodePressure(row) => row.is_valid(),
                 Self::WorkerPoolWindow(row) => row.is_valid(),
+                Self::NodeStatement(row) | Self::RunningStatement(row) => row.is_valid(),
                 Self::NodeMinute(row) => closed_minute(row.minute) && row.is_valid(),
                 Self::ActivityMinute(row) => closed_minute(row.minute),
                 Self::PartsMinute(row) => {
@@ -181,6 +185,7 @@ impl ClickHouseObservation {
                 Self::PartEvent(row) => row.occurred_us > 0 && valid_key(&row.event),
                 Self::DistributedRegression(row) => row.is_valid(),
                 Self::ExecutionPressure(row) => row.is_valid(),
+                Self::SendingStop(row) => row.is_valid(),
                 Self::Execution(row) => row.is_valid(),
                 Self::ViewEvent(row) => row.is_valid(),
                 Self::QuerySample(row) => row.sampled_us > 0 && row.peak_memory_usage >= row.memory_usage,

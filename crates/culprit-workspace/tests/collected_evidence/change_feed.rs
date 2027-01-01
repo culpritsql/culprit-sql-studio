@@ -5,7 +5,7 @@ use crate::capture_fixtures::change_feed::change_feed_evidence;
 use crate::capture_fixtures::own_reports;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::CaptureIdentity;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
 #[tokio::test]
 async fn original_change_feed_progress_errors_gaps_and_native_unknowns_replay_without_recovery_or_source_calls() {

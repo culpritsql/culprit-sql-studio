@@ -1,5 +1,5 @@
 //! One read of the digests: what the server says about all of them, which of them it lists, and what the next read needs.
-use super::Recipe;
+use super::{Recipe, digest_texts::DigestTexts};
 use crate::{
     digest_history::{
         CountedDigests, DigestEntry, DigestList, DigestOverview, LIMITS, LeastWork, counting_since, took_until_the_last,
@@ -12,7 +12,7 @@ use crate::{
 };
 use culprit_check_kit::statement_changes::{CounterEpoch, StatementMemory, StatementRead, StatementRecord};
 use culprit_model::{
-    MeasurementScope, ResetMarker, Result, UtcInstant,
+    GrammarProfile, MeasurementScope, ResetMarker, Result, UtcInstant,
     coverage::{CallsWithoutEntry, CostliestPart, SourcePart},
 };
 use culprit_protocol::{CollectionBudget, CollectionStop};
@@ -56,6 +56,7 @@ pub(super) struct DigestRead {
     /// Only for the counters.
     counters: Option<StatementRead<CountedDigests>>,
     calls_before: Option<u64>,
+    pub(super) texts: DigestTexts,
 }
 
 impl DigestRead {
@@ -69,7 +70,7 @@ impl DigestRead {
     ) -> Result<Self> {
         let counts = recipe == Recipe::Statements;
         let places = recipe.places(budget);
-        let database = &meta.connection.database_name;
+        let database = meta.connection.names().of_statements()?;
         let earlier = earlier.filter(|earlier| counts && earlier.metadata.same_counters(meta));
         let opening = layout.overview(reader, database).await?;
         let mut took = opening.took;
@@ -99,6 +100,7 @@ impl DigestRead {
             rows: 0,
             took,
             listing: Duration::ZERO,
+            texts: DigestTexts::default(),
         })
     }
 
@@ -111,18 +113,36 @@ impl DigestRead {
         self.places + u32::from(self.list == DigestList::Every)
     }
 
+    /// Whether the server is now asked for the SQL of the digests that lead the list, once it has sent all of it.
+    pub(super) fn asks_for_texts(&mut self) -> bool {
+        let Some(counters) = &self.counters else { return false };
+        self.texts.ask(counters.leading().cloned().collect())
+    }
+
+    /// The texts are of digests that already count.
     pub(super) fn count(&mut self, rows: &[Rec]) -> Result<()> {
+        if self.texts.are_asked_for() {
+            return Ok(());
+        }
         self.rows += u32::try_from(rows.len()).map_err(|_| native::invalid())?;
         if self.rows > self.places { Err(CollectionStop::RowLimit.error()) } else { Ok(()) }
     }
 
-    pub(super) fn counters(
+    /// The records of these rows. They are counters, or the texts if the server was asked for those.
+    pub(super) fn records(
         &mut self,
         rows: &[Rec],
         last: bool,
         layout: &Layout,
         database: &str,
+        grammar: &GrammarProfile,
     ) -> Result<Vec<MysqlSnapshotRow>> {
+        if self.texts.are_asked_for() {
+            if last {
+                self.took += took_until_the_last(rows)?;
+            }
+            return Ok(self.texts.record(rows, last, database, grammar)?.into_iter().collect());
+        }
         self.listing = self.listing.max(took_until_the_last(rows)?);
         let samples = rows.iter().map(|row| native::statements::counters(row, layout, database));
         let samples = samples.collect::<Result<Vec<_>>>()?;

@@ -7,9 +7,9 @@ use culprit_core::telemetry::EngineDiagnosis;
 use culprit_core::telemetry::EngineSignal;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 use culprit_mssql::request_work::page_waits::writers::MssqlPageWritePlanProof;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionSubject, DiagnosticAnalysisStatus, DiagnosticEvidenceRef};
 
 struct WriterArchive {

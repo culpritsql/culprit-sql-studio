@@ -77,6 +77,7 @@ pub(super) fn retain(
             until: until.into(),
             family: family.into(),
             goes_first,
+            server: points::storage::server(source)?,
         },
         scope,
         versions,
@@ -107,9 +108,27 @@ pub(super) fn select<Entry>(
     beside: &DiagnosticCaptureRef,
     read: impl Fn(Hint) -> Result<Entry>,
 ) -> Result<Listed<Entry>> {
+    read_all(stored::select(conn, scope)?, beside, read)
+}
+
+/// The same for what one server counted, in all its databases.
+pub(super) fn of_server(
+    conn: &JournalRead<'_>,
+    server: &str,
+    beside: &DiagnosticCaptureRef,
+    read: impl Fn(Hint) -> Result<Hint>,
+) -> Result<Listed<Hint>> {
+    read_all(stored::of_server(conn, server)?, beside, read)
+}
+
+fn read_all<Entry>(
+    heads: Vec<stored::ContextHead>,
+    beside: &DiagnosticCaptureRef,
+    read: impl Fn(Hint) -> Result<Entry>,
+) -> Result<Listed<Entry>> {
     let mut listed = Listed { entries: Vec::new(), broken: Vec::new() };
     let mut gaps = BTreeSet::new();
-    let others = stored::select(conn, scope)?.into_iter().filter(|head| head.capture.capture != beside.capture);
+    let others = heads.into_iter().filter(|head| head.capture.capture != beside.capture);
     for head in others {
         let (capture, family) = (head.capture.clone(), head.family.clone());
         let is_newer = stored::is_newer(&capture, beside).is_ok_and(|is_newer| is_newer);
@@ -129,7 +148,7 @@ pub(super) fn select<Entry>(
 }
 
 fn hint(head: stored::ContextHead, is_behind_a_gap: bool) -> Result<Hint> {
-    let stored::ContextHead { capture, source, from, until, family, goes_first: _ } = head;
+    let stored::ContextHead { capture, source, from, until, family, goes_first: _, server: _ } = head;
     let source: CollectionDescription = capture_journal::decode(&source)?;
     if source.captured_range()?.scope_id != capture.source_scope_id
         || ObservationBounds::new(&from, &until).is_none()

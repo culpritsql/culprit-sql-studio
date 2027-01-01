@@ -10,8 +10,8 @@ use culprit_model::{
     coverage::StateSourceCoverage,
     resources::{DataIoAccounting, ResourceLimitBasis, ResourceMetricSample, ResourceStatistic, ResourceUnit},
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::resources::readable_history::MssqlResourceReplicaRole;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::wait_semantics::WaitCounterObservation;
 pub fn resource_io_evidence(accounting: DataIoAccounting) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (manifest, row) = fixture();

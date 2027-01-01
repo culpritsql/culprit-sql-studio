@@ -1,9 +1,10 @@
 //! The composed source decides which acquisition context is authoritative.
 use super::{CollectionDescription, NativeReadContext, Result, SourceReadFocus, SourceReadQuestion, invalid};
-use crate::telemetry::SourceObservation;
-use culprit_model::StateSourceCoverage;
+use crate::telemetry::{NativeDataset, NativeSettingsContext, SourceObservation};
+use culprit_model::{EngineId, StateSourceCoverage};
 use culprit_protocol::{
     SourcePartition,
+    source_observation::AcquisitionPolicy,
     source_read::{QuestionDefinition, ReadQuestion},
 };
 
@@ -32,7 +33,18 @@ impl SourceReadFocus {
     }
 }
 
+/// The servers of an engine in which every node writes have no role, and only the engine itself can say so. Of any other one
+/// a missing role stays unknown.
+pub(super) fn servers_have_role(engine: &EngineId) -> bool {
+    <NativeDataset as AcquisitionPolicy<NativeSettingsContext>>::servers_have_role(engine)
+}
+
 impl CollectionDescription {
+    /// Whether a question can go to the server that this read names with its `context`.
+    pub fn can_be_asked(&self, context: &NativeReadContext) -> bool {
+        context.can_be_asked(servers_have_role(&context.target.engine()), self.observation.hidden_start())
+    }
+
     /// A source's acquisition owner is independent of historical query/compile execution populations.
     pub fn source_read_context(&self) -> Result<NativeReadContext> {
         if !self.partition_is_consistent() {
@@ -49,6 +61,10 @@ impl CollectionDescription {
             }
             return Ok(context.clone());
         }
-        self.activity_read_context().or_else(|_| self.snapshot_read_context())
+        let of_rows = self.activity_read_context().or_else(|_| self.snapshot_read_context())?;
+        // Rows about the whole database name no server. The read itself can know which one answered.
+        let answered =
+            self.observation.snapshot_acquisition_context().filter(|_| self.partition == SourcePartition::Target);
+        Ok(answered.cloned().unwrap_or(of_rows))
     }
 }

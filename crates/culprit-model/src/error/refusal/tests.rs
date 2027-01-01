@@ -24,7 +24,7 @@ fn a_release_from_the_server_stays_one_short_line() {
 }
 
 #[test]
-fn a_missing_right_a_setting_and_a_read_only_server_rest_one_read_and_not_its_server() {
+fn a_missing_right_a_setting_and_another_product_rest_one_read_and_not_its_server() {
     for (refusal, code, sentence) in [
         (
             SourceRefusal::missing_right(&[DeclaredRight::everywhere("PROCESS")]),
@@ -32,14 +32,26 @@ fn a_missing_right_a_setting_and_a_read_only_server_rest_one_read_and_not_its_se
             "The login doesn't have the right PROCESS, which this read needs.",
         ),
         (
+            SourceRefusal::missing_for_every_read("sys.who_am_i", &[DeclaredRight::everywhere("PROCESS")]),
+            ErrorCode::PermissionDenied,
+            "The login may not read sys.who_am_i, because it lacks the right PROCESS. Every read asks there first which \
+             database answers, so nothing can be collected here without it.",
+        ),
+        (
             SourceRefusal::switched_off("performance_schema"),
             ErrorCode::Unsupported,
             "This read needs performance_schema to be switched on, and that isn't so on this server.",
         ),
         (
-            SourceRefusal::ReadOnly,
+            SourceRefusal::NOT_OFFERED,
             ErrorCode::Unsupported,
-            "Culprit doesn't make this read by itself on a read-only server. It is approved for writable ones.",
+            "This kind of server doesn't have what the read asks for, so there is nothing to collect.",
+        ),
+        (
+            // Its engine says what exactly the copy lacks.
+            SourceRefusal::only_on_primary(crate::catalog_key!("collection.azure_sql_primary_only")),
+            ErrorCode::Unsupported,
+            "Background collection requires a confirmed Azure SQL primary replica",
         ),
     ] {
         let error = refusal.clone().into_error();
@@ -62,6 +74,15 @@ fn a_masked_copy_names_the_missing_right_and_the_releases() {
     }
 }
 
+/// Whoever knows the first one has to hear of the second.
+#[test]
+fn only_the_same_refusal_says_the_same_again() {
+    let process = SourceRefusal::missing_right(&[DeclaredRight::everywhere("PROCESS")]);
+    let select = SourceRefusal::missing_right(&[DeclaredRight::everywhere("SELECT")]);
+    assert!(process.repeats(&process.clone()));
+    assert!(!process.repeats(&select) && !process.repeats(&SourceRefusal::switched_off("PROCESS")));
+}
+
 #[test]
 fn a_right_with_another_name_on_each_platform_is_told_with_these_platforms() {
     let rights = [
@@ -80,11 +101,103 @@ fn a_right_with_another_name_on_each_platform_is_told_with_these_platforms() {
 fn a_text_that_no_engine_wrote_for_a_setting_is_not_shown() {
     let plain = SourceRefusal::switched_off("lock_history");
     assert!(plain.is_worded());
-    for words in ["collection.nobody_wrote_this", "collection.read_refused.read_only"] {
+    for words in ["collection.nobody_wrote_this", "collection.read_refused.not_offered"] {
         let switch_on = serde_json::json!({"words": words, "at_once": "SET GLOBAL x = 1;", "configuration": "x=1"});
         let saved = serde_json::json!({"kind": "switched-off", "setting": "lock_history", "switch_on": switch_on});
         let refusal: SourceRefusal = serde_json::from_value(saved).unwrap();
         assert!(!refusal.is_worded(), "{words}");
         assert_eq!(refusal.message(), plain.message(), "{words}");
     }
+    for words in ["collection.nobody_wrote_this", "collection.read_refused.switched_off"] {
+        let saved = serde_json::json!({"kind": "not-offered", "elsewhere": words});
+        let refusal: SourceRefusal = serde_json::from_value(saved).unwrap();
+        assert!(!refusal.is_worded(), "{words}");
+        assert_eq!(refusal.message(), SourceRefusal::NOT_OFFERED.message(), "{words}");
+    }
+    let saved = serde_json::json!({"kind": "only-on-primary", "words": "collection.nobody_wrote_this"});
+    let refusal: SourceRefusal = serde_json::from_value(saved).unwrap();
+    assert!(!refusal.is_worded());
+    assert!(
+        refusal.message().render().starts_with("Only the writable primary of this database has what the read asks for")
+    );
+}
+
+/// The collector stops asking for what a server doesn't have. Any other refusal can end while the server runs.
+#[test]
+fn only_what_a_server_does_not_have_counts_as_not_offered() {
+    let not_offered = |error: crate::Error| error.diagnostic().unwrap().is_not_offered();
+    assert!(not_offered(SourceRefusal::NOT_OFFERED.into_error()));
+    assert!(not_offered(SourceRefusal::offered_elsewhere("collection.read_refused.not_offered").into_error()));
+    assert!(!not_offered(SourceRefusal::switched_off("lock_history").into_error()));
+    let primary_only = crate::catalog_key!("collection.azure_sql_primary_only");
+    assert!(not_offered(SourceRefusal::only_on_primary(primary_only).into_error()));
+    assert!(!not_offered(SourceRefusal::unapproved_release("MySQL 9", &["MySQL 8.4"]).into_error()));
+    assert!(!not_offered(crate::locate_error!(CollectionStop::InvalidPage.error())), "it refused nothing");
+}
+
+#[test]
+fn a_server_that_hides_itself_names_the_right_that_shows_it_and_otherwise_what_is_missing() {
+    let start = UnplacedAnswer::new("sqlserver_start_time", Some("Hyperscale"));
+    let right = SourceRefusal::hidden_server(&start.clone().needs("##MS_ServerStateReader##"));
+    assert_eq!(
+        right,
+        SourceRefusal::MissingRight { rights: vec!["##MS_ServerStateReader##".into()], every_read_asks: None }
+    );
+    assert_eq!(right.into_error().code, ErrorCode::PermissionDenied);
+
+    let refusal = SourceRefusal::hidden_server(&start);
+    assert_eq!(refusal.labels(), ("hidden-server", "sqlserver_start_time".to_owned()));
+    let error = refusal.clone().into_error();
+    assert_eq!(refusal.message().render(), "On Hyperscale, the server didn't return a usable sqlserver_start_time.");
+    assert_eq!(error.diagnostic().unwrap().refusal, Some(refusal));
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceUnavailable);
+}
+
+/// The login lacks a right, but not for this read. Whoever takes it for a missing right stops asking for an hour.
+#[test]
+fn an_answer_of_an_unproven_run_is_no_missing_right_and_says_the_same_after_each_report() {
+    let start = UnplacedAnswer::new("sqlserver_start_time", None);
+    let at = |time: &str| UtcInstant::parse(time).unwrap();
+    let refusal =
+        SourceRefusal::unproven_run(&start.clone().needs("##MS_ServerStateReader##"), &at("2026-01-05T10:00:00Z"), 0);
+    let error = refusal.clone().into_error();
+    assert_eq!(
+        (error.code, error.message.as_str()),
+        (
+            ErrorCode::Unsupported,
+            "The server answered, but the login lacks ##MS_ServerStateReader##, so nobody knows whether the server was \
+             restarted after the trouble was last seen. That's why this answer doesn't count. Culprit asks again when it \
+             sees the trouble again."
+        )
+    );
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceUnavailable);
+    let later =
+        SourceRefusal::unproven_run(&start.clone().needs("##MS_ServerStateReader##"), &at("2026-01-05T10:01:00Z"), 1);
+    assert!(refusal != later && later.repeats(&refusal), "only the time and the count are others");
+
+    let unnamed = SourceRefusal::unproven_run(&start, &at("2026-01-05T10:01:00Z"), 1);
+    assert!(!unnamed.repeats(&later));
+    assert!(unnamed.message().render().starts_with("The server answered, but it doesn't say when it was started, so"));
+}
+
+/// Otherwise a server that never proves its run answers the same question after each report, for as long as the trouble lasts.
+#[test]
+fn the_third_answer_that_does_not_count_is_the_last_one_and_says_so() {
+    let start = UnplacedAnswer::new("sqlserver_start_time", None);
+    let at = UtcInstant::parse("2026-01-05T10:00:00Z").unwrap();
+    let after = |before, hidden: &UnplacedAnswer| SourceRefusal::unproven_run(hidden, &at, before);
+    assert_eq!([0, 1, 2].map(|before| after(before, &start).is_final()), [false, false, true]);
+    let named = start.clone().needs("##MS_ServerStateReader##");
+    assert!(!after(2, &named).repeats(&after(1, &named)), "that nobody asks any more is news");
+    assert_eq!(
+        after(2, &named).message().render(),
+        "The server answered 3 times, but the login lacks ##MS_ServerStateReader##, so nobody knows whether the server was \
+         restarted after the trouble was last seen. That's why none of these answers counts. Culprit doesn't ask this \
+         question again in this incident."
+    );
+    assert!(
+        after(2, &start).message().render().starts_with("The server answered 3 times, but it doesn't say when it was")
+    );
+    let missing = SourceRefusal::missing_right(&[DeclaredRight::everywhere("VIEW SERVER STATE")]);
+    assert!(!missing.is_final(), "somebody can grant it");
 }

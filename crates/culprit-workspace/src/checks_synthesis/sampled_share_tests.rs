@@ -12,9 +12,9 @@ use culprit_model::{
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::SourcePartition;
 use culprit_yugabyte_knowledge::{
+    evidence::YSQL_ASH_SOURCE,
     evidence::ysql_operational_source,
     operational::{OperationalRow, SampledWindow, decode_ash_event_counters, sampled_window},
-    storage_wait::YSQL_ASH_SOURCE,
 };
 
 use super::{

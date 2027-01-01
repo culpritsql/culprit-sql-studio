@@ -128,7 +128,9 @@ async fn a_refused_answer_names_the_statement_that_gave_it() {
 async fn a_read_of_one_frame_names_the_part_in_which_its_declaration_was() {
     use culprit_mssql_knowledge::session::scripted::FakeRead;
     let uses = culprit_protocol::recipes::ReadUse { workers: false, ..culprit_protocol::recipes::ReadUse::EVERYTHING };
-    let mut io = Stepped::new(FakeRead::new(vec![Ok(vec![]), Ok(vec![])]).with_generation(3).declaring(uses));
+    let session = FakeRead::new(vec![Ok(vec![]), Ok(vec![])]).with_generation(3).declaring(uses).going_anyway();
+    let mut io = Stepped::new(session);
+    assert_eq!(io.when_busy(), culprit_protocol::recipes::WhenBusy::GoesAnyway);
     assert_eq!((io.stopped_read().step, io.connection_generation()), (None, Some(3)));
     let load = culprit_model::MeasuredLoad {
         scope: culprit_model::MeasurementScope::Pool,

@@ -1,16 +1,13 @@
 //! SQL Server native replica inventories and recovery gates.
 pub mod reads;
-use culprit_model::{
-    MeasurementScope, SharedResourceKind,
-    i18n::{Message, MessageValue},
-    message,
-};
+use culprit_model::{MeasurementScope, SharedResourceKind};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 pub mod hyperscale;
 pub mod recovery;
 mod report;
 pub mod samples;
 pub mod scan;
+pub mod suspended;
 
 /// The native local read and coverage of each selected replication family.
 pub struct ReplicationFrame {
@@ -23,6 +20,7 @@ pub struct ReplicationFrame {
 pub const MSSQL_REPLICATION_STATE_SOURCE: &str = "replication-state";
 pub const MAX_REPLICAS: usize = 1024;
 pub const LAYOUT: &str = r#"SELECT CAST(SERVERPROPERTY('IsHadrEnabled') AS int) AS hadr_enabled,
+ HAS_PERMS_BY_NAME(NULL,NULL,'VIEW ANY DEFINITION') AS names_visible,
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns
  WHERE object_id=OBJECT_ID(N'sys.dm_hadr_database_replica_states') AND name=N'secondary_lag_seconds')
  THEN 1 ELSE 0 END AS lag_column,
@@ -37,7 +35,8 @@ pub const LAYOUT: &str = r#"SELECT CAST(SERVERPROPERTY('IsHadrEnabled') AS int) 
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.availability_groups') AND name=N'required_synchronized_secondaries_to_commit') THEN 1 ELSE 0 END AS required_secondaries_column,
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.availability_groups') AND name=N'sequence_number') THEN 1 ELSE 0 END AS sequence_column,
  CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.availability_replicas') AND name=N'seeding_mode') THEN 1 ELSE 0 END AS seeding_column,
- CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.availability_replicas') AND name=N'read_write_routing_url') THEN 1 ELSE 0 END AS read_write_routing_column"#;
+ CASE WHEN EXISTS(SELECT 1 FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.availability_replicas') AND name=N'read_write_routing_url') THEN 1 ELSE 0 END AS read_write_routing_column
+ OPTION(MAXDOP 1)"#;
 pub const GEO: &str = r#"SELECT link_guid AS link_id, partner_server, partner_database, role,
  role_desc AS native_role, secondary_allow_connections,
  secondary_allow_connections_desc AS native_secondary_allow_connections,
@@ -71,9 +70,14 @@ pub struct AvailabilityColumns {
 pub fn availability_sql(columns: AvailabilityColumns) -> String {
     availability_sql_for_scope(columns, false)
 }
-pub fn availability_sql_for_scope(columns: AvailabilityColumns, local_only: bool) -> String {
+
+/// The same about the replica of one database on this server, by its number. The connection can be in another one.
+pub fn local_availability_sql(columns: AvailabilityColumns) -> String {
+    availability_sql_for_scope(columns, true)
+}
+fn availability_sql_for_scope(columns: AvailabilityColumns, local_only: bool) -> String {
     let frame = if local_only { "CONVERT(varchar(40),SYSUTCDATETIME(),127)+'Z' AS recovery_observed_at," } else { "" };
-    let local = if local_only { " AND drs.is_local=1" } else { "" };
+    let replicas = if local_only { "@P1 AND drs.is_local=1" } else { "DB_ID()" };
     let lag = if columns.lag { "drs.secondary_lag_seconds" } else { "CAST(NULL AS bigint)" };
     let primary = if columns.primary_role { "CAST(drs.is_primary_replica AS int)" } else { "CAST(NULL AS int)" };
     let distributed = optional_column(columns.distributed, "ag.is_distributed", "bit");
@@ -151,7 +155,7 @@ pub fn availability_sql_for_scope(columns: AvailabilityColumns, local_only: bool
  LEFT JOIN sys.dm_hadr_availability_replica_states ars ON ars.replica_id=drs.replica_id AND ars.group_id=drs.group_id
  LEFT JOIN sys.availability_groups ag ON ag.group_id=drs.group_id
  LEFT JOIN sys.dm_hadr_availability_group_states ags ON ags.group_id=drs.group_id
- WHERE drs.database_id=DB_ID(){local} OPTION(MAXDOP 1)"#
+ WHERE drs.database_id={replicas} OPTION(MAXDOP 1)"#
     )
 }
 fn optional_column(available: bool, expression: &'static str, native_type: &'static str) -> String {
@@ -210,8 +214,9 @@ pub fn hyperscale_sql(limit: usize, database_id: u32) -> String {
     )
 }
 
-pub const fn permits_local_recovery(edition: i64, major: u32, writable: Option<bool>) -> bool {
-    crate::platform::qualified_enterprise_2022(edition, major) && matches!(writable, Some(false))
+/// Only Enterprise has secondaries that somebody can read. If a release lacks something, the read says it.
+pub const fn permits_local_recovery(edition: i64, writable: Option<bool>) -> bool {
+    edition == crate::platform::ENGINE_EDITION_ENTERPRISE && matches!(writable, Some(false))
 }
 
 pub fn confirms_local_secondary(
@@ -275,31 +280,9 @@ pub fn incident_measurement(
     Some(MeasurementScope::Database)
 }
 
-pub fn movement_suspended_title(replica: &str, reason: Option<&str>) -> Message {
-    match reason.map(MessageValue::state_word) {
-        Some(reason) => message!("incident.native.ag.reason", replica = replica, reason = reason),
-        None => message!("incident.native.ag.suspended", replica = replica),
-    }
-}
-
-pub fn movement_suspended_guidance() -> Message {
-    message!("incident.native.ag.next")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_shared_copy_shows_why_a_later_sql_server_suspended_a_database() {
-        let shown = |reason: &str| {
-            let title = movement_suspended_title("secondary", Some(reason));
-            title.shared(culprit_mssql_portable::PROFILE.grammar()).unwrap().render()
-        };
-        assert!(shown("SUSPEND_FROM_USER").contains("SUSPEND_FROM_USER"));
-        assert!(shown("SUSPEND_FROM_SEEDING").contains("SUSPEND_FROM_SEEDING"));
-        assert!(!shown("no row for 'alice'").contains("alice"));
-    }
 
     #[test]
     fn a_copys_seconds_are_measured_from_2016_and_in_azure() {
@@ -347,11 +330,9 @@ mod tests {
 
     #[test]
     fn readable_secondary_recovery_requires_matching_role_and_platform_evidence() {
-        assert!(permits_local_recovery(3, 16, Some(false)));
-        for (edition, major, writable) in
-            [(3, 15, Some(false)), (8, 16, Some(false)), (3, 16, None), (3, 16, Some(true))]
-        {
-            assert!(!permits_local_recovery(edition, major, writable));
+        assert!(permits_local_recovery(3, Some(false)));
+        for (edition, writable) in [(2, Some(false)), (8, Some(false)), (3, None), (3, Some(true))] {
+            assert!(!permits_local_recovery(edition, writable));
         }
         assert!(confirms_local_secondary(Some(false), Some(true), Some(false), Some(2)));
         for (local, primary, role) in [

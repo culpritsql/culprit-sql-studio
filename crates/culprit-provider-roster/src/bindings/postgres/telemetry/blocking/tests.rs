@@ -107,8 +107,12 @@ fn focus() -> ActivityRequestFocus {
     fixture::focus_from(&fixture::original_source(), original)
 }
 async fn qualified_focus() -> ActivityRequestFocus {
+    qualified_focus_on(180_000).await
+}
+async fn qualified_focus_on(version: u32) -> ActivityRequestFocus {
+    let metadata = fixture::metadata_on_version(version, "f", PROCESS);
     let mut reader = NativeReader {
-        replies: [Ok(vec![fixture::metadata_with("f", PROCESS)]), Ok(vec![fixture::member("127.0.0.1")])].into(),
+        replies: [Ok(vec![metadata]), Ok(vec![fixture::member("127.0.0.1")])].into(),
         ..Default::default()
     };
     let before = metadata::activity(&mut reader, "fixture.invalid", 9).await.unwrap();
@@ -277,6 +281,8 @@ async fn request_reuse_missing_participants_and_native_scope_changes_never_borro
             result.binding,
             FocusedRequestBinding::ParticipantMissing | FocusedRequestBinding::ParticipantChanged
         ));
+        let coverage = &captured.description.observation.activity().unwrap().coverage;
+        assert_eq!(coverage.why_partial, Some(culprit_model::coverage::WhyPartial::RequestsGone));
         assert!(captured.records.is_empty());
         assert!(reader.calls.iter().all(|sql| !sql.contains("pg_blocking_pids") && !sql.contains("AS query,")));
     }
@@ -715,24 +721,25 @@ impl culprit_pgwire_host::read::NativeRead for ProfiledBlockingRead {
     }
 }
 #[tokio::test]
-async fn builtin_focused_blocking_uses_the_same_native_reader_and_refuses_every_retired_dispatch_or_unknown_major() {
+async fn builtin_focused_blocking_uses_the_same_native_reader_and_refuses_every_retired_dispatch_but_no_later_major() {
     use std::sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     };
-    let original = qualified_focus().await;
-    let scope = DiagnosticScope {
+    let scope_of = |original: &ActivityRequestFocus| DiagnosticScope {
         target: original.target.clone(),
         partition: original.partition.clone(),
         source: original.source.clone(),
-        native_epoch: Some(original.epoch.clone()),
+        native_epoch: original.epoch.clone(),
         population: DiagnosticPopulation::Activity {
             population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
         },
         measurement_scope: culprit_model::MeasurementScope::Database,
         only_writer: false,
+        hidden_start: None,
     };
-    let request = request(original);
+    let original = qualified_focus().await;
+    let (scope, request) = (scope_of(&original), self::request(original));
     let recipe =
         crate::postgres::recipes::declarations().into_iter().find(|recipe| recipe.id == "postgres.blocking").unwrap();
     let RecipeAdmission::BuiltinSafety(policy) = recipe.admission else { panic!() };
@@ -773,6 +780,8 @@ async fn builtin_focused_blocking_uses_the_same_native_reader_and_refuses_every_
             assert_eq!(captured.records.len(), 2);
         }
     }
+    let original = qualified_focus_on(200_000).await;
+    let (scope, request) = (scope_of(&original), self::request(original));
     let admission = SourceProfileAdmission::for_builtin(
         digest(b"original-blocking-route"),
         *policy,
@@ -788,20 +797,20 @@ async fn builtin_focused_blocking_uses_the_same_native_reader_and_refuses_every_
         active: Arc::new(AtomicBool::new(true)),
         retire_after: None,
     };
-    reader.native.replies[0] = Ok(vec![fixture::metadata_on_version(190_000, "f", PROCESS)]);
-    assert!(
-        capture_with_profile(
-            &mut reader,
-            "fixture.invalid",
-            9,
-            &request,
-            Some(&profile),
-            culprit_postgres_provider::native_test_support::inspection::owner().grammar()
-        )
-        .await
-        .is_err()
-    );
-    assert_eq!(reader.native.calls.len(), 1, "unsupported major is refused before member/population work");
+    for metadata in [0, 6] {
+        reader.native.replies[metadata] = Ok(vec![fixture::metadata_on_version(200_000, "f", PROCESS)]);
+    }
+    let captured = capture_with_profile(
+        &mut reader,
+        "fixture.invalid",
+        9,
+        &request,
+        Some(&profile),
+        culprit_postgres_provider::native_test_support::inspection::owner().grammar(),
+    )
+    .await
+    .unwrap();
+    assert_eq!((captured.records.len(), reader.native.calls.len()), (2, 11), "nobody has measured this major yet");
 }
 
 #[tokio::test]

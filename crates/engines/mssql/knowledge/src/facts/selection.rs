@@ -2,10 +2,8 @@
 //! The host supplies only the concrete dataset and record unions.
 use super::MssqlFact;
 use crate::{
-    columnstore_rowgroups::ColumnstoreSelection,
     dataset::MssqlDataset,
     focused_recipe::{self, MssqlFocusedRecipeKind},
-    operations::full_text_populations::FullTextSelection,
     request_work::page_waits::capture::can_be_asked,
 };
 use culprit_protocol::{
@@ -19,19 +17,26 @@ mod operational;
 mod scope;
 
 impl<Request, Source, Row> MssqlFact<Request, Source, Row> {
+    /// Somebody can ask a whole server for the tasks of everybody in a poll, and for who holds the page of one of them.
+    /// Every other selection names something in one database.
+    fn can_be_asked_of(&self, subject: &CollectionSubject) -> bool {
+        match self {
+            Self::PageWaitTasksSelection { original_context, .. } => subject.is_where(&original_context.target),
+            Self::PageTaskHoldersSelection(focus) => subject.is_where(&focus.participant.target),
+            _ => *subject == CollectionSubject::Database,
+        }
+    }
+
     pub fn selection_recipe_kind<D: From<MssqlDataset> + PartialEq>(
         &self,
         dataset: DatasetFields<D>,
     ) -> Option<MssqlFocusedRecipeKind> {
         let kind = match self {
-            Self::TableMemorySelection(_) => MssqlFocusedRecipeKind::TableMemory,
-            Self::ColumnstoreRowgroupsSelection(_) => MssqlFocusedRecipeKind::ColumnstoreRowgroups,
-            Self::FullTextPopulationsSelection(_) => MssqlFocusedRecipeKind::FullTextPopulations,
             Self::CacheEntryMemorySelection(_) => MssqlFocusedRecipeKind::CacheEntryMemory,
             Self::PageWaitTasksSelection { .. } => MssqlFocusedRecipeKind::PageWaitTasks,
             Self::PageWaitWritersSelection(_) => MssqlFocusedRecipeKind::PageWaitWriters,
             Self::PageTaskHoldersSelection(_) => MssqlFocusedRecipeKind::PageTaskHolders,
-            _ => return None,
+            _ => self.read_selection()?.0,
         };
         (dataset == DatasetFields::Native(focused_recipe::rules(kind).dataset.into())).then_some(kind)
     }
@@ -54,13 +59,13 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
     where
         RequestPoint<N, L>: Serialize,
     {
+        if let Some(scope) = self.read_scope() {
+            return scope.target_key().map(Some);
+        }
         match self {
             Self::BlockingStatementsScope { result } => result.focus.key().map(Some),
             Self::FocusedRequestMemoryScope { result } => result.focus.key().map(Some),
             Self::CacheEntryMemoryScope { focus } => focus.key().map(Some),
-            Self::TableMemoryScope { target, .. } => target.key().map(Some),
-            Self::ColumnstoreRowgroupsScope { target, .. } => target.key().map(Some),
-            Self::FullTextPopulationsScope { target, .. } => target.key().map(Some),
             Self::FocusedPageWaitScope { result } => result.focus.key().map(Some),
             Self::PageWaitWritersScope { focus, .. } => focus.key().map(Some),
             Self::PageTaskHoldersScope { focus, .. } => focus.key().map(Some),
@@ -86,7 +91,7 @@ impl<N: RequestSession, L: ActivityLock, Source, Row> MssqlFact<RequestPoint<N, 
                     result.focus.database_writable,
                 )
             }
-            Self::CacheEntryMemoryScope { focus } => Some(focus.investigation_database_writable()),
+            Self::CacheEntryMemoryScope { focus } => Some(focus.context.database_writable),
             _ => None,
         }
     }
@@ -104,25 +109,21 @@ where
     }
 
     fn is_valid_snapshot_selection(&self, subject: &CollectionSubject, dataset: DatasetFields<D>) -> bool {
-        if *subject != CollectionSubject::Database || self.selection_recipe_kind(dataset).is_none() {
+        if !self.can_be_asked_of(subject) || self.selection_recipe_kind(dataset).is_none() {
             return false;
         }
         match self {
-            Self::TableMemorySelection(target) => crate::operations::table_memory::is_valid_target(target),
-            Self::ColumnstoreRowgroupsSelection(target) => target.is_valid(),
-            Self::FullTextPopulationsSelection(target) => target.is_valid(),
             Self::CacheEntryMemorySelection(focus) => focus.is_valid(),
             Self::PageWaitTasksSelection { activity, original_context, original_requests } => {
                 activity.is_valid()
                     && can_be_asked(original_requests)
                     && original_context.target.engine() == crate::ID
                     && original_context.has_qualified_local_owner()
-                    && original_context.target.database().is_some()
-                    && original_context.database_writable.is_some()
+                    && original_context.missing_part().is_none()
             }
             Self::PageWaitWritersSelection(focus) => focus.is_valid(),
             Self::PageTaskHoldersSelection(focus) => focus.is_valid(),
-            _ => false,
+            _ => self.read_selection().is_some_and(|(_, can_be_asked)| can_be_asked),
         }
     }
 

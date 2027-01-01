@@ -2,6 +2,7 @@
 import type { CachedStatementLocator } from "./CachedStatementLocator";
 import type { FinishedRuns } from "./FinishedRuns";
 import type { MssqlCachedPayload } from "./MssqlCachedPayload";
+import type { MssqlRunsMissing } from "./MssqlRunsMissing";
 
 export type MssqlStatementPlan = { 
 /**
@@ -15,4 +16,8 @@ plan: MssqlCachedPayload,
 /**
  * `None` if no run has ended since the plan was compiled. The server counts a run only then.
  */
-finished_runs: FinishedRuns | null, };
+finished_runs: FinishedRuns | null, 
+/**
+ * Why nobody knows whether one has. The text and the plan are complete without it.
+ */
+runs_missing: MssqlRunsMissing | null, };

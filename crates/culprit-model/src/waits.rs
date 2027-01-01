@@ -547,6 +547,7 @@ mod tests {
         assert_eq!(WaitClass::from_label("Tran Log IO"), Some(WaitClass::Log));
         assert_eq!(WaitClass::from_label("Log Rate Governor"), Some(WaitClass::LogGovernance));
         assert_eq!(WaitClass::from_label("LWLock"), Some(WaitClass::Latch));
+        assert_eq!(WaitClass::from_label("Buffer"), Some(WaitClass::Latch));
         assert_eq!(WaitClass::from_label("Table IO"), Some(WaitClass::Rows));
         assert_eq!(WaitClass::from_label("Idle"), None);
         assert_eq!(WaitClass::classify("Idle"), WaitClass::Other);

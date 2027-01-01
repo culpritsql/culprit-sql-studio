@@ -17,7 +17,6 @@ use culprit_protocol::redact::{SharingGap, redact_read_context};
 use culprit_protocol::{CollectionStop, ObservationReadContext};
 
 use crate::memory_failures::MemoryFailureSnapshot;
-use crate::native_failures::extended_events::MssqlExtendedEventsSnapshot;
 use crate::read_sources::resources::{MEMORY_CLERKS, PERFORMANCE_COUNTERS};
 use crate::replication::hyperscale::MssqlHyperscaleReplica;
 use crate::replication::samples::{AvailabilityReplicaSample, GeoReplicationSample};
@@ -148,8 +147,10 @@ impl ShareOwn for MssqlSnapshotFacts {
             }
             redact_scan(reference);
         }
-        if let Some(CompilationBaseline { reference, source, context, source_state, points }) = compilations_before {
-            public((source_state, points));
+        if let Some(CompilationBaseline { reference, source, context, source_state, query_ids, points }) =
+            compilations_before
+        {
+            public((source_state, query_ids, points));
             hide_secrets([source]);
             if let Some(context) = context {
                 redact_read_context(context);
@@ -267,19 +268,12 @@ pub fn redact_memory_failures(evidence: &mut MemoryFailureSnapshot) {
     }
 }
 
-pub fn redact_extended_events(evidence: &mut MssqlExtendedEventsSnapshot) {
-    evidence.redact_for_sharing();
-    if let Some(resource) = &mut evidence.resource {
-        redact_resource_identity(resource);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use culprit_model::Counter;
     use culprit_model::time::canonical_time;
     use culprit_model::{DatabaseIdentity, NativeIdentity, StateSourceCoverage};
-    use culprit_protocol::{NativeReadContext, SourcePartition};
+    use culprit_protocol::{NativeReadContext, QueryIdGeneration, SourcePartition};
 
     use super::*;
     use crate::replication::samples::{AvailabilityGroupContext, AvailabilityReplicaContext};
@@ -449,6 +443,7 @@ mod tests {
                 source: "Server=db;Password=pa55;".into(),
                 context: None,
                 source_state: None,
+                query_ids: QueryIdGeneration::InTarget,
                 points: vec![],
             }),
             ..Default::default()

@@ -1,18 +1,24 @@
 //! An engine supplies the identity, recovery requirements and wording of an original incident.
 //! Only the protocol joins that declaration to a qualified population and its later receipt.
 use crate::{
-    DiagnosticLifecycle, NativeRecordIdentity, derived_diagnosis::responsibility::Responsibility, recipes::Trigger,
+    DiagnosticLifecycle, NativeRecordIdentity,
+    derived_diagnosis::responsibility::{Named, Responsibility},
+    recipes::Trigger,
 };
 use culprit_model::{NativeQueryIdentity, i18n::Message};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
+/// How a trouble is over. The one who declares it also says `When`: how the time of a moment is found. For everybody else
+/// it is `()`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum IncidentRecovery {
+pub enum IncidentRecovery<When = ()> {
     /// It was over before anybody read about it, as a job that failed.
-    Moment(OldMoment),
+    Moment(OldMoment<When>),
     /// One run of work that starts again and again didn't succeed, as a job that failed. It was over at once too, and the
     /// server also records the runs that went well. A list of the runs shows the old ones. `listed_in` is the source that
     /// has a row for all such work, whether it runs or not.
-    FailedRun { listed_in: &'static str },
+    FailedRun { listed_in: &'static str, ended: When },
     /// It lasts, and only two reads that follow each other show it, such as a statement that got slower. The next two show
     /// whether it's still so.
     Compared(AfterRestart),
@@ -37,18 +43,46 @@ pub enum AfterRestart {
 
 /// What a person still sees of a moment that was long over when Culprit first read of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OldMoment {
-    /// A finding or a section of the report has it, whatever its age. So it opens no incident.
-    ShownElsewhere,
-    /// Nothing else would tell about it, so it opens an incident all the same.
+pub enum OldMoment<When = ()> {
+    /// A finding or a section of the report has it, whatever its age. So it opens no incident, and it needs its time.
+    ShownElsewhere(When),
+    /// Nothing else would tell about it, so it opens an incident all the same. Only a counter in two reads shows it, and
+    /// it was between them.
     OnlyInAnIncident,
+}
+
+impl<When> IncidentRecovery<When> {
+    /// `None` for what lasts, and for what was between two reads.
+    pub const fn when(&self) -> Option<&When> {
+        match self {
+            Self::Moment(OldMoment::ShownElsewhere(when)) | Self::FailedRun { ended: when, .. } => Some(when),
+            Self::Moment(OldMoment::OnlyInAnIncident)
+            | Self::Compared(_)
+            | Self::Listed(_)
+            | Self::CompleteScope(_)
+            | Self::HealthySubject(_) => None,
+        }
+    }
+
+    /// The same for everybody who doesn't look for its time.
+    pub fn policy(&self) -> IncidentRecovery {
+        match *self {
+            Self::Moment(OldMoment::ShownElsewhere(_)) => IncidentRecovery::Moment(OldMoment::ShownElsewhere(())),
+            Self::Moment(OldMoment::OnlyInAnIncident) => IncidentRecovery::Moment(OldMoment::OnlyInAnIncident),
+            Self::FailedRun { listed_in, .. } => IncidentRecovery::FailedRun { listed_in, ended: () },
+            Self::Compared(after) => IncidentRecovery::Compared(after),
+            Self::Listed(after) => IncidentRecovery::Listed(after),
+            Self::CompleteScope(after) => IncidentRecovery::CompleteScope(after),
+            Self::HealthySubject(after) => IncidentRecovery::HealthySubject(after),
+        }
+    }
 }
 
 impl IncidentRecovery {
     pub fn old_moment(self) -> Option<OldMoment> {
         match self {
             Self::Moment(old) => Some(old),
-            Self::FailedRun { .. } => Some(OldMoment::ShownElsewhere),
+            Self::FailedRun { ended, .. } => Some(OldMoment::ShownElsewhere(ended)),
             Self::Compared(_) | Self::Listed(_) | Self::CompleteScope(_) | Self::HealthySubject(_) => None,
         }
     }
@@ -74,6 +108,18 @@ impl IncidentRecovery {
     }
 }
 
+/// Whose trouble it is. One collector can watch a server and also each of its databases. Then both polls see the same
+/// request, and this says which of them opens the incident.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum TroubleOf {
+    /// It happens to a request, a statement or a table of one database.
+    Database,
+    /// The whole server is in trouble, whatever database the read came from.
+    Server,
+}
+
 pub trait NativeIncident {
     fn is_valid(&self) -> bool;
     /// Whether a row with this identity can show the incident, also a later one.
@@ -82,6 +128,7 @@ pub trait NativeIncident {
     /// this one can. Each engine answers for each of its incidents, because `accepts_identity` also takes later rows.
     fn can_open_from(&self, identity: &NativeRecordIdentity) -> bool;
     fn recovery_policy(&self) -> IncidentRecovery;
+    fn trouble_of(&self) -> TroubleOf;
 
     /// To what it happens, such as the job that failed or the sequence that has no numbers left. The next read that shows it
     /// shows the same trouble, whatever else has changed in it. `None` if nothing of it can change.
@@ -110,6 +157,8 @@ pub trait NativeIncident {
     fn title(&self) -> Message;
     /// Who or what can be responsible for it, and what shows that.
     fn responsible(&self) -> Responsibility;
+    /// The jobs, limits, settings and maintenance that the incident itself names as responsible. Empty if it names none.
+    fn names(&self) -> Vec<Named>;
     /// What opened a case with it, which decides what the collector asks the server.
     fn trigger(&self) -> Trigger;
     fn guidance(&self) -> Message;

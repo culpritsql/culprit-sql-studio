@@ -14,19 +14,15 @@ pub(super) async fn read<R: QueryRead>(
     context: &Context,
     sql_bytes: usize,
 ) -> Result<Capture> {
-    let sql = progress_session_query(context.connection.flavor);
-    let rows = match reader
-        .read(
-            &sql,
-            vec![Value::UInt(sql_bytes as u64), session.into(), context.connection.database_name.clone().into()],
-            2,
-        )
-        .await
-    {
-        Ok(rows) => rows,
-        Err(error) if source_native::local_context::unavailable(&error) => return Ok(Capture { point: None }),
-        Err(error) => return Err(error),
-    };
+    let names = context.connection.names();
+    let sql = progress_session_query(names.flavor);
+    let mut rows =
+        match reader.read(&sql, vec![Value::UInt(sql_bytes as u64), session.into(), names.listed()?.into()], 2).await {
+            Ok(rows) => rows,
+            Err(error) if source_native::local_context::unavailable(&error) => return Ok(Capture { point: None }),
+            Err(error) => return Err(error),
+        };
+    names.as_in_the_catalog(&mut rows, &["db"])?;
     let point = match rows.as_slice() {
         [] => None,
         [row] => decode_progress_session(

@@ -2,7 +2,9 @@
 """Check or regenerate the app bindings from isolated Rust writers."""
 
 import argparse
+import json
 import os
+import posixpath
 import re
 import shutil
 import subprocess
@@ -64,7 +66,7 @@ NATIVE_PLAN = {
         ColumnstoreRowgroupEntry ColumnstoreRowgroupReport MssqlColumnstoreTarget
         ManagedInstanceResourceField ManagedInstanceResourceInterval ManagedInstanceResourceReport
         MssqlManagedInstanceResourceLayout
-        LabelledSection MssqlDataset MssqlFocusedRecipeKind MssqlQuestion
+        LabelledSection MssqlFocusedRecipeKind MssqlQuestion
         StorageEntry StorageReport
         CounterRatioEntry CounterRatioReport MssqlResourceGovernorCounterKind PerformanceCounterPopulation
         PerformanceCounterFamily MssqlResourceGovernorCounterContext
@@ -99,7 +101,6 @@ NATIVE_PLAN = {
     "clickhouse": frozenset({"ClickHouseOperatorShape.ts", "ClickHousePlanFacts.ts"}),
     "postgres": frozenset(name + ".ts" for name in """
         PostgresDataset PostgresQuestion
-        PostgresFailureKind
     """.split()),
 }
 MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
@@ -117,7 +118,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     NativeDefinitionReference StatementReferences NativeMeasurementKey RuntimeMeasurement RuntimeMetricKey RuntimeMetricUnit RuntimeMetric StatementCounter WaitMeasurement
     ExplainMode ResultSet SnapshotOptions StatementCheck
     ObservedWaitResource WaitResourceKind
-    NativeValue OriginalName BeforeFix UnfinishedIndexOperation
+    NativeValue OriginalName BeforeFix WhereToChange UnfinishedIndexOperation
     AttachedIndexPart MissingIndexPart MissingIndexParts PartitionKind PartOwner PresentIndexPart RelationName
     FileIoCounters FileSize FileSizeLimit
     StatementOrigin StatementTemporaryWork
@@ -131,7 +132,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     SessionAction SessionIdFormat SessionLifecycle IndexState MaintenanceKind StatementMaintenance PartitionTail ConstraintValidation
     CleanupEvidence StatisticsFreshness EvidencePresentation Refusal Connect WaitSampling PlanningStep
     WriteLog ReadUnit WriteRows StatementMetrics Fix LimitedResource MeasuredLoad MeasurementScope WaitScope SignalScope FileKind
-    CollectorNote SourceOutcome SourceState StateSourceCoverage UnreadAnswer UnreadCount UnreadLog UnreadLockWaits UnplacedAnswer MissingRight QueryMemoryGap UnlistedQueryMemory UnlistedReservations ClosedSource ClosedSources ListedTables OtherMember OtherMembers CostliestPart CallsWithoutEntry ActivityKey RequestCode CodeIdentity CodePhase NameLookup CodeContent ActivityScopeBasis BaselinePurpose BaselineReference CounterReading FailureKindsPart
+    CollectorNote SourceOutcome SourceState StateSourceCoverage UnreadAnswer UnreadCount UnreadValues ChosenBy UnreadFiles UnreadLog WhyPartial UnreadLockWaits UnplacedAnswer HiddenStart MissingRight QueryMemoryGap UnlistedQueryMemory UnlistedReservations ClosedSource ClosedSources ListedTables UnopenedTables UnmatchedTables OtherMember OtherMembers CostliestPart CallsWithoutEntry ActivityKey RequestCode CodeIdentity CodePhase NameLookup CodeContent ActivityScopeBasis BaselinePurpose BaselineReference CounterReading FailureKindsPart
     CaptureIdentity CaptureRevision ConfiguredConnectionIdentity DatabaseIdentity DatabaseLocation NativeActivityIdentity
     NativeIdentity NativePlanIdentity NativeQueryIdentity ScanReference SharedResourceIdentity SharedResourceKind
     Error ErrorCode ErrorDetail NamedRule StatementProblem LexError OutboxProblem DeliveryProblem CollectionStop
@@ -142,7 +143,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     ConstraintKind RequestEvidence NodeProgress NodeState Timeline TimelineSource NoRemoteReads PlanVariant QueryTrend Spread
     StatementCost StatementActivity RecordedTotals RecordedWaits
     FamilyBasis FamilyDifference FamilyMember OmittedMembers RecordedPeriod RecordedWork UnreadWork StatementFamily StatementId
-    WorkExtent TextRules HeavyMeasure HeavyStatement HeavyWork ReadPart OmittedStatements RankedStatements CallPattern ComparedStatement ContendedTime ContendedWait LongestWaiter GrowingWork GrownDay CallsCompared FollowedAs FollowedStatement EarlierHours HourCompared RecordedShare SampledHour SampledTime ShareOf WorkMeasure CounterSet CounterScope PlanHistoryKind PeriodStats
+    WorkExtent TextRules MomentTime MomentTrouble HeavyMeasure HeavyStatement HeavyWork ReadPart OmittedStatements RankedStatements CallPattern ComparedStatement ContendedTime ContendedWait LongestWaiter GrowingWork GrownDay CallsCompared FollowedAs FollowedStatement EarlierHours HourCompared RecordedShare SampledHour SampledTime ShareOf StorageUse StorageWork WorkMeasure CounterSet CounterScope PlanHistoryKind PeriodStats
     CheckInfo LockedCheck DashboardSignalSlot IndexAdviceRole PortableFinding PortableFindingFacts FindingStatement OriginalRow NativeValue Outlook FindingMessages
     RetainedFailureExplanation
     LocalizedText ReportText GenericSection SectionHeader SectionProvenance SectionStatus SectionSource SectionReason
@@ -190,15 +191,15 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
 """.split())
 
 PROTOCOL = frozenset(name + ".ts" for name in """
-    ClientWait KnownClient EarlierMoments Moment Moments MomentTime
+    ClientWait KnownClient EarlierMoments Moment Moments
     RecoveryReaderEvidence RecoveryReaderRole
     MaintenanceClassification MaintenanceClassificationIssue MaintenanceDirection MaintenanceParticipation
     MaintenanceReference MaintenanceRelationIssue MaintenanceReport
     ActivityCaptureHeader DiagnosisRefusal DiagnosticAnalysisStatus DiagnosticCaptureDescription DiagnosticCheckpoint DiagnosticCheckpointPart
     DiagnosticLifecycle PagedCaptureHeader PagedSnapshotDescription
     DiagnosticRecoveryProof
-    CaseLink Contended EarlierTexts EndedCase LongRequest LongRun LongRuns PausingRequest PollWatch RecordedCrowd RunKey SeenQueue ShortWaits SpokenFor StillRequest UnmeasuredWait UsualRun UsualRunOf WaitCrowd WaitHead WaitRecurrence WatchMark
-    EarlierIncident EndedStatement NotFollowed Recurrence StatementPause StatementRecurrence AnsweredPart AnsweredSession KeptAnswer
+    CaseLink Contended EarlierTexts EndedCase KnownBy LongRequest LongRun LongRuns PausingRequest PollWatch PollWatches RecordedCrowd RunKey SameWait SeenQueue ShortWaits SpokenFor StillRequest UnmeasuredWait UsualRun UsualRunOf WaitCrowd WaitHead WaitRecurrence WatchMark
+    EarlierIncident HiddenRun RunGap EndedStatement NotFollowed Recurrence StatementPause StatementRecurrence AnsweredPart AnsweredSession KeptAnswer
     QueryHistoryDescription QueryHistoryPopulationBinding QueryHistoryPopulationBindingEntry QueryIdGeneration IntervalRecording PartlyRecorded
     SampleHistoryHeader SnapshotCaptureHeader SourceReadHeader StateSnapshotDescription TelemetryCollection
     NativeRuntimePopulation NativeRuntimePopulationCatalog
@@ -218,7 +219,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     protocol/CapturedRead protocol/CollectionDescription protocol/Sample protocol/ObservationFrame protocol/Dataset protocol/DeclaredDataset
     protocol/Selection protocol/CollectionRequest protocol/CollectionRead protocol/SourceCompletion
     DeadlockEvent EventHistoryDescription ExportedRecord
-    LocalResourceReadScope SharedResourceReadScope CollectionBudget TelemetryStream TelemetrySemantics RecipePurpose RecipeQualificationGap ConnectionTestKind SourceAdmissionRoute
+    LocalResourceReadScope SharedResourceReadScope WithoutStart CollectionBudget TelemetryStream TelemetrySemantics RecipePurpose RecipeQualificationGap ConnectionTestKind SourceAdmissionRoute
     CollectionAdmissionRecord CollectionAdmissionStatus SavedAdmissionTarget ScanRecoveryRoute ScanRecoveryStatus
     CurrentRecoveryTarget RecoveryLabel RecoveryTransport
     CapturedRange CollectedFile CollectorConnectionOutcome DefinitionContentKind
@@ -230,7 +231,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     WarehouseArtifactText WarehouseArtifactTextCursor WarehouseArtifactTextRead WarehouseCollectorTarget WarehouseDefinitionArtifact
     WarehouseFleetCursor WarehouseFleetFilter WarehouseFleetFreshness WarehouseFleetGap WarehouseFleetReport WarehouseFleetRequest
     WarehouseFleetRow WarehouseFleetRowTelemetry WarehouseFleetSharedGroup WarehouseFleetSort WarehouseFleetSummary
-    WarehouseWindowComparison WarehouseWindowComparisonQuery WarehouseWindowGap UnreadCase UnreadReason WarehouseWindowQuery WindowPopulationComparison protocol/WarehouseWindowReportFields WarehouseWindowView WindowNativeClock WindowOriginal WindowWorkload
+    WarehouseWindowComparison WarehouseWindowComparisonQuery WarehouseWindowGap LeftOutEntries UnreadCase UnreadReason WarehouseWindowQuery WindowPopulationComparison protocol/WarehouseWindowReportFields WarehouseWindowView WindowNativeClock WindowOriginal WindowWorkload
     DiagnosticAncestryRole WindowOriginalTime WindowRowTime WindowRowPlacement WindowPublishedRules
     IncidentAnalysisContext IncidentDatabaseSelector IncidentEvidenceAvailability IncidentEvidenceRelationship IncidentReadGap IncidentReadReport
     IncidentInterpretation OtherInterpretation
@@ -265,7 +266,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     RecipeSubject
     AttemptPurpose CollectorCaptureOutcome CollectorConnectionDescription CollectorConnectionNativeLink
     CollectorConnectionObservation CollectorConnectionOriginalEvidence
-    LiveShortage MemoryQueue QueryMemory Told ArchiveRootRead DamagedRows FailedWork ReadLacks Recorded UnseenEnd DiagnosticRevision EpisodeHistory EpisodeRevision SecondaryReader SecondaryRecoveryPoint
+    LiveShortage MemoryQueue QueryMemory Told TroubleOf ArchiveRootRead DamagedRows FailedWork ReadLacks Recorded Seldom UnseenEnd DiagnosticRevision EpisodeHistory EpisodeRevision SecondaryReader SecondaryRecoveryPoint
     ProviderReadCoverage ProviderReadDisposition ProviderReadGap ProviderSetupAccounting
     SourceObservation
     ActivityRequestFocus ActivityWaitFocus
@@ -299,7 +300,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     DerivedWaitEdge DerivedWaitResource DerivedWaitBlocker DerivedSharedWait DerivedWaitCount DerivedParticipantStatement DerivedStatement DerivedEarlierText
     DerivedStatementIdentity DerivedHistoryMatch DerivedHistoryPlan DerivedStatementSupport DerivedStatementProof
     DerivedWhen DerivedRolesAt DerivedRelation DerivedReason DerivedUnprovenAt
-    DerivedNarrowing DerivedUnproven ResponsibleStatement ResponsiblePart DerivedPartProof
+    DerivedNarrowing DerivedUnproven ResponsibleStatement ResponsiblePart DerivedPartProof SeenSession SeenStatement WhenItRan
     DerivedCase DerivedClaim DerivedConfidence DerivedImpact DerivedMachines DerivedWaiting DerivedEarlierAnswer
     DerivedAnswerKind ListedMember ListedRing ListedStatements RankedAnswer RankedAnswers RankedStatement EvidenceOrigin
     DerivedIncident
@@ -370,7 +371,7 @@ CONCRETE_SHADOWS = {
 TYPESCRIPT = "culprit-typescript"
 WRITERS = {
     "model": ("culprit-model", ("write_model_typescript_when_requested", "the_app_formats_numbers_as_this_module_does")),
-    "protocol": ("culprit-protocol", ("export_protocol_declarations",)),
+    "protocol": ("culprit-protocol", ("export_protocol_declarations", "declared_reads::test_support::contracts::")),
     "roster": ("culprit-portable-roster", ("export_roster_bindings",)),
     "plans": ("culprit-plans", ("::export_types",)),
     "mssql": ("culprit-mssql-portable", ("export_bindings_",)),
@@ -382,9 +383,9 @@ WRITERS = {
     "postgres-knowledge": ("culprit-postgres-knowledge", ("bindings::export_engine_declarations",)),
     "yugabyte-knowledge": ("culprit-yugabyte-knowledge", ("bindings::export_engine_declarations",)),
     "clickhouse-knowledge": ("culprit-clickhouse-knowledge", ("bindings::export_engine_declarations",)),
-    "mssql-knowledge": ("culprit-mssql", ("bindings::export_engine_declarations",)),
+    "mssql-knowledge": ("culprit-mssql", ("bindings::export_engine_declarations", "reads::tests::texts::")),
     "mysql-knowledge": ("culprit-mysql-knowledge", ("bindings::export_engine_declarations",)),
-    "sqlite-knowledge": ("culprit-sqlite-knowledge", ("bindings::export_engine_declarations",)),
+    "sqlite-knowledge": ("culprit-sqlite-knowledge", ("bindings::export_engine_declarations", "reads::tests::")),
     "core": ("culprit-core", ("export_bindings_", "export_source_catalog")),
     "core-replies": ("culprit-core", ("export_composed_reply_types",)),
     "workspace": ("culprit-workspace-contracts", ("export_types",)),
@@ -402,6 +403,8 @@ OWNER_ENV = {
     "mssql-knowledge": "CULPRIT_MSSQL_KNOWLEDGE_EXPORT_DIR",
     "mysql-knowledge": "CULPRIT_MYSQL_KNOWLEDGE_EXPORT_DIR",
 }
+# An engine whose reads stand in one table exports their rows from it, and says here which types these are.
+ROWS_OF_READS = "rows-of-reads.json"
 RECURSIVE_REFERENCES = {
     "core": {"core-replies", "model", "plans", "protocol", "roster", *NATIVE_PLAN,
              *(owner for owner in WRITERS if owner.endswith("-knowledge"))},
@@ -419,7 +422,7 @@ def binding_owners():
     return {
         "core": frozenset(names),
         "postgres-family-knowledge": frozenset(name + ".ts" for name in """
-            BackendSample MaintenanceCommand
+            BackendSample LogFailure MaintenanceCommand
         """.split()),
         "postgres-knowledge": frozenset(name + ".ts" for name in """
             HypertableChunk HypertableStorage PostgresCleanupPin PostgresFact
@@ -429,14 +432,15 @@ def binding_owners():
             PostgresSettingsAcquisition PostgresSettingsAcquisitionGap PostgresSettingsAdviceLimit
             PostgresSettingsContext PostgresSettingsFormat PostgresSettingsRead
             PostgresSubtransactionCache PostgresTransactionMetadata
-            TimescaleHistoryIdentity TimescaleErrorIdentity TimescaleExecutionDiagnostics TimescaleRunIdentity TimescaleRunDiagnostics
+            TimescaleHistoryIdentity TimescaleErrorIdentity TimescaleExecutionDiagnostics TimescaleRefreshJob TimescaleRunIdentity TimescaleRunDiagnostics
             TransactionMetadataAnswer TransactionMetadataReport
             PostgresSlotLoss PostgresDiagnosticIncident PostgresIncidentFamily PostgresOriginalCondition PostgresDiagnosticSignal TransactionMetadataWait PostgresSlruChange PostgresSlruChangeGap PostgresSlruCounterChange PostgresSlruCounters PostgresSlruKind
             PostgresPrerequisite PostgresAnswer TransactionMetadataContinuation
+            StoppedSubscription SharedTables WritingSession OtherSubscription SubscriptionWriters SubscriptionWritersAnswer
             FreezeAge PostgresAnalyzeProgress PostgresClusterProgress PostgresCopyCommand
             PostgresCopyIo PostgresCopyProgress PostgresIndexBuildProgress PostgresIndexBuildWait
             PostgresIndexWaitPhase PostgresLogDeadlock PostgresLogDeadlockProcess
-            PostgresLogDeadlockResource PostgresLogFailureObservation
+            PostgresLogDeadlockResource
             PostgresReplicationGauge PostgresMaintenanceProgressObservation PostgresMaintenanceWork PostgresRecoveryConflictKind PostgresReplicationError PostgresSubscriptionConflict
             PostgresVacuumProgress RecoveryConflictChange RecoveryConflictDeltaGap RetentionCoverage
             RetentionHorizon RetentionObservation RetentionQueryContext RetentionQueryRelationship
@@ -444,32 +448,34 @@ def binding_owners():
         """.split()),
         "yugabyte-knowledge": frozenset(name + ".ts" for name in """
             DocdbIndex DocdbTable DocdbStatementMetrics StatementRetryCounts YsqlIndexBuildProgress YsqlMaintenanceProgressObservation
-            YsqlStorageOperation YugabyteDiagnosticIncident YugabyteIncidentFamily YsqlStorageRequest YsqlTerminationObservation YugabyteFact
+            YugabyteDiagnosticIncident YugabyteIncidentFamily YsqlTerminationObservation YugabyteFact
             YugabyteReport YugabyteReportKind
+            YugabyteDataset YugabyteQuestion YugabytePrerequisite YugabyteAnswer
+            YugabyteLogDeadlock YugabyteOriginalCondition
+            NodeTrouble NodeWorkRequest NodeWorker NodeWork NodeWorkAnswer
         """.split()),
         "clickhouse-knowledge": frozenset({"clickhouse-observation-sources.json"} | {name + ".ts" for name in """
             ClickHouseActivityMinute ClickHouseAsyncInsert ClickHouseCountedFailures ClickHouseCurrentRequestWorkObservation
             ClickHouseDiskSpace ClickHouseDistributedQueue ClickHouseDistributedRegression
             ClickHouseExecution ClickHouseExecutionPressure ClickHouseFailure ClickHouseIncident
-            ClickHouseInvestigation ClickHouseMerge ClickHouseMutation ClickHouseNodeMinute
-            ClickHouseNodePressure ClickHouseObservation ClickHousePartEvent ClickHousePartLimit ClickHousePartRetention
-            ClickHouseParts ClickHousePartsMinute ClickHousePlanComparison ClickHousePopulation
+            ClickHouseInvestigation ClickHouseLoggedWork ClickHouseMention ClickHouseMerge ClickHouseMutation ClickHouseNodeMinute
+            ClickHouseNodePressure ClickHouseNodeStatement ClickHouseNodeWork ClickHouseObservation ClickHousePartEvent ClickHousePartLimit ClickHousePartRetention
+            ClickHouseParts ClickHousePartsMinute ClickHousePlanComparison ClickHousePopulation ClickHousePopulationPart
             ClickHousePostponement ClickHousePressureEvent ClickHousePressureMetric
             ClickHouseProcessInterval ClickHouseQueryFamily ClickHouseQueryResources ClickHouseQuerySample
-            ClickHouseReplica ClickHouseReplicationTask ClickHouseRequestIdentity ClickHouseViewEvent
+            ClickHouseReplica ClickHouseReplicationTask ClickHouseRequestIdentity ClickHouseSendingStop ClickHouseViewEvent
             ClickHouseWorkerExecution ClickHouseWorkerPoolMinute ClickHouseWorkerPoolWindow ClickhouseFact
             ClickHouseOriginalCondition ClickhouseCondition ClickhouseConditionFamily
         """.split()}),
         "mssql-knowledge": frozenset(name + ".ts" for name in """
-            EndedRun FinishedRuns LastRun MemoryRequests MssqlStatementPlan NamedStatement StatementShare TemporaryShare
-            PageDamage SuspectPage SuspectPageRow SuspectPagesScope MssqlTableIndexOperation
+            EndedRun MemoryRequests NamedStatement StatementShare TemporaryShare
+            PageDamage PagesBeforeDatabase SuspectPage SuspectPageRow SuspectPagesScope
             MssqlRecoveryEndpoint MssqlRedoRequest
-
-            RetainedPlanProvenance MssqlCachedDefinition MssqlCachedPayload MssqlModuleParameters MssqlParameterContextProof MssqlRelationalInputBinding MssqlRelationalInputProof MssqlRetainedPlanDefinition
-            ExecutionGrantObservation ExecutionGrantQueue ExecutionGrantResourceObservation ExecutionGrantState MssqlStoredTempdbDataLimits MssqlWorkloadGroupTempdbObservation RequestGrantAssociation RequestMemorySnapshot
-            TaskRequestCheck TaskRequestContext TaskRequestState TaskSpaceObservation TaskSpaceSnapshot
-            MssqlWorkerRequest MssqlWorkerStarvationPoint MssqlWorkerBinding MssqlWorkerTask MssqlWorkerWait RequestWorkers WorkerContribution WorkerContributionKind WorkerBlockingContribution WorkerStarvationEvidence WorkerStarvationReport
-            CompilerWaiterObservation MssqlDiagnosticReport MssqlIncidentFamily MssqlDiagnosticIncident MssqlDiagnosticSignal MssqlOriginalCondition MssqlConditionFamily
+            RetainedPlanProvenance
+            RequestMemorySnapshot
+            TaskRequestContext TaskSpaceSnapshot
+            RequestWorkers WorkerContribution WorkerContributionKind WorkerBlockingContribution WorkerStarvationEvidence WorkerStarvationReport
+            MssqlDiagnosticReport MssqlIncidentFamily MssqlDiagnosticIncident MssqlDiagnosticSignal LogWriteLimit MssqlOriginalCondition MssqlConditionFamily
             ContentionBaseline EscalationBaseline MssqlSnapshotFacts
             CachedRuntimeRead CachedRuntimeReadOrigin
             StatementGrantSnapshot
@@ -478,65 +484,40 @@ def binding_owners():
             MssqlDiagnosticFocus
             RecordedChangeCaptureHistories
             CompilationSnapshot CompilerAdmissionSnapshot CleanupSnapshot StorageRead StorageSample StoragePoint
-            MssqlPageTaskWait PageIndexOperationRelation PageIndexOperations PageReadOnce PageWaitAddress PageWaitRecheck PageWaitResolution PageWaitObservation PageWaitSnapshot
-            MssqlPageTaskHolder MssqlPageTaskHolderPoint PageTaskHolderObservation
-            MssqlPageWritePlanProof PageWaitWriterCandidate PageWaitWriterObservation
-            CurrentExecutionProfileEvidence ExecutionInputRows ExecutionInputRowsUnavailable ExecutionProfileAvailability ExecutionProfileNodeEvidence ExecutionProfileThreadEvidence ExecutionTaskContext ExecutionTaskWaitKind ExecutionThreadRange MssqlCurrentExecutionProfilePoint MssqlExecutionOperator MssqlExecutionOperators MssqlExecutionOperatorsUnavailable MssqlExecutionProfiles MssqlExecutionProfilesUnavailable MssqlExecutionRelationalInputs MssqlOperatorThreadCounters MssqlOperatorThreadProfile MssqlParallelExchangeWait MssqlSelectedWorkerPoint MssqlSelectedWorkers OutputRowsSoFar ParallelOperatorContext ParallelOperatorContextGap ParallelOperatorObservation
+            PageWaitSnapshot
+            CurrentExecutionProfileEvidence ExecutionInputRows ExecutionInputRowsUnavailable ExecutionProfileAvailability ExecutionProfileNodeEvidence ExecutionProfileThreadEvidence ExecutionTaskContext ExecutionTaskWaitKind ExecutionThreadRange MssqlParallelExchangeWait OutputRowsSoFar ParallelOperatorContext ParallelOperatorContextGap ParallelOperatorObservation
             CompilationBaseline CompilationCounterPoint CompilationAdmissionReport PageWaitWriterRequest
             MssqlReadableResourceHistory MssqlReadableResourceLimitation MssqlResourceReplicaRole
-            MssqlCurrentPlanUnavailable MssqlCurrentRequestPlan MssqlCurrentRequestWork MssqlCurrentRequestWorkObservation
             MssqlSessionReadWork
             MssqlSessionReadInterval MssqlSessionReadPoint NativeReadOwnerBinding NativeReadWorkIssue NativeReadWorkState NativeSessionIntervalSummary NativeSessionReadSummary
-            MssqlAgentJobActivity MssqlAgentJob MssqlAgentStep ReportedMssqlAgentStep MssqlAgentHistory MssqlAgentContextBound MssqlAgentSession MssqlAgentService MssqlAgentContext MssqlAgentObject MssqlAgentAccess MssqlAgentCapability MssqlAgentAvailability MssqlAgentVisibility MssqlAgentMetadataRecheck MssqlAgentJobsMetadata
+            ReportedMssqlAgentStep MssqlAgentObject MssqlAgentAccess MssqlAgentCapability MssqlAgentAvailability MssqlAgentVisibility MssqlAgentMetadataRecheck MssqlAgentJobsMetadata
             AgentHistoryIdentity AgentActiveIdentity AgentActiveTime AgentHistoryTime AgentExecutionDiagnostics AgentRunIdentity AgentRunTime AgentRunDiagnostics
-            CompileHistory MssqlCompilationStage MssqlCompilationTimings MssqlQueryCompilation
-            StatementGrantStatistics
-            CacheEntryMemoryFocus CacheEntryStatement CacheKeyAttribute MssqlCacheEntryMemory
-            CachedStatementContext CachedRuntimeMetric CachedCounterDistribution CachedStatementRuntime
+            CompileHistory
+            CacheEntryMemoryFocus
             MssqlPoolCurrentAuthority MssqlPoolCurrentPoint MssqlPoolNativeMember MssqlPoolNativeLimitation MssqlPoolNativeScope MssqlPoolNativeAuthority MssqlPoolSettingsMembership MssqlPoolSettingsPoint
             MssqlDatabaseFile StorageFileSizeBasis
             MssqlOperationalSpace SpaceAllocation SpaceAllocationKind StoragePopulation PlanCacheUse
-            NativeTuningRecommendation NativeForcedPlan NativeQueryHint TuningPlanStatistics
             DatabasePropertiesObservation DatabasePropertiesRead DatabasePropertyCode DatabasePropertyCodeKind DatabasePropertyState MssqlDatabaseReplicaRole MssqlDatabaseReplicaRoleSource MssqlDatabaseReplicaRoleUnavailable
             MssqlInstanceResourceObservation MssqlInstanceSchedulerPoint MssqlInstanceMemoryPoint MssqlPendingIoPoint MssqlIoWaitPoint InstanceResourceRead
-            MssqlFact MssqlReport MssqlReportKind
+            MssqlDataset MssqlFact MssqlReport MssqlReportKind
             PageTaskHolderFocus PageWaitWriterFocus
             BlockingStatements ActivityCompilationAdmissionFocusResult ActivityRequestMemoryFocusResult ActivityWaitFocusResult
             ChangeCaptureReports
-
-            MssqlCdcData MssqlCdcError MssqlCdcObservation MssqlCdcPermission MssqlCdcScanSession
-            MssqlCdcStatus MssqlChangeFeedAvailability MssqlChangeFeedData MssqlChangeFeedError MssqlChangeFeedObservation
-            MssqlChangeFeedScanSession MssqlCleanupHorizon MssqlCleanupTransaction MssqlFullTextPopulation
-            MssqlPersistentVersionStore MssqlTableMemory MssqlVersionCleanupSweep
-
+            MssqlCleanupHorizon MssqlCleanupTransaction
+            MssqlPersistentVersionStore MssqlVersionCleanupSweep
             QueueKind QueueSample
-
             MssqlReport MssqlReportKind
-            MssqlRequestExecution MssqlSessionTransaction MssqlSessionContext MssqlSessionTimeTokens MssqlIdleSessionConnection
             MssqlSettingsFormat
-            MssqlActivityLock MssqlBlockingSessionPoint MssqlLockTransaction MssqlObjectLockAvailability MssqlObjectLockBlocker MssqlObjectLockMode MssqlObjectLockPoint MssqlObjectLockResource MssqlObjectLockWaitEdge
             IndexContention IndexEscalationCounts IndexLockCounts MssqlIndexExt MssqlTableExt
-            DefaultGenerator MssqlCatalogObject MssqlCheckConstraint MssqlColumnDefinition MssqlColumnstoreColumn
-            MssqlColumnstoreConfiguration MssqlDmlTrigger MssqlForeignKey MssqlForeignKeyAction MssqlForeignKeyColumn
-            MssqlFullTextChangeTracking MssqlFullTextIndex MssqlIndexConfiguration MssqlIndexCounter MssqlIndexIdentity
-            MssqlIndexOperations MssqlIndexSnapshot
-            MssqlIndexedViewCatalog MssqlMissingIndexSnapshot MssqlPartitionBoundary MssqlPartitionCompression MssqlStatisticsSnapshot
-            MssqlStoredIndexOptions MssqlTableFullText MssqlTableSizeSource MssqlTableSnapshot MssqlTableStorageConfiguration
-            MssqlTableTemporalConfiguration
-            MssqlBackupHistoryObservation
-
-
-            MssqlColumnstoreRowgroup
-            MemoryFailureJsonDocument MemoryFailureJsonQualification MemoryFailureSnapshot MssqlOutOfMemoryObservation
+            MssqlIndexedViewCatalog
+            MemoryFailureSnapshot
             CurrentExecutionProfileAnswer CurrentExecutionProfileReport OutputGrantRetentionAnswer WorkerStarvationAnswer
             RelationalInputAnswer RelationalInputGap RelationalInputSelection
             QueryCompilationAnswer QueryCompilationGap QueryCompilationSelection
             RecentCompilation RecentCompilationsAnswer LogRateAnswer LogRateLimit
-            CachedStatementLocator SelectedStatement StatementDefinitionsAnswer
+            SelectedStatement StatementDefinitionsAnswer
             TemporaryResourceAnswer TemporaryResourceContribution TemporaryResourceMechanism
             ConfiguredLogRateLimits ConfiguredLogRateRead
-            HyperscaleLogComponent
-
             MssqlHyperscaleReplica MssqlManagedInstanceResourceHistory
             MssqlManagedInstanceResourceSample MssqlReplicationScope
             AvailabilityGroupContext AvailabilityReplicaContext AvailabilityReplicaSample GeoReplicationSample
@@ -545,12 +526,14 @@ def binding_owners():
         "mysql-knowledge": frozenset(name + ".ts" for name in """
             MysqlReport MysqlReportKind IndexPart
             GaleraOrigin GaleraReport GroupReplicationOrigin GroupReplicationReport
-            MysqlCurrentRequestWorkObservation MysqlCurrentRequestWork
-            MysqlStageEvent MysqlStageObservation MysqlStageUnavailable
+            MysqlCurrentRequestWorkObservation MysqlCurrentRequestWork PurgeHolder ReadViewHolder
+            MysqlStageEvent MysqlStageObservation MysqlStageUnavailable ConnectionClient ConnectionClients ConnectionsInUse MostConnections ApplicationNames
             MysqlSessionContext MysqlSettingsFormat MysqlStatusReading MysqlConnectionRefusalInterval
             MysqlDigestReading MysqlChannelFailure MysqlDiagnosticIncident MysqlIncidentFamily MysqlVerdict MysqlOriginalCondition MysqlDigestRegression
             ReplicationMemberCondition ReplicationMemberCounters ReplicationMemberIdentity ReplicationMemberInterval ReplicationMemberReading
             GroupListRead GroupMemberLoss GroupMemberLog MemberLogAnswer MemberLogEntry MemberLogEvent
+            ConflictLoser ConflictLosers ConflictLosersAnswer ConflictTrace
+            ReplicaClientWrites ReplicaWriters ReplicaWritersAnswer
             MysqlQuestion MysqlPrerequisite MysqlAnswer MetadataLockContextAnswer MysqlDataset
             MetadataLockContextDescription MetadataQueueCandidate MysqlMetadataLockAvailability MysqlMetadataLockOrigin MysqlMetadataLockPoint
             MysqlMetadataLockResource MysqlMetadataLockTicket MysqlMetadataTransactionEvent
@@ -561,10 +544,10 @@ def binding_owners():
             MysqlReplicationGauge GroupMemberName MysqlGroupMember MysqlGroupReplicationMetadata MysqlGroupReplicationPoint
             MysqlGroupStatistics
             ClusterHealth GroupMember RecentPause MariadbGaleraMetadata MariadbGaleraPoint InnodbPurgeBacklog InnodbPurgeReading
-            InnodbWait InnodbWaitInterval InnodbWaitReading
+            InnodbWait InnodbWaitInterval InnodbWaitReading GroupSession GroupSessions ThreadGroupSession
         """.split()),
-        "sqlite-knowledge": frozenset({"BrokenForeignKey.ts", "BrokenForeignKeys.ts", "SqliteFact.ts",
-                                       "SqliteFileHealth.ts"}),
+        "sqlite-knowledge": frozenset({"BrokenForeignKey.ts", "BrokenForeignKeys.ts", "SqliteDataset.ts",
+                                       "SqliteFact.ts", "SqliteFileHealth.ts"}),
         "core-replies": CORE_REPLIES,
         "roster": ROSTER,
         "model": MODEL | {"format-cases.json", "serde_json/JsonValue.ts"},
@@ -574,6 +557,20 @@ def binding_owners():
         "workspace": WORKSPACE,
         "cloud": CLOUD,
     }
+
+
+def take_rows_of_reads(stages, ownership):
+    """Give each engine the types that its table of reads exported, besides those that `ownership` lists."""
+    owned = dict(ownership)
+    for owner, directory in stages.items():
+        listed = directory / ROWS_OF_READS
+        if listed.is_file():
+            rows = frozenset(json.loads(listed.read_text()))
+            if twice := rows & ownership[owner]:
+                raise ValueError(f"{owner}: the table of reads exports these, take them out of the list: {', '.join(sorted(twice))}")
+            owned[owner] = ownership[owner] | rows
+            listed.unlink()
+    return owned
 
 
 def files_in(directory):
@@ -669,7 +666,22 @@ def staged_bindings(stages, ownership):
                 raise ValueError(f"{owner}: unexpected binding: {name}")
             if not is_recursive_shadow(name, read_binding(stages[owner], name), result[name], original):
                 raise ValueError(f"{owner}: conflicting binding: {name} (owned by {original})")
+    check_references(result, owners)
     return result
+
+
+def check_references(bindings, owners):
+    """A writer exports only the types on its list, and says nothing about one that they name and that isn't there."""
+    missing = {}
+    for name, data in bindings.items():
+        if name.endswith(".ts"):
+            for reference in re.findall(rb'^import .*"([^"\n]+)";$', data, re.MULTILINE):
+                named = posixpath.normpath(posixpath.join(posixpath.dirname(name), reference.decode())) + ".ts"
+                if named not in bindings:
+                    missing.setdefault(named, []).append(f"{name} ({owners[name]})")
+    if missing:
+        raise ValueError("no writer has these types on its list:\n" + "\n".join(
+            f"{named}, named by {', '.join(sorted(names))}" for named, names in sorted(missing.items())))
 
 
 def compare_bindings(reference, bindings):
@@ -792,7 +804,8 @@ def main():
         ownership = binding_owners()
         find_owners(ownership)
         with tempfile.TemporaryDirectory(prefix="culprit-bindings-") as directory:
-            bindings = staged_bindings(export_bindings(Path(directory), test_executables()), ownership)
+            stages = export_bindings(Path(directory), test_executables())
+            bindings = staged_bindings(stages, take_rows_of_reads(stages, ownership))
         if args.check:
             compare_bindings(reference, bindings)
         else:

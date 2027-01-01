@@ -1,12 +1,17 @@
 //! SQL Server cached and retained definitions and their original content bindings.
 
-use crate::{plan_cache::runtime::CachedStatementContext, request_work::original::redact_showplan_payload};
+use crate::{
+    plan_cache::runtime::CachedStatementContext,
+    reads::{MaskedText, ReadRow, Shared, Texts},
+    request_work::original::redact_showplan_payload,
+};
 use culprit_model::{
-    Counter, OriginalDigest, Result,
+    Counter, MeasurementScope, OriginalDigest, Result,
     plan::{DefinitionPayload, PayloadUnavailable},
     valid_digest,
 };
-use culprit_protocol::CollectionStop;
+use culprit_mssql_portable::reports::statements::RowName;
+use culprit_protocol::{CollectionStop, DefinitionContentKind};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -127,9 +132,32 @@ impl MssqlCachedDefinition {
                 DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }
             )
     }
-    pub fn redact(&mut self) {
-        self.statement.redact_sql(culprit_mssql_portable::PROFILE.grammar());
-        self.estimated_plan.redact(redact_showplan_payload);
+}
+
+impl ReadRow for MssqlCachedDefinition {
+    const TEXTS: Texts<Self> = Texts::Masked(&[
+        MaskedText {
+            kind: DefinitionContentKind::Sql,
+            at: "statement/payload",
+            text: |row| Some(&row.statement.payload),
+            mask: |row, grammar| row.statement.redact_sql(grammar),
+        },
+        MaskedText {
+            kind: DefinitionContentKind::Plan,
+            at: "estimated_plan/payload",
+            text: |row| Some(&row.estimated_plan.payload),
+            mask: |row, _| row.estimated_plan.redact(redact_showplan_payload),
+        },
+    ]);
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
+
+    fn key(&self) -> Result<String> {
+        self.context.identity.row_name().map(RowName::into_text)
+    }
+
+    fn is_valid(&self) -> bool {
+        self.is_valid()
     }
 }
 
@@ -162,6 +190,33 @@ pub struct MssqlRetainedPlanDefinition {
     /// Last-known native batch XML may be simplified or lack runtime measurements. Nothing is executed to obtain it.
     pub batch_plan: MssqlCachedPayload,
 }
+impl ReadRow for MssqlRetainedPlanDefinition {
+    const TEXTS: Texts<Self> = Texts::Masked(&[
+        MaskedText {
+            kind: DefinitionContentKind::Sql,
+            at: "statement/payload",
+            text: |row| Some(&row.statement.payload),
+            mask: |row, grammar| row.statement.redact_sql(grammar),
+        },
+        MaskedText {
+            kind: DefinitionContentKind::Plan,
+            at: "batch_plan/payload",
+            text: |row| Some(&row.batch_plan.payload),
+            mask: |row, _| row.batch_plan.redact(redact_showplan_payload),
+        },
+    ]);
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
+
+    fn key(&self) -> Result<String> {
+        self.context.identity.row_name().map(RowName::into_text)
+    }
+
+    fn is_valid(&self) -> bool {
+        self.is_valid()
+    }
+}
+
 impl MssqlRetainedPlanDefinition {
     pub fn is_valid(&self) -> bool {
         self.context.is_valid()
@@ -189,10 +244,6 @@ impl MssqlRetainedPlanDefinition {
                 self.batch_plan.payload,
                 DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }
             )
-    }
-    pub fn redact(&mut self) {
-        self.statement.redact_sql(culprit_mssql_portable::PROFILE.grammar());
-        self.batch_plan.redact(redact_showplan_payload);
     }
 }
 

@@ -13,7 +13,7 @@ use culprit_mssql_knowledge::resources::reads::history::fixture::latest_row;
 use culprit_mssql_knowledge::{
     backup_history::{
         MAX_ROWS,
-        reads::{BackupHistoryRequest, Capture},
+        reads::{BackupHistory, Capture},
     },
     session::FrozenRequest,
 };
@@ -28,7 +28,7 @@ fn bounded_budget(budget: &CollectionBudget) -> CollectionBudget {
 }
 
 fn declaration(budget: CollectionBudget) -> Capture {
-    BackupHistoryRequest.capture(opening(CollectionSubject::Database, budget)).unwrap()
+    BackupHistory.capture(opening(CollectionSubject::Database, budget)).unwrap()
 }
 
 fn admission(edition: i64) -> Rec {

@@ -15,7 +15,6 @@ use culprit_mssql_knowledge::{
     sql_parameter::SqlParameter,
 };
 use culprit_protocol::CollectionStop;
-use std::collections::VecDeque;
 
 pub(in crate::telemetry) const HOST: &str = "fixture.invalid";
 pub(in crate::telemetry) const PORT: u16 = 1433;
@@ -24,8 +23,6 @@ pub(in crate::telemetry) const PORT: u16 = 1433;
 pub(in crate::telemetry) enum Server {
     /// With its major version.
     Boxed(i64),
-    /// A replica of an availability group that only reads, with its major version.
-    ReadableSecondary(i64),
     /// With its major version.
     ManagedInstance(i64),
     /// With what it says about reads from page servers.
@@ -52,10 +49,7 @@ impl Server {
     /// A row as this server reports it.
     pub(in crate::telemetry) fn reports(self, row: &Rec) -> Rec {
         let page_servers = match self {
-            Self::Boxed(_)
-            | Self::ReadableSecondary(_)
-            | Self::ManagedInstance(_)
-            | Self::AzureDatabase(Availability::NotApplicable) => 0,
+            Self::Boxed(_) | Self::ManagedInstance(_) | Self::AzureDatabase(Availability::NotApplicable) => 0,
             Self::AzureDatabase(Availability::Available) => 1,
             Self::AzureDatabase(Availability::Unknown) => 2,
             Self::AzureDatabase(Availability::Unavailable) => 3,
@@ -66,10 +60,6 @@ impl Server {
             Self::Boxed(major) | Self::ManagedInstance(major) => {
                 row = replace(&row, &[("major", Val::Int(major)), ("replica_id", Val::Null)])
             }
-            Self::ReadableSecondary(major) => {
-                let role = Val::Text("READ_ONLY".into());
-                row = replace(&row, &[("major", Val::Int(major)), ("updateability", role)]);
-            }
             Self::AzureDatabase(_) => row = replace(&row, &[("major", Val::Int(12))]),
         }
         let columns = row.columns().filter(|(name, _)| *name != PAGE_SERVERS);
@@ -79,7 +69,7 @@ impl Server {
 
     pub(in crate::telemetry) fn edition(self) -> i64 {
         match self {
-            Self::Boxed(_) | Self::ReadableSecondary(_) => 3,
+            Self::Boxed(_) => 3,
             Self::ManagedInstance(_) => 8,
             Self::AzureDatabase(_) => 5,
         }
@@ -90,9 +80,7 @@ impl Server {
         let [identity, start] = AUTHORITY_CHECKS;
         if sql == identity {
             return Some(match self {
-                Self::Boxed(major) | Self::ReadableSecondary(major) => {
-                    replace(&metadata(), &[("major", Val::Text(major.to_string()))])
-                }
+                Self::Boxed(major) => replace(&metadata(), &[("major", Val::Text(major.to_string()))]),
                 Self::AzureDatabase(_) => platform(),
                 Self::ManagedInstance(major) => {
                     let edition = ("edition", Val::Int(self.edition()));
@@ -135,13 +123,6 @@ impl Server {
         AUTHORITY_CHECKS.into_iter().chain([database.as_str()]).map(|query| vec![self.proves(query).unwrap()]).collect()
     }
 
-    /// The optional detail and the three source results that settle it.
-    pub(super) fn with_instance_proof(self, detail: Vec<Rec>) -> Vec<Vec<Rec>> {
-        let mut results = vec![detail];
-        results.extend(self.instance_proof(Detail::Activity));
-        results
-    }
-
     /// A statement gets the first answer whose parts are all in it or in its parameters, as often as it asks. An
     /// answer without parts is for what is left.
     pub(in crate::telemetry) fn answering(self, answers: Vec<Answer>) -> ScriptedSession {
@@ -152,20 +133,11 @@ impl Server {
             refuses: None,
             hides_transactions: false,
             query_limit: u32::MAX,
-            objects: VecDeque::new(),
             sent: Vec::new(),
             stream: Vec::new(),
             approval: None,
         }
     }
-}
-
-/// Only the question which objects there are begins like this.
-const WHICH_OBJECTS: &str = "SELECT TOP (@P1) DB_ID() AS database_id,o.object_id FROM sys.objects o";
-
-/// A procedure in the scripted database. The handle includes its native database and object numbers.
-pub(super) fn procedure() -> Val {
-    Val::Text(format!("03000500E1A3B20E{}", "00".repeat(56)))
 }
 
 pub(in crate::telemetry) type Answer = (&'static [&'static str], Vec<Rec>);
@@ -180,8 +152,6 @@ pub(in crate::telemetry) struct ScriptedSession {
     /// The login may not read the views about transactions.
     pub(in crate::telemetry) hides_transactions: bool,
     pub(in crate::telemetry) query_limit: u32,
-    /// What it says each time a catalog asks which objects there are.
-    pub(in crate::telemetry) objects: VecDeque<Vec<Rec>>,
     pub(in crate::telemetry) sent: Vec<String>,
     pub(in crate::telemetry) stream: Vec<Rec>,
     /// Some reads look at the load of the server only when they are approved.
@@ -239,9 +209,6 @@ impl SqlServerSession for ScriptedSession {
         }
         if self.refuses.is_some_and(|part| sql.contains(part)) {
             return Err(refusal(ErrorCode::PermissionDenied, 300));
-        }
-        if sql.contains(WHICH_OBJECTS) {
-            return Ok(self.objects.pop_front().expect("a catalog asks for its objects once more"));
         }
         let asked = parameters.iter().fold(sql.to_owned(), |asked, parameter| match parameter {
             SqlParameter::Text(text) => asked + "\n" + text,

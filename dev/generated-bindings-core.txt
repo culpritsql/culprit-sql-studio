@@ -6,7 +6,7 @@ ActivityEvent.ts ActivityHistory.ts
 ActivityPeriod.ts
 ActivityReferenceCoverage.ts
 AdviceDisposition.ts AdviceFacts.ts
-ApplicationAdvice.ts AutomaticTuningOption.ts
+ApplicationAdvice.ts
 CachedPlanIdentity.ts
 CatalogObjectRef.ts Category.ts CategoryCount.ts
 CleanupHolder.ts
@@ -60,7 +60,7 @@ QueryHint.ts
 QueryRef.ts
 QueryStat.ts
 QueryVariantFamily.ts QueryWaitCoverage.ts
-RecipeSelector.ts RecommendedIndex.ts
+RecipeSelector.ts
 RecordedExecutionFocus.ts
 ReferenceCoverage.ts
 Replica.ts ReplicaCondition.ts ReplicaRole.ts

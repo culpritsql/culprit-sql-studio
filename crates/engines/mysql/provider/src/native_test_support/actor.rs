@@ -5,6 +5,7 @@ use crate::{
     read::accounting::Accounting,
 };
 use culprit_model::Result;
+use culprit_mysql_knowledge::reads::capture::profile::Approved;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use mysql_async::{Conn, prelude::Queryable};
 use std::{sync::Arc, time::Duration};
@@ -61,10 +62,7 @@ impl Actor {
             || id != self.id
             || readonly != 0
             || instrumented != 1
-            || !culprit_mysql_knowledge::reads::capture::profile::supported(
-                crate::connect::Flavor::of_version(&version),
-                &version,
-            )
+            || !Approved::EVERY.covers(crate::connect::Flavor::of_version(&version), &version)
         {
             self.uncertain = true;
             return Err(CollectionStop::SourceChanged.error());

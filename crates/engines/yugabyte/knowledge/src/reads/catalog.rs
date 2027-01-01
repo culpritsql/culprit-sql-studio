@@ -59,7 +59,7 @@ pub(crate) async fn foreign_keys(reader: &mut impl QueryRead, probe: &Probe) -> 
 }
 
 pub(crate) async fn settings(client: &mut impl QueryRead, node: Option<&str>) -> Result<Vec<Setting>> {
-    let node = node.ok_or_else(|| culprit_protocol::CollectionStop::SourceUnavailable.error())?;
+    let node = node.ok_or_else(|| crate::own_node::hidden().into_error())?;
     let rows = crate::settings::READ
         .acquire(CATALOG_ROW_LIMIT, |sql, names, limit| async move {
             let values =
@@ -126,7 +126,7 @@ mod tests {
         ]);
         let mut reader = SettingsReader(Some(Ok(vec![row])));
         let no_node = settings(&mut reader, None).await.unwrap_err();
-        assert_eq!(CollectionStop::from_error(&no_node), CollectionStop::SourceUnavailable);
+        assert_eq!(no_node.diagnostic().unwrap().refusal, Some(crate::own_node::hidden()));
         let node = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         let values = settings(&mut reader, Some(node)).await.unwrap();
         assert_eq!(values.len(), 1);

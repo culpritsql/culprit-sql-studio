@@ -119,7 +119,7 @@ impl<'s> ChangeCaptureRead<'s> {
     ) -> Result<Self> {
         if *continuity != SourceContinuity::Unverified
             || context.target.engine() != crate::ID
-            || !context.has_qualified_local_owner()
+            || !context.names_its_database()
             || !family.accepts_header(header)
             || !super::same_time(&context.observed_from, &header.observed_from)
             || !super::same_time(&context.observed_until, &header.observed_until)

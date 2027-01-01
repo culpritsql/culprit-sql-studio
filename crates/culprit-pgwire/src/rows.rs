@@ -1,4 +1,5 @@
-use tokio_postgres::{Client, SimpleQueryRow};
+use futures_util::{StreamExt, stream::BoxStream};
+use tokio_postgres::{Client, SimpleQueryMessage, SimpleQueryRow};
 
 use crate::WireClient;
 
@@ -17,15 +18,18 @@ pub fn from_native(row: SimpleQueryRow) -> Row {
     )
 }
 
+/// The answer to a simple query, piece by piece.
+pub type Messages = BoxStream<'static, std::result::Result<SimpleQueryMessage, tokio_postgres::Error>>;
+
 /// Low-level simple-query carrier. The production implementation owns wire decoration.
 #[async_trait::async_trait]
 pub trait SimpleQuery: Sync {
-    async fn send(&self, sql: &str) -> std::result::Result<tokio_postgres::SimpleQueryStream, tokio_postgres::Error>;
+    async fn send(&self, sql: &str) -> std::result::Result<Messages, tokio_postgres::Error>;
 }
 
 #[async_trait::async_trait]
 impl SimpleQuery for WireClient {
-    async fn send(&self, sql: &str) -> std::result::Result<tokio_postgres::SimpleQueryStream, tokio_postgres::Error> {
+    async fn send(&self, sql: &str) -> std::result::Result<Messages, tokio_postgres::Error> {
         self.simple_query_stream(sql).await
     }
 }
@@ -38,16 +42,16 @@ pub struct IdleReader<'a> {
 
 #[async_trait::async_trait]
 impl SimpleQuery for IdleReader<'_> {
-    async fn send(&self, sql: &str) -> std::result::Result<tokio_postgres::SimpleQueryStream, tokio_postgres::Error> {
-        self.client.simple_query_raw(&decorate(sql, self.suffix)).await
+    async fn send(&self, sql: &str) -> std::result::Result<Messages, tokio_postgres::Error> {
+        self.client.simple_query_raw(&decorate(sql, self.suffix)).await.map(StreamExt::boxed)
     }
 }
 
 #[cfg(any(test, feature = "native-test-support"))]
 #[async_trait::async_trait]
 impl SimpleQuery for Client {
-    async fn send(&self, sql: &str) -> std::result::Result<tokio_postgres::SimpleQueryStream, tokio_postgres::Error> {
-        self.simple_query_raw(&tagged(sql)).await
+    async fn send(&self, sql: &str) -> std::result::Result<Messages, tokio_postgres::Error> {
+        self.simple_query_raw(&tagged(sql)).await.map(StreamExt::boxed)
     }
 }
 

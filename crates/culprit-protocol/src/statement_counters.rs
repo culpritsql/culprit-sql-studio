@@ -14,7 +14,7 @@ pub use block::{MAX_BLOCK_STATEMENTS, StatementCounterBlock};
 mod earlier;
 pub use earlier::EarlierTotals;
 mod history;
-pub use history::{CountedHistory, CountedSource};
+pub use history::{CountedHistory, CountedNumbers, CountedSource, LoggedParts};
 mod population;
 pub use population::{StatementPopulation, StatementsSince, UnlistedStatements};
 mod query_metrics;

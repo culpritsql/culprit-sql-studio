@@ -11,11 +11,14 @@ impl PageWaitAddress {
     /// Writer and holder follow-ups require the original memory wait and the local
     /// catalog mapping to identify the same page. Unresolved samples remain evidence.
     pub fn matches_focused_target(&self, resource: &ObservedWaitResource, target: &MappedPageTarget) -> bool {
+        self.is_of(resource) && self.matches_header(&target.header) && target.is_identified()
+    }
+
+    /// Whether this is the page in memory that somebody waits for.
+    pub fn is_of(&self, resource: &ObservedWaitResource) -> bool {
         resource.is_valid()
             && resource.kind == WaitResourceKind::MemoryPage
             && Self::parse_sql_server_resource(&resource.native.id) == Some(*self)
-            && self.matches_header(&target.header)
-            && target.writer_target_key().is_ok()
     }
 
     /// Only the coordinates identify the physical page within its separately qualified native source.

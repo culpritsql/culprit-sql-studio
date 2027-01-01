@@ -1,7 +1,7 @@
 //! The SQL Server catalog installs native declarations with their selectors, subjects and readers.
 
 use culprit_core::telemetry::NativeDataset;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use super::builtin_safety;
 use crate::SourceProfileAdmission;
@@ -12,7 +12,7 @@ use culprit_mssql_host::native::capture_recipes::{CaptureRead, DECLARED, Selects
 use culprit_mssql_host::native::{
     DeadlockSelection, HistorySelection, ManagedInstanceSelection, ResourceHistorySelection,
 };
-use culprit_protocol::{CollectionStop, CollectionSubject, DatasetFields, RecipePurpose};
+use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, DatasetFields, RecipePurpose};
 
 /// A row of the table with the selector that this host's requests name.
 struct Registration {
@@ -58,9 +58,18 @@ impl Registration {
             CollectionSubject::ConfiguredConnection { .. } => false,
             CollectionSubject::Shared { resource } => resource.engine == culprit_mssql_portable::ID,
         };
+        let is_plain = matches!(request.selection, CollectionSelection::Snapshot { input: None, .. });
         provider_matches
             && self.selector.matches(request)
+            && (!is_plain || self.read.plain_subject.admits(&request.subject))
             && self.read.subjects.iter().any(|subject| subject.accepts(&request.subject))
+    }
+    /// What a resource offers can be collected before anybody has a question about it.
+    fn is_offered(&self, subject: &CollectionSubject) -> bool {
+        let RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset)) = self.selector else { return true };
+        let selection = CollectionSelection::plain_snapshot(dataset);
+        let request = CollectionRequest { subject: subject.clone(), selection, budget: CollectionBudget::default() };
+        self.accepts(&request) && request.validate().is_ok()
     }
     fn bounded_request(&self, request: &CollectionRequest) -> CollectionRequest {
         request.within(&declared_budget(self.read))
@@ -102,7 +111,7 @@ pub(super) fn collections_for(resource: &SharedResourceIdentity, edition: i64) -
             && registration.read.advertised_on(edition)
         {
             let Some(collection) = registration.selector.discoverable_collection() else { continue };
-            if !collections.contains(&collection) {
+            if !collections.contains(&collection) && registration.is_offered(&subject) {
                 collections.push(collection);
             }
         }
@@ -155,30 +164,21 @@ pub(super) fn ordinary(request: &CollectionRequest) -> Result<(&'static CaptureR
 pub(super) fn profiled(request: &CollectionRequest, profile: &SourceProfileAdmission) -> Result<&'static CaptureRead> {
     let selector = profile.selector();
     let policy = profile.builtin_policy();
-    let purpose = policy.map_or(RecipePurpose::Baseline, |policy| policy.purpose);
     registrations()
         .find(|recipe| {
-            recipe.read.purpose == purpose
-                && recipe.selector == selector
-                && policy.is_none_or(|policy| recipe.read.id == policy.recipe_id && recipe.read.builtin_safety)
+            recipe.selector == selector
+                && match policy {
+                    Some(policy) => {
+                        recipe.read.purpose == policy.purpose
+                            && recipe.read.id == policy.recipe_id
+                            && recipe.read.builtin_safety
+                    }
+                    None => recipe.read.purpose.serves(RecipePurpose::Baseline),
+                }
                 && recipe.accepts(request)
         })
         .map(|recipe| recipe.read)
         .ok_or_else(|| CollectionStop::SourceChanged.error())
-}
-
-/// What the collector can keep collecting under a built-in profile.
-pub(crate) fn profile_selectors() -> Vec<RecipeSelector> {
-    let mut selectors = Vec::new();
-    for recipe in registered_declarations() {
-        if recipe.purpose == RecipePurpose::Baseline
-            && matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_))
-            && !selectors.contains(&recipe.selector)
-        {
-            selectors.push(recipe.selector.clone());
-        }
-    }
-    selectors
 }
 
 #[cfg(test)]

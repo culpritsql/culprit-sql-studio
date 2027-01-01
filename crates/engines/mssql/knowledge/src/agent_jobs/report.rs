@@ -12,7 +12,7 @@ use culprit_model::{
 use super::{
     AgentObservation, AgentSampleRef, MssqlAgentAvailability, MssqlAgentContext, MssqlAgentContextBound,
     MssqlAgentHistory, MssqlAgentJob, MssqlAgentJobsMetadata, MssqlAgentMetadataRecheck, MssqlAgentObject,
-    MssqlAgentStep, MssqlAgentVisibility,
+    MssqlAgentStep,
 };
 
 pub use super::AgentRowRef;
@@ -90,9 +90,10 @@ pub fn present_report(
             message!("view.mssql_agent_jobs.limit.owner"),
         ]
     };
-    if metadata.availability != MssqlAgentAvailability::NotApplicable
-        && metadata.visibility != MssqlAgentVisibility::Sysadmin
-    {
+    let every_row = [MssqlAgentObject::Jobs, MssqlAgentObject::Steps, MssqlAgentObject::History]
+        .into_iter()
+        .all(|table| metadata.available(table));
+    if metadata.availability != MssqlAgentAvailability::NotApplicable && !every_row {
         limitations.push(message!("view.mssql_agent_jobs.limit.visibility"));
     }
     if metadata.recheck != MssqlAgentMetadataRecheck::Unchanged
@@ -359,6 +360,7 @@ mod tests {
     use super::*;
     use crate::agent_jobs::{
         MssqlAgentAccess, MssqlAgentCapability, MssqlAgentJobActivity, MssqlAgentService, MssqlAgentSession,
+        MssqlAgentVisibility,
     };
     use culprit_model::UtcInstant;
 

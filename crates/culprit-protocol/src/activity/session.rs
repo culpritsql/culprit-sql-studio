@@ -1,8 +1,9 @@
 //! Session metadata acquired by an activity reader, with the originating engine's native facts.
 use super::{ActivitySession, CountedWaiters, QueryMemory, RunKey, RunningRequest, UnnamedWaiters};
+use crate::derived_diagnosis::responsibility::PartName;
 use culprit_model::{
     ActivityKey, ClientName, Counter, NativeIdentity,
-    derived_diagnosis::DerivedUnseen,
+    derived_diagnosis::{DerivedPartKind, DerivedUnseen},
     identity::{SessionLifecycle, valid_activity_label},
 };
 use serde::{Deserialize, Serialize};
@@ -25,7 +26,7 @@ pub struct ActivitySessionContext<Native> {
 }
 
 /// What an engine says of its own part of a session row. The host's union of all engines' parts passes each question on.
-pub trait NativeSessionDetails: Sized {
+pub trait NativeSessionDetails: Sized + 'static {
     /// Native details can only establish a generation for the selected owner.
     fn fits_engine(&self, engine: &culprit_model::EngineId) -> bool;
     /// Whether the facts observed together in one row agree. The context may hold this part inside the host's union.
@@ -74,6 +75,9 @@ pub trait NativeSessionDetails: Sized {
     fn query_memory(&self) -> Option<&[QueryMemory]>;
     /// What the open transaction has written to the log so far, if the server says it.
     fn transaction_log(&self) -> Option<TransactionLog>;
+    /// The job or the maintenance that the server started this session for. `None` if the server doesn't say so. The name
+    /// that a client gives itself is no proof.
+    fn works_for(&self) -> Option<(DerivedPartKind, PartName)>;
     /// Hide what a shared copy may not show. An ordinary export keeps it.
     fn hide_for_sharing(&mut self);
 }
@@ -113,6 +117,10 @@ impl NativeSessionDetails for Infallible {
     }
 
     fn transaction_log(&self) -> Option<TransactionLog> {
+        match *self {}
+    }
+
+    fn works_for(&self) -> Option<(DerivedPartKind, PartName)> {
         match *self {}
     }
 
@@ -262,7 +270,7 @@ impl<Native: NativeSessionDetails> ActivitySessionContext<Native> {
 
     pub fn is_valid_for(&self, key: &ActivityKey, idle: bool) -> bool {
         self.client_process_id.as_deref().is_none_or(valid_activity_label)
-            && self.client_library.as_deref().is_none_or(|value| value.len() <= 512)
+            && self.client_library.as_ref().is_none_or(ClientName::fits)
             && self.native.as_deref().is_none_or(|native| native.is_valid_in(self, key, idle))
     }
 }
@@ -322,5 +330,33 @@ impl<Native: NativeSessionDetails> ActivitySession for ActivitySessionContext<Na
 
     fn transaction_log(&self) -> Option<TransactionLog> {
         self.native.as_deref().and_then(Native::transaction_log)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::NativeActivityIdentity;
+    use serde_json::{from_value, json};
+
+    /// Both come from the client, so a stored session can hold any text there.
+    #[test]
+    fn a_session_is_valid_only_if_both_names_that_its_client_gave_fit() {
+        let key = ActivityKey {
+            session: NativeActivityIdentity { id: "7".into(), generation: "1".into() },
+            request: None,
+            transaction: None,
+        };
+        let long = "x".repeat(ClientName::MOST_BYTES + 1);
+        for (process, library, is_valid) in
+            [("412", "libmysql", true), ("412", &*long, false), ("", "libmysql", false), ("", &*long, false)]
+        {
+            let session = ActivitySessionContext::<Infallible> {
+                client_process_id: Some(process.into()),
+                client_library: Some(from_value(json!(library)).unwrap()),
+                ..ActivitySessionContext::without_details(SessionLifecycle::Idle)
+            };
+            assert_eq!(session.is_valid_for(&key, true), is_valid, "{process:?}, {} bytes", library.len());
+        }
     }
 }

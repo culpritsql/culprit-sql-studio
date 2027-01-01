@@ -118,6 +118,10 @@ pub(crate) use jobs::bind_timescale_job_read;
 mod recovery;
 pub use recovery::bind_postgres_recovery;
 
+mod subscription;
+pub(crate) use subscription::SUBSCRIPTION_WRITERS;
+pub use subscription::bind_postgres_subscription_writers;
+
 mod transaction;
 pub use transaction::bind_postgres_transaction;
 

@@ -72,3 +72,33 @@ pub fn vacuum_refreshes_statistics(sql: &str, grammar: &GrammarProfile) -> bool 
         }
     })
 }
+
+/// Whether a statement orders its rows by a constant. The servers of this family refuse that, and nobody notices before
+/// a release and a login get to such a statement.
+pub fn orders_by_a_constant(sql: &str) -> bool {
+    let sql = sql.to_ascii_lowercase();
+    ["true", "false", "null", "''"].iter().any(|constant| {
+        let is_key = |before, behind| sql.contains(&format!("{before}{constant}{behind}"));
+        is_key("order by ", " ") || is_key("order by ", ",") || is_key(",", " desc") || is_key(",", " asc")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::orders_by_a_constant;
+
+    #[test]
+    fn an_order_by_a_constant_is_found_wherever_it_stands() {
+        for order in [
+            "ORDER BY true DESC,r.id",
+            "ORDER BY false,r.id",
+            "ORDER BY r.id,true DESC,r.name",
+            "ORDER BY r.id,NULL ASC",
+        ] {
+            assert!(orders_by_a_constant(&format!("SELECT r.id FROM t r {order} LIMIT 1")), "{order}");
+        }
+        for order in ["ORDER BY r.is_true DESC", "ORDER BY (r.ok IS TRUE) DESC,r.id", "ORDER BY 1 DESC"] {
+            assert!(!orders_by_a_constant(&format!("SELECT true,NULL AS none FROM t r {order} LIMIT 1")), "{order}");
+        }
+    }
+}

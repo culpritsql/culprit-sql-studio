@@ -3,15 +3,16 @@
 use culprit_core::telemetry::EngineCondition;
 use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::activity::reads::held::fixture::details;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
-use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+use culprit_mssql::operations::transactions::CleanupBoundary;
+use culprit_mssql_portable::capture::MssqlQuestion;
 
 use super::*;
 use crate::mssql::{EngineFact, MssqlFact};
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
     coverage::SourceState,
-    error::ErrorCode,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     plan::digest,
 };
@@ -20,8 +21,8 @@ use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourcePartition, SourceShutdown, TelemetryStream,
 };
 
-const MAX_BOXED_QUERIES: u32 = 13;
-const MAX_AZURE_QUERIES: u32 = 8;
+const BOXED_QUERIES: u32 = 13;
+const AZURE_QUERIES: u32 = 8;
 
 fn request() -> CollectionRequest {
     CollectionRequest {
@@ -217,10 +218,9 @@ async fn question_request(writable: bool) -> CollectionRequest {
         target: description.target.clone(),
         question: SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors),
         prerequisite: match DiagnosticOriginalCondition::from_record(&description, &row.record).unwrap() {
-            DiagnosticOriginalCondition::Engine(EngineCondition::Mssql(MssqlOriginalCondition::CleanupBoundary {
-                session,
-                transaction,
-            })) => SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCleanupBoundary { session, transaction }),
+            DiagnosticOriginalCondition::Engine(EngineCondition::Mssql(MssqlOriginalCondition::CleanupBoundary(
+                CleanupBoundary { session, transaction },
+            ))) => SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCleanupBoundary { session, transaction }),
             _ => panic!("expected cleanup boundary condition"),
         },
     };
@@ -273,7 +273,7 @@ async fn boxed_factory_pages_reuse_the_shared_native_owner_without_global_databa
         ));
     }
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(source.query_count(), MAX_BOXED_QUERIES);
+    assert_eq!(source.query_count(), BOXED_QUERIES);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
     let queries = trace_sql(&trace);
@@ -285,22 +285,19 @@ async fn boxed_factory_pages_reuse_the_shared_native_owner_without_global_databa
 }
 
 #[tokio::test]
-async fn azure_factory_retains_native_identity_and_primary_admission_before_task_inventory() {
+async fn azure_factory_retains_native_identity_and_asks_no_database_of_an_unknown_role_for_its_tasks() {
     for role in [Some("READ_WRITE"), Some("READ_ONLY"), None] {
-        let mut rows = replies(5, 12);
-        rows[1] = Ok(vec![replace(
-            &authority(5, 12),
-            &[("updateability", role.map(|role| Val::Text(role.into())).unwrap_or(Val::Null))],
-        )]);
-        let (mut source, trace) = source(rows, &request(), Some(1));
+        let (mut source, trace) = source(with_native_role(replies(5, 12), role), &request(), Some(1));
         let description = source.describe().await;
-        if role == Some("READ_WRITE") {
+        if role.is_some() {
             let description = description.unwrap();
+            let writable = description.observation.local_resource_writable().map(|(_, writable)| writable);
+            assert_eq!(writable, Some(role == Some("READ_WRITE")));
             assert_eq!(description.target.database().unwrap().incarnation.as_deref(), Some("logical-guid"));
             assert!(description.partition.is_qualified());
             assert_eq!(drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await.len(), 2);
             assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-            assert_eq!(source.query_count(), MAX_AZURE_QUERIES);
+            assert_eq!(source.query_count(), AZURE_QUERIES);
             let queries = trace_sql(&trace);
             for index in [1, 6, 7] {
                 assert!(queries[index].contains("sys.dm_user_db_resource_governance"));
@@ -321,14 +318,16 @@ async fn azure_factory_retains_native_identity_and_primary_admission_before_task
 async fn a_capped_task_space_read_is_published_as_partial() {
     let mut capped_request = request();
     capped_request.budget.max_snapshot_rows = 1;
-    let (mut capped, _) = source(replies(3, 16), &capped_request, Some(1));
+    let mut rows = replies(3, 16);
+    rows.insert(4, Ok(frame(3, 16).split_off(1)));
+    let (mut capped, _) = source(rows, &capped_request, Some(1));
     let description = capped.describe().await.unwrap();
     let snapshot = description.observation.snapshot().unwrap();
     assert_eq!(snapshot.records, 1);
     assert_eq!(snapshot.sources[0].state, SourceState::Partial);
     assert_eq!(drain_stream(capped.as_mut(), TelemetryStream::OperationalSamples).await.len(), 1);
     assert_eq!(capped.finish().await.unwrap(), SourceCompletion::Verified);
-    assert_eq!(capped.query_count(), MAX_BOXED_QUERIES);
+    assert_eq!(capped.query_count(), BOXED_QUERIES + 1, "a cut list asks for the tasks that hold much");
 }
 
 #[tokio::test]
@@ -372,23 +371,23 @@ async fn wrong_or_focused_selections_and_expanded_subjects_do_not_enter_the_task
 }
 
 #[tokio::test]
-async fn source_question_reuses_native_task_reader_on_a_known_readable_member_without_changing_default_policy() {
-    for writable in [true, false] {
-        let req = question_request(writable).await;
+async fn the_schedule_and_a_question_ask_a_readable_member_like_the_primary() {
+    for (writable, asked) in [(true, true), (true, false), (false, true), (false, false)] {
+        let req = if asked { question_request(writable).await } else { request() };
         let role = if writable { "READ_WRITE" } else { "READ_ONLY" };
         let (mut source, trace) = source(with_native_role(replies(3, 16), Some(role)), &req, Some(1));
         let description = source.describe().await.unwrap();
         assert!(description.matches_request(&req).is_ok());
-        assert_eq!(description.observation.execution_context().unwrap().database_writable, Some(writable));
+        let said = match description.observation.execution_context() {
+            Some(question) => question.database_writable,
+            None => description.observation.local_resource_writable().map(|(_, writable)| writable),
+        };
+        assert_eq!(said, Some(writable));
         assert_eq!(drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await.len(), 2);
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
-        assert_eq!(source.query_count(), MAX_BOXED_QUERIES);
+        assert_eq!(source.query_count(), BOXED_QUERIES);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(trace.close_count(), 1);
         assert_eq!(trace_sql(&trace).iter().filter(|sql| sql.contains("FROM sys.dm_db_task_space_usage")).count(), 1);
     }
-    let (mut ordinary, _) = source(with_native_role(replies(3, 16), Some("READ_ONLY")), &request(), Some(1));
-    assert_eq!(ordinary.describe().await.unwrap_err().code, ErrorCode::Unsupported);
-    assert_eq!(ordinary.query_count(), 3);
-    assert_eq!(ordinary.close().await, SourceShutdown::Quiescent);
 }

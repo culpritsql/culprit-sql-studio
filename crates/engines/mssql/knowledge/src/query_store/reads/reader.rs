@@ -100,7 +100,11 @@ impl<R: SqlServerSession> Reader<R> {
         use crate::resources::log_rates::{CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateRead};
         ConfiguredLogRateRead::from_original(
             context,
-            culprit_model::StateSourceCoverage::observed(CONFIGURED_LOG_RATES_SOURCE.into(), 1, false),
+            culprit_model::StateSourceCoverage::partial(
+                CONFIGURED_LOG_RATES_SOURCE.into(),
+                1,
+                culprit_model::coverage::WhyPartial::UnknownServer,
+            ),
             Some(point),
             true,
         )
@@ -246,7 +250,7 @@ impl<R: SqlServerSession> Reader<R> {
             return Err(self.source_changed());
         }
         let population = match self.membership.original() {
-            Some(catalog) => match catalog.select(self.requested_population.as_ref()) {
+            Some(listed) => match listed.select(self.requested_population.as_ref().or(self.membership.only_group())) {
                 Ok(population) => population,
                 Err(error) => {
                     self.retire(&error);
@@ -377,6 +381,11 @@ impl<R: SqlServerSession> Reader<R> {
         }
         Ok(())
     }
+    /// Whether only the rows of the window can say whose workload this is.
+    fn chooses_by_rows(&self) -> bool {
+        self.membership.relies_on_summaries()
+            || self.requested_population.is_none() && self.membership.needs_rows_to_choose()
+    }
     async fn verify_batch_catalog(&mut self) -> Result<()> {
         let rows = self.read(runtime::LAYOUT, vec![], 1).await?;
         let [row] = rows.as_slice() else { return Err(self.source_changed()) };
@@ -417,11 +426,11 @@ impl<R: SqlServerSession> Reader<R> {
     pub async fn summary(&mut self, window_minutes: u32) -> Result<Vec<PlanSummary>> {
         let native = self.native_layout().await?;
         self.prepare_population_catalog(native).await?;
-        if !self.membership.relies_on_summaries() {
+        if !self.chooses_by_rows() {
             self.runtime_layout().await?;
-        }
-        if self.batch.is_none() && !self.membership.relies_on_summaries() {
-            self.summaries = None;
+            if self.batch.is_none() {
+                self.summaries = None;
+            }
         }
         self.load_summaries(window_minutes).await?;
         let population = self.population().await?;
@@ -523,6 +532,9 @@ impl<R: SqlServerSession> SqlServerSession for Reader<R> {
     }
     fn declared_use(&self) -> culprit_protocol::recipes::ReadUse {
         self.io.declared_use()
+    }
+    fn when_busy(&self) -> culprit_protocol::recipes::WhenBusy {
+        self.io.when_busy()
     }
     fn measured_loads(&mut self, loads: culprit_protocol::read_metrics::ReadLoads) {
         self.io.measured_loads(loads);

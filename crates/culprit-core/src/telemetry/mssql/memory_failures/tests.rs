@@ -4,12 +4,12 @@ use culprit_model::{
     CaptureIdentity, MeasurementScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
     StateSourceCoverage,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::memory_failures::{
     MAX_MEMORY_FAILURE_OBSERVATIONS, MemoryFailureJsonDocument, MemoryFailureJsonQualification, MemoryFailureSnapshot,
     MssqlOutOfMemoryObservation,
 };
 use culprit_mssql::test_support::memory_failures::observation;
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, TelemetryStream};
 use serde_json::json;
 
@@ -179,7 +179,7 @@ fn native_keys_and_declared_source_membership_authenticate_embedded_memory_failu
 
     let substitute = "embedding-native-memory-source";
     row.source = substitute.into();
-    assert!(row.is_valid(), "source names are not native fact semantics");
+    assert!(!row.is_valid(), "the row is from the source that its read declares, and from no other one");
     let record = TelemetryRecord::Operational(row);
     assert!(
         ExportedRecord::new_in(&declared, &capture, record.clone(), engine).is_err(),

@@ -17,8 +17,8 @@ async fn native_hyperscale_roles_keep_parent_edges_nulls_and_remote_local_databa
     for role in [0, 1, 2, 3, 255] {
         let mut reader = FakeRead::new(replies(vec![topology(role)]));
         let (part, witness) = read(&mut reader, &owner, 64).await.unwrap();
-        let Part::Observed { facts, complete, limited, .. } = part else { panic!() };
-        assert!(!complete && !limited);
+        let Part::Observed { facts, why_partial, limited, .. } = part else { panic!() };
+        assert_eq!((why_partial, limited), (Some(WhyPartial::OneReplica), false));
         assert_eq!(facts.len(), 1);
         let OwnedSample::Hyperscale(point) = &facts[0] else { panic!() };
         assert_eq!(point.replica_role, Some(role));
@@ -53,8 +53,8 @@ async fn native_nulls_are_unknown_and_one_qualified_placeholder_is_partial_not_h
     let nulls = replace(&topology(0), &fields.map(|key| (key, Val::Null)));
     let mut reader = FakeRead::new(replies(vec![nulls]));
     let (part, _) = read(&mut reader, &owner, 64).await.unwrap();
-    let Part::Observed { facts, complete, .. } = part else { panic!() };
-    assert!(!complete);
+    let Part::Observed { facts, why_partial, .. } = part else { panic!() };
+    assert_eq!(why_partial, Some(WhyPartial::OneReplica));
     let OwnedSample::Hyperscale(point) = &facts[0] else { panic!() };
     assert_eq!(point.replica_role, None);
     assert_eq!(point.is_local, None);
@@ -147,13 +147,20 @@ async fn bounded_topology_uses_one_lookahead_and_keeps_a_row_limit_without_compl
         .collect();
     let mut reader = FakeRead::new(replies(rows));
     let (part, _) = read(&mut reader, &owner, 1000).await.unwrap();
-    let Part::Observed { facts, limited, complete, .. } = part else { panic!() };
+    let Part::Observed { facts, limited, why_partial, .. } = part else { panic!() };
     assert_eq!(facts.len(), 64);
     assert!(limited);
-    assert!(!complete);
+    assert_eq!(why_partial, Some(WhyPartial::OneReplica));
     assert_eq!(reader.calls[1].limit, 65);
     let (_, coverage) = crate::replication::reads::selection::SelectedRead {
-        parts: vec![Part::Observed { selection: Selection::Hyperscale, facts, unread: vec![], limited, complete }],
+        parts: vec![Part::Observed {
+            selection: Selection::Hyperscale,
+            facts,
+            unread: vec![],
+            hidden: None,
+            limited,
+            why_partial,
+        }],
     }
     .into_records(true, None);
     assert_eq!(coverage[0].records, 64);

@@ -184,14 +184,26 @@ impl<R: SnapshotIo> NativePagedCapture for PostgresSnapshotReader<R> {
             return Err(native::invalid());
         };
         loop {
-            let batch = self.io.next_batch().await?;
-            self.check_profile()?;
-            let mut rows = observation.decode(&batch.rows, batch.complete)?;
+            let answer = self.io.next_batch().await;
             let took = Took { statement: self.began.elapsed(), read: self.io.elapsed() };
-            let next = if batch.complete { observation.next_statement(took) } else { None };
-            let complete = batch.complete && next.is_none();
+            let (mut rows, next, ended) = match answer {
+                Ok(batch) => {
+                    self.check_profile()?;
+                    let rows = observation.decode(&batch.rows, batch.complete)?;
+                    let next = if batch.complete { observation.next_statement(took) } else { None };
+                    (rows, next, batch.complete)
+                }
+                Err(error) => match observation.after_refusal(&error, took) {
+                    Some(next) => (Vec::new(), next, true),
+                    None => return Err(error),
+                },
+            };
+            let complete = ended && next.is_none();
             if let Some(next) = next {
                 self.send(next).await?;
+            }
+            if complete {
+                rows.extend(observation.rest()?);
             }
             if complete && let Some(seen) = &self.seen {
                 rows.extend(observation.known_statements(seen.as_ref()).await);
@@ -214,8 +226,8 @@ impl<R: SnapshotIo> NativePagedCapture for PostgresSnapshotReader<R> {
         let result = observation.recheck(&mut self.io, metadata).await?;
         self.check_profile()?;
         if let Some(guard) = &self.profile {
-            let context = result.execution.as_deref().ok_or_else(|| CollectionStop::SourceChanged.error())?;
-            guard.verify_final(context, self.io.connection_generation())?;
+            let context = observation.completed_by(&result).ok_or_else(|| CollectionStop::SourceChanged.error())?;
+            guard.verify_final(&context, self.io.connection_generation())?;
         }
         // Until a read is complete, the next one compares itself with the one before.
         if result.unchanged

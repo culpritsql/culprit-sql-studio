@@ -6,7 +6,6 @@ use culprit_protocol::redact::FactShareDisposition;
 
 use crate::facts::MysqlFact;
 use crate::facts::rows::OwnRow;
-use crate::native_failures::error_log::MysqlErrorLogSnapshot;
 use crate::reads::sources::SESSION_MEMORY;
 use crate::session_memory::SessionMemorySnapshot;
 
@@ -27,6 +26,9 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             | Self::MysqlGroupReplication(_)
             | Self::MariadbGalera(_)
             | Self::GroupMemberLog(_)
+            | Self::ReplicaWriters(_)
+            | Self::ConflictLosers(_)
+            | Self::ThreadGroupSession(_)
             | Self::SessionMemory(_)
             | Self::CurrentRequestWork(_)
             | Self::MysqlEventsScope { .. }
@@ -51,7 +53,7 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             }
             Self::ErrorLog(evidence) => {
                 hide_secrets([&mut evidence.source]);
-                redact_error_log(evidence);
+                evidence.redact_for_sharing();
             }
             Self::SessionMemorySnapshot(evidence) => {
                 if !redact_session_memory(evidence) {
@@ -70,6 +72,9 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             | Self::MysqlGroupReplication(_)
             | Self::MariadbGalera(_)
             | Self::GroupMemberLog(_)
+            | Self::ReplicaWriters(_)
+            | Self::ConflictLosers(_)
+            | Self::ThreadGroupSession(_)
             | Self::SessionMemory(_)
             | Self::CurrentRequestWork(_)
             | Self::MysqlEventsScope { .. }
@@ -105,18 +110,12 @@ fn redact_session_memory(evidence: &mut SessionMemorySnapshot) -> bool {
     evidence.is_valid()
 }
 
-pub fn redact_error_log(evidence: &mut MysqlErrorLogSnapshot) {
-    evidence.redact_for_sharing();
-    if let Some(resource) = &mut evidence.resource {
-        redact_resource_identity(resource);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 
     use super::*;
+    use crate::native_failures::error_log::MysqlErrorLogSnapshot;
 
     #[test]
     fn shared_error_logs_and_session_memory_name_the_server_they_come_from() {
@@ -142,7 +141,7 @@ mod tests {
             observations: Vec::new(),
         };
         let named = session_memory.resource.clone();
-        redact_error_log(&mut error_log);
+        error_log.redact_for_sharing();
         assert!(redact_session_memory(&mut session_memory));
         assert_eq!(error_log.resource.as_ref(), Some(&named));
         assert_eq!(session_memory.resource, named);

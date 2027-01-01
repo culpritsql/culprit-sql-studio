@@ -95,6 +95,7 @@ pub fn pool_settings_evidence(case: PoolSettingsCase) -> (CollectionDescription,
                         .qualified("physical_database_guid", "22222222-2222-2222-2222-222222222222"),
                     member_observed_at: "2026-11-01T00:00:00Z".into(),
                     database_writable: true,
+                    partition: culprit_protocol::SourcePartition::Target,
                     point: available
                         .then(|| MssqlPoolSettingsPoint { database_id: 7, observed_at: "2026-11-01T00:00:02Z".into() }),
                 }),

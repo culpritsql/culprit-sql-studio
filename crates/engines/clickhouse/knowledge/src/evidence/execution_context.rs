@@ -1,5 +1,6 @@
 use super::*;
-use culprit_check_kit::incident_limit::Extent;
+use culprit_check_kit::{incident_limit::Extent, work_comparison::WorkOfRuns};
+use culprit_protocol::derived_diagnosis::responsibility::StatementPart;
 use std::time::Duration;
 
 pub const CLICKHOUSE_SLOW_VIEW_MS: u64 = 1000;
@@ -31,8 +32,15 @@ pub struct ClickHouseViewEvent {
     pub exception_code: i32,
     pub read_rows: u64,
     pub written_rows: u64,
+    /// The processor time of the view alone. The log leaves out what nobody counted.
+    pub cpu_us: Option<u64>,
 }
 impl ClickHouseViewEvent {
+    /// Whether it computed for at least half of its time. Otherwise it waited, and the log doesn't say for what.
+    pub(super) fn did_the_work(&self) -> bool {
+        self.cpu_us.is_some_and(|cpu| cpu / 1_000 >= self.view_duration_ms / 2)
+    }
+
     pub(super) fn is_valid(&self) -> bool {
         self.ended_us > 0
             && valid_key(&self.view_name)
@@ -148,6 +156,9 @@ pub struct ClickHouseDistributedRegression {
     pub recent_runs: u64,
     pub earlier_ms: u64,
     pub recent_ms: u64,
+    /// What all servers of the query read for these runs. Each of them tells the one that asked.
+    pub earlier_rows: u64,
+    pub recent_rows: u64,
     pub example: (String, i64, i64),
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -171,6 +182,23 @@ impl ClickHouseDistributedRegression {
         let window = self.window().max(CLICKHOUSE_RECENT_WINDOW).to_std().unwrap_or_default();
         Extent::more_in_an_hour(more, window)
     }
+    /// Whether the later runs took longer because each read more rows. The log of the server that asked has no processor
+    /// time of the others, and doesn't say which of them was slow.
+    pub(super) fn part_of_the_query(&self) -> Option<StatementPart> {
+        let work = |runs: u64, ms: u64, rows: u64| WorkOfRuns {
+            runs: runs as f64,
+            elapsed_ms: ms as f64,
+            locks_ms: None,
+            cpu_ms: None,
+            rows_read: Some(rows as f64),
+            spills: None,
+        };
+        let [from, until] = [self.boundary_us, self.until_us].map(DateTime::from_timestamp_micros);
+        let slow = ObservationBounds::new(&from?.to_rfc3339(), &until?.to_rfc3339())?;
+        let usual = work(self.earlier_runs, self.earlier_ms, self.earlier_rows);
+        work(self.recent_runs, self.recent_ms, self.recent_rows).why_slower(&usual, slow)
+    }
+
     /// How long each of the two windows is.
     pub(super) fn window(&self) -> TimeDelta {
         TimeDelta::microseconds(self.until_us.saturating_sub(self.boundary_us))

@@ -162,8 +162,8 @@ impl Probe {
 
     /// Whether the login has the right that `source` needs, before anybody asks for the source itself.
     fn may_read(&self, source: &Source) -> bool {
-        let needs_no_server = [rights::DATABASE_STATE, rights::OBJECT_STATE].contains(&source.needs)
-            || self.is_azure_sql_database() && source.needs == rights::STATE;
+        let needs_no_server = [rights::DATABASE_STATE.named, rights::OBJECT_STATE.named].contains(&source.needs)
+            || self.is_azure_sql_database() && source.needs == rights::STATE.named;
         if needs_no_server { self.can_read_dmvs() } else { self.can_view_server_state == Some(true) }
     }
 
@@ -422,7 +422,7 @@ mod tests {
         let mut native = FakeRead::new(vec![Ok(vec![])]);
         assert!(reads::run(&mut native).await.is_err());
         let sql = &native.calls[0].sql;
-        for right in rights::SERVER_STATE.iter().chain(rights::DATABASE_STATE) {
+        for right in rights::SERVER_STATE.named.iter().chain(rights::DATABASE_STATE.named) {
             assert!(sql.contains(right.right), "{right}");
         }
     }

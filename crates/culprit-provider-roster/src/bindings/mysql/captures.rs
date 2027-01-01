@@ -33,9 +33,13 @@ use culprit_mysql_knowledge::{
 use culprit_mysql_knowledge::{
     capture_dataset::MysqlCaptureDataset as MysqlDataset, jobs::SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE,
 };
-use culprit_protocol::{PageBinding, SettingsBinding, SnapshotRecord, SourcePartition, StatementPopulation};
+use culprit_protocol::{
+    PageBinding, SettingsBinding, ShownStatements, SnapshotRecord, SourcePartition, StatementPopulation,
+};
 
 const MEMBER_LOG: SourceReadQuestion = SourceReadQuestion::Mysql(MysqlQuestion::GroupMemberLog);
+const CONFLICT_LOSERS: SourceReadQuestion = SourceReadQuestion::Mysql(MysqlQuestion::ConflictLosers);
+const REPLICA_WRITERS: SourceReadQuestion = SourceReadQuestion::Mysql(MysqlQuestion::ReplicaWriters);
 
 pub fn prepare_mysql_capture(request: &CollectionRequest) -> Result<(CaptureSelection, CollectionRequest)> {
     request.validate()?;
@@ -67,6 +71,8 @@ fn mysql_read_selector(kind: ReadKind) -> culprit_core::telemetry::RecipeSelecto
         ReadKind::Blocking => RecipeSelector::Focused(FocusedRecipeKind::Blocking),
         ReadKind::MetadataLocks => SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext).selector(),
         ReadKind::GroupMemberLog => MEMBER_LOG.selector(),
+        ReadKind::ReplicaWriters => REPLICA_WRITERS.selector(),
+        ReadKind::ConflictLosers => CONFLICT_LOSERS.selector(),
         ReadKind::CurrentRequestWork => RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
         ReadKind::Activity
         | ReadKind::DeadlockHistory
@@ -83,14 +89,6 @@ pub fn mysql_read_catalog(
     signature: impl Fn(&ReadDeclaration) -> Result<String>,
 ) -> Vec<culprit_core::telemetry::RecipeDescriptor> {
     DECLARED.iter().map(|declaration| declaration.descriptor(mysql_read_selector, &component, &signature)).collect()
-}
-
-pub fn mysql_profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelector> {
-    DECLARED
-        .iter()
-        .filter(|declaration| declaration.is_profiled_baseline())
-        .map(|declaration| mysql_read_selector(declaration.kind))
-        .collect()
 }
 
 pub fn admit_mysql_profile_declaration<G>(
@@ -218,6 +216,14 @@ fn bind_mysql_snapshot_row(
             StatementPopulation::KEY,
             ObservationBody::StatementPopulation(all),
         ))),
+        MysqlSnapshotRow::ShownStatements(digests) => Ok(TelemetryRecord::Operational(Observation::sample(
+            source,
+            ShownStatements::KEY,
+            ObservationBody::ShownStatements(Box::new(culprit_mysql_knowledge::digest_history::shown(
+                digests,
+                description,
+            )?)),
+        ))),
         MysqlSnapshotRow::StatementDefinition(row) => {
             Ok(TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
                 source.into(),
@@ -294,7 +300,8 @@ fn bind_mysql_blocking(read: BlockingCapture, request: &CollectionRequest) -> Re
     let result = read.receipt(focus.clone(), selected.chain);
     let culprit_protocol::activity::ActivityFrame { context, snapshot, rows } = read.frame;
     if request.budget.max_snapshot_rows != read.closure.max_participants
-        || snapshot.epoch.as_deref() != Some(focus.epoch.as_str())
+        || focus.epoch.is_none()
+        || snapshot.epoch != focus.epoch
     {
         return Err(CollectionStop::SourceChanged.error());
     }
@@ -323,8 +330,8 @@ fn bind_mysql_blocking(read: BlockingCapture, request: &CollectionRequest) -> Re
 pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) -> Result<FrozenObservation> {
     match capture {
         FrozenCapture::Blocking(frame) => bind_mysql_blocking(*frame, request),
-        FrozenCapture::ErrorLog { snapshot, complete_scope } => {
-            let header = InstanceHeader::error_log(&request.subject, &snapshot, complete_scope)?;
+        FrozenCapture::ErrorLog { snapshot, process_epoch, complete_scope } => {
+            let header = InstanceHeader::error_log(&request.subject, &snapshot, process_epoch, complete_scope)?;
             let rows = snapshot.observations.into_iter().map(|row| MysqlFact::MysqlErrorLog(Box::new(row)));
             bind_instance_rows(header, None, rows)
         }
@@ -344,17 +351,32 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
             let rows = points.into_iter().map(|point| MysqlFact::MysqlGroupReplication(Box::new(point)));
             bind_instance_rows(header, Some(scope), rows)
         }
-        FrozenCapture::ThreadPool { owner, groups, coverage } => {
-            let header = InstanceHeader::thread_pool(&request.subject, owner, &groups, coverage)?;
+        FrozenCapture::ThreadPool { owner, groups, coverage, running } => {
+            let header = InstanceHeader::thread_pool(&request.subject, owner, &groups, coverage, running.as_deref())?;
             let description = instance_description(header, None);
-            let records = groups.into_iter().map(bind_thread_group).collect::<Result<_>>()?;
+            let sessions = running.map(|read| read.sessions).unwrap_or_default().into_iter();
+            let sessions = sessions.map(|row| instance_record(MysqlFact::ThreadGroupSession(Box::new(row))));
+            let records = groups.into_iter().map(bind_thread_group).chain(sessions).collect::<Result<_>>()?;
             Ok(FrozenObservation { description, records })
         }
         FrozenCapture::MemberLog { owner, log, coverage } => {
             let context = owner.context();
-            let focus = request.selection.captured_read(&context)?;
+            let focus = request.selection.captured_read(&context, None)?;
             let description = culprit_core::adapter_capture::read_description(focus, MEMBER_LOG, context, coverage)?;
             Ok(FrozenObservation { description, records: vec![instance_record(MysqlFact::GroupMemberLog(log))?] })
+        }
+        FrozenCapture::ConflictLosers { owner, found, coverage } => {
+            let context = owner.context();
+            let focus = request.selection.captured_read(&context, None)?;
+            let asked = culprit_core::adapter_capture::read_description;
+            let description = asked(focus, CONFLICT_LOSERS, context, coverage)?;
+            Ok(FrozenObservation { description, records: vec![instance_record(MysqlFact::ConflictLosers(found))?] })
+        }
+        FrozenCapture::ReplicaWriters { execution, found, coverage } => {
+            let focus = request.selection.captured_read(&execution, None)?;
+            let asked = culprit_core::adapter_capture::read_description;
+            let description = asked(focus, REPLICA_WRITERS, execution, coverage)?;
+            Ok(FrozenObservation { description, records: vec![instance_record(MysqlFact::ReplicaWriters(found))?] })
         }
         FrozenCapture::ScheduledEvents(acquisition) => {
             let bound = bind_event_acquisition(*acquisition)?;
@@ -459,7 +481,11 @@ fn instance_record(fact: FactIn<Observation>) -> Result<TelemetryRecord> {
 }
 
 #[cfg(test)]
+pub(crate) mod conflict_losers_tests;
+#[cfg(test)]
 pub(crate) mod member_log_tests;
+#[cfg(test)]
+pub(crate) mod replica_writers_tests;
 #[cfg(test)]
 pub(crate) mod replication_tests;
 #[cfg(test)]

@@ -2,11 +2,11 @@
 use crate::probe as declared;
 use crate::reads::session::Value;
 use crate::{
-    reads::session::{query_one, query_with},
+    reads::session::query_one,
     reads::variables as vars,
     reads::{Flavor, session::Target, sources},
 };
-use culprit_model::{Error, Result, Source, error::DatabaseCode};
+use culprit_model::{Error, ErrorCode, Result, Source, error::DatabaseCode};
 
 pub use declared::{Probe, resolved_database};
 
@@ -18,14 +18,18 @@ pub async fn probe(conn: &mut impl crate::reads::session::QueryRead, target: Tar
         .pop()
         .ok_or_else(declared::no_server_information_error)?;
     let database = resolved_database(&row, requested)?;
-    let size =
-        query_with(conn, declared::DATABASE_SIZE_SQL, vec![Value::from(database.as_str())]).await?.into_iter().next();
+    let version = row.string("version");
+    let flavor = Flavor::of_version(&version);
+    let size = |held| declared::database_size_query(flavor, &version, held);
+    let size = match super::catalog::numbers_of_tables(conn, &database, (flavor, &version), size).await {
+        // The list of the tables says why, and which ones a change holds.
+        Err(error) if error.code == ErrorCode::Timeout => None,
+        rows => rows?.into_iter().next(),
+    };
     let mut unread = Vec::new();
     let started = started_at(conn).await;
     let started_at = or_gap(&mut unread, sources::SERVER_START, started);
-    let version = row.string("version");
     let comment = row.string("comment");
-    let flavor = Flavor::of_version(&version);
     let aurora = is_aurora(conn, target.host, flavor).await;
     let platform =
         declared::detect_platform(target.host, &row.string("basedir"), &comment, aurora.as_ref().ok().copied());
@@ -39,7 +43,7 @@ pub async fn probe(conn: &mut impl crate::reads::session::QueryRead, target: Tar
     };
     let userstat = userstat.map(|row| row.flag("userstat"));
     // innodb_read_only (Aurora's readers) is read on its own: a server without it must not fail the probe.
-    let innodb_read_only = if row.flag("read_only") {
+    let innodb_read_only = if crate::instance::refuses_writes(&row, "read_only").unwrap_or(false) {
         Ok(true)
     } else {
         if_offered(query_one(conn, declared::INNODB_READ_ONLY_SQL).await)
@@ -108,6 +112,7 @@ pub fn fixture(flavor: Flavor, performance_schema: bool) -> Probe {
         version: "10.11.6-MariaDB".into(),
         comment: String::new(),
         database: "shop".into(),
+        spelling: crate::names::Spelling::Stored,
         size_bytes: None,
         started_at: None,
         now: "2026-10-11T12:00:00Z".into(),
@@ -138,6 +143,7 @@ mod tests {
     fn server(version: &str, flags: &[(&'static str, u64)]) -> Result<Vec<Rec>> {
         let mut values = vec![
             ("database_name", Value::from("shop")),
+            ("names_case", Value::from(0u64)),
             ("version", Value::from(version)),
             ("now", Value::from("2026-03-04T12:00:00Z")),
             ("basedir", Value::from("/rdsdbbin/mysql/")),
@@ -203,6 +209,22 @@ mod tests {
         assert!(!no_clock.read_only.unwrap());
     }
 
+    /// Many tables, or one that somebody holds, cost the report the size of the database. Anything else says that the server
+    /// can't be read.
+    #[test]
+    fn a_database_whose_size_took_too_long_is_read_without_it() {
+        let after_the_size = |size: Result<Vec<Rec>>| {
+            let rest = [uptime(), started(), native(1305), flag("v", 0)];
+            let mut read = Read::with([server(MYSQL, &[]), size].into_iter().chain(rest).collect());
+            complete(probe(&mut read, Target { host: HOST, port: 3306, database: Some("shop") }))
+        };
+        assert_eq!(after_the_size(flag("size", 4_096)).unwrap().size_bytes, Some(4_096.0));
+        let slow = after_the_size(Err(Error::new(ErrorCode::Timeout, "too long"))).unwrap();
+        assert_eq!((slow.size_bytes, slow.database.as_str()), (None, "shop"));
+        let lost = after_the_size(Err(Error::new(ErrorCode::ConnectionFailed, "lost")));
+        assert_eq!(lost.err().map(|error| error.code), Some(ErrorCode::ConnectionFailed));
+    }
+
     #[test]
     fn what_a_server_does_not_have_is_an_answer() {
         for code in [1046, 1305, 1370] {
@@ -222,6 +244,9 @@ mod tests {
         let probe = probed(azure, server(MYSQL, &[("read_only", 1)]), vec![uptime(), started()]);
         assert_eq!(probe.platform, Some(Platform::AzureDatabase));
         assert!(probe.read_only.unwrap());
+        let says_a_word = server(MARIADB, &[("ps", 1)]).unwrap()[0].with_fields(&[("read_only", "NO_LOCK".into())]);
+        let probe = probed(HOST, Ok(vec![says_a_word]), vec![uptime(), started()]);
+        assert!(probe.read_only.unwrap(), "MariaDB 12");
         let instrumented = probed(HOST, server(MARIADB, &[("ps", 1)]), vec![uptime(), started(), flag("v", 0)]);
         assert_eq!(instrumented.userstat, None);
         assert!(instrumented.unread.is_empty());

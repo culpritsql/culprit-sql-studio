@@ -1,6 +1,7 @@
 //! Current native change-feed history caches, distinct from CDC and from a complete delivery/event feed.
 use super::change_capture::{local_time, lsn};
-use culprit_model::Counter;
+use crate::reads::{ReadRow, Shared, Texts};
+use culprit_model::{Counter, MeasurementScope};
 use culprit_model::{Result, time::ObservationBounds};
 use culprit_protocol::{CollectionStop, NativeReadContext};
 use serde::{Deserialize, Serialize};
@@ -185,6 +186,17 @@ pub struct MssqlChangeFeedObservation {
     pub reset: culprit_model::ResetMarker,
     pub data: MssqlChangeFeedData,
 }
+impl ReadRow for MssqlChangeFeedObservation {
+    const TEXTS: Texts<Self> = Texts::None;
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
+    fn key(&self) -> Result<String> {
+        self.key()
+    }
+    fn is_valid(&self) -> bool {
+        self.is_valid()
+    }
+}
 impl MssqlChangeFeedObservation {
     fn validate_admission(
         &self,
@@ -206,7 +218,7 @@ impl MssqlChangeFeedObservation {
             .ok_or_else(|| culprit_model::locate_error!(invalid()))
     }
     pub fn is_valid(&self) -> bool {
-        super::qualified_local_database(&self.context)
+        super::is_of_one_database(&self.context)
             && (1..=i16::MAX as u32).contains(&self.database_id)
             && ObservationBounds::new(&self.context.observed_from, &self.context.observed_until)
                 .is_some_and(|bounds| bounds.contains(&self.observed_at))

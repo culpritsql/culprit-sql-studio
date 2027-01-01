@@ -6,10 +6,10 @@ use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::SnapshotInput;
 use culprit_mssql::request_work::page_waits::{PageWaitRequestState, PageWaitResolution};
 
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 use super::{
-    runtime::Runtime,
+    runtime::{Runtime, sibling_read},
     support::{Harness, capture_frame},
 };
 use crate::collector::diagnostics::analyze_pending;
@@ -24,10 +24,11 @@ use crate::collector::fleet::scheduler::Outcome;
 use crate::collector::outbox::DiagnosticInputState;
 use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::*;
-use culprit_model::{CaptureIdentity, coverage::StateSourceCoverage};
+use culprit_model::{CaptureIdentity, MeasurementScope, coverage::StateSourceCoverage, error_detail::CollectionStop};
 use culprit_protocol::{
-    CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticAnalysisStatus, DiagnosticLifecycle,
-    SourcePartition, SourceWorkState, collector_fleet::DiagnosticAnalysisIssue,
+    ActivityPopulation, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticAnalysisStatus,
+    DiagnosticLifecycle, FleetWork, SourcePartition, SourceWorkState,
+    collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
 use std::{path::Path, sync::atomic::Ordering, time::Duration};
 use tokio::time::Instant;
@@ -310,6 +311,61 @@ async fn different_shared_instance_epoch_source_or_old_observation_cannot_borrow
         assert_not_enrolled(&mut runtime).await;
         assert_eq!(runtime.fixture.backend.verified.load(Ordering::SeqCst), 0);
     }
+}
+
+/// The poll comes every minute, and the operational read that finds the way to a server comes every five. If a poll ended
+/// that way, each question would wait for the next operational read, and by then most waits are over.
+#[tokio::test]
+async fn a_poll_of_the_same_server_keeps_the_way_that_the_operational_read_found() {
+    use CollectionStatus::{Complete, Incomplete};
+    let mut runtime = shared_runtime().await;
+    let target = runtime.fixture.inventory.targets[0].id.clone();
+    let binding = runtime.investigations.bindings.get(&target).unwrap();
+    let (source, revision) = (binding.source.clone(), binding.revision.clone());
+    let owner = binding.shared_owner.clone().unwrap();
+    let mut poll = runtime.fixture.backend.activity.source.clone();
+    (poll.target, poll.partition) = (source.target.clone(), source.partition.clone());
+    let SourceObservation::Activity { snapshot, .. } = &mut poll.observation else { panic!("an activity poll") };
+    snapshot.epoch = source.partition.native_epoch().map(str::to_owned);
+    (snapshot.scope, snapshot.database_writable) = (MeasurementScope::Server, None);
+    snapshot.population = ActivityPopulation::UserSessionsCurrentRequestsAndBlockers;
+    snapshot.observed_from = "2020-01-01T12:01:00.100Z".into();
+    snapshot.at = "2020-01-01T12:01:00.200Z".into();
+    snapshot.observed_until = "2020-01-01T12:01:00.300Z".into();
+    let mut restarted = poll.clone();
+    let SourcePartition::InstanceLocal { epoch, .. } = &mut restarted.partition else { panic!() };
+    *epoch = Some("another-start".into());
+    let SourceObservation::Activity { snapshot, .. } = &mut restarted.observation else { panic!() };
+    snapshot.epoch = Some("another-start".into());
+    let mut elsewhere = poll.clone();
+    let CollectionTarget::Shared(member) = &mut elsewhere.target else { panic!() };
+    member.native.id = "another-native-instance".into();
+    let moved = Some(member.clone());
+    let SourcePartition::InstanceLocal { member, .. } = &mut elsewhere.partition else { panic!() };
+    *member = moved;
+    let at_its_limit = Incomplete(CollectionStop::RowLimit);
+    let mut wrong = Vec::new();
+    for (case, status, found, stays) in [
+        ("the same server", Complete, Some(&poll), true),
+        ("the same server, with more sessions than the poll takes", at_its_limit.clone(), Some(&poll), true),
+        ("after another start", Complete, Some(&restarted), false),
+        ("after another start, with too many sessions", at_its_limit.clone(), Some(&restarted), false),
+        ("another server", Complete, Some(&elsewhere), false),
+        ("another server, with too many sessions", at_its_limit, Some(&elsewhere), false),
+        ("nobody knows which server", Complete, None, false),
+    ] {
+        assert!(found.is_none_or(|found| found.source_read_context().is_ok()), "{case}");
+        runtime.investigations.bindings.observe_shared(&target, &source, owner.clone(), &revision).unwrap();
+        let activity = ScheduledCollection::Activity { policy: ActivityPolicy::default() };
+        let (job, mut result) = sibling_read(&runtime, activity, FleetWork::Capture, status);
+        result.source = found.cloned();
+        let outbox = &mut runtime.fixture.outbox;
+        runtime.investigations.completed_baseline(&job, &result, Some(&revision), outbox).await.unwrap();
+        if runtime.investigations.bindings.get(&target).is_some() != stays {
+            wrong.push((case, stays));
+        }
+    }
+    assert!(wrong.is_empty(), "the way has to stay where the last value is true: {wrong:#?}");
 }
 
 #[tokio::test]

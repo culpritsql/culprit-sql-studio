@@ -75,7 +75,27 @@ impl JsonField {
         optional_text(row, self.column())?.map(MemoryFailureJsonDocument::from_raw).transpose()
     }
 }
+/// Without an order, because the server keeps none and a sort asks for memory.
 pub fn history_sql() -> String {
+    history("")
+}
+
+/// The same between two times.
+pub fn history_between_sql() -> String {
+    history(&format!(
+        "\n        WHERE {EVENT_TIME}>=CONVERT(datetime,@P2,126) AND {EVENT_TIME}<=CONVERT(datetime,@P3,126)"
+    ))
+}
+
+/// Only when they were.
+pub fn event_times_sql() -> String {
+    format!(
+        "SELECT TOP (@P1) /* culprit */ CONVERT(varchar(23),{EVENT_TIME},126) AS {EVENT_TIME}
+        FROM {NATIVE_OBJECT} OPTION(MAXDOP 1)"
+    )
+}
+
+fn history(between: &str) -> String {
     let columns = MemoryField::ALL
         .into_iter()
         .map(MemoryField::column)
@@ -87,8 +107,13 @@ pub fn history_sql() -> String {
     format!(
         "SELECT TOP (@P1) /* culprit */ CONVERT(varchar(23),{EVENT_TIME},126) AS {EVENT_TIME},
         {CAUSE},{CAUSE_DESCRIPTION},{FACTOR},{FACTOR_DESCRIPTION},{columns}
-        FROM {NATIVE_OBJECT} OPTION(MAXDOP 1)"
+        FROM {NATIVE_OBJECT}{between} OPTION(MAXDOP 1)"
     )
+}
+
+/// When the event was, on the server's clock.
+pub fn event_time(row: &NativeRow) -> Result<String> {
+    text(row, EVENT_TIME)
 }
 
 pub fn qualify_read_error(error: Error) -> Error {

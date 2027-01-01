@@ -31,6 +31,7 @@ pub(in crate::ledger) fn ranked(from: &str, until: &str, omitted: Option<Omitted
     let member = |id: &str, work| FamilyMember {
         query: NativeQueryIdentity { query_id: id.into(), qualifiers: BTreeMap::new() },
         object: None,
+        object_lookup: None,
         plans: vec![],
         periods: vec![period(from, until, work)],
     };
@@ -68,7 +69,7 @@ pub(in crate::ledger) fn page(ranked: &RankedStatements) -> Option<HourPage> {
 }
 
 fn page_with(ranked: &RankedStatements, query_ids: QueryIdGeneration, input: &[u8]) -> Option<HourPage> {
-    page_of(read(query_ids, input), ranked).unwrap()
+    page_of(read(query_ids, input), ranked, None).unwrap()
 }
 
 fn read(query_ids: QueryIdGeneration, input: &[u8]) -> ReadInterval {
@@ -149,7 +150,7 @@ fn an_hour_that_may_have_begun_late_isnt_whole() {
     let ranked = ranked(FROM, UNTIL, None);
     let recording = IntervalRecording::MaybePartly { because: PartlyRecorded::NothingOlder };
     let late = ReadInterval { recording, ..read(QueryIdGeneration::InTarget, b"read") };
-    let late = page_of(late, &ranked).unwrap().unwrap();
+    let late = page_of(late, &ranked, None).unwrap().unwrap();
     let whole = page(&ranked).unwrap();
     assert!(whole.is_whole() && !late.is_whole() && late.covered.is_whole());
     assert_eq!((&late.entries, &late.measured), (&whole.entries, &whole.measured), "what it has did run");

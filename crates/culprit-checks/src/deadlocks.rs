@@ -16,14 +16,14 @@ use culprit_model::finding::{
     Actionability, Category, Confidence, DashboardSignalSlot, FindingFacts, StatementQuote, Subject, SubjectKind,
 };
 use culprit_model::format::friendly_date;
-use culprit_model::i18n::{CatalogKey, Message};
+use culprit_model::i18n::{CatalogKey, Message, MessageValue};
 use culprit_model::plan::deadlock::{
     Deadlock, DeadlockGroup, DeadlockPattern, DeadlockProcess, DeadlockReport, RepeatedDeadlock,
 };
 use culprit_model::time::RATE_MIN_HOURS;
 use culprit_model::{
     CheckWords, Digest, Fix, LocalizedText, MetricKey, Profile, Result, Severity, Unit, UtcInstant, catalog_key,
-    format, t,
+    format, message, t,
 };
 
 /// What the deadlock report establishes about this database, or about the databases of a server.
@@ -473,15 +473,17 @@ fn counted_words(c: &Counted<'_>, taken_at: &str, check_words: &CheckWords) -> W
 /// (orders-api)". A login or an application alone is a session of it, never a bare name a reader takes for a table or
 /// a person. `None` when the report names nothing.
 fn victim_text(victim: &DeadlockProcess) -> Option<String> {
-    let by = victim
-        .application
-        .clone()
-        .map(String::from)
-        .or_else(|| victim.login.as_deref().map(|l| t!("check.deadlocks.victim.login", login = l)));
-    match (victim.session.as_deref(), by) {
-        (Some(session), Some(by)) => Some(t!("check.deadlocks.victim.session_by", session = session, by = by)),
-        (Some(session), None) => Some(t!("check.deadlocks.victim.session", session = session)),
-        (None, Some(by)) => Some(t!("check.deadlocks.victim.by", by = by)),
+    who(victim).map(|who| who.render())
+}
+
+/// The session, and by whom it is. `None` if the server named neither.
+fn who(process: &DeadlockProcess) -> Option<Message> {
+    let login = || process.login.as_deref().map(|login| message!("check.deadlocks.victim.login", login = login).into());
+    let by = process.application.clone().map(|name| MessageValue::Text(name.into())).or_else(login);
+    match (process.session.as_deref(), by) {
+        (Some(session), Some(by)) => Some(message!("check.deadlocks.victim.session_by", session = session, by = by)),
+        (Some(session), None) => Some(message!("check.deadlocks.victim.session", session = session)),
+        (None, Some(by)) => Some(message!("check.deadlocks.victim.by", by = by)),
         (None, None) => None,
     }
 }

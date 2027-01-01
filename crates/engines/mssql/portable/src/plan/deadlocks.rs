@@ -12,10 +12,16 @@ use culprit_model::{
 
 use super::{invalid_data, native_clock::canonical_time};
 use roxmltree::{Document, Node};
+use std::collections::BTreeSet;
 
-/// Every deadlock in `xml`: a saved .xdl (`<deadlock-list>` or `<deadlock>`), a system_health event, or a ring buffer.
+/// Every deadlock report in `xml`: a saved .xdl (`<deadlock-list>` or `<deadlock>`), a system_health event, or a ring buffer.
 pub fn parse_deadlock_xml(xml: &str, source: &str) -> Result<Vec<Deadlock>> {
     parse_with_time(xml, source, None)
+}
+
+/// The deadlocks of one report. SQL Server writes one for all deadlocks that it finds at once.
+pub fn separate(report: Deadlock) -> Vec<Deadlock> {
+    report.separate(classify)
 }
 
 pub fn parse_with_time(xml: &str, source: &str, native_at: Option<&str>) -> Result<Vec<Deadlock>> {
@@ -49,7 +55,7 @@ pub(super) fn parse_pasted(xml: &str, clock: Option<chrono::FixedOffset>) -> Res
             let error = if original { e } else { e.without_position() };
             Error::invalid(message!("provider.mssql.deadlocks.unreadable", error = error.message()))
         })?;
-        deadlock_graphs(&doc, "pasted", None, clock)
+        Ok(deadlock_graphs(&doc, "pasted", None, clock)?.into_iter().flat_map(separate).collect())
     })
 }
 
@@ -169,7 +175,7 @@ const NUMBERS: [&str; 6] = ["id", "spid", "ecid", "xactid", "logused", "waittime
 /// SQL Server writes all of this into the graph itself, so a saved .xdl without its event has the same ID as the event in
 /// the files or the ring buffer. A `waitresource` isn't taken, because it has the hash of a key's values. Only a graph
 /// without any clock needs the time of its event.
-fn identity(node: Node, victims: &[String], at: Option<&str>) -> DeadlockIdentity {
+fn identity(node: Node, victims: &BTreeSet<String>, at: Option<&str>) -> DeadlockIdentity {
     let children = |list: &str| child(node, list).into_iter().flat_map(|list| list.children()).filter(Node::is_element);
     let processes = || children("process-list").filter(|child| child.has_tag_name("process"));
     let numbers = |process: Node| {
@@ -192,11 +198,11 @@ fn identity(node: Node, victims: &[String], at: Option<&str>) -> DeadlockIdentit
 
 /// Decode one supplied graph. Native adapters validate their event clock and position before calling this parser.
 pub fn parse_deadlock_node(node: Node, source: &str, at: Option<String>) -> Option<Deadlock> {
-    let mut victims: Vec<String> = child(node, "victim-list")
+    let mut victims: BTreeSet<String> = child(node, "victim-list")
         .map(|v| v.children().filter(|c| c.has_tag_name("victimProcess")).filter_map(|c| attr(c, "id")).collect())
         .unwrap_or_default();
     if let Some(v) = attr(node, "victim") {
-        victims.push(v);
+        victims.insert(v);
     }
     let processes: Vec<DeadlockProcess> = child(node, "process-list")?
         .children()

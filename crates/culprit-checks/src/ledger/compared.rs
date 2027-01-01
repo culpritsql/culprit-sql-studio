@@ -12,10 +12,13 @@ use super::{
 use crate::{
     query_family::{
         call_pattern::{self, CountedHour},
-        followed::{KnownStatements, follow},
+        followed::{KnownStatements, follow, has_text},
         recorded::TEXT_RULES,
     },
-    work_share,
+    work_share::{
+        self,
+        incident::{HourIncident, ShownBy},
+    },
 };
 use culprit_model::{
     Digest, NativeQueryIdentity, Result, TelemetryInterval, UtcInstant,
@@ -23,7 +26,7 @@ use culprit_model::{
     ledger::{EarlierPages, HourPage, LedgerKey, OlderHours, Reading, UtcHour},
     workload::{
         family::{FamilyMember, FollowedAs, StatementFamily, StatementId},
-        heavy::{FinishedHour, HeavyMeasure, HeavyStatement, HeavyWork, ReadPart},
+        heavy::{FinishedHour, HeavyStatement, ReadPart},
         share::{CallPattern, ComparedStatement, FollowedStatement, RankedStatements},
     },
 };
@@ -72,7 +75,7 @@ pub(crate) fn of_window(intervals: &[RankedStatements]) -> Result<Ledger> {
         // If the source began late in an hour, that's the same for all of them.
         let (query_ids, recording) = (QueryIdGeneration::InTarget, IntervalRecording::Throughout);
         let read = ReadInterval { scope: String::new(), source: String::new(), query_ids, recording, read_at, input };
-        let Some(page) = page_of(read, interval)? else { continue };
+        let Some(page) = page_of(read, interval, None)? else { continue };
         let next = interval.whole.first().and_then(|period| next_page_of(&page, &period.interval));
         for page in [page].into_iter().chain(next) {
             match pages.entry(page.hour) {
@@ -110,7 +113,10 @@ pub fn compare(ranked: &mut RankedStatements, page: &mut HourPage, saved: &Earli
     let older = saved.older.iter().filter(|other| is_same(&other.scope, &other.source) && other.epoch == page.epoch);
     let older: Vec<_> = older.collect();
     let not_listed = ranked.omitted.iter().flat_map(|rest| &rest.same_hash);
-    let read: Vec<_> = ranked.statements.iter().map(|statement| &statement.id).chain(not_listed).collect();
+    // The page also has the largest ones without a text.
+    let in_page = page.statements();
+    let read = ranked.statements.iter().map(|statement| &statement.id).chain(not_listed).chain(in_page.keys());
+    let read: Vec<_> = read.collect::<BTreeSet<_>>().into_iter().collect();
     page.follow(follow(&read, &known_before(&pages, &older)));
     let goes_on = ranked.statements.iter().filter_map(|statement| match page.followed_as(&statement.id) {
         FollowedAs::Statement { id } => Some((statement, id)),
@@ -177,7 +183,8 @@ pub fn compare(ranked: &mut RankedStatements, page: &mut HourPage, saved: &Earli
     let followed = ranked.statements.iter().map(|StatementFamily { id, .. }| (id.clone(), page.followed_as(id)));
     let followed = followed.filter(|(id, followed)| !followed.is(id));
     ranked.followed = followed.map(|(statement, followed)| FollowedStatement { statement, followed }).collect();
-    ranked.contended = Some(contended(&ledger));
+    let is_listed = |id: &StatementId| goes_on.iter().any(|(_, listed)| listed == id);
+    ranked.contended = Some(contended(&ledger, |id| has_text(id) || is_listed(id)));
     ranked.growing = growing(&ledger, goes_on.iter().map(|(statement, id)| (&statement.id, id)));
     Ok(ComparedHour { heavy, finished })
 }
@@ -189,8 +196,8 @@ fn known_before(hours: &[HourPage], older: &[&OlderHours]) -> KnownStatements {
     KnownStatements::of(hours.chain(older.iter().flat_map(|other| other.statements.clone())))
 }
 
-/// Its time and its failures, as far as they were a large part of the ledger's last hour. Each of the two is a trouble of
-/// its own: it starts and ends alone, and other questions are asked about it.
+/// What it had too much of in the ledger's last hour. Each kind of incident is a trouble of its own: it starts and ends
+/// alone, and other questions are asked about it.
 fn heavy_statements(
     ledger: &Ledger,
     statement: &StatementFamily,
@@ -199,18 +206,18 @@ fn heavy_statements(
     so_far: Option<ReadPart>,
 ) -> Vec<HeavyStatement> {
     let Some(start) = hour.start() else { return Vec::new() };
-    let is_failure = |work: &HeavyWork| work.measure == HeavyMeasure::FailedRuns;
-    let (failures, time) = heavy_work(ledger, goes_on_as).into_iter().partition(is_failure);
-    let all = statement.members.iter().map(|member| member.query.clone()).collect();
-    let heavy = [(time, all), (failures, failed_queries(statement))].map(|(work, queries)| HeavyStatement {
+    let heavy = HourIncident::all().map(|kind| HeavyStatement {
         statement: goes_on_as.clone(),
         text_rules: TEXT_RULES,
         hour: start.clone(),
         so_far: so_far.clone(),
-        queries,
-        work,
+        queries: match kind.shown_by {
+            ShownBy::EveryRun => statement.members.iter().map(|member| member.query.clone()).collect(),
+            ShownBy::FailedRuns => failed_queries(statement),
+        },
+        work: heavy_work(ledger, goes_on_as, kind),
     });
-    heavy.into_iter().filter(HeavyStatement::is_valid).collect()
+    heavy.filter(HeavyStatement::is_valid).collect()
 }
 
 /// The queries of which some runs failed in this interval, the one that failed most often first. An earlier part of the

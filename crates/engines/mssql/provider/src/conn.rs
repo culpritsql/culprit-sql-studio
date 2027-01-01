@@ -12,6 +12,7 @@ use culprit_protocol::connection::{
     ConnectionEndpoint, ConnectionSpec, ConnectionTransport, requires_verified_tls, resolve_ca_option,
     resolve_flag_option, resolve_raw_mode, resolve_single_option, transport_error, validate_certificate_options,
 };
+use culprit_protocol::recipes::WhenBusy;
 use culprit_protocol::{
     CollectionStop, ReadConnectionStage, ReadConnectionUse,
     lost_read::{RecordedSession, SessionJournal},
@@ -609,13 +610,17 @@ pub(crate) struct Pool {
     #[cfg(any(test, feature = "native-test-support"))]
     recv_buffer_bytes: Option<u32>,
     config: Config,
-    redirect: RedirectPolicy,
+    pub(crate) redirect: RedirectPolicy,
     transport: Option<Arc<dyn ConnectionTransport>>,
     idle: Mutex<Vec<IdleClient>>,
     uncertain: culprit_read::ReadFence,
     pub(crate) observation: Option<Arc<dyn culprit_read::ReaderObserver<crate::ReaderWork>>>,
     engine: Engine,
     pub(crate) sessions: culprit_read::SessionRecord,
+    /// For the collector's next read. Only the reads of a schedule ask for it.
+    when_busy: Mutex<WhenBusy>,
+    /// The failures of the server that its reads found so far.
+    pub(crate) kept_failures: culprit_mssql_knowledge::native_failures::reads::KeptFailures,
 }
 // The driver's configuration holds the password in plain text.
 culprit_model::never_implements!(Pool: std::fmt::Debug);
@@ -630,6 +635,11 @@ impl Pool {
     pub(crate) fn with_recv_buffer_bytes(mut self, bytes: u32) -> Self {
         self.recv_buffer_bytes = Some(bytes);
         self
+    }
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub(crate) fn turn_off_encryption(&mut self) {
+        self.config.encryption(EncryptionLevel::NotSupported);
     }
 
     #[cfg(any(test, feature = "native-test-support"))]
@@ -662,7 +672,21 @@ impl Pool {
             observation,
             engine,
             sessions: Default::default(),
+            when_busy: Mutex::default(),
+            kept_failures: Default::default(),
         }
+    }
+
+    /// What the next read of the collector does when the server is too busy.
+    pub(crate) fn next_read_when_busy(&self, when_busy: WhenBusy) {
+        *self.when_busy.lock().unwrap_or_else(|poison| poison.into_inner()) = when_busy;
+    }
+    pub(crate) fn when_busy(&self) -> WhenBusy {
+        *self.when_busy.lock().unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    pub(crate) fn asks_for_a_replica(&self) -> bool {
+        self.redirect.read_only_intent
     }
 
     /// From here on, no read starts on a session that this journal doesn't name.
@@ -841,7 +865,9 @@ const DATABASE_UNAVAILABLE: u32 = 40613;
 
 /// The database or its elastic pool has no room for more work, and says so.
 fn is_at_capacity(code: u32) -> bool {
-    matches!(code, 10928 | 10929 | 40501 | 49918 | 49919 | 49920)
+    // 10928 is the limit of a database, and 10936 is that of an elastic pool.
+    // https://learn.microsoft.com/azure/azure-sql/database/troubleshoot-common-errors-issues
+    matches!(code, 10928 | 10929 | 10936 | 40501 | 49918 | 49919 | 49920)
 }
 
 const DATABASE_LOGIN_DENIED: u32 = 4060;
@@ -899,7 +925,7 @@ pub(crate) fn server_error(code: u32, text: String) -> Error {
     }
     if code == DATABASE_ACCESS_DENIED {
         // The login may have every right that a read declares, and still no user in this database.
-        error = error.with_refusal(culprit_model::error::SourceRefusal::missing_right(rights::DATABASE_ACCESS));
+        error = error.with_refusal(culprit_model::error::SourceRefusal::missing_right(rights::DATABASE_ACCESS.named));
     }
     match hint {
         Some(hint) => error.with_hint(hint),

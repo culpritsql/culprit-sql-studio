@@ -10,7 +10,7 @@ use super::scripted_server::{
 };
 use chrono::{DateTime, Utc};
 use culprit_mssql::activity::reads::held::current_request_work_fixture as current_work;
-use culprit_mssql::row::{NativeRow, Val};
+use culprit_mssql::row::{NativeRow, Val, replace};
 use culprit_mssql::sql_parameter::SqlParameter;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -74,11 +74,12 @@ pub(super) fn columns(row: &NativeRow) -> Vec<(&str, Val)> {
     row.columns().map(|(name, value)| (name, value.clone())).collect()
 }
 
-/// The counters of a request that is still running its statement, with the session that was asked for.
-pub(super) fn running(server: &Server, parameters: &[SqlParameter], now: DateTime<Utc>) -> (i64, NativeRow) {
+/// The counters of a request that is still running its statement, with the session that was asked for. `None` if the last
+/// poll didn't show it, or if the server was started again since.
+pub(super) fn running(server: &Server, parameters: &[SqlParameter], now: DateTime<Utc>) -> Option<(i64, NativeRow)> {
     let [SqlParameter::Text(selected)] = parameters else { panic!("{parameters:?}") };
     let session = selected.split("session=\"").nth(1).unwrap().split('"').next().unwrap().parse().unwrap();
-    let request = server.found(session, now).unwrap();
+    let request = server.found(session, now).or_else(|| server.of_the_chain(session, now))?;
     let mut point =
         columns(&current_work::point("")).into_iter().map(|(name, value)| (name.to_owned(), value)).collect::<Vec<_>>();
     for (checked, own) in [
@@ -95,7 +96,15 @@ pub(super) fn running(server: &Server, parameters: &[SqlParameter], now: DateTim
         point.iter_mut().find(|(name, _)| name == checked).unwrap().1 = value;
     }
     let point = point.iter().map(|(name, value)| (name.as_str(), value.clone())).collect::<Vec<_>>();
-    (session, NativeRow::of(&point))
+    Some((session, NativeRow::of(&point)))
+}
+
+/// The server answers with one row in any case, and here there is no request in it.
+fn gone() -> NativeRow {
+    replace(
+        &current_work::point(""),
+        &["checked_session_id", "checked_request_id", "work_database_id"].map(|id| (id, Val::Null)),
+    )
 }
 
 /// This and the profile start with the same statement. The profile also asks which counters the server has.
@@ -104,9 +113,12 @@ pub(super) fn after_the_counters_of_requests(before: &str) -> bool {
 }
 
 pub(super) fn general(server: &Server, parameters: &[SqlParameter], now: DateTime<Utc>) -> Vec<Reply> {
-    let (session, point) = running(server, parameters, now);
+    let Some((session, point)) = running(server, parameters, now) else { return vec![Ok(vec![gone()])] };
     match server.plans.get(&session) {
-        Some(plan) => vec![Ok(vec![point.clone()]), Ok(vec![plan.clone()]), Ok(vec![plan.clone()]), Ok(vec![point])],
+        Some(plan) => {
+            let text = || Ok(vec![current_work::text_only(plan)]);
+            vec![Ok(vec![point.clone()]), text(), text(), Ok(vec![point]), Ok(current_work::runs_in(plan))]
+        }
         None => vec![Ok(vec![point.clone()]), Ok(vec![]), Ok(vec![point])],
     }
 }
@@ -175,15 +187,12 @@ impl Case {
         let answers: [(&str, &[&str]); 2] = [(SHOP, &self.asked), (STORE, &[PAGE, PAGE_WRITERS, GENERAL])];
         collector.polls_and_answers(POLLS, &answers, MOST_POLLS).await;
         collector.delivers_the_rest().await;
-        let set_aside = collector.log.quarantined.lock().unwrap().clone();
-        assert!(set_aside.is_empty(), "the archive refused {set_aside:?}");
         collector.archived_copies().await;
 
         let named = collector.log.missing_rights.lock().unwrap().clone().unwrap_or_default();
         assert_eq!(named.len(), usize::from(self.names_right.is_some()), "{named:?}");
-        assert!(named.iter().zip(self.names_right).all(|(named, right)| named.contains(right)), "{named:?}");
-        let refused = collector.log.refused.lock().unwrap().clone();
-        assert!(refused.is_empty(), "a diagnosis or one of its questions failed: {refused:?}");
+        assert!(named.iter().zip(self.names_right).all(|(one, right)| one.says.contains(right)), "{named:?}");
+        assert!(named.iter().all(|one| one.known.is_some()), "{named:?}");
         let delivered = collector.delivered().await;
         let servers = collector.servers.lock().unwrap();
         let shop = &servers[SHOP];

@@ -20,10 +20,10 @@ use crate::collector::{
 use culprit_auth::{
     BearerTokenProvider, CredentialProfileRegistry, CredentialResolver, DatabaseTokenProvider, PasswordCredential,
 };
-use culprit_collector_host::fleet::enrollment::CATALOG_PERIOD_SECONDS;
 use culprit_evidence::delivery::object_store::provider::RecoveryProvider;
 use culprit_model::{
-    AuthKind, ComponentVersion, EngineId, Error, ErrorCode, Roster, error_detail::CollectionStop, plan::digest,
+    AuthKind, ComponentVersion, EngineId, Error, ErrorCode, Roster, error_detail::CollectionStop, i18n::Message,
+    message, plan::digest,
 };
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
@@ -46,6 +46,7 @@ enum Wrong {
 #[derive(Default)]
 struct Host {
     wrong: BTreeMap<&'static str, Wrong>,
+    only_in_its_log: Option<fn() -> Message>,
     /// The connections whose reads reached this host.
     read: Mutex<Vec<String>>,
 }
@@ -141,6 +142,7 @@ impl SourceProvider for NoProvider {
 struct Declared {
     recipes: Vec<RecipeDescriptor>,
     revision: String,
+    only_in_its_log: Option<fn() -> Message>,
 }
 impl EnrollableSource for Declared {
     fn revision(&self) -> Option<&str> {
@@ -157,6 +159,9 @@ impl EnrollableSource for Declared {
     }
     fn approval(&self, _: &RecipeCostReceipt) -> Result<Option<IssuedQualification>> {
         Ok(None)
+    }
+    fn only_in_its_log(&self) -> Option<Message> {
+        self.only_in_its_log.map(|says| says())
     }
 }
 
@@ -198,7 +203,8 @@ impl SourceHost for Host {
     }
     fn enrollable(&self, connection: &&str) -> Result<Box<dyn EnrollableSource + '_>> {
         self.check(connection, Wrong::Declaration)?;
-        Ok(Box::new(Declared { recipes: catalog(), revision: digest(connection.as_bytes()) }))
+        let (revision, only_in_its_log) = (digest(connection.as_bytes()), self.only_in_its_log);
+        Ok(Box::new(Declared { recipes: catalog(), revision, only_in_its_log }))
     }
     fn saved_source(&self, connection: &&str) -> Result<SavedSource> {
         self.check(connection, Wrong::Declaration)?;
@@ -262,7 +268,7 @@ fn standard(names: &[&str]) -> CollectorConfig {
     config.shard = "alpha".into();
     config.inventory.targets = names.iter().map(|name| target(name)).collect();
     config.source_credentials.clear();
-    config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
+    config.monitoring = MonitoringPolicy::default();
     config
 }
 
@@ -316,6 +322,7 @@ fn admission() -> FleetSourceAdmission<'static> {
         profile: None,
         definitions: None,
         statements: None,
+        when_busy: Default::default(),
     }
 }
 
@@ -365,10 +372,10 @@ fn a_connection_that_breaks_between_two_starts_changes_nothing_for_the_others() 
 async fn a_dead_database_can_be_taken_out_of_the_list() {
     let names = (0..20).map(|number| format!("db{number:02}")).collect::<Vec<_>>();
     let names = names.iter().map(String::as_str).collect::<Vec<_>>();
-    let slowest = |enrollment: &Enrollment| {
-        // The settings, tables and indexes are read every six hours with one database as with twenty.
-        let every = enrollment.summary.automatic.iter().map(|read| read.every_seconds);
-        every.filter(|&every| every < CATALOG_PERIOD_SECONDS).max().unwrap()
+    let periods = |enrollment: &Enrollment| {
+        let reads = enrollment.summary.automatic.iter();
+        let periods = reads.map(|read| ((read.target.clone(), read.recipe_id.clone()), read.every_seconds));
+        periods.collect::<BTreeMap<_, _>>()
     };
     let root = tempfile::tempdir().unwrap();
     let state = root.path().join("fleet");
@@ -377,7 +384,10 @@ async fn a_dead_database_can_be_taken_out_of_the_list() {
 
     let dead = saved_inventory(&state, "alpha").unwrap();
     let after = start(&mut Host::default(), &standard(&names[1..]), dead).unwrap();
-    assert!(slowest(&after) < slowest(&before), "{} and {}", slowest(&after), slowest(&before));
+    // Some reads come once an hour or every six hours, however many databases there are.
+    let (every, had) = (periods(&after), periods(&before));
+    assert!(every.iter().all(|(read, every)| *every <= had[read]), "{every:?} and {had:?}");
+    assert!(every.iter().any(|(read, every)| *every < had[read]), "{every:?} and {had:?}");
     let journal = FleetJournal::open(&state, after.inventory.as_ref().unwrap(), "alpha").await.unwrap();
     let left = journal.left_connections().await.unwrap();
     assert_eq!(left, BTreeMap::from([("db00".into(), "server".into())]));
@@ -392,7 +402,7 @@ fn an_explicit_schedule_of_a_wrong_connection_stays_and_is_not_repeated() {
 
     // With both kinds of schedules, only the ones that the collector chose come from what it saved.
     let mut both = explicit(&["a", "b"]);
-    both.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
+    both.monitoring = MonitoringPolicy::default();
     let healthy = start(&mut Host::default(), &both, None).unwrap();
     assert!(healthy.inventory.as_ref().unwrap().targets[1].schedules.len() > 1);
     let enrollment = start(&mut Host::with([("b", Wrong::SignIn)]), &both, healthy.inventory.clone()).unwrap();
@@ -441,14 +451,46 @@ async fn no_server_is_asked_over_a_wrong_connection() {
     assert_eq!(host.reads(), ["a", "a"]);
 }
 
-#[test]
-fn a_log_feed_whose_connection_is_wrong_is_set_aside() {
+/// Two databases of one server. The second connection only reads the log of it.
+fn with_a_log_feed() -> CollectorConfig {
     let fixture = Fixture::new();
     let mut config = explicit(&["a", "b"]);
     config.inventory.targets[1].subject = fixture.request.subject.clone();
     config.inventory.targets[1].schedules[0].collection =
         ScheduledCollection::Snapshot { dataset: SnapshotDataset::NativeFailures };
     config.file_feeds = vec![file_feeds::FileFeedConfig { target: "b-target".into(), ..fixture.feed.config.clone() }];
+    config
+}
+
+/// Some troubles are only in the log of a server, and only a person can say where its files are.
+#[test]
+fn a_server_whose_log_nobody_named_is_told_once() {
+    // Any sentence will do here.
+    let says: fn() -> Message = || message!("engine.registry.duplicate_provider");
+    let told = |config: &CollectorConfig, only_in_its_log| {
+        let mut host = Host { only_in_its_log, ..Host::with([("wrong", Wrong::Declaration)]) };
+        let gaps = start(&mut host, config, None).unwrap().summary.gaps;
+        let unread = gaps.into_iter().filter(|gap| gap.reason == MonitoringGapReason::LogNotRead);
+        unread.map(|gap| (gap.target, gap.cause.unwrap())).collect::<Vec<_>>()
+    };
+    let said = |target: &str| (format!("{target}-target"), says().render());
+    for mut config in [standard(&["wrong", "a", "b"]), explicit(&["wrong", "a", "b"])] {
+        assert_eq!(told(&config, Some(says)), [said("a")], "both databases are on one server");
+        assert_eq!(told(&config, None), [], "an engine whose reads show everything");
+        config.inventory.targets[2].admission_group = "another server".into();
+        assert_eq!(told(&config, Some(says)), [said("a"), said("b")]);
+        config.inventory.targets[2].shard = "another collector".into();
+        assert_eq!(told(&config, Some(says)), [said("a")]);
+    }
+    let mut config = with_a_log_feed();
+    assert_eq!(told(&config, Some(says)), [], "the other connection reads the log of this server");
+    config.inventory.targets[1].admission_group = "another server".into();
+    assert_eq!(told(&config, Some(says)), [said("a")]);
+}
+
+#[test]
+fn a_log_feed_whose_connection_is_wrong_is_set_aside() {
+    let config = with_a_log_feed();
     let causes = [
         // A host refuses a connection here if it can't work with the engine.
         (Wrong::SignIn, "b is wrong"),

@@ -3,7 +3,7 @@ use crate::{
     blocking::made_up_engine::{
         ANYBODY, ENGINE, Point, QUEUE, after_request, began_with_request, behind_unseen, capture, chain_read, focus_on,
         idle_session, in_transaction, index, receipt, request, session_owner, text_of, waited_for, waits_for_memory,
-        waits_on, with_log, with_memory, with_memory_in, with_memory_of,
+        waits_on, with_log, with_memory, with_memory_in, with_memory_of, working_for,
     },
     case::Case as WholeCase,
 };
@@ -117,6 +117,36 @@ fn verdict(taken: DerivedParticipants) -> (Status, String) {
     (verdict.status, verdict.headline.unwrap().render())
 }
 
+/// Who can have a lock is declared once for every engine. What the server started a session for is a part of it, so each
+/// of these has to be named by the session that has the lock.
+#[test]
+fn what_the_server_started_a_blocker_for_is_responsible() {
+    use culprit_check_kit::who::LOCK_HOLDER;
+    use culprit_protocol::derived_diagnosis::responsibility::Suspect;
+    let works = |rows: &[Point], judged: &dyn Fn(crate::case::JudgedCase)| {
+        let mut case = WholeCase::default();
+        case.merge(read(rows, true, &rows[0].key, None)).unwrap();
+        judged(case.judge(LOCK_HOLDER));
+    };
+    let mut kinds = Vec::new();
+    let parts = |suspect: &Suspect| if let Suspect::Part(kind, _) = suspect { Some(*kind) } else { None };
+    for kind in LOCK_HOLDER.suspects().iter().filter_map(parts) {
+        let mut rows = chain();
+        rows[3] = working_for(rows[3].clone(), kind, "nightly");
+        works(&rows, &|judged| {
+            assert_eq!(judged.verdict.status, Status::PartConfirmed, "{kind:?}");
+            let [found] = judged.participants.parts.as_slice() else { panic!("{kind:?}") };
+            assert_eq!((found.kind(), found.name(), found.worker()), (kind, "nightly", Some("51")));
+        });
+        // One that waits for somebody else isn't the end of the chain.
+        let mut rows = chain();
+        rows[2] = working_for(rows[2].clone(), kind, "nightly");
+        works(&rows, &|judged| assert!(judged.participants.parts.is_empty(), "{kind:?}"));
+        kinds.push(kind);
+    }
+    assert!(kinds.len() >= 2, "{kinds:?}");
+}
+
 /// The statement in between isn't to blame, but it is why everybody waits who came later.
 #[test]
 fn a_change_that_waits_for_a_forgotten_transaction_is_said_beside_it() {
@@ -213,6 +243,10 @@ fn a_read_that_left_somebody_out_knows_no_head() {
     assert_eq!(roles(&taken, Role::LastKnownBlocker), ["51"]);
     assert_eq!(taken.get("51").unwrap().sightings[0].waited, None);
     assert!(roles(&taken, Role::HeadBlocker).is_empty());
+    assert!(taken.misses_waiters && !read(&rows, true, &rows[0].key, None).misses_waiters);
+    // Nobody waits for the only one that it lists, so there's no number of those who do.
+    let alone = [request("51")];
+    assert!(!read(&alone, false, &alone[0].key, None).misses_waiters);
 }
 
 /// Everybody who had some took it away from the others. Nothing in a poll says that one of them is responsible.
@@ -235,7 +269,7 @@ const CLIENT_WAIT: &str = "SENDING_RESULTS";
 fn held(taken: &DerivedParticipants, id: &str) -> Option<u64> {
     match taken.get(id)?.sightings[0].held.as_ref()? {
         DerivedHolding::Measured(held) => Some(held.amount.get()),
-        DerivedHolding::Concluded(_) | DerivedHolding::NotMeasured => None,
+        DerivedHolding::Concluded(_) | DerivedHolding::NotMeasured | DerivedHolding::OnAffectedObject => None,
     }
 }
 
@@ -246,7 +280,7 @@ fn who_has_memory_while_its_client_does_not_read_holds_the_others_up() {
     waits_on(&mut idle, vec![]);
     idle.wait.as_mut().unwrap().native_type = Some(CLIENT_WAIT.into());
     let rows = [waits_for_memory("60"), idle, with_memory(request("62"), 4_096)];
-    let rules = WaitRules { client_output: Some(CLIENT_WAIT), ..WaitRules::NONE };
+    let rules = WaitRules { client_output: &[CLIENT_WAIT], ..WaitRules::NONE };
     let holders = |rules: &WaitRules| {
         let taken =
             seen(&rows, true, |seen| taking_part(&seen.with_wait_rules(rules), &rows[0].key, None, &ENGINE).unwrap());
@@ -1212,4 +1246,25 @@ fn one_text_serves_everybody_who_ran_the_same_statement() {
     let taken = read_with(&rows, &result);
     assert_eq!((shown(&taken, "60"), shown(&taken, "61")), (Some("UPDATE orders"), Some("UPDATE orders")));
     assert_eq!((shown(&taken, "62"), shown(&taken, "51")), (None, None), "they ran something else, or nothing");
+}
+
+#[test]
+fn a_request_that_was_over_before_anybody_asked_what_it_ran_says_so_and_nobody_else_does() {
+    let nobody_asked = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+    let was_over = DefinitionPayload::Unavailable { reason: PayloadUnavailable::SessionMovedOn };
+    let mut rows = [behind("60", session("51"), 900), request("51")];
+    rows.iter_mut().for_each(|row| row.statement = nobody_asked.clone());
+    let reasons = |ended: Option<&ActivityKey>, rows: &[Point]| {
+        let taken = seen(rows, true, |seen| taking_part(&seen.with_ended_request(ended), &rows[0].key, None, &ENGINE));
+        let taken = taken.unwrap();
+        ["60", "51"].map(|id| match &taken.get(id).unwrap().statements[..] {
+            [one] => one.statement().sql.clone(),
+            other => panic!("{other:?}"),
+        })
+    };
+    assert_eq!(reasons(None, &rows), [nobody_asked.clone(), nobody_asked.clone()]);
+    assert_eq!(reasons(Some(&rows[0].key), &rows), [was_over, nobody_asked]);
+    let sql = DefinitionPayload::from_redacted_text("SELECT 1".into());
+    rows[0].statement = sql.clone();
+    assert_eq!(reasons(Some(&rows[0].key), &rows)[0], sql, "a text that was read stays");
 }

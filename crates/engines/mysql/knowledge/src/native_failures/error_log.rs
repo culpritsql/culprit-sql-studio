@@ -9,6 +9,8 @@ use ts_rs::TS;
 
 const MAX_NATIVE_MESSAGE_BYTES: usize = 65_535;
 pub const MAX_ROWS: usize = 128;
+/// The priority of an entry that can be a trouble.
+const ERROR: &str = "Error";
 
 pub const CONTEXT_SQL: &str =
     "SELECT @@GLOBAL.server_uuid AS server_uuid, @@GLOBAL.log_error_services AS log_error_services";
@@ -82,9 +84,18 @@ impl Field {
 }
 
 /// Bind row limit (`limit + 1`). Free-form `DATA` is deliberately omitted.
+///
+/// The server keeps up to 5 MB of its log, the oldest entries first. So the errors come before warnings and notes, and of
+/// each error the newest entry before the others. Then neither a crowd of notes nor one error that repeats every second
+/// hides another error.
 pub fn query() -> String {
     let fields = Field::ALL.map(Field::projection).join(", ");
-    format!("SELECT {fields} FROM performance_schema.error_log LIMIT ?")
+    let is_other = format!("PRIO<>'{ERROR}'");
+    format!(
+        "SELECT {fields} FROM performance_schema.error_log
+        ORDER BY {is_other}, ROW_NUMBER() OVER (PARTITION BY {is_other}, ERROR_CODE ORDER BY LOGGED DESC), LOGGED DESC
+        LIMIT ?"
+    )
 }
 
 pub fn decode(row: &impl NativeEvidenceRow, position: u32) -> Result<MysqlErrorLogObservation> {
@@ -133,11 +144,35 @@ impl culprit_model::native_failures::NativeFailureEvent for MysqlErrorLogObserva
     }
 }
 
+/// What an entry says on its own if one of it is enough.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Alarm {
+    Damage,
+    Crash,
+    NoSpace,
+    NoMemory,
+}
+
+impl Alarm {
+    pub(super) fn of(code: &str) -> Option<Self> {
+        COUNTS_ONCE.iter().find(|(_, codes)| codes.contains(&code)).map(|(alarm, _)| *alarm)
+    }
+
+    fn why(self) -> &'static str {
+        match self {
+            Self::Damage => "the data may be damaged",
+            Self::Crash => "the server crashed",
+            Self::NoSpace => "the disk or the table has no space left",
+            Self::NoMemory => "the server ran out of memory",
+        }
+    }
+}
+
 /// Entries that say on their own that something is wrong with the data or the server.
 /// https://dev.mysql.com/doc/mysql-errors/8.4/en/error-message-elements.html
-const COUNTS_ONCE: [(&str, &[&str]); 4] = [
+const COUNTS_ONCE: [(Alarm, &[&str]); 4] = [
     (
-        "the data may be damaged",
+        Alarm::Damage,
         &[
             "MY-010237",
             "MY-010238",
@@ -159,10 +194,10 @@ const COUNTS_ONCE: [(&str, &[&str]); 4] = [
             "MY-014048",
         ],
     ),
-    ("the server crashed", &["MY-012872", "MY-013183"]),
-    ("the disk or the table has no space left", &["MY-000020", "MY-000035", "MY-012899", "MY-013132", "MY-013133"]),
+    (Alarm::Crash, &["MY-012872", "MY-013183"]),
+    (Alarm::NoSpace, &["MY-000020", "MY-000035", "MY-012899", "MY-013132", "MY-013133"]),
     (
-        "the server ran out of memory",
+        Alarm::NoMemory,
         &["MY-000005", "MY-010089", "MY-010090", "MY-010134", "MY-010934", "MY-010935", "MY-012565", "MY-012956"],
     ),
 ];
@@ -170,13 +205,12 @@ const COUNTS_ONCE: [(&str, &[&str]); 4] = [
 impl MysqlErrorLogObservation {
     /// Whether this entry is a trouble, and whether one of its kind is enough for an incident.
     pub fn incident_weight(&self) -> Option<FailureWeight> {
-        if self.priority != "Error" {
+        if self.priority != ERROR {
             return None;
         }
         let code = self.error_code.as_deref().unwrap_or_default();
-        let once = COUNTS_ONCE.iter().find(|(_, codes)| codes.contains(&code));
-        Some(match once {
-            Some((why, _)) => FailureWeight::Once(LoggedFailure { why, error: code.into(), only_at: None }),
+        Some(match Alarm::of(code) {
+            Some(alarm) => FailureWeight::Once(LoggedFailure { why: alarm.why(), error: code.into(), only_at: None }),
             // The entry doesn't name the statement.
             None if !code.is_empty() => {
                 FailureWeight::Repeated(RepeatedFailure { error: code.into(), statement: None })

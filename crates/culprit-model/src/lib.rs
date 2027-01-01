@@ -54,6 +54,7 @@ pub mod ledger;
 pub mod limits;
 pub mod live_values;
 pub mod measurement;
+pub mod moment;
 mod named_fields;
 pub mod native_counters;
 pub mod native_failures;
@@ -81,6 +82,8 @@ pub mod redact;
 pub use redact::REDACTED_PLACEHOLDER;
 #[cfg(not(culprit_browser_catalog))]
 pub mod refinement;
+#[cfg(not(culprit_browser_catalog))]
+pub mod releases;
 #[cfg(not(culprit_browser_catalog))]
 pub mod replication;
 #[cfg(not(culprit_browser_catalog))]
@@ -113,6 +116,8 @@ pub mod snapshot_options;
 #[cfg(not(culprit_browser_catalog))]
 pub mod span;
 pub mod sql;
+#[cfg(not(culprit_browser_catalog))]
+pub mod statement_end;
 pub mod statement_metrics;
 #[cfg(not(culprit_browser_catalog))]
 pub mod storage_summary;
@@ -163,7 +168,7 @@ pub use connection_security::{ConnectionSecurityMode, ConnectionSecuritySpec};
 #[cfg(not(culprit_browser_catalog))]
 pub use coverage::{
     Bounded, ClosedSource, ClosedSources, CollectorNote, Coverage, MissingRight, Source, SourceFailure, SourceOutcome,
-    SourceState, StateSourceCoverage, UnplacedAnswer,
+    SourceState, StateSourceCoverage,
 };
 pub use dialect::*;
 pub use engine::{Engine, EngineId};
@@ -171,7 +176,7 @@ pub use engine::{Engine, EngineId};
 pub use engine_access::{CheckEngines, CheckPlans, EngineAccess};
 pub use engine_facts::EngineFacts;
 pub use engine_owners::{EngineOwners, OwnerVisitor, OwnerWalkError, OwnerWalkResult};
-pub use error::{Error, ErrorCode, ErrorDetail, Result};
+pub use error::{Error, ErrorCode, ErrorDetail, Result, UnplacedAnswer};
 pub use file_kind::FileKind;
 #[cfg(not(culprit_browser_catalog))]
 pub use finding::FindingFacts;
@@ -250,6 +255,10 @@ pub mod json_changes;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod lookup_observer;
+
+#[cfg(all(feature = "native-profile", feature = "test-support"))]
+#[doc(hidden)]
+pub mod test_support;
 
 /// Shares the native lookup witness with roster and profile probes. Production
 /// builds have no counters, and the empty call inlines away.

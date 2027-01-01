@@ -1,8 +1,9 @@
 //! Controlled native facts test structural retention; the fixture issues no archive authentication.
 use crate::telemetry::NativeDataset;
 use crate::test_support::captured_labels;
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::own_reports::MssqlReportKind;
-use culprit_mssql_portable::capture::{LabelledSection, MssqlDataset};
+use culprit_mssql_portable::capture::LabelledSection;
 use culprit_protocol::capture_history::MAX_RECORDED_OPERATIONAL_READS;
 use culprit_protocol::captured_snapshot::{CapturedSnapshotOrigin, CapturedSnapshotPosition};
 mod hyperscale_log_components;

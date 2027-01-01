@@ -95,7 +95,7 @@ impl WriterSelection<'_> {
                 &row.observed_until,
             )
             || row.candidates.len() != self.candidates.len()
-            || row.page.as_deref().is_some_and(|page| !self.wait.in_original_database(page))
+            || row.page.as_deref().is_some_and(|page| !self.wait.in_original_place(page))
         {
             return false;
         }
@@ -115,7 +115,10 @@ impl WriterSelection<'_> {
                     .request
                     .as_ref()
                     .is_none_or(|request| original.matches_request(self.wait.origin.target, request))
-                && current.binding.as_ref().is_none_or(|proof| proof.matches(self.wait.target, current))
+                && current
+                    .binding
+                    .as_ref()
+                    .is_none_or(|proof| self.wait.target.is_some_and(|target| proof.matches(target, current)))
         })
     }
 }
@@ -148,9 +151,13 @@ impl<N: RequestSession, L: ActivityLock> PageWaitWriterFocus<RequestPoint<N, L>>
         page: &PageWaitObservation<RequestPoint<N, L>>,
         original: &ActivityWaitFocus<RequestPoint<N, L>>,
     ) -> std::result::Result<(), culprit_protocol::collector_fleet::DiagnosticAnalysisIssue> {
-        use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
+        use culprit_protocol::collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity};
         let (target, partition) = source.target_partition();
         let participant = original.participant();
+        // The tables of a plan are in the catalog of one database.
+        if target.database().is_none() {
+            return Err(DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Database });
+        }
         if target != &participant.target
             || partition != &participant.partition
             || !partition.is_qualified_for(target)
@@ -179,7 +186,7 @@ impl<N: RequestSession, L: ActivityLock> PageWaitWriterFocus<RequestPoint<N, L>>
         }
         let waiter = self.waiter.participant();
         let origin = waiter.request_origin();
-        let wait = MappedWait::new(waiter, &self.page, &self.waiter.resource, self.address, &self.target, None)?;
+        let wait = MappedWait::new(waiter, &self.page, &self.waiter.resource, self.address, Some(&self.target), None)?;
         PageWaitWriterRequest::valid_roster(&waiter.parent, origin, &self.candidates)
             .then_some(WriterSelection { wait, candidates: &self.candidates })
     }

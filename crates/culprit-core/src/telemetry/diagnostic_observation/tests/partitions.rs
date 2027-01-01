@@ -14,7 +14,7 @@ use culprit_model::{
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{ActivityWaitOwner, activity::TransactionWaitOwner, collector_fleet::MissingIdentity};
 
-fn partition(member: Option<&str>, epoch: Option<&str>) -> SourcePartition {
+pub(super) fn partition(member: Option<&str>, epoch: Option<&str>) -> SourcePartition {
     SourcePartition::InstanceLocal {
         member: member.map(|member| SharedResourceIdentity {
             engine: culprit_portable_roster::engine_ids::MSSQL,
@@ -368,7 +368,7 @@ fn a_wait_for_a_transaction_without_a_session_goes_on_over_a_restart_until_nobod
     assert_eq!((&goes_on.id, goes_on.lifecycle), (&opened.id, DiagnosticLifecycle::Active));
     let [(_, question)] = next.focuses.as_slice() else { panic!("the new process is asked") };
     let DiagnosticFocus::Blocking { focus, .. } = question else { panic!("who has the lock") };
-    assert_eq!((focus.original.key.session.id.as_str(), focus.epoch.as_str()), ("70", "new-start"));
+    assert_eq!((focus.original.key.session.id.as_str(), focus.epoch.as_deref()), ("70", Some("new-start")));
     assert!(goes_on.matches_focus(question) && focus.matches_parent(&poll.0, &poll.2[0].1, &poll.2[0].0));
 
     let poll = poll_after_restart("02:10", vec![]);

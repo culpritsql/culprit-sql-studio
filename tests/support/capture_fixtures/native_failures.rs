@@ -8,8 +8,8 @@ use culprit_model::{
 };
 use culprit_mssql_portable::plan::{MssqlExtendedEventKind, MssqlExtendedEventObservation};
 use culprit_mysql_knowledge::native_failures::error_log::MysqlErrorLogObservation;
-use culprit_postgres_knowledge::native_failures::log::PostgresLogFailureObservation;
-use culprit_postgres_knowledge::native_failures::log::{
+use culprit_postgres_knowledge::native_failures::PostgresLogFailureObservation;
+use culprit_postgres_knowledge::native_failures::deadlock::{
     PostgresLogDeadlock, PostgresLogDeadlockProcess, PostgresLogDeadlockResource,
 };
 use culprit_protocol::CollectionTarget;
@@ -172,6 +172,7 @@ fn mssql() -> (CollectionDescription, Vec<TelemetryRecord>) {
         timestamp: Some("2020-01-01T12:00:00.1234567Z".into()),
         timestamp_utc: Some("2020-01-01T12:00:00.123456700Z".into()),
         event_sequence: Some(u64::MAX.to_string()),
+        is_told_elsewhere: false,
         session_id: Some("59".into()),
         request_id: None,
         transaction_id: Some("0".into()),
@@ -188,7 +189,7 @@ fn mssql() -> (CollectionDescription, Vec<TelemetryRecord>) {
         (
             row.key().unwrap(),
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                crate::capture_fixtures::MssqlFact::MssqlExtendedEvent(Box::new(row)),
+                crate::capture_fixtures::MssqlFact::MssqlExtendedEvent(Box::new(row.into())),
             )),
         )
     };
@@ -207,5 +208,5 @@ fn mssql() -> (CollectionDescription, Vec<TelemetryRecord>) {
     attention.position = 2;
     attention.kind = MssqlExtendedEventKind::DeadlockReport { graphs: 1 };
     rows.push(wrap(attention));
-    capture(culprit_portable_roster::engine_ids::MSSQL, "retained-event-format-corpus", rows, false)
+    capture(culprit_portable_roster::engine_ids::MSSQL, culprit_core::source_id::NATIVE_FAILURES, rows, false)
 }

@@ -12,4 +12,8 @@ stddev_ms: number,
 /**
  * Sum over all threads, available only when every request recorded its profile.
  */
-network_send_us: bigint | null, examples: Array<ClickHouseExecution>, };
+network_send_us: bigint | null, 
+/**
+ * Without compression. `None` in a report from before the read counted it.
+ */
+bytes_written?: bigint, examples: Array<ClickHouseExecution>, };

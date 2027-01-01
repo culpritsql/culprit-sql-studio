@@ -137,8 +137,10 @@ fn database_and_pool_jobs_on_one_connection_keep_independent_health() {
         gap: None,
         refused_followup: None,
         followup_delay_ms: None,
+        past_load: false,
         times: Default::default(),
         untracked_sessions: None,
+        hidden_start: None,
         resting_definitions: None,
     };
     health.collection(&event).unwrap();

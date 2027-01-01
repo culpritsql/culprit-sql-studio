@@ -4,6 +4,7 @@ mod json;
 mod text;
 
 use super::{MssqlReport, count, replayed};
+use crate::dataset::MssqlDataset;
 use crate::{
     facts::{
         scan::{self, OwnScan, SavedIn, SavedOriginals},
@@ -23,7 +24,6 @@ use crate::{
 };
 use culprit_check_kit::own_reports::{Explained, Refused, ReportContext, only};
 use culprit_model::{Result, disclosure::SqlDisclosure, error_detail::DeliveryProblem, locate_error, message};
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
     DatasetFields,
     capture_history::{RecordedRead, explain_entries},

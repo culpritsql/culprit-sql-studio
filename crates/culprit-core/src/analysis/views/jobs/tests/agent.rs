@@ -26,6 +26,7 @@ fn native(status: i32) -> MssqlAgentJobsSnapshot {
         observed_at: culprit_model::UtcInstant::parse(UNTIL).unwrap(),
         job_id: "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb".into(),
         instance_id: "2147483647".into(),
+        record_before: None,
         step_id: "1".into(),
         stored_step_name: Some("old recorded label".into()),
         run_status: status,
@@ -136,7 +137,7 @@ fn each_native_history_status_has_its_own_explanation_without_current_failure_or
             panic!()
         };
         assert_eq!(*history_written_time, status == 4);
-        assert_eq!(duration_seconds.as_deref(), Some("90061"));
+        assert_eq!(duration_seconds.as_deref(), (status != 4).then_some("90061"), "no duration while it runs");
         assert_eq!(report.entries[0].row.observation_key, read.observations[0].key);
         assert!(report.entries[0].row.metrics.iter().any(|metric| metric.text.as_deref() == Some("250101")));
         assert!(report.entries[0].row.metrics.iter().any(|metric| metric.text.as_deref() == Some("0")));

@@ -105,7 +105,7 @@ fn settled_suspect_pages(
 
     let (source, rows, observed_from, observed_until, database_writable) = match result {
         Ok(native::Facts::SuspectPages(point)) => (
-            StateSourceCoverage::collected(READ.source.name.into(), 1),
+            StateSourceCoverage::collected(READ.source.name.into(), 1).with_part(point.row.part()),
             vec![point.clone()],
             point.observed_at.clone(),
             point.observed_at.clone(),

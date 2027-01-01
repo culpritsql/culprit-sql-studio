@@ -27,7 +27,7 @@ fn archive(source: &str, scope: MeasurementScope, archived_at: Option<&str>) -> 
     }
 }
 
-fn failure(source: &str, counters: &NativeCounterSet) -> Option<CounterFailure> {
+fn failure(source: &str, counters: &NativeCounterSet) -> Option<PostgresDiagnosticIncident> {
     recorded_failure(FailurePopulation::Archiver, source, counters, "2020-01-01T12:00:00Z")
 }
 
@@ -36,10 +36,12 @@ fn only_a_later_archive_recovers_the_failure_of_a_wal_file() {
     for at in [None, Some("2020-01-01T10:59:59Z"), Some(FAILED)] {
         let reading = archive(ARCHIVER_SOURCE, MeasurementScope::Server, at);
         assert!(!archives_again(ARCHIVER_SOURCE, &reading));
-        let Some(CounterFailure::Archive { at, wal }) = failure(ARCHIVER_SOURCE, &reading) else {
+        let Some(PostgresDiagnosticIncident::ArchiveFailure(ArchiveFailure { at, wal })) =
+            failure(ARCHIVER_SOURCE, &reading)
+        else {
             panic!("the failed archive should still be open");
         };
-        assert_eq!(UtcInstant::parse(&at).unwrap(), UtcInstant::parse(FAILED).unwrap());
+        assert_eq!(at, UtcInstant::parse(FAILED).unwrap());
         assert_eq!(wal, WAL);
     }
     let mut recovered = archive(ARCHIVER_SOURCE, MeasurementScope::Server, Some(LATER));

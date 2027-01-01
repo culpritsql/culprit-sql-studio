@@ -5,12 +5,12 @@ use crate::activity::locks::{
     MssqlActivityLock, MssqlObjectLockAvailability, MssqlObjectLockMode, MssqlObjectLockPoint,
 };
 use crate::activity::reads::held::ActivityReader;
-use crate::activity::reads::held::blocking::fixture::{from_server, lookup_from, lookup_of, reader, waiter};
+use crate::activity::reads::held::blocking::fixture::{SESSIONS, from_server, lookup_from, lookup_of, reader, waiter};
 use crate::activity::reads::held::blocking::metadata_locks::data::{NativeEntry, NativeTask};
 use crate::activity::reads::held::fixture::without_statement;
 use crate::activity::reads::held::page_targets::fixture::participant;
 use crate::activity::reads::roster::fixture::position;
-use crate::row::Val;
+use crate::row::{Val, replace};
 use crate::session::ReadError;
 use crate::session::scripted::FakeRead;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
@@ -82,10 +82,61 @@ async fn selected_schema_wait_pays_two_same_reader_snapshots_and_proves_the_full
         panic!()
     };
     assert!(cohort.contains("session=\"66\"") && cohort.contains("request=\"-1\""));
+    let object = "<object database=\"7\" id=\"245575913\"/></activity>";
+    assert!(
+        cohort.ends_with(object) && cohort.matches("<object ").count() == 1,
+        "both wait for the same one: {cohort}"
+    );
     assert!(*limit > 0 && *limit <= 512);
     assert!(observed.frame.context.target.database().unwrap().incarnation.is_none());
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
     assert_eq!(current.session().closed, 1);
+}
+
+/// It lists only the locks on what the sessions waited for a moment before.
+#[tokio::test]
+async fn nothing_is_said_about_the_holders_of_an_object_that_nobody_asked_for() {
+    let mut moved = entries();
+    for entry in &mut moved {
+        if let NativeEntry::Lock(lock) = entry
+            && lock.session_id != 42
+        {
+            lock.resource.associated_entity_id = "777".into();
+        }
+    }
+    let lookup = crate::activity::reads::held::blocking::fixture::native_lookup().await;
+    let mut current = reader(replies(endpoint(moved.clone()), endpoint(moved)), CollectionBudget::default());
+    let observed = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+    let [point] = object_points(&observed.frame.rows, "55")[..] else { panic!() };
+    assert_eq!(point.availability, MssqlObjectLockAvailability::Limited);
+    assert!(point.resource.is_none() && point.blockers.is_empty() && !point.snapshot_complete);
+    let [other] = object_points(&observed.frame.rows, "42")[..] else { panic!() };
+    assert_eq!(other.availability, MssqlObjectLockAvailability::Observed, "its own object was asked for");
+    assert_eq!(current.close().await, SourceShutdown::Quiescent);
+}
+
+/// The server lists only the locks on these objects, so none may be missing.
+#[tokio::test]
+async fn the_list_is_asked_for_every_object_that_one_of_the_sessions_waits_for() {
+    for (gatekeeper, asked) in [
+        ("OBJECT: 9:-7:2 ", "<object database=\"7\" id=\"245575913\"/><object database=\"9\" id=\"-7\"/></activity>"),
+        ("KEY: 7:72057594043432960 (8194443284a0)", "/><object database=\"7\" id=\"245575913\"/></activity>"),
+    ] {
+        let mut values = replies(endpoint(entries()), endpoint(entries()));
+        let sessions = values[SESSIONS].as_mut().unwrap();
+        for (row, resource) in sessions.iter_mut().zip(["OBJECT: 7:245575913:0 [COMPILE]", gatekeeper]) {
+            *row = replace(row, &[("wait_resource", Val::Text(resource.into()))]);
+        }
+        let lookup = lookup_of(sessions[0].clone()).await;
+        let mut current = reader(values, CollectionBudget::default());
+        current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+        for list in [sql::query(), sql::settled()] {
+            let call = current.session().calls.iter().find(|call| call.sql == list).unwrap();
+            let sent = |parameter: &SqlParameter| matches!(parameter, SqlParameter::Text(xml) if xml.ends_with(asked));
+            assert!(call.parameters.iter().any(sent), "{gatekeeper}: {:?}", call.parameters);
+        }
+        assert_eq!(current.close().await, SourceShutdown::Quiescent);
+    }
 }
 
 /// The columns of the list were checked on Enterprise 2022 only. Another edition names the blocker without it.
@@ -221,6 +272,61 @@ async fn permission_denial_and_a_native_prefix_remain_original_gaps_instead_of_h
     }
 }
 
+/// SQL Server gives the locks in the order in which it finds them.
+#[tokio::test]
+async fn the_order_of_the_list_changes_nothing_in_the_answer() {
+    let lookup = crate::activity::reads::held::blocking::fixture::native_lookup().await;
+    let mut in_order = entries();
+    in_order.push(NativeEntry::Lock(Box::new(native_lock(42, "IS", "WAIT", 41))));
+    let mut answers = Vec::new();
+    for turns in 0..in_order.len() {
+        let mut turned = in_order.clone();
+        turned.rotate_left(turns);
+        turned.reverse();
+        let mut current =
+            reader(replies(endpoint(in_order.clone()), endpoint(turned.clone())), CollectionBudget::default());
+        let observed = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+        assert_eq!(current.close().await, SourceShutdown::Quiescent);
+        answers.push(observed.frame.rows);
+        let mut current = reader(replies(endpoint(turned), endpoint(in_order.clone())), CollectionBudget::default());
+        let observed = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+        assert_eq!(current.close().await, SourceShutdown::Quiescent);
+        answers.push(observed.frame.rows);
+    }
+    let modes = object_points(&answers[0], "42").iter().map(|point| point.requested_mode.clone()).collect::<Vec<_>>();
+    assert_eq!(modes, [MssqlObjectLockMode::Other("IS".into()), MssqlObjectLockMode::SchemaStability].map(Some));
+    assert!(answers.iter().all(|answer| *answer == answers[0]));
+}
+
+/// So the statement doesn't list them. A job with a lock on every table would leave no room for the wait and its blocker.
+#[tokio::test]
+async fn locks_on_other_tables_say_nothing_about_the_chain() {
+    let lookup = crate::activity::reads::held::blocking::fixture::native_lookup().await;
+    let budget = CollectionBudget::default();
+    let mut points = Vec::new();
+    for others in [0, 3] {
+        let mut locks = entries();
+        locks.extend((0..others).map(|other| {
+            let mut lock = native_lock(66, "X", "GRANT", 1000 + other);
+            lock.resource.associated_entity_id = (20_000 + other).to_string();
+            NativeEntry::Lock(Box::new(lock))
+        }));
+        let mut current = reader(replies(endpoint(locks.clone()), endpoint(locks)), budget.clone());
+        let observed = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+        assert!(qualified_cascade(&observed.frame.rows));
+        assert_eq!(current.close().await, SourceShutdown::Quiescent);
+        let of = |session| object_points(&observed.frame.rows, session).into_iter().cloned().collect::<Vec<_>>();
+        points.push([of("42"), of("55")].concat());
+    }
+    let [alone, beside] = &points[..] else { panic!("two looks") };
+    assert_eq!(beside[0].snapshot_rows, alone[0].snapshot_rows + 3);
+    let without_count = |point: &MssqlObjectLockPoint| MssqlObjectLockPoint { snapshot_rows: 0, ..point.clone() };
+    assert_eq!(
+        beside.iter().map(without_count).collect::<Vec<_>>(),
+        alone.iter().map(without_count).collect::<Vec<_>>()
+    );
+}
+
 /// A distributed transaction can keep its locks after its last session has left. SQL Server calls its holder session -2.
 #[tokio::test]
 async fn a_transaction_that_no_session_has_keeps_the_answer_open_and_the_other_holder_named() {
@@ -239,28 +345,18 @@ async fn a_transaction_that_no_session_has_keeps_the_answer_open_and_the_other_h
 
 /// An empty list would look as if the request waited for nothing.
 #[tokio::test]
-async fn a_server_with_more_locks_than_culprit_lists_says_so_instead_of_naming_none() {
+async fn a_server_that_refuses_the_list_of_its_locks_says_so_instead_of_naming_none() {
     let lookup = crate::activity::reads::held::blocking::fixture::native_lookup().await;
-    let without_list = |list: &str, held| {
-        vec![fields(&endpoint(Vec::new())[0], &[("list", Val::Text(list.into())), ("locks_held", held)])]
-            .into_iter()
-            .chain(endpoint(Vec::new()).into_iter().skip(1))
-            .collect::<Vec<_>>()
+    let refused = || {
+        let mut rows = endpoint(Vec::new());
+        rows[0] = fields(&rows[0], &[("list", Val::Text("refused".into()))]);
+        rows
     };
-    let unread = |list: &str| match list {
-        "too-long" => without_list(list, Val::Int(250_001)),
-        list => without_list(list, Val::Null),
-    };
-    use MssqlObjectLockAvailability::{TooManyLocks, Unavailable};
-    for (first, last, expected) in [
-        (unread("too-long"), unread("too-long"), TooManyLocks),
-        (unread("unknown"), unread("too-long"), Unavailable),
-        (endpoint(entries()), unread("too-long"), TooManyLocks),
-    ] {
+    for (first, last) in [(refused(), refused()), (endpoint(entries()), refused())] {
         let mut current = reader(replies(first, last), CollectionBudget::default());
         let observed = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
         let point = object_points(&observed.frame.rows, "42")[0];
-        assert_eq!(point.availability, expected);
+        assert_eq!(point.availability, MssqlObjectLockAvailability::PermissionDenied);
         assert!(!point.blockers_complete);
         assert_eq!(current.close().await, SourceShutdown::Quiescent);
     }

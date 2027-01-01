@@ -51,6 +51,13 @@ pub fn snapshot_limit(frame: &ActivityFrame, budget: &CollectionBudget) -> Optio
         (bytes / ENTRY_BYTES).saturating_sub(1).min(budget.max_snapshot_rows).min(MAX_FOCUSED_LOCK_SNAPSHOT_ROWS);
     (limit > 0).then_some(limit)
 }
+/// The database and the number of each object that one of these sessions waits for. The server can hold a lock on each of a
+/// million tables, and the list has only those on these.
+fn waited_objects(frame: &ActivityFrame) -> BTreeSet<(i32, i32)> {
+    let waiting = frame.records.iter().filter(|row| row.facts.waiting_on_lock == Some(true));
+    let resources = waiting.filter_map(|row| row.facts.wait.as_ref()).flat_map(|wait| &wait.identified_resources);
+    resources.filter_map(|resource| super::locked_objects::locked_object(&resource.native.id)).collect()
+}
 fn selectors(frame: &ActivityFrame) -> Result<String> {
     let mut sessions = BTreeSet::new();
     let mut xml = String::from("<activity>");
@@ -70,6 +77,9 @@ fn selectors(frame: &ActivityFrame) -> Result<String> {
             "<row ordinal=\"{ordinal}\" session=\"{session}\" login=\"{login}\" request=\"{}\"/>",
             request.unwrap_or(-1)
         ));
+    }
+    for (database, id) in waited_objects(frame) {
+        xml.push_str(&format!("<object database=\"{database}\" id=\"{id}\"/>"));
     }
     xml.push_str("</activity>");
     Ok(xml)
@@ -121,7 +131,7 @@ impl Selection {
         .await?;
         reader.require_blocking_connection(connection)?;
         let last = Snapshot::decode(last, frame, self.limit)?;
-        let verified = self.owner.completed(&owner)?;
+        let verified = reader.census_scope.native_context(&self.owner, &owner)?;
         let interval = ObservationBounds::new(&completed.context.observed_until, &verified.observed_until)
             .ok_or_else(|| CollectionStop::SourceChanged.error())?;
         if !owner.database_wide

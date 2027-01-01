@@ -144,7 +144,7 @@ pub async fn read_bodies(
     let kind = request.validate()?;
     let acquisition = super::super::acquire(session, host, port).await?;
     let owner = acquisition.owner()?;
-    if !owner.matches_earlier_scope(&request.owner) {
+    if !owner.follows_database_read(&request.owner) {
         return Err(CollectionStop::SourceChanged.error());
     }
     let mut result = Vec::with_capacity(request.versions.len());

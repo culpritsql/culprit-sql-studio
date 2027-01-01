@@ -3,7 +3,8 @@
 use crate::capture_fixtures::mssql_test_ext::{MssqlAnswer, MssqlDiagnosticSignal};
 use culprit_core::telemetry::EngineSignal;
 use culprit_core::telemetry::NativeDataset;
-use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
+use culprit_mssql::dataset::MssqlDataset;
+use culprit_mssql_portable::capture::MssqlQuestion;
 
 use super::{
     runtime::Runtime,
@@ -16,23 +17,27 @@ use crate::collector::fleet::journal::FocusedStage;
 use crate::collector::fleet::scheduler::Outcome;
 use crate::collector::outbox::DiagnosticInputState;
 use culprit_core::telemetry::*;
-use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
+use culprit_model::{MeasurementScope, coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_protocol::{
-    CollectionStatus, CollectionTarget, DiagnosticAnalysisStatus, LocalResourceReadScope, NativeReadContext,
-    SourcePartition,
+    ActivityPopulation, ActivitySnapshotDescription, CollectionStatus, CollectionTarget, DiagnosticAnalysisStatus,
+    LocalResourceReadScope, NativeReadContext, SourcePartition,
 };
 use tokio_util::sync::CancellationToken;
 
 pub(super) mod archive;
 mod failures;
+pub(super) mod group_conflicts;
 pub(super) mod group_members;
 pub(super) mod log_rates;
+pub(super) mod node_work;
 pub(super) mod output_grants;
 mod oversized;
 pub(super) mod query_history;
 pub(super) mod recovery;
 mod retired;
 pub(super) mod statement_plans;
+pub(super) mod stopped_replicas;
+pub(super) mod subscription_writers;
 pub(super) mod temporary;
 pub(super) mod transaction_metadata;
 pub(super) mod workers;
@@ -48,6 +53,37 @@ pub(super) fn that_answers(mut fixture: Harness, question: SourceReadQuestion, i
     let context = fixture.backend.activity.source.source_read_context().unwrap();
     receipt.scope = RecipeCostScope::NativeRead(SourceReadExecutionScope::from_context(question, &context).unwrap());
     fixture
+}
+
+/// A poll of the server that answered this read, right after it. Nobody works there. Only a poll finds the way for the
+/// questions about what the other reads of a database saw.
+pub(super) fn quiet_poll_after(read: &Frame) -> Frame {
+    let context = read.source.source_read_context().unwrap();
+    let SourcePartition::InstanceLocal { epoch, .. } = &context.partition else { panic!("the read says who answered") };
+    let (epoch, at) = (epoch.clone(), context.observed_until);
+    let source = format!("{}-activity", context.target.engine());
+    Frame {
+        source: CollectionDescription {
+            target: context.target,
+            partition: context.partition,
+            source: source.clone(),
+            continuity: SourceContinuity::Unverified,
+            observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
+                epoch,
+                database_writable: context.database_writable,
+                observed_from: at.clone(),
+                observed_until: at.clone(),
+                at,
+                scope: MeasurementScope::Database,
+                population: ActivityPopulation::ClientBackends,
+                native_rows: 0,
+                counted: Default::default(),
+                observations: 0,
+                coverage: StateSourceCoverage::collected(source, 0),
+            }),
+        },
+        records: vec![],
+    }
 }
 
 pub(super) fn frame(focus: &SourceReadFocus, execution: &LocalResourceReadScope) -> Frame {
@@ -72,7 +108,7 @@ pub(super) fn frame(focus: &SourceReadFocus, execution: &LocalResourceReadScope)
                 NativeReadContext {
                     target: focus.target.clone(),
                     partition: execution.partition.clone(),
-                    database_writable: Some(execution.database_writable),
+                    database_writable: execution.database_writable,
                     observed_from: "2020-01-01T12:00:02Z".into(),
                     observed_until: "2020-01-01T12:00:03Z".into(),
                 },

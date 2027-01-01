@@ -6,7 +6,7 @@ use crate::{
         MssqlFact,
         snapshot::{FactIn, OwnSource, RequestIn},
     },
-    request_work::asked_texts,
+    request_work::{asked_texts, participant::Place},
 };
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::{
@@ -59,7 +59,8 @@ struct MappedWait<'a> {
     reference: &'a DiagnosticEvidenceRef,
     resource: &'a ObservedWaitResource,
     address: PageWaitAddress,
-    target: &'a MappedPageTarget,
+    /// What the page belonged to, if it was compared with the catalog of its database.
+    target: Option<&'a MappedPageTarget>,
 }
 
 impl<'a> MappedWait<'a> {
@@ -68,7 +69,7 @@ impl<'a> MappedWait<'a> {
             && origin.target.engine() == crate::ID
             && matches!(origin.partition, SourcePartition::InstanceLocal { .. })
             && origin.partition.is_qualified()
-            && origin.database_writable.is_some()
+            && origin.database_writable.is_some() == origin.target.database().is_some()
     }
 
     fn new<N: RequestSession, L: ActivityLock>(
@@ -76,13 +77,15 @@ impl<'a> MappedWait<'a> {
         reference: &'a DiagnosticEvidenceRef,
         resource: &'a ObservedWaitResource,
         address: PageWaitAddress,
-        target: &'a MappedPageTarget,
+        target: Option<&'a MappedPageTarget>,
         task: Option<&MssqlPageTaskWait>,
     ) -> Option<Self> {
         let origin = participant.request_origin();
         (Self::accepts_waiter(origin, resource)
             && reference.is_valid()
-            && address.matches_focused_target(resource, target)
+            && (target.is_none() || origin.target.database().is_some())
+            && address.is_of(resource)
+            && target.is_none_or(|target| address.matches_focused_target(resource, target))
             && matches_page_receipt(&participant.parent, reference, origin.actor, resource, task))
         .then_some(Self { origin, reference, resource, address, target })
     }
@@ -103,7 +106,7 @@ impl<'a> MappedWait<'a> {
             && row.continues(self.origin.work())
             && &row.resource == self.resource
             && row.observed_address == Some(self.address)
-            && row.target.as_deref() == Some(self.target)
+            && row.target_known_in(self.origin.target) == self.target
             && matches!(&self.reference.native_key, NativeRecordIdentity::Operational { source, .. } if source == &row.source)
     }
 
@@ -118,15 +121,25 @@ impl<'a> MappedWait<'a> {
     }
 
     fn matches_target(&self, current: &MappedPageTarget) -> bool {
-        current.writer_target_key().is_ok_and(|key| self.target.writer_target_key().ok() == Some(key))
+        self.target.is_some_and(|target| current.is_still(target) == Some(true))
     }
 
-    fn in_original_database<Request: PageWaitRequest>(&self, page: &PageWaitObservation<Request>) -> bool {
-        self.origin.target.database().is_some_and(|db| page.fits_database_lookup(&db.database))
+    fn in_original_place<Request: PageWaitRequest>(&self, page: &PageWaitObservation<Request>) -> bool {
+        Place::of(self.origin.target).is_some_and(|place| match place {
+            Place::Database(name) => page.fits_database_lookup(name),
+            Place::Server => place.holds(&page.request),
+        })
     }
 }
 
 impl<Request: PageWaitRequest> PageWaitObservation<Request> {
+    /// What the page belongs to, as far as a question about this target can compare it later. A question about a whole
+    /// server can't: its connection has the catalog of one database only.
+    fn target_known_in(&self, asked: &CollectionTarget) -> Option<&MappedPageTarget> {
+        asked.database()?;
+        self.target.as_deref()
+    }
+
     /// Task evidence names its own resource. Coordinator evidence must match the original wait.
     pub fn matches_waiter(&self, waiter: &culprit_protocol::activity::ActivityRequestFocus<Request>) -> bool {
         ObservationBounds::new(&waiter.original_observed_at, &self.observed_from).is_some()
@@ -171,7 +184,10 @@ impl<Request: PageWaitRequest> PageWaitObservation<Request> {
                 target.database().is_some_and(|db| self.fits_database_capture(&db.database))
             }
             None => match target {
-                CollectionTarget::Database(database) => self.fits_database_capture(&database.database),
+                CollectionTarget::Database(database) => {
+                    self.request.scope() != ActivityScopeBasis::InstanceMember
+                        && self.fits_database_capture(&database.database)
+                }
                 CollectionTarget::Shared(_) => partition.is_valid_for(target) && partition.is_qualified(),
                 CollectionTarget::ConfiguredConnection(_) => false,
             },

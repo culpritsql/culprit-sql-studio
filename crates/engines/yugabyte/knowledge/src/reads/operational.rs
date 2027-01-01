@@ -2,33 +2,82 @@
 use super::approval::Approval;
 use super::native::{
     self,
+    long_waits::{Limits, Others},
     metadata::{self, Metadata},
     operational,
 };
-use super::recipes::Registration;
-use crate::docdb::{self, Population, Visibility, Window};
-use crate::family::rights::ALL_STATS;
+use super::recipes::{Registration, TELEMETRY};
+use crate::docdb::{self, LongWaits, Population, Visibility, Window};
+use crate::family::{
+    rights::ALL_STATS,
+    session::{limit_statements, refused_only_this_statement, statement_limit_sql},
+};
 use crate::operational::{OperationalHeader, OperationalRead as Kind, OperationalRow};
-use culprit_model::{ErrorCode, Result, SourceFailure};
-use culprit_protocol::{CollectionBudget, SnapshotRecheck, SnapshotRecord, SnapshotScope, text_query::NoticeRead};
-use std::convert::Infallible;
+use crate::probe::{may_ask_all_nodes_sql, show_all_nodes_sql};
+use culprit_model::{
+    ErrorCode, Result, SourceFailure, UtcInstant,
+    coverage::{SourcePart, WhyPartial},
+};
+use culprit_protocol::{
+    CollectionBudget, SnapshotRecheck, SnapshotRecord, SnapshotScope,
+    activity::MissingReason,
+    slow_source,
+    text_query::{NoticeRead, TimedQuery},
+};
+use std::{convert::Infallible, time::Duration};
 
-/// One statement or more for each of the sources, all of them about this node alone.
+/// The node that answers asks every other one for its processor and memory, and after 5 seconds it says which one didn't
+/// answer. With less time a node that hangs costs this answer, just when its name matters most. The wait costs nothing.
+/// Five of the statements are only for a request that waited while nobody here knows why.
+pub(super) const LIMIT: CollectionBudget =
+    CollectionBudget { statement_timeout_ms: 6_000, total_timeout_ms: 10_000, max_queries: 25, ..TELEMETRY };
+/// All nodes may have to say why a request waited. Without their answer it only stays open, so this is no longer than twice
+/// the time of the others.
+pub(super) const FOR_LONG_WAITS: Duration = Duration::from_secs(2);
+const FOR_THE_OTHERS: Duration = Duration::from_millis(TELEMETRY.statement_timeout_ms as u64);
+
+/// A limit of the server can only get shorter in a session, so the sources come in this order. After a node that hangs there
+/// is no time for more than one second each, and nobody asks all nodes again.
+fn time_limit(kind: Kind, budget: &CollectionBudget, nodes: &Others) -> Duration {
+    let all = Duration::from_millis(budget.statement_timeout_ms.into());
+    match kind {
+        Kind::Resources => all,
+        Kind::LongWaits if !nodes.one_hangs => all.min(FOR_LONG_WAITS),
+        Kind::LongWaits | Kind::Database | Kind::Activity | Kind::Terminations => all.min(FOR_THE_OTHERS),
+    }
+}
+
+/// One statement or more for each of the sources. Two of them are about all nodes: how full they are, and why a request
+/// waited if this node doesn't know.
 pub(super) fn statements(read: &Registration, server: &crate::probe::Probe) -> Result<Vec<String>> {
     let rows = read.limit.max_snapshot_rows;
     let visibility = server.statement_role.map_or(Visibility::AllStatistics, Visibility::OwnRole);
     let window = Window::from_epoch_seconds(0.0, 1.0)?;
-    let requests = server.ash_requests;
-    Ok(vec![
+    let node = server.node.as_deref().and_then(|node| docdb::NodeId::parse(node).ok());
+    let waits = |whose: LongWaits<'_>| {
+        docdb::long_waits_sql(&whose, visibility, server.oid, &window, server.ash_requests, rows).map(|(sql, _)| sql)
+    };
+    let mut statements = vec![
         docdb::database_counters_sql(server.oid),
-        crate::probe::nodes_sql(),
+        crate::probe::nodes_sql((rows as usize).min(super::resources::MAX_NODES)),
         docdb::clock_sql(),
         docdb::resources_sql(rows),
-        docdb::activity_sql(Population::Local(None), visibility, server.oid, &window, requests, rows).0,
+        statement_limit_sql(FOR_LONG_WAITS),
+        statement_limit_sql(FOR_THE_OTHERS),
+        docdb::activity_sql(Population::Local(None), visibility, server.oid, &window, rows).0,
         docdb::activity_bounds_sql(&window).0,
         docdb::terminations_sql(Population::Local(None), visibility, &window, rows)?.0,
         docdb::termination_bounds_sql(&window, visibility).0,
-    ])
+    ];
+    statements.extend(waits(LongWaits::OfThisNode(node.as_ref())));
+    if let Some(may_ask) = may_ask_all_nodes_sql(server.compatibility) {
+        statements.extend(
+            waits(LongWaits::OfRequests(&[]))
+                .into_iter()
+                .flat_map(|sql| [may_ask.to_owned(), show_all_nodes_sql(true), sql, show_all_nodes_sql(false)]),
+        );
+    }
+    Ok(statements)
 }
 
 pub struct OperationalCapture {
@@ -38,11 +87,24 @@ pub struct OperationalCapture {
     budget: CollectionBudget,
     rows: Option<Vec<SnapshotRecord<OperationalRow>>>,
     scopes: Vec<SnapshotScope>,
+    nodes: Others,
 }
 
 impl OperationalCapture {
     pub fn new(host: String, port: u16, budget: CollectionBudget) -> Self {
-        Self { host, port, metadata: None, budget, rows: None, scopes: vec![] }
+        Self { host, port, metadata: None, budget, rows: None, scopes: vec![], nodes: Others::default() }
+    }
+
+    /// `silent_since` comes from the last read, and a read leaves it for the next one: when the other nodes didn't say why a
+    /// request waited.
+    #[must_use]
+    pub fn after(mut self, silent_since: Option<UtcInstant>) -> Self {
+        self.nodes.silent_since = silent_since;
+        self
+    }
+
+    pub fn silent_since(&self) -> Option<&UtcInstant> {
+        self.nodes.silent_since.as_ref()
     }
 
     pub async fn describe(
@@ -56,8 +118,10 @@ impl OperationalCapture {
         approval.ensure_active()?;
         let meta = metadata::read(reader, &self.host, self.port).await?;
         approval.admit(reader, &meta)?;
+        meta.named()?;
         let description = OperationalHeader {
             target: meta.database.clone(),
+            execution: meta.completed_action_context(&meta),
             node: meta.node.clone(),
             observed_from: meta.probe.now.clone(),
         };
@@ -65,35 +129,54 @@ impl OperationalCapture {
         Ok(description)
     }
 
-    pub async fn begin(&mut self, reader: &mut impl NoticeRead) -> Result<()> {
+    pub async fn begin(&mut self, reader: &mut (impl NoticeRead + TimedQuery)) -> Result<()> {
         if self.rows.is_some() || !self.scopes.is_empty() {
             return Err(native::invalid());
         }
         let meta = self.metadata.as_ref().ok_or_else(native::invalid)?;
         let mut rows = vec![];
+        let connection = reader.connection_generation();
+        let mut limits = Limits {
+            rows: self.budget.max_snapshot_rows as usize,
+            time: Duration::from_millis(self.budget.statement_timeout_ms.into()),
+        };
+        let mut late = 0;
         for &kind in Kind::ALL {
             let source = kind.source();
+            if late == slow_source::MOST_LATE {
+                let failure = SourceFailure::after_slow_parts();
+                self.scopes.push(SnapshotScope::Unavailable { source: source.into(), failure });
+                continue;
+            }
+            let shorter = time_limit(kind, &self.budget, &self.nodes);
+            if shorter < limits.time {
+                limit_statements(reader, shorter).await?;
+                limits.time = shorter;
+            }
             let notices = reader.notices();
             let own_only = kind.needs() == ALL_STATS && meta.probe.statement_role.is_some();
-            match operational::read(kind, reader, meta, &self.budget).await {
-                Ok((records, complete)) => {
-                    let complete = complete && !own_only && reader.notices() == notices;
-                    rows.extend(records.into_iter().map(|record| SnapshotRecord {
+            match operational::read(kind, reader, meta, &limits, &mut self.nodes).await {
+                Ok(operational::Answer { records, complete, part }) => {
+                    late += usize::from(std::mem::take(&mut self.nodes.were_late));
+                    let lacks_some = !complete || reader.notices() != notices;
+                    let left_out = || lacks_some.then_some(SourcePart::Because(WhyPartial::LeftOut));
+                    let scope = SnapshotScope::Available {
                         source: source.into(),
-                        record,
-                        complete_scope: complete,
-                    }));
-                    self.scopes.push(SnapshotScope::Available {
-                        source: source.into(),
-                        complete,
                         failure: own_only.then(|| SourceFailure::missing(ALL_STATS)),
                         unread_counts: Vec::new(),
-                        part: None,
+                        part: part.or_else(left_out),
                         unread_texts: None,
                         unread_use: None,
                         other_members: None,
                         unproven_right: None,
-                    });
+                        unplaced: None,
+                        hidden_start: None,
+                        server_started_at: None,
+                    };
+                    let complete_scope = scope.is_whole();
+                    let record = |record| SnapshotRecord { source: source.into(), record, complete_scope };
+                    rows.extend(records.into_iter().map(record));
+                    self.scopes.push(scope);
                 }
                 Err(error)
                     if matches!(
@@ -104,7 +187,14 @@ impl OperationalCapture {
                     let failure = SourceFailure::of(&error, kind.needs());
                     self.scopes.push(SnapshotScope::Unavailable { source: source.into(), failure });
                 }
-                Err(error) => return Err(error),
+                Err(error) => {
+                    let reason = MissingReason::of(error.clone(), refused_only_this_statement);
+                    let goes_on = slow_source::is_same_session(connection, reader.connection_generation());
+                    let failure = slow_source::failure(&reason, limits.time, goes_on).ok_or(error)?;
+                    late += 1;
+                    self.nodes.one_hangs |= matches!(kind, Kind::Resources);
+                    self.scopes.push(SnapshotScope::Unavailable { source: source.into(), failure });
+                }
             }
         }
         self.rows = Some(rows);
@@ -126,10 +216,11 @@ impl OperationalCapture {
         }
         let after = metadata::read(reader, &self.host, self.port).await?;
         approval.complete_read(reader, before, &after)?;
+        let unchanged = before.same_source(&after);
         Ok(SnapshotRecheck {
             settings_context: None,
-            execution: None,
-            unchanged: before.same_source(&after),
+            execution: before.completed_action_context(&after).filter(|_| unchanged).map(Box::new),
+            unchanged,
             observed_until: after.probe.identity.now,
             scopes: std::mem::take(&mut self.scopes),
         })

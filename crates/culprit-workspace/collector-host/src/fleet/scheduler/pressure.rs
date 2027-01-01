@@ -14,6 +14,24 @@
 //! Only the answers of the source say who looks, never the declaration of a read: the same question can look at the load
 //! of a hosted database and at nothing on a server of its own.
 //!
+//! No scheduled read waits for a busy server without an end. One that a load puts off goes out when it is
+//! [`PERIODS_PUT_OFF`] of its own periods late, whatever the load is then. That is so whichever read was refused,
+//! because the polls keep a rest going and the others never get a try. It is also so if nobody was refused since the
+//! read was due: where no poll asks for the load, all reads rest up to 15 minutes after the last refusal. The read
+//! keeps its limits. So a server that is always busy still gets a read of every five minutes about every twenty
+//! minutes, and no incident stays unseen. A restart doesn't begin that anew, but only a refusal after it shows that the
+//! server is still busy. A question isn't sent that way, and a read that the server itself refuses rests like before.
+//!
+//! After an hour of load every read is late, and all of them at once would be the worst thing for such a server. So only
+//! one of a pool goes past a load: the one that is late by the most of its own periods. The next one waits until that one
+//! has ended and the pool has rested for it like for any read: fifty times its processor time, but at least 2 and at most
+//! 60 seconds. Then it asks for the load itself before it reads. So what all of them cost together doesn't grow with the
+//! number of databases. If the server refuses even the one that goes past its load, the next one follows in a minute.
+//!
+//! The rest often ends at the moment when a poll is due that wants to go past the load as well, and a poll goes before
+//! any read that can start. So the read whose turn it is keeps it for a whole round of the polls, and until then a poll that
+//! only waits for such a turn counts as one that isn't due. A read that finds no place in its round goes back in line.
+//!
 //! An activity poll measures nothing, so it proves nothing about a load, and it goes on every minute. Only when the
 //! server refuses an activity poll itself, because its pool is full, the others wait for the next try as well.
 use super::deadlines::OWED_AFTER;
@@ -24,7 +42,7 @@ use super::{
 };
 use crate::fleet::admission_state::{Load, RestState};
 use culprit_model::{LimitedResource, MeasuredLoad, MeasurementScope, error::PressureReading};
-use culprit_protocol::recipes::ReadUse;
+use culprit_protocol::recipes::{ReadUse, WhenBusy};
 
 mod recent;
 use recent::RecentShortages;
@@ -32,8 +50,20 @@ use recent::RecentShortages;
 /// A refusal so long after the end of a rest is about something new. Where no read measures the load, only the time can
 /// show that.
 const FORGOTTEN_AFTER: Duration = MAX_FAILURE_DELAY;
+/// So many of its periods a read waits at most for a server that is too busy. Chosen, not measured.
+const PERIODS_PUT_OFF: u32 = 3;
 /// Nobody knows when a read will find room, and no collector runs for so long.
 const UNTIL_MEASURED: Duration = Duration::from_secs(1 << 40);
+
+/// The read that goes past the load of its pool next, and from when on another one may do so instead.
+#[derive(Clone, Copy)]
+pub(super) struct Turn<'a> {
+    first: &'a str,
+    others_from: Duration,
+}
+
+/// By the name of the pool.
+pub(super) type TurnsPastLoad<'a> = BTreeMap<&'a str, Turn<'a>>;
 
 /// What the source's own check of its load said about a read.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -117,6 +147,8 @@ fn cause(target: &str, scope: MeasurementScope, resource: Option<LimitedResource
 #[derive(Clone)]
 struct Rest {
     refusals: u32,
+    /// When the last read was refused for it in this run of the collector.
+    refused_at: Duration,
     /// Whether the check of a read found this. Otherwise the server refused a read itself, and only the time can show
     /// when that is over.
     by_check: bool,
@@ -145,6 +177,7 @@ impl Rest {
     /// Two rests turned out to have one cause.
     fn join(&mut self, other: &Self) {
         self.refusals = self.refusals.max(other.refusals);
+        self.refused_at = self.refused_at.max(other.refused_at);
         self.by_check |= other.by_check;
         self.reading = self.reading.take().or_else(|| other.reading.clone());
         self.holds_all |= other.holds_all;
@@ -166,6 +199,9 @@ pub(super) struct Pressure {
     recent: RecentShortages,
     /// Since when a load concerns the whole pool. Not saved, like the times of the last reads.
     since: Option<Duration>,
+    /// When the next read may go out although a load is too high, as far as the last one that did so is concerned. Not
+    /// saved, because after a restart none goes before another one was refused.
+    next_past: Duration,
 }
 
 impl Pressure {
@@ -178,6 +214,28 @@ impl Pressure {
     pub fn rests_until(&self, read: AskedRead<'_>) -> Duration {
         let is_unmeasured = self.unmeasured(read).next().is_some();
         if is_unmeasured { UNTIL_MEASURED } else { self.latest(read, |rest| rest.until).max(self.recent.until(read)) }
+    }
+
+    /// When a read was last refused for a load that this one waits for too.
+    fn refused_at(&self, read: AskedRead<'_>) -> Duration {
+        self.latest(read, |rest| rest.refused_at)
+    }
+
+    /// Until when this read rests because one was refused in this run, itself or another one. In all that time nobody has
+    /// to be refused again. A poll doesn't rest, it goes on asking.
+    fn rests_after_refusal_until(&self, read: AskedRead<'_>) -> Duration {
+        let makes_it_rest = |rest: &Rest| !read.is_poll && !rest.refused_at.is_zero();
+        self.latest(read, |rest| if makes_it_rest(rest) { rest.until } else { Duration::ZERO })
+    }
+
+    /// The server itself refused reads like this one, so it would only refuse the next one too.
+    fn refused_by_server(&self, read: AskedRead<'_>) -> Duration {
+        self.latest(read, |rest| if rest.by_check { Duration::ZERO } else { rest.until })
+    }
+
+    /// Whether a check found that a load is too high which this read waits for. A refusal of the server itself is no load.
+    fn is_measured_high(&self, read: AskedRead<'_>) -> bool {
+        self.rests.iter().any(|(cause, rest)| rest.by_check && read.waits_for(cause))
     }
 
     /// The rests that this read can't end itself, so that it waits until another one has found room.
@@ -226,6 +284,7 @@ impl Pressure {
         }
         let first = Rest {
             refusals: 0,
+            refused_at: now,
             by_check: false,
             reading: None,
             holds_all: false,
@@ -238,6 +297,7 @@ impl Pressure {
         rest.reading.clone_from(&check.reading);
         rest.holds_all |= !read.has_check;
         rest.refusals = before.saturating_add(1);
+        rest.refused_at = now;
         rest.renew(now);
         self.since = self.since.or(self.concerns_all(now).then_some(now));
         self.tried(read, now);
@@ -291,6 +351,11 @@ impl Pressure {
     /// Such a read wasn't a poll, so the others behind it rest as long as after the last refusal.
     fn renewed(&mut self, read: AskedRead<'_>, now: Duration) {
         self.held(read).for_each(|rest| rest.renew(now));
+    }
+
+    /// A read has ended that went out although a load was too high, or it was refused even so. The pool rests until then.
+    pub(super) fn went_past(&mut self, rested: Duration) {
+        self.next_past = rested;
     }
 
     /// A read is complete that asked for no load. So the server still takes reads, however high its load is.
@@ -363,7 +428,8 @@ impl Pressure {
             let until = end(saved.until_ms, MAX_FAILURE_DELAY)?;
             let remembered = end(saved.remembered_ms, MAX_FAILURE_DELAY + FORGOTTEN_AFTER)?;
             let RestState { refusals, by_check, holds_all, .. } = *saved;
-            let rest = Rest { refusals, by_check, reading: None, holds_all, next_try, until, remembered };
+            let refused_at = Duration::ZERO;
+            let rest = Rest { refusals, refused_at, by_check, reading: None, holds_all, next_try, until, remembered };
             Ok(((saved.load.clone(), saved.resource), rest))
         };
         let mut pressure = Self { rests: saved.iter().map(rest).collect::<Result<_>>()?, ..Self::default() };
@@ -518,6 +584,74 @@ impl<N: Clone + Eq> Scheduler<N> {
         let pool = self.resources.get(&pending.job.resource);
         pool.map_or(Duration::ZERO, |pool| pending.load_allows_at(&pool.pressure))
     }
+
+    /// Whose turn it is in each pool: of the reads that may go past its load when the turn begins, the one that is late by
+    /// the most of its own periods. One that can't start within the round leaves the turn to the others.
+    pub(super) fn turns_past_load(&self) -> TurnsPastLoad<'_> {
+        let waiting = self.jobs.iter().filter(|read| !self.is_held(&read.job)).filter_map(|read| {
+            let pool = self.resources.get(&read.job.resource)?;
+            Some((read, read.goes_anyway_at(&pool.pressure)?))
+        });
+        let waiting = waiting.collect::<Vec<_>>();
+        let mut begins = BTreeMap::<&str, Duration>::new();
+        for (read, at) in &waiting {
+            begins.entry(&read.job.resource).and_modify(|first| *first = (*at).min(*first)).or_insert(*at);
+        }
+        let round = Duration::from_secs(u64::from(self.poll_round().unwrap_or_default()));
+        let mut turns = BTreeMap::<&str, (&ScheduledJob<N>, Turn<'_>)>::new();
+        for (read, at) in waiting {
+            let begin = begins[read.job.resource.as_str()];
+            let others_from = begin.saturating_add(round);
+            let schedule = &read.job.schedule;
+            if at > begin
+                || self.periodic_ready_at(read) > others_from
+                || !(ScheduleClass::short_batch(schedule) || self.leaves_gap(&schedule.budget))
+            {
+                continue;
+            }
+            let turn = Turn { first: &read.job.key, others_from };
+            let (first, kept) = turns.entry(&read.job.resource).or_insert((read, turn));
+            if read.put_off_for(begin) > first.put_off_for(begin) {
+                (*first, *kept) = (read, turn);
+            }
+        }
+        turns.into_iter().map(|(pool, (_, turn))| (pool, turn)).collect()
+    }
+
+    /// The read of this pool whose turn it was, if another one goes past the load now.
+    pub(super) fn passed_over(
+        &self,
+        now: Duration,
+        started: &ScheduledJob<N>,
+        turns: &TurnsPastLoad<'_>,
+    ) -> Option<usize> {
+        let turn = turns.get(started.job.resource.as_str()).filter(|turn| turn.first != started.job.key)?;
+        let is_over = self.when_busy_at(started, now, turns) == WhenBusy::GoesAnyway;
+        self.jobs.iter().position(|read| is_over && read.job.key == turn.first)
+    }
+
+    fn goes_past_load_at(&self, pending: &ScheduledJob<N>, turns: &TurnsPastLoad<'_>) -> Option<Duration> {
+        let at = pending.goes_anyway_at(&self.resources.get(&pending.job.resource)?.pressure)?;
+        let another = turns.get(pending.job.resource.as_str()).filter(|turn| turn.first != pending.job.key);
+        Some(another.map_or(at, |turn| at.max(turn.others_from)))
+    }
+
+    /// When it can start as far as its own rests are concerned, and without taking the turn of another read.
+    pub(super) fn ready_in_turn_at(&self, pending: &ScheduledJob<N>, turns: &TurnsPastLoad<'_>) -> Duration {
+        self.periodic_ready_at(pending).max(self.leaves_turn_until(pending, turns))
+    }
+
+    /// Until when a read leaves another one its turn. It doesn't wait for that if it finds room before.
+    fn leaves_turn_until(&self, pending: &ScheduledJob<N>, turns: &TurnsPastLoad<'_>) -> Duration {
+        let Some(pool) = self.resources.get(&pending.job.resource) else { return Duration::ZERO };
+        let past_load = self.goes_past_load_at(pending, turns);
+        past_load.map_or(Duration::ZERO, |at| at.min(pending.finds_room_at(&pool.pressure)))
+    }
+
+    pub(super) fn when_busy_at(&self, pending: &ScheduledJob<N>, now: Duration, turns: &TurnsPastLoad<'_>) -> WhenBusy {
+        let at = self.goes_past_load_at(pending, turns);
+        if at.is_some_and(|at| at <= now) { WhenBusy::GoesAnyway } else { WhenBusy::WaitsForRoom }
+    }
 }
 
 impl<N> ScheduledJob<N> {
@@ -534,7 +668,45 @@ impl<N> ScheduledJob<N> {
 
     /// From when on the loads that it shares let it start.
     pub(super) fn load_allows_at(&self, pressure: &Pressure) -> Duration {
+        let with_room = self.finds_room_at(pressure);
+        self.goes_anyway_at(pressure).map_or(with_room, |at| with_room.min(at))
+    }
+
+    fn finds_room_at(&self, pressure: &Pressure) -> Duration {
         let read = self.asked();
         if read.is_poll || self.measures { pressure.next_poll(read) } else { pressure.rests_until(read) }
+    }
+
+    /// From when on it goes out although the load is still too high. None if no load has put it off since it was due. Its
+    /// periods begin when it was due, however long the others have rested by then, so a read that has only just become due
+    /// waits for them as well. After a restart it was due when the collector came back. How late it was before that is
+    /// saved, and counts once a read was refused again. The time without a collector doesn't count.
+    pub(super) fn goes_anyway_at(&self, pressure: &Pressure) -> Option<Duration> {
+        let read = self.asked();
+        if !pressure.is_measured_high(read) {
+            return None;
+        }
+        let late_by = if self.refused_at.max(pressure.refused_at(read)) > self.due {
+            self.late_by
+        } else if pressure.rests_after_refusal_until(read) > self.due || pressure.unmeasured(read).next().is_some() {
+            // Nobody was refused since it was due, because all of them rest, or perhaps no read looks at that load any more.
+            // So nobody knows whether the server is still busy, and how late the read was before doesn't count.
+            Duration::ZERO
+        } else {
+            return None;
+        };
+        let period = Duration::from_secs(u64::from(self.job.schedule.every_seconds));
+        let late = Moment::ago(late_by, self.due).plus(PERIODS_PUT_OFF * period);
+        Some(late.max(pressure.refused_by_server(read)).max(pressure.next_past))
+    }
+
+    /// How many of its periods it has waited to go past a load. That goes on while others are refused. But if it was
+    /// refused itself although it went past the load, or found no place in its turn, the others have theirs first.
+    fn put_off_for(&self, now: Duration) -> f64 {
+        let waited = match self.turned_away_at {
+            Some(at) if at > self.due => now.saturating_sub(at),
+            _ => Moment::ago(self.late_by, self.due).age(now),
+        };
+        waited.as_secs_f64() / f64::from(self.job.schedule.every_seconds)
     }
 }

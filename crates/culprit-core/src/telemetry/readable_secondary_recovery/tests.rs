@@ -42,13 +42,13 @@ fn a_reader_that_left_the_replica_is_published_by_reference_and_answers_only_its
             target: request.target.clone(),
             question: SourceReadQuestion::ReadableSecondaryRecovery,
             prerequisite: SourceReadPrerequisite::ObservedReadableSecondaryReader(
-                culprit_protocol::secondary_recovery::SecondaryReader { request: request.clone() },
+                culprit_protocol::secondary_recovery::SecondaryReader { request: request.clone(), seen: None },
             ),
         };
-        let (source, record) = recovery_source_read(fact.clone(), &question, Vec::new()).unwrap();
+        let (source, record) = recovery_source_read(fact.clone(), &question, |coverage| coverage).unwrap();
         assert!(fact.recovery_reader(&source).is_some_and(|window| !window.observed()), "{engine:?}");
         let mut other = request.clone();
-        other.epoch = "another-process".into();
+        other.epoch = Some("another-process".into());
         assert!(!fact.fits_readable_secondary_recovery_request(&other, &source), "{engine:?}");
         let published = serde_json::to_string(&project_record(&record, &source).unwrap()).unwrap();
         assert!(published.contains(&request.key().unwrap()), "{engine:?} names the request by its key");

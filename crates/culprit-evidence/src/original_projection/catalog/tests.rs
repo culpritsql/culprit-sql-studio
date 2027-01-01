@@ -1,7 +1,7 @@
 //! A catalog can speak for another capture only where its owner can vouch for the same database.
 use super::*;
 use crate::original_projection::test_support::{Dataset, NoNativeDataset, context};
-use culprit_model::NativeIdentity;
+use culprit_model::{NativeIdentity, identity::DatabaseLocation};
 
 const DATABASE: CatalogPolicy = CatalogPolicy::NOTHING_SAVED;
 const CLUSTER: CatalogPolicy = CatalogPolicy { shares_cluster_catalog: true, ..DATABASE };
@@ -161,6 +161,59 @@ fn a_database_incarnation_allows_local_context_from_the_actual_history_reader() 
     let unknown =
         Read { acquired: Some(&wrong_target), ..Read::of(Dataset::StatementCounters, &owner).database_wide() };
     assert_eq!(places(&unknown), [SourcePartition::Target]);
+}
+
+#[test]
+fn a_read_of_one_process_goes_with_what_that_process_read_for_the_whole_database() {
+    let of_generation = |mut owner: NativeReadContext| {
+        let CollectionTarget::Database(database) = &mut owner.target else { unreachable!() };
+        database.incarnation = Some("one".into());
+        owner
+    };
+    let owner = of_generation(context(1, 2));
+    let jobs = Read::of(Dataset::StatementCounters, &owner);
+    let goes_with = |catalog: &NativeReadContext| {
+        [Dataset::Settings, Dataset::Tables]
+            .map(|dataset| qualify(&DATABASE, &jobs, &Read::of(dataset, catalog).database_wide()).is_some())
+    };
+    assert_eq!(goes_with(&owner), [true, true]);
+    assert_eq!(goes_with(&of_generation(restarted())), [false, false]);
+    let mut replica = owner.clone();
+    replica.database_writable = Some(false);
+    assert_eq!(goes_with(&replica), [false, false]);
+    let unnamed = Read::of(Dataset::Settings, &owner).database_wide().without_owner();
+    assert!(qualify(&DATABASE, &jobs, &unnamed).is_none());
+}
+
+#[test]
+fn a_copy_that_hides_its_start_has_the_tables_of_its_database_only_if_that_has_an_id_of_its_own() {
+    let mut owner = context(1, 2);
+    let SourcePartition::InstanceLocal { epoch, .. } = &mut owner.partition else { unreachable!() };
+    *epoch = None;
+    for incarnation in [None, Some("one")] {
+        let CollectionTarget::Database(database) = &mut owner.target else { unreachable!() };
+        database.incarnation = incarnation.map(Into::into);
+        let catalog = Read::of(Dataset::Tables, &owner);
+        let history = Read::of(Dataset::StatementCounters, &owner).database_wide();
+        for primary in [&catalog, &history] {
+            assert_eq!(qualify(&DATABASE, primary, &catalog).is_some(), incarnation.is_some(), "{incarnation:?}");
+            assert_eq!(places(primary).contains(&owner.partition), incarnation.is_some(), "{incarnation:?}");
+        }
+    }
+    // Nobody promises that the ID of a restored database is a new one. So the address and the copy have to be the same too.
+    let settings = Read::of(Dataset::Settings, &owner);
+    assert!(qualify(&DATABASE, &settings, &settings).is_some());
+    let mut elsewhere = owner.clone();
+    let CollectionTarget::Database(database) = &mut elsewhere.target else { unreachable!() };
+    database.location = DatabaseLocation::Server { host: "another-server".into(), port: 1000, instance: None };
+    let mut another_copy = owner.clone();
+    let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut another_copy.partition else {
+        unreachable!()
+    };
+    member.native = NativeIdentity::new("another-copy");
+    for other in [&elsewhere, &another_copy] {
+        assert!(qualify(&DATABASE, &settings, &Read::of(Dataset::Settings, other)).is_none(), "{other:?}");
+    }
 }
 
 mod settings;

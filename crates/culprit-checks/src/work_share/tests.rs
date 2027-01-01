@@ -1,5 +1,6 @@
 use super::*;
 use culprit_check_kit::test_support::{ScanFixture, assert_reports, findings, profile::PROFILE};
+use culprit_model::request_code::NameLookup;
 use culprit_model::{
     MonitoringProfile, Profile,
     finding::Finding,
@@ -314,6 +315,28 @@ fn hours_of_another_kind_of_work_say_nothing_about_this_one() {
     };
     let [finding] = &found(locks().compared(WorkMeasure::Elapsed, earlier))[..] else { panic!("one finding") };
     assert!(finding.summary.contains("Earlier hours weren't compared"), "{}", finding.summary);
+}
+
+#[test]
+fn a_procedure_whose_name_is_hidden_is_told_once_with_the_right_that_shows_it() {
+    let told = |change: fn(&mut StatementFamily)| {
+        let members = [("41", work(9_391.0, 400_000.0, 0.0)), ("42", work(2.0, 1.0, 0.0))];
+        let scan = ScanFixture::healthy()
+            .query("41", UPDATE, |_| {})
+            .recorded_family("0A", &members, change)
+            .recorded_elsewhere(&work(9.0, 10.0, 0.0));
+        found(scan).remove(0).caveats
+    };
+    let hidden = |statement: &mut StatementFamily| {
+        for member in &mut statement.members {
+            let command = format!("NAME OF {}", member.query.query_id);
+            member.object_lookup = Some(NameLookup { command, permission: "SEE NAMES".into() });
+        }
+    };
+    let said = "Query 41 is in a procedure or another module whose name wasn't read. \
+                NAME OF 41 shows it to a login with the right SEE NAMES.";
+    assert_eq!(told(hidden).iter().filter(|caveat| *caveat == said).count(), 1);
+    assert!(!told(|_| ()).iter().any(|caveat| caveat.contains("shows it")));
 }
 
 #[test]

@@ -1,10 +1,12 @@
 //! Classify the same selected native payload after its held owner completed final verification.
 use super::*;
 
+/// `connected` is the database of the connection. The inputs are only there if the statement ran in it.
 pub fn from_point<Focus: ExecutionFocus>(
     point: &MssqlCurrentExecutionProfilePoint<Focus>,
     request_query_hash: Option<&str>,
     original: Option<Box<OriginalCacheInputs>>,
+    connected: &str,
     grammar: &GrammarProfile,
 ) -> (MssqlExecutionOperators, Option<Box<MssqlExecutionRelationalInputs>>) {
     let missing = |reason| (unavailable(reason), None);
@@ -30,7 +32,10 @@ pub fn from_point<Focus: ExecutionFocus>(
             statement: context,
             module_parameters: original.module_parameters.as_ref(),
             text: Some(&original.statement),
-            origin: mssql::PlanInputOrigin::OriginalNative { read: Some(&point.context) },
+            origin: match point.context.target.database() {
+                Some(_) => mssql::PlanInputOrigin::OriginalNative { read: Some(&point.context) },
+                None => mssql::PlanInputOrigin::OriginalOnServer { read: &point.context, database: connected },
+            },
         },
     ) else {
         return missing(MssqlExecutionOperatorsUnavailable::SelectedPlanUnavailable);

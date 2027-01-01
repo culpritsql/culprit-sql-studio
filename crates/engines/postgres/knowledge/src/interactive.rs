@@ -8,6 +8,15 @@ use culprit_protocol::NativeRow;
 /// The newest indexes that a scan keeps. The read asks for one more, to know whether there are older ones.
 pub const RECORDED_MAX_INDEXES: usize = 200;
 
+/// Whether the server rolled this whole statement back if it says that it cancelled it. That ends the statement's
+/// transaction with an error, and once this server commits it, nobody can cancel it. A procedure or `VACUUM` commits several
+/// times while it runs. Other servers don't share the transaction: `postgres_fdw` commits there just before the commit here,
+/// one server after the other, and a statement can be cancelled in between. `dblink` commits at once.
+pub fn is_rolled_back_if_cancelled(statement: &str) -> bool {
+    let one_transaction = ["insert", "update", "delete", "merge", "with", "select"];
+    culprit_model::sql::leading_keyword(statement).is_some_and(|verb| one_transaction.contains(&verb.as_str()))
+}
+
 pub fn recorded_reload_sql() -> String {
     format!(
         "SELECT {} AS reloaded, {} AS started, current_setting('track_commit_timestamp') AS commit_ts",
@@ -93,6 +102,20 @@ pub fn signal_backend_parameters(
 mod tests {
     use super::*;
     use crate::fixtures::scripted::row;
+
+    #[test]
+    fn only_a_statement_in_one_transaction_is_rolled_back_as_a_whole() {
+        for rolled_back in
+            ["UPDATE t SET a=1", "-- why\nDELETE FROM t", "WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x"]
+        {
+            assert!(is_rolled_back_if_cancelled(rolled_back), "{rolled_back}");
+        }
+        for may_stay in
+            ["CALL move_stock()", "DO $$ BEGIN COMMIT; END $$", "VACUUM t", "CREATE INDEX CONCURRENTLY i ON t(a)", ""]
+        {
+            assert!(!is_rolled_back_if_cancelled(may_stay), "{may_stay}");
+        }
+    }
 
     #[test]
     fn dated_index_requires_every_original_identifier() {

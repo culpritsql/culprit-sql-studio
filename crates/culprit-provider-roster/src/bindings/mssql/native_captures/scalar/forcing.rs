@@ -10,7 +10,7 @@ use culprit_model::{
     identity::SharedResourceKind,
     time::{ObservationBounds, SourceContinuity},
 };
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::{dataset::MssqlDataset, query_store::replicas::PRIMARY};
 use culprit_mssql_portable::reports::tuning::QueryStoreScope;
 use culprit_plans::{ScenarioKind, plan_compare::NativeRuntimeInputRelation};
 use culprit_protocol::{CollectionStatus, SourcePartition, SourceShutdown};
@@ -21,7 +21,7 @@ use tokio_util::sync::CancellationToken;
 use culprit_mssql_provider::native_test_support::change_forcing;
 
 const ACTOR_RETIRE_TIMEOUT: Duration = Duration::from_secs(5);
-const SOURCE_DISPATCH_CAP: u32 = 3 * 19 + 12;
+const SOURCE_DISPATCH_CAP: u32 = 3 * 20 + 12;
 // Existing guarded fixture: admission2 + database setup4 + Probe setup9 + Query Store/procedure work6
 // + four actual capture owners12 + original cache metadata10 + selected Query Store metadata3
 // + live/closed actor verification6 + database teardown3 + at most11 stats-session preparations.
@@ -52,7 +52,7 @@ async fn capture_tuning(owner: &mut OwnedCaptures) -> Captured {
     assert!(
         matches!(context.partition,SourcePartition::InstanceLocal{member:Some(ref member),..} if member.kind==SharedResourceKind::Instance)
     );
-    assert!(capture.manifest.source_queries <= 19);
+    assert!(capture.manifest.source_queries <= 20);
     capture
 }
 
@@ -78,41 +78,25 @@ fn forcing<'a>(capture: &'a Captured, plan: &NativePlanIdentity) -> &'a NativeFo
     let [native] = values.as_slice() else { panic!("one configured native forcing point") };
     assert_eq!(native.query_id, plan.query.query_id);
     assert_eq!(native.plan_id, plan.plan_id);
-    match native.plan_scope {
-        QueryStoreScope::Local => {
-            assert!(coverage.complete_scope);
-            assert_eq!(coverage.state, SourceState::Collected);
-        }
-        QueryStoreScope::Unknown => {
-            assert!(!coverage.complete_scope);
-            assert_eq!(coverage.state, SourceState::Partial);
-        }
-        _ => panic!("the global forcing flag cannot establish a replica-specific forcing location"),
-    }
+    // This server has no secondary, so its Query Store has the primary's plans alone.
+    assert_eq!(native.plan_scope, QueryStoreScope::ReplicaGroup { id: PRIMARY.into() });
+    assert!(coverage.complete_scope);
+    assert_eq!(coverage.state, SourceState::Collected);
     assert_eq!(native.forcing.as_deref(), Some("MANUAL"));
     assert_eq!(native.failures, Counter::new(0));
     assert_eq!(native.reset, culprit_model::time::ResetMarker::Unknown);
     native
 }
 
-fn require_unforced(capture: &Captured, original_scope: &QueryStoreScope) {
+fn require_unforced(capture: &Captured) {
     let snapshot = capture.source().unwrap().observation.snapshot().unwrap();
     let coverage = snapshot
         .sources
         .iter()
         .find(|source| source.source == culprit_mssql::read_sources::query_store::FORCED_PLANS.id)
         .unwrap();
-    match original_scope {
-        QueryStoreScope::Local => {
-            assert!(coverage.complete_scope);
-            assert_eq!(coverage.state, SourceState::Empty);
-        }
-        QueryStoreScope::Unknown => {
-            assert!(!coverage.complete_scope);
-            assert_eq!(coverage.state, SourceState::Partial);
-        }
-        _ => panic!("the original forcing point has no qualified replica location"),
-    }
+    assert!(coverage.complete_scope, "without a row, nothing could belong to another replica");
+    assert_eq!(coverage.state, SourceState::Empty);
     assert_eq!(coverage.records, 0);
     assert!(!capture.records.iter().any(|row| matches!(
         &row.record,
@@ -183,7 +167,7 @@ async fn exercise(probe: &mut Probe, fixture: &OwnedSourceFixture, database: &st
     probe.edit(ScalarEdit::Recompile).await;
     let counterpart = probe.record_native(1, CacheExpectation::New).await;
     let unforced = capture_tuning(&mut retained.owner).await;
-    require_unforced(&unforced, &forcing_scope);
+    require_unforced(&unforced);
     assert_eq!(identity, probe.selected_query_store_plan(&prime, Some(&identity)).await);
     assert_eq!(original.result, counterpart.result);
     assert_eq!(prime.plan.statement, original.plan.statement);
@@ -262,7 +246,7 @@ async fn exercise(probe: &mut Probe, fixture: &OwnedSourceFixture, database: &st
         "owned_application_executions":4,"owned_actual_plan_capture_dispatches":12,"owned_cache_metadata_dispatches":10,
         "selected_query_store_metadata_dispatches":3,"query_store_setup_and_force_unforce_dispatches":4,"explicit_procedure_recompile_dispatches":1,
         "live_actor_generation_verification_dispatches":2,"live_actor_generation_verifier_session_setup_dispatches":1,
-        "configured_forcing_plan_scope":forcing_scope,"forcing_location_qualified":forcing_scope==QueryStoreScope::Local,
+        "configured_forcing_plan_scope":forcing_scope,"forcing_location_qualified":forcing_scope!=QueryStoreScope::Unknown,
         "continuous_forcing_between_observations_established":false,"configured_forcing_applied_to_execution_established":false,"forcing_isolated_as_work_cause":false,"exclusive_parameter_cause":false,
         "fresh_compilation_inferred_from_cache_flag":false,"native_work_is_partial_self_observation":true,"native_cost_qualified":false});
     probe.edit(ScalarEdit::DropProcedure).await;

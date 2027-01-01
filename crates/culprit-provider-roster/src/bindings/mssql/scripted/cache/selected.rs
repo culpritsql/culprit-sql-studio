@@ -28,7 +28,7 @@ enum Failure {
 }
 fn row_of(selected: &CachedStatementContext) -> NativeRow {
     replace(
-        &native::frame(CacheRead::RetainedPlans, Some(true)),
+        &native::frame(RETAINED, Some(true)),
         &[
             ("database_id", Val::Int(7)),
             ("plan_handle", Val::Text(selected.identity.plan_handle.for_the_server().unwrap().into())),
@@ -47,7 +47,7 @@ pub(crate) async fn plan_question() -> (CollectionRequest, StreamScript) {
 }
 async fn fixture(total: u32, failure: Failure) -> (Source, CollectionRequest, CachedStatementContext, Arc<ReadTrace>) {
     let (request, selected, script) = asked(total, failure).await;
-    let (source, trace) = bind(CacheRead::RetainedPlans, &request, script);
+    let (source, trace) = bind(&request, script);
     (source, request, selected, trace)
 }
 async fn asked(total: u32, failure: Failure) -> (CollectionRequest, CachedStatementContext, StreamScript) {
@@ -169,7 +169,7 @@ pub(crate) async fn statements_question() -> (CollectionRequest, StreamScript) {
     else {
         panic!()
     };
-    let row = replace(&native::frame(CacheRead::StatementDefinitions, Some(true)), &[("database_id", Val::Int(7))]);
+    let row = replace(&native::statement_plan(), &[("database_id", Val::Int(7))]);
     let statements = vec![held_by("56", context.as_ref().into())];
     focus.question = SourceReadQuestion::Mssql(MssqlQuestion::StatementDefinitions);
     focus.prerequisite = SourceReadPrerequisite::Mssql(asked_after_answer(statements));
@@ -179,10 +179,11 @@ pub(crate) async fn statements_question() -> (CollectionRequest, StreamScript) {
         selection: CollectionSelection::SourceRead { focus: Box::new(focus), execution },
         budget: CollectionBudget::default(),
     };
-    let opening = [metadata.clone(), epoch.clone(), before, instance_pressure(), instance_pressure()];
-    let closing = [metadata, epoch, authority("2020-01-01T12:00:04Z", true)];
+    let opening = [metadata.clone(), epoch.clone(), before, instance_pressure()].map(|row| vec![row]);
+    // No run of the statement has ended.
+    let closing = [instance_pressure(), metadata, epoch, authority("2020-01-01T12:00:04Z", true)].map(|row| vec![row]);
     let script = StreamScript {
-        replies: opening.into_iter().chain(closing).map(|row| Ok(vec![row])).collect(),
+        replies: opening.into_iter().chain([vec![]]).chain(closing).map(Ok).collect(),
         batches: vec![Ok(ReadBatch { rows: vec![row], complete: true })],
         ..Default::default()
     };
@@ -191,7 +192,7 @@ pub(crate) async fn statements_question() -> (CollectionRequest, StreamScript) {
 #[tokio::test]
 async fn the_statements_that_an_incident_names_come_back_through_the_installed_source() {
     let (request, script) = statements_question().await;
-    let (mut source, _) = bind(CacheRead::StatementDefinitions, &request, script);
+    let (mut source, _) = bind(&request, script);
     let initial = source.describe().await.unwrap();
     initial.matches_request(&request).unwrap();
     assert_eq!(consume(&mut source).await.unwrap().len(), 1);

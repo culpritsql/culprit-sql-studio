@@ -2,21 +2,95 @@
 //!
 //! A signal opens a case and carries it on. The shared part of a case asks the signal and never which engine it is.
 
-use crate::incident_limit::Trouble;
+use crate::{
+    declared_incident::DeclaredIncident,
+    incident_limit::{DeclaredTrouble, Trouble},
+};
 use culprit_model::{
     ActivityKey, Counter, Result,
     i18n::{CatalogKey, Message, MessageValue},
     message,
+    wait_resources::WaitResourceKind,
 };
 use culprit_protocol::{
-    DiagnosticLifecycle,
+    ActivityWaitClass, DiagnosticLifecycle,
     activity::{ActivityFrameEvidence, ActivityLock, ActivityPoint, NativeSessionDetails, RequestPoint},
+    blocking::Contended,
     collector_fleet::DiagnosticAnalysisIssue,
     derived_diagnosis::explanation::IncidentExplanation,
-    diagnostic_revision::AfterRestart,
     diagnostic_scope::DiagnosticScope,
     own_focus::SeenByRead,
+    recipes::Trigger,
 };
+use std::{borrow::Cow, convert::Infallible};
+
+/// What a poll says of a request's wait. The rule of a signal looks at it. Whether an incident here can be about the
+/// request, shared code decides before it asks, for a database and for a whole server alike.
+#[derive(Clone, Copy, Debug)]
+pub enum SeenWait {
+    /// The engine knows the kind of the wait.
+    Of(ActivityWaitClass),
+    /// It names what the request waits for.
+    For(WaitResourceKind),
+}
+
+/// One kind of signal, declared beside its rule like every other incident of an engine. How long it has lasted is not in
+/// the wait, so the rule leaves the extent empty, and the polls measure it. A wait doesn't name a part either.
+pub type SignalKind<Signal> = DeclaredIncident<SeenWait, SignalWords<Signal>, Infallible>;
+
+/// What an engine says only about a signal.
+pub struct SignalWords<Signal: 'static> {
+    pub name: fn() -> SignalName,
+    pub first_question: GeneralQuestion,
+    /// See [`Trouble::shared_trouble`].
+    pub in_common: fn(&Signal) -> Option<Cow<'_, str>>,
+    /// See [`Trouble::contended`].
+    pub waits_for: fn(&Signal) -> Option<Contended>,
+    pub unanswered: Unanswered<Signal>,
+}
+
+/// What there is to say about a signal while no answer has explained it.
+pub enum Unanswered<Signal: 'static> {
+    /// See [`OwnWords::AroundTheWait`]. `waited` is the sentence that [`waited`] fills in.
+    AroundTheWait { waited: fn(&Signal) -> CatalogKey<'static>, action: fn(&Signal) -> Message },
+    /// It depends on the evidence of the case, so [`OwnSignal::unanswered`] says it.
+    FromItsEvidence,
+}
+
+impl<Signal> Unanswered<Signal> {
+    /// What there is to say about this signal, if its kind says it. `seen` is the request in a poll that can still be read.
+    pub fn words<N, L, Source>(&self, signal: &Signal, seen: Option<SeenInPoll<'_, N, L, Source>>) -> Option<OwnWords> {
+        let Self::AroundTheWait { waited, action } = self else { return None };
+        let waited = seen.and_then(|seen| seen.waited(waited(signal)));
+        Some(OwnWords::AroundTheWait { waited, action: action(signal) })
+    }
+}
+
+/// A signal with the name and the declaration of its kind.
+pub trait DeclaredSignal: Sized + 'static {
+    fn kind(&self) -> (&'static str, &'static SignalKind<Self>);
+}
+
+impl<Signal: DeclaredSignal> Trouble for Signal {
+    fn declared(&self) -> DeclaredTrouble {
+        let (name, kind) = self.kind();
+        DeclaredTrouble {
+            of: kind.of,
+            limit: kind.limit,
+            responsible: kind.responsible,
+            trigger: Trigger::Own((name, kind.asks)),
+            over: kind.over.policy(),
+        }
+    }
+
+    fn shared_trouble(&self) -> Option<Cow<'_, str>> {
+        (self.kind().1.words.in_common)(self)
+    }
+
+    fn contended(&self) -> Option<Contended> {
+        (self.kind().1.words.waits_for)(self)
+    }
+}
 
 /// How the history of incidents names a signal.
 #[derive(Clone, Debug, PartialEq)]
@@ -30,7 +104,8 @@ pub enum SignalName {
 /// The question that an engine asks first about a case with a signal of its own. The state of the case follows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GeneralQuestion {
-    /// The row in which a poll saw the request says enough to ask it.
+    /// The row in which a poll saw the request says enough to ask it. It asks for the statement of the request and for the
+    /// work that it has done. All engines share this question.
     AboutTheRequest,
     /// The same row is enough. The engine's own question about the request also asks what the others run who take part.
     AboutTheRequestAndOthers,
@@ -149,10 +224,8 @@ pub trait OwnSignal: Trouble {
     fn activity_key(&self) -> &ActivityKey;
     fn name(&self) -> SignalName;
     fn general_question(&self) -> GeneralQuestion;
-    /// What it is about, if no poll shows that. It happened at one moment, so no poll can tell when it is over.
+    /// What it is about, if no poll shows that. A poll can only tell that its request is gone.
     fn seen_by_read(&self) -> Option<SeenByRead<'_>>;
-    /// What becomes of it when the server is started again.
-    fn after_restart(&self) -> AfterRestart;
     /// Whether an incident of this source can have it.
     fn fits_scope<Source>(&self, scope: &DiagnosticScope<Source>) -> bool;
     /// What there is to say while no answer has explained the case. `seen` is `None` if no poll shows the request, or if

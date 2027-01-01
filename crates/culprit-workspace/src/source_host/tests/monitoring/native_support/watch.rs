@@ -66,6 +66,11 @@ impl<'a> Watch<'a> {
         self.read_until(|read| read.len() == times, async {}).await
     }
 
+    /// Read whatever is due until this source had its turn.
+    pub async fn read_next(&mut self, source: &str) {
+        self.read_until(|read| read.last().is_some_and(|last| last == source), async {}).await;
+    }
+
     /// Each read has to get to its end, unless the login lacks the right for it.
     async fn read_until(
         &mut self,

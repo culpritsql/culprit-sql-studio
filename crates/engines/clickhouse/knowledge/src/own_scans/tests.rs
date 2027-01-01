@@ -1,14 +1,19 @@
 use super::*;
 use crate::test_capture::{Row, failed_insert, family, full_disk, moment, row, saved};
-use culprit_model::{CaptureIdentity, SourceState, plan::DefinitionPayload};
+use culprit_model::{CaptureIdentity, SourceState, coverage::UnreadLog, plan::DefinitionPayload};
+use culprit_protocol::own_rows::test_support::SavedRead;
+use std::convert::Infallible;
 
 /// What a scan without a server gets from a read of the system tables that found these rows.
 fn scan(rows: &[Row]) -> Result<ScanParts<ClickhouseFact, ClickhouseParts>> {
-    let source = saved(rows);
+    scan_of(rows, &saved(rows))
+}
+
+fn scan_of(rows: &[Row], source: &SavedRead<Infallible>) -> Result<ScanParts<ClickhouseFact, ClickhouseParts>> {
     let identity = CaptureIdentity { observation_id: "0f0e0d0c-0b0a-4908-8706-050403020100".into(), revision: None };
     system_tables(&SavedCapture {
         identity: &identity,
-        source: &source,
+        source,
         scope: None,
         settings: &[],
         statements: None,
@@ -74,6 +79,22 @@ fn the_minutes_of_a_node_say_how_long_its_local_disks_took_to_answer() {
 
     let without = scan(&[row(full_disk())]).unwrap();
     assert!(without.pressure.is_none() && matches!(&without.sources, ScanSources::AsReadAnd(more) if more.is_empty()));
+}
+
+/// Each read can end somewhere else in its log. The disks come first in the header here.
+#[test]
+fn the_hours_of_a_report_reach_back_as_far_as_the_read_of_its_statements() {
+    let rows = [row(full_disk())];
+    let hours = |statements: Option<StateSourceCoverage>| {
+        let mut source = saved(&rows);
+        source.snapshot.sources.extend(statements);
+        scan_of(&rows, &source).unwrap().logged.map(|work| work.parts.len())
+    };
+    let whole = StateSourceCoverage::collected(CLICKHOUSE_QUERY_FAMILIES.into(), 0);
+    let minute = UnreadLog::Before { time: "2026-01-02T03:03:00Z".into() };
+    assert_eq!(hours(Some(whole.clone().with_unread_log(Some(minute)))), Some(0), "no full five minutes");
+    assert_eq!(hours(Some(whole)), Some(2));
+    assert_eq!(hours(None), None, "nobody read the log");
 }
 
 #[test]

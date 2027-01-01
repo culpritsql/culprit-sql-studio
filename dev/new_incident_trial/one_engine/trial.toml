@@ -1,0 +1,80 @@
+# An incident that only SQL Server has: something keeps its log from being used again, and the log has grown large. The
+# read is there already. Each step is one hand edit. When a step no longer fits the code, move it. When it takes one more,
+# add it.
+what = "an incident for one engine"
+# Those that can notice something here: it adds texts, and neither a source nor a package.
+guards = ["catalog ownership", "stale translations"]
+# What CI has besides, for `--build`. The tests of a running collector exist only with this feature.
+builds.compiler = ["cargo", "clippy", "--locked", "-p", "culprit-mssql", "--lib", "--no-deps", "--", "-D", "warnings"]
+builds."message keys" = ["cargo", "test", "--locked", "-p", "culprit-model", "--lib", "every_key_the_code_uses"]
+builds."test of every kind" = ["cargo", "test", "--locked", "-p", "culprit-mssql", "--lib", "every_trouble_in_a_row"]
+builds."running collector" = ["cargo", "test", "--locked", "--config", ".cargo/simulated-days.toml", "-p", "culprit-workspace", "--features", "culprit-workspace/adapter-conformance", "--lib", "every_trouble"]
+owner = "crates/engines/mssql/"
+# What exists when the work stops halfway: the incident with its rule and texts, and no list that has it.
+halfway = ["incident", "module", "english"]
+# Rebuilds the generated message files. Forgetting it is a step too, but not a hand edit. Neither is
+# `python3 -B dev/generated_bindings.py --write`, which needs a compiler. CI compares what that one writes.
+generate = ["dev/catalog.py", "bundle", "--write"]
+
+[[step]]
+name = "incident"
+file = "crates/engines/mssql/knowledge/src/resources/space/kept_log.rs"
+new = "kept_log.rs"
+
+[[step]]
+name = "module"
+file = "crates/engines/mssql/knowledge/src/resources/space.rs"
+after = "pub mod allocations;"
+insert = "pub(crate) mod kept_log;"
+
+[[step]]
+name = "registration"
+file = "crates/engines/mssql/knowledge/src/diagnostic_signal/original.rs"
+within = "    shown by one row {"
+after = "        CleanupBoundary(CleanupBoundary),"
+insert = """
+        #[serde(rename = "mssql-kept-log")]
+        KeptLog as crate::resources::space::kept_log::KeptLog,"""
+
+# What is saved of it, the dataset that shows it, a row that opens it and one just below its limit.
+[[step]]
+name = "example"
+file = "crates/engines/mssql/knowledge/src/diagnostic_signal/original/saved.jsonl"
+after = '{"saved":{"kind":"mssql-worker-queue"}}'
+insert = '{"saved":{"kind":"mssql-kept-log"},"dataset":"operational","rows":[{"kind":"operational-space","data":{"kind":"log","population":"database-transaction-log","observed_at":"2026-01-02T03:04:05Z","database":null,"scope":"database","native_name":null,"total_bytes":"214748364800","used_bytes":"107374182400","limit_bytes":null,"growth_enabled":true,"reuse_wait":"LOG_BACKUP","parts":[]}},{"kind":"operational-space","data":{"kind":"log","population":"database-transaction-log","observed_at":"2026-01-02T03:04:05Z","database":null,"scope":"database","native_name":null,"total_bytes":"214748364800","used_bytes":"107374182399","limit_bytes":null,"growth_enabled":true,"reuse_wait":"LOG_BACKUP","parts":[]}}]}'
+
+[[step]]
+name = "english"
+file = "crates/engines/mssql/locales/knowledge/en.json"
+[step.messages]
+"incident.mssql.kept_log.action" = "Find out what the log waits for. For LOG_BACKUP, look at the last log backups. For ACTIVE_TRANSACTION, end the oldest transaction or shorten it."
+"incident.mssql.kept_log.title" = "The log has grown large, because its space can't be used again"
+"incident.mssql.kept_log.verify" = "Check that less of the log is in use after that."
+
+# It happens once while the collector runs. The server says it, and not the declaration.
+[[step]]
+name = "proof"
+file = "crates/culprit-workspace/src/source_host/tests/startup/acceptance/every_trouble/shown_by_a_report.rs"
+within = "each_alone!["
+after = "    (cleanup_boundary_on_azure, on_azure(a_transaction_stays_open())),"
+insert = """
+    (kept_log, {
+        let mut server = Server::new(SHOP, vec![]);
+        server.edition = ENTERPRISE;
+        Reported {
+            kind: "KeptLog",
+            server,
+            shows: |sql, rows, at| {
+                if !sql.contains("total_log_size_in_bytes AS total") || at.stage() == Stage::Over {
+                    return rows;
+                }
+                let used = (100 << 30) - i64::from(at.stage() == Stage::BelowTheLimit);
+                let log = [("total", Val::Int(200 << 30)), ("used", Val::Int(used)), ("reuse_wait", text("LOG_BACKUP"))];
+                rows.iter().map(|row| replace(row, &log)).collect()
+            },
+            title: "The log has grown large, because its space can't be used again",
+            who: &["Maintenance is responsible: LOG_BACKUP"],
+            lasts: 1,
+            quiet: 1,
+        }
+    }),"""

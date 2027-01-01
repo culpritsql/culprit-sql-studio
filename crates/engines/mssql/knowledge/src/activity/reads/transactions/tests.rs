@@ -95,7 +95,7 @@ fn a_list_that_reached_its_limit_leaves_the_transactions_unread() {
 fn a_refusal_names_the_right() {
     let refused = [OF_SESSIONS, BEGUN, IN_DATABASES].map(|list| (list, Val::Null));
     let refused = replace(&replace(&answer("", "", ""), &refused), &[(REFUSED, Val::Int(297))]);
-    let missing = SourceRefusal::missing_right(rights::SERVER_STATE);
+    let missing = SourceRefusal::missing_right(rights::SERVER_STATE.named);
     assert_eq!(OpenTransactions::read(&refused), Err(UnreadAnswer::Refused(Box::new(missing))));
     // Any other error ends the poll, and only the poll of a database leaves the others out.
     let sql = declaration();

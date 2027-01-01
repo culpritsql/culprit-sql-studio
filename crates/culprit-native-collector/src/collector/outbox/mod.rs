@@ -49,7 +49,7 @@ pub(crate) mod repository;
 pub use culprit_collector_host::outbox::repository::UnsettledCapture;
 #[cfg(test)]
 pub(crate) use culprit_core::telemetry::diagnostic_custody::eligible_source as diagnostic_source_eligible;
-pub(crate) use diagnostic_types::{ChosenInput, PassedOver, SelectedInput, UnusableAnswer};
+pub(crate) use diagnostic_types::{ChosenInput, PassedOver, SampleOf, SelectedInput, UnusableAnswer};
 pub use diagnostic_types::{
     DiagnosticCheckpointPage, DiagnosticInput, DiagnosticInputRow, DiagnosticInputState, DiagnosticUpdate,
 };
@@ -57,6 +57,7 @@ pub use qualification_types::{
     IssuedQualification, NativeQualificationDecision, NativeQualificationEvidence, NativeQualificationOutcome,
     NativeQualificationRequest, NativeQualificationSource, QualificationBindingsRead,
 };
+mod lost_polls;
 mod refused_in_a_row;
 mod returning;
 mod room;
@@ -109,9 +110,15 @@ struct Identity {
     id: String,
     authority: RevisionAuthority,
 }
-/// The diagnoses that nobody can make any more, and the incidents that had to go while the server was being asked about
-/// them: the connection, its database and why. The operator hasn't heard of them yet.
-pub(crate) type LostDiagnoses = Vec<(String, culprit_protocol::CollectionTarget, culprit_protocol::DiagnosisRefusal)>;
+/// A diagnosis that nobody can make any more, or an incident that had to go while the server was being asked about it. The
+/// operator hasn't heard of it yet.
+pub(crate) struct LostDiagnosis {
+    pub(crate) connection: String,
+    pub(crate) target: culprit_protocol::CollectionTarget,
+    pub(crate) refusal: culprit_protocol::DiagnosisRefusal,
+    /// Nothing of a whole poll was used, so no incident of its database went on.
+    pub(crate) is_poll: bool,
+}
 
 /// Nobody has this capture any more, or its copy here is an operator's.
 pub(crate) fn is_missing(error: &culprit_model::Error) -> bool {
@@ -127,7 +134,7 @@ pub(crate) struct CaptureStore {
     recovery_quarantines: Option<OutboxQuarantines>,
     /// Those that a recovery didn't report, until the operator hears of them.
     quarantined: tokio::sync::watch::Sender<Vec<QuarantinedCapture>>,
-    pub(crate) lost_diagnoses: LostDiagnoses,
+    pub(crate) lost_diagnoses: Vec<LostDiagnosis>,
     pub(crate) kept: Kept,
     pub(crate) refused_in_a_row: refused_in_a_row::RefusedInARow,
     /// What a test lets go wrong when an incident changes.
@@ -301,7 +308,7 @@ impl Files {
                 authority: identity.authority,
                 recovery_quarantines: None,
                 quarantined: Default::default(),
-                lost_diagnoses: LostDiagnoses::default(),
+                lost_diagnoses: vec![],
                 kept: Kept::default(),
                 refused_in_a_row: Default::default(),
                 #[cfg(test)]
@@ -337,7 +344,7 @@ impl Files {
                 authority: identity.authority,
                 recovery_quarantines: None,
                 quarantined: Default::default(),
-                lost_diagnoses: LostDiagnoses::default(),
+                lost_diagnoses: vec![],
                 kept: Kept::default(),
                 refused_in_a_row: Default::default(),
                 #[cfg(test)]

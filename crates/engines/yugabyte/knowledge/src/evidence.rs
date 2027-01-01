@@ -1,19 +1,31 @@
 //! Native YugabyteDB observations and their archived measurement scopes.
-use culprit_check_kit::incident_limit::Extent;
+use culprit_check_kit::{
+    incident_limit::{Extent, FailureWeight},
+    sections::failures::{FailureView, RecordedFailure},
+};
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::{
     Counter, LocalizedText, MeasurementScope, ObservationBounds, Result, hide_secrets, plan::digest,
     waits::ActivityHistory,
 };
-use culprit_protocol::{CollectionStop, CollectionTarget, SourcePartition, redact::FactShareDisposition};
+use culprit_protocol::{
+    CollectionStop, CollectionTarget, SourcePartition, redact::FactShareDisposition, source_observation::StateRead,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::maintenance_progress::YsqlMaintenanceProgressObservation;
+use crate::{
+    family::server_log::words,
+    maintenance_progress::YsqlMaintenanceProgressObservation,
+    native_failures::{YugabyteLogFailureObservation, YugabyteLogFailuresSnapshot},
+    node_work::{NODE_WORK_SOURCE, NodeWork},
+    source_question::YugabyteQuestion,
+};
 use culprit_yugabyte_portable::reports::{
     MemoryLimit, NodeResource, NodeResources, ProcessMemory, QueryTermination, TerminationHistory, TerminationReason,
 };
 
+pub mod ended_query;
 pub mod incidents;
 pub mod rows;
 pub mod scan;
@@ -21,6 +33,7 @@ pub mod scan;
 pub const YSQL_OPERATIONAL_SOURCE_PREFIX: &str = "ysql-operational-";
 pub const YB_TERMINATED_QUERIES_SOURCE: &str = "yb_terminated_queries";
 pub const YB_SERVERS_METRICS_SOURCE: &str = "yb_servers_metrics";
+pub const YSQL_ASH_SOURCE: &str = "yb_active_session_history";
 
 pub fn ysql_operational_source(node: &str) -> String {
     format!("{YSQL_OPERATIONAL_SOURCE_PREFIX}{node}")
@@ -97,15 +110,17 @@ impl YsqlTerminationObservation {
             && self.started_at.as_deref().is_none_or(|start| ObservationBounds::new(start, &self.ended_at).is_some())
     }
 
-    pub fn fits_capture<D>(
+    /// A read keeps its rows while pages are still to come, and nobody knows its end then. The statement only asks for what
+    /// ended before the read began.
+    pub fn fits_read<D>(
         &self,
         target: &CollectionTarget,
         partition: &SourcePartition,
         source: &str,
-        snapshot: &culprit_protocol::StateSnapshotDescription<culprit_protocol::DatasetFields<D>>,
+        read: StateRead<'_, culprit_protocol::DatasetFields<D>>,
     ) -> bool {
-        matches!(snapshot.dataset, culprit_protocol::DatasetFields::Operational)
-            && self.fits_node(target, partition, source, &snapshot.observed_until)
+        matches!(read.dataset, culprit_protocol::DatasetFields::Operational)
+            && self.fits_node(target, partition, source, read.observed_until.unwrap_or(read.observed_from))
     }
 
     fn fits_node(
@@ -219,6 +234,11 @@ pub enum YugabyteFact<Read> {
     TerminationHistory(Box<TerminationHistory>),
     NodeResources(Box<NodeResources>),
     MaintenanceProgressRead(Box<Read>),
+    NodeWork(Box<NodeWork>),
+    LogFailures(Box<YugabyteLogFailuresSnapshot>),
+    LoggedFailure(Box<YugabyteLogFailureObservation>),
+    /// The capture answers this question.
+    SourceQuestion(YugabyteQuestion),
 }
 
 impl<Read> YugabyteFact<Read> {
@@ -230,9 +250,29 @@ impl<Read> YugabyteFact<Read> {
         if let Self::NodeResources(resources) = self { Some(resources) } else { None }
     }
 
+    pub fn node_work(&self) -> Option<&NodeWork> {
+        if let Self::NodeWork(work) = self { Some(work) } else { None }
+    }
+
+    pub fn failure_weight(&self) -> Option<FailureWeight> {
+        let Self::LoggedFailure(row) = self else { return None };
+        words::incident_weight(row)
+    }
+
+    pub fn recorded_failure(&self) -> Option<RecordedFailure<'_>> {
+        let Self::LoggedFailure(row) = self else { return None };
+        Some(words::recorded_failure(row))
+    }
+
+    pub fn native_failure_buffer(&self) -> Option<FailureView<'_, YugabyteLogFailureObservation>> {
+        let Self::LogFailures(buffer) = self else { return None };
+        Some(words::view(buffer))
+    }
+
     /// What this row adds to the trouble that it shows.
     pub fn incident_extent(&self) -> Extent {
-        if matches!(self, Self::Termination(_)) { Extent::times(1) } else { Extent::default() }
+        let happened = matches!(self, Self::Termination(_) | Self::LoggedFailure(_));
+        if happened { Extent::times(1) } else { Extent::default() }
     }
 
     pub fn singleton_envelope(
@@ -249,7 +289,12 @@ impl<Read> YugabyteFact<Read> {
             }
             Self::NodeResources(_) => Some((crate::DocdbRead::NodeResources.source().name, MeasurementScope::Server)),
             Self::MaintenanceProgressRead(v) => Some((maintenance_source(v), MeasurementScope::Database)),
-            Self::Termination(_) | Self::MaintenanceProgress(_) => None,
+            Self::LogFailures(v) => Some((v.source.as_str(), MeasurementScope::Node)),
+            Self::Termination(_)
+            | Self::MaintenanceProgress(_)
+            | Self::NodeWork(_)
+            | Self::LoggedFailure(_)
+            | Self::SourceQuestion(_) => None,
         }
     }
 
@@ -269,10 +314,15 @@ impl<Read> YugabyteFact<Read> {
 
     pub fn snapshot_disposition(&self) -> FactShareDisposition {
         match self {
-            Self::Termination(_) | Self::MaintenanceProgress(_) => FactShareDisposition::OutsideSnapshot,
+            Self::Termination(_)
+            | Self::MaintenanceProgress(_)
+            | Self::NodeWork(_)
+            | Self::LoggedFailure(_)
+            | Self::SourceQuestion(_) => FactShareDisposition::OutsideSnapshot,
             Self::ActivityHistory(_)
             | Self::TerminationHistory(_)
             | Self::NodeResources(_)
+            | Self::LogFailures(_)
             | Self::MaintenanceProgressRead(_) => FactShareDisposition::Keep,
         }
     }
@@ -380,7 +430,16 @@ impl<Read> YugabyteFact<Read> {
                 hide_secrets(&mut history.nodes);
                 hide_secrets(history.events.iter_mut().filter_map(|event| event.node.as_mut()));
             }
-            Self::Termination(_) | Self::MaintenanceProgress(_) | Self::MaintenanceProgressRead(_) => {}
+            Self::LogFailures(failures) => {
+                hide_secrets([&mut failures.source]);
+                failures.redact_for_sharing();
+            }
+            Self::Termination(_)
+            | Self::MaintenanceProgress(_)
+            | Self::MaintenanceProgressRead(_)
+            | Self::NodeWork(_)
+            | Self::LoggedFailure(_)
+            | Self::SourceQuestion(_) => {}
         }
     }
 }
@@ -389,6 +448,7 @@ impl<Read> culprit_protocol::SamplePayload for YugabyteFact<Read> {
     fn sample_scope(&self) -> MeasurementScope {
         match self {
             Self::Termination(point) => point.measurement_scope(),
+            Self::NodeWork(_) | Self::LoggedFailure(_) => MeasurementScope::Node,
             _ => MeasurementScope::Database,
         }
     }
@@ -397,10 +457,14 @@ impl<Read> culprit_protocol::SamplePayload for YugabyteFact<Read> {
         match self {
             Self::Termination(point) => source == YB_TERMINATED_QUERIES_SOURCE && point.is_valid(),
             Self::MaintenanceProgress(point) => point.is_valid(),
+            Self::NodeWork(work) => source == NODE_WORK_SOURCE && work.is_valid(),
+            Self::LoggedFailure(row) => row.is_valid(),
             Self::ActivityHistory(_)
             | Self::TerminationHistory(_)
             | Self::NodeResources(_)
-            | Self::MaintenanceProgressRead(_) => false,
+            | Self::MaintenanceProgressRead(_)
+            | Self::LogFailures(_)
+            | Self::SourceQuestion(_) => false,
         }
     }
 
@@ -408,6 +472,8 @@ impl<Read> culprit_protocol::SamplePayload for YugabyteFact<Read> {
         match self {
             Self::Termination(point) => point.key().is_ok_and(|expected| expected == key),
             Self::MaintenanceProgress(point) => point.key().is_ok_and(|expected| expected == key),
+            Self::NodeWork(work) => work.key().is_ok_and(|expected| expected == key),
+            Self::LoggedFailure(row) => row.key().is_ok_and(|expected| expected == key),
             _ => false,
         }
     }
@@ -456,6 +522,29 @@ mod tests {
         assert!(replayed.matches_sample_key(key));
         assert!(replayed.valid_sample_from(YB_TERMINATED_QUERIES_SOURCE));
         assert!(!replayed.valid_sample_from(YB_SERVERS_METRICS_SOURCE));
+    }
+
+    /// Another list, or one of another node, says nothing about this query. And a read can't show what ended after it.
+    #[test]
+    fn a_termination_belongs_only_to_the_operational_read_of_its_own_node() {
+        use crate::operational_fixture::{NODE, OTHER, source};
+        use culprit_protocol::{DatasetFields, source_observation::ReadSays};
+        let row = YsqlTerminationObservation::from_local_event(NODE, 13, local_event()).unwrap();
+        let (read, operational) =
+            (source(vec![]), DatasetFields::<crate::capture_dataset::YugabyteCaptureDataset>::Operational);
+        let late = "2026-01-02T03:04:04Z";
+        for (dataset, node, until, expected) in [
+            (&operational, NODE, ENDED, true),
+            (&DatasetFields::Tables, NODE, ENDED, false),
+            (&operational, OTHER, ENDED, false),
+            (&operational, NODE, late, false),
+        ] {
+            let says = ReadSays::Nothing;
+            let shown =
+                StateRead { dataset, observed_from: late, observed_until: Some(until), hidden_start: None, says };
+            let fits = row.fits_read(&read.target, &read.partition, &ysql_operational_source(node), shown);
+            assert_eq!(fits, expected, "{dataset:?} of {node} until {until}");
+        }
     }
 
     #[test]

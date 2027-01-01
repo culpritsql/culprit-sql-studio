@@ -61,7 +61,7 @@ pub(in super::super) fn replies() -> Replies {
 
 #[tokio::test]
 async fn explicit_pool_capture_uses_the_common_lifecycle_without_a_synthetic_database_or_replica() {
-    let (mut source, trace) = source(replies(), &request(), None);
+    let (mut source, trace) = source(replies(), &request(), Some(1));
     let description = source.describe().await.unwrap();
     assert!(matches!(description.target, CollectionTarget::Shared(_)));
     assert_eq!(description.source, culprit_mssql::read_sources::resources::POOL_RESOURCES.id);

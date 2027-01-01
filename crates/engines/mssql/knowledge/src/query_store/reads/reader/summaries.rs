@@ -35,7 +35,8 @@ impl<R: SqlServerSession> Reader<R> {
             }
         }
         let layout = self.profile.observed().ok_or_else(invalid_data)?;
-        let population = if self.batch.is_some() || self.membership.relies_on_summaries() {
+        let chooses_by_rows = self.chooses_by_rows();
+        let population = if self.batch.is_some() || chooses_by_rows {
             if layout.partitioned { Population::AllGroups } else { Population::Unpartitioned }
         } else {
             self.layout.ok_or_else(invalid_data)?.population
@@ -52,15 +53,9 @@ impl<R: SqlServerSession> Reader<R> {
                 let summaries = crate::row::decode_rows(&rows, &mut unread_counts, PlanSummary::decode)?;
                 self.unread_counts = unread_counts;
                 self.validate_summaries(&summaries, population)?;
-                if self.membership.relies_on_summaries() {
-                    let (Some(from), Some(until)) = (&window.start, &window.end) else {
-                        return Err(unobserved());
-                    };
-                    self.membership = Membership::Observed(super::super::replicas::observed_catalog(
-                        summaries.iter().map(|row| row.population),
-                        from,
-                        until,
-                    )?);
+                if chooses_by_rows {
+                    let between = window.start.as_deref().zip(window.end.as_deref());
+                    self.membership.choose_by(summaries.iter().map(|row| row.population), between)?;
                 }
                 Ok(summaries)
             });
@@ -78,6 +73,11 @@ impl<R: SqlServerSession> Reader<R> {
         if self.membership.relies_on_summaries() {
             // Failed observed membership cannot authorize a later dataset or an independent fallback read.
             self.retire(error);
+        } else if self.chooses_by_rows() && self.profile.has_no_secondary() {
+            // Without a secondary there's nothing to choose. Then the user has to see the failure, not a question.
+            if let Err(error) = self.membership.choose_by(std::iter::empty(), None) {
+                self.retire(&error);
+            }
         }
     }
 
@@ -120,6 +120,34 @@ impl<R: SqlServerSession> Reader<R> {
             }
         }
         Ok(())
+    }
+
+    /// The rows of all groups, if only they say whose work a question means: the server lists no group, or the question names
+    /// none of several. Without them the group is known already.
+    pub(in crate::query_store::reads) async fn rows_that_choose(
+        &mut self,
+        of_all_groups: &str,
+        between: (&str, &str),
+    ) -> Result<Option<Vec<NativeRow>>> {
+        let native = self.native_layout().await?;
+        self.prepare_population_catalog(native).await?;
+        if matches!(self.membership, Membership::Observed(_)) || !self.chooses_by_rows() {
+            return Ok(None);
+        }
+        let rows = self.read_rows(of_all_groups).await?;
+        let wrote = rows.iter().map(Population::from_row).collect::<Result<Vec<_>>>()?;
+        let is_listed = |group: &Population| {
+            let id = group.identity().ok().flatten();
+            self.membership.catalog().is_none_or(|listed| id.is_some_and(|id| listed.contains(&id)))
+        };
+        if !wrote.iter().all(is_listed) {
+            return Err(self.source_changed());
+        }
+        if let Err(error) = self.membership.choose_by(wrote.into_iter(), Some(between)) {
+            self.retire(&error);
+            return Err(error);
+        }
+        Ok(Some(rows))
     }
 
     pub(super) fn select_observed_population(&self) -> Result<Population> {
@@ -168,6 +196,6 @@ impl<R: SqlServerSession> Reader<R> {
     }
 }
 
-fn unobserved() -> Error {
+pub(super) fn unobserved() -> Error {
     Error::new(ErrorCode::Unsupported, culprit_model::t!("provider.mssql.query_store.population_unobserved"))
 }

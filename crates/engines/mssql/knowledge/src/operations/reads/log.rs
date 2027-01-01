@@ -3,6 +3,7 @@
 use super::*;
 use crate::row::boolean;
 use crate::session::one;
+use culprit_model::error::SourceRefusal;
 
 pub const TEMPDB_LAYOUT: &str = r#"SELECT /* culprit */
  CAST(SERVERPROPERTY('EngineEdition') AS int) AS edition,
@@ -33,11 +34,15 @@ pub async fn require_tempdb_layout<R: SqlServerSession>(io: &mut R) -> Result<()
             culprit_model::t!("collection.unsupported"),
         ));
     }
-    if !boolean(&row, "log_permission")? || !boolean(&row, "metadata_visible")? {
-        return Err(culprit_model::Error::new(
-            culprit_model::ErrorCode::PermissionDenied,
-            culprit_model::t!("provider.mssql.tempdb_log.visibility"),
-        ));
+    let refused = || {
+        let message = culprit_model::t!("provider.mssql.tempdb_log.visibility");
+        culprit_model::Error::new(culprit_model::ErrorCode::PermissionDenied, message)
+    };
+    if !boolean(&row, "log_permission")? {
+        return Err(refused());
+    }
+    if !boolean(&row, "metadata_visible")? {
+        return Err(refused().with_refusal(SourceRefusal::missing_right(crate::rights::TEMPDB_DEFINITION.named)));
     }
     if integer(&row, "database_id")? != 2 {
         return Err(CollectionStop::SourceChanged.error());

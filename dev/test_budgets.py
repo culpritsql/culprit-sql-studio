@@ -37,13 +37,15 @@ class BudgetHistory(unittest.TestCase):
             (self.root / f"crates/clock/src/clock{index}.rs").write_text("Time::parse_from_str(text)\n")
 
     def budget(self, guard, clocks, loosened=""):
-        values = {"check-names-as-text": 0, "clock-files": clocks, "credentials-outside-secret": 0, "cut-lists": 0,
-                  "guard-lines": guard, "name-lookups": 0, "one-engine-code": 0, "one-engine-questions": 0, "one-engine-settings": 0}
+        values = {"approvals-only-azure-can-measure": 0, "approvals-without-numbers": 0, "check-names-as-text": 0, "clock-files": clocks, "credentials-outside-secret": 0, "cut-lists": 0,
+                  "guard-lines": guard, "name-lookups": 0, "one-engine-code": 0, "one-engine-questions": 0, "one-engine-settings": 0,
+                  "unnamed-culprits": 0, "unproven-incidents": 0, "unproven-shared-incidents": 0, "unscheduled-incidents": 0}
         limits = "".join(f"{name} = {value}\n" for name, value in values.items() if value is not None)
         (self.root / budgets.BUDGET).write_text(f"[limits]\n{limits}[loosened]\n{loosened}")
 
     def commit(self, **limits):
-        self.budget(**limits)
+        if limits:
+            self.budget(**limits)
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "Change")
 
@@ -60,9 +62,9 @@ class BudgetHistory(unittest.TestCase):
             self.assertIn(word, output)
 
     def test_exact_counts_pass(self):
-        self.assertEqual(self.check(), (False, "borrowed-texts 0, check-names-as-text 0, clock-files 2, credentials-outside-secret 0, cut-lists 0, engine-lines 0, "
+        self.assertEqual(self.check(), (False, "approvals-only-azure-can-measure 0, approvals-without-numbers 0, borrowed-texts 0, check-names-as-text 0, clock-files 2, credentials-outside-secret 0, cut-lists 0, engine-lines 0, "
                                                "engine-packages 0, engine-texts 0, guard-lines 10, name-lookups 0, neutral-names 0, one-engine-code 0, one-engine-questions 0, "
-                                               "one-engine-settings 0, secret-openings 0\n"
+                                               "one-engine-settings 0, secret-openings 0, unnamed-culprits 0, unproven-incidents 0, unproven-shared-incidents 0, unscheduled-incidents 0\n"
                                                "Without a limit: 0 more lines in shared files that use the packages of only one engine.\n"))
 
     def test_growth_and_unclaimed_improvement_both_fail(self):
@@ -104,6 +106,16 @@ class BudgetHistory(unittest.TestCase):
         (source / "reader.rs").write_text("fn read() { rows.truncate(5); }\n")
         self.assertRefused("cut-lists: 3 now, and the limit is 0.")
 
+    def test_each_name_in_a_list_of_what_is_still_missing_counts(self):
+        for name, *counts in ((budgets.UNPROVEN, "unproven-incidents"), (budgets.UNPROVEN_SHARED, "unproven-shared-incidents"), (budgets.UNSCHEDULED, "unscheduled-incidents"),
+                              ("crates/engines/any/knowledge/src/reads/pages.rs", "approvals-without-numbers", "approvals-only-azure-can-measure", "unnamed-culprits")):
+            (path := self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('const LEFT: &[(&str, &[&str])] = &[("Nobody knew `a` how.", &["One", "a.two-three"]), ("Later.", &["Three"])];\n'
+                            "if let Who::Unnamed { missing } = lag {}\n" + "Who::Unnamed { missing: || message!(LAG) }\n" * 3
+                            + "".join(f"Cost::Unmeasured({why}) Cost::ApprovedUnmeasured({why}) Cost::ApprovedUnmeasured(\n    {why}) "
+                                      f"Cost::UnmeasuredButWritesNoLog({why})\n" for why in ('"Later"', "ONLY_AZURE", "reason", "_")))
+            self.assertRefused(*(f"{count}: 3 now, and the limit is 0." for count in counts))
+
     def test_each_way_to_read_a_clock_counts(self):
         source = self.root / "crates/clock/src"
         for reader in ('NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S")', "NaiveDate::from_ymd_opt(year, 1, 1)",
@@ -137,8 +149,7 @@ class BudgetHistory(unittest.TestCase):
 
     def test_deleting_and_restoring_the_file_does_not_reset_it(self):
         (self.root / budgets.BUDGET).unlink()
-        self.git("add", "-A")
-        self.git("commit", "-q", "-m", "Drop")
+        self.commit()
         self.guard(12)
         self.commit(guard=12, clocks=2)
         self.assertRefused("the limit is 12, but it was 10 before")
@@ -188,8 +199,7 @@ class BudgetHistory(unittest.TestCase):
 
     def test_an_unreadable_old_version_does_not_break_the_check_for_good(self):
         (self.root / budgets.BUDGET).write_text("[limits\n")
-        self.git("add", "-A")
-        self.git("commit", "-q", "-m", "Break")
+        self.commit()
         self.commit(guard=10, clocks=2)
         self.assertFalse(self.check()[0])
 
@@ -202,25 +212,30 @@ class BudgetHistory(unittest.TestCase):
             budgets.main(shallow)
 
 
-class Compiled(unittest.TestCase):
-    """Counts over the code that ends up in a program."""
-
+class Repository(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
-        self.secret = (budgets.ROOT / budgets.SECRET).read_text(encoding="utf-8")
-        self.write(budgets.SECRET, self.secret)
-        for package in ("culprit-model", "oak"):
-            self.write(f"crates/{package}/Cargo.toml", f'[package]\nname = "{package}"\n')
-        self.write("crates/culprit-model/src/lib.rs", "mod secret;")
 
     def write(self, name, text):
         budgets.compiled.cache_clear()
         path = self.root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
+
+
+class Compiled(Repository):
+    """Counts over the code that ends up in a program."""
+
+    def setUp(self):
+        super().setUp()
+        self.secret = (budgets.ROOT / budgets.SECRET).read_text(encoding="utf-8")
+        self.write(budgets.SECRET, self.secret)
+        for package in ("culprit-model", "oak"):
+            self.write(f"crates/{package}/Cargo.toml", f'[package]\nname = "{package}"\n')
+        self.write("crates/culprit-model/src/lib.rs", "mod secret;")
 
     def test_a_text_of_an_engine_counts_where_shared_code_says_it(self):
         self.write("crates/engines/elm/locales/en.json", '{"_meta": {}, "elm.leaves": "Leaves", "elm.roots": "Roots"}')
@@ -356,21 +371,13 @@ class Compiled(unittest.TestCase):
             self.assertRegex(code, rf"\bpub struct {owner}\b")
 
 
-class OneEngine(unittest.TestCase):
+class OneEngine(Repository):
     """What the shared packages keep for a single engine."""
 
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
-        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        super().setUp()
         for engine in ("oak", "elm", "ash"):
             self.write(f"crates/engines/{engine}/provider/src/lib.rs", "")
-
-    def write(self, name, text):
-        path = self.root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
 
     def code(self, text, name="facts.rs"):
         self.write(f"crates/culprit-core/src/{name}", text)

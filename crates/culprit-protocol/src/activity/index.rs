@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::CollectionStop;
 
-use super::ActivityWaitOwner;
+use super::{ActivityPopulation, ActivityWaitOwner};
 
 /// Structural view of one activity row in a frame, carrying no engine-scoped authority.
 /// Cross-engine observation unions implement only this trait and must supply explicit
@@ -44,7 +44,7 @@ impl crate::ActivityReferenceCoverage {
             observations: rows.len() as u32,
             complete: snapshot.is_valid()
                 && rows.len() == snapshot.observations as usize
-                && ActivityIndex::validate(rows).is_ok(),
+                && ActivityIndex::validate_rows(rows, snapshot.population.names_each_session()).is_ok(),
         }
     }
 }
@@ -56,15 +56,17 @@ impl<'a, Row: ActivityFrameParticipant> ActivityIndex<'a, Row> {
 }
 
 impl<'a, Row: ActivityFrameEntry> ActivityIndex<'a, Row> {
-    fn validated_key(row: &'a Row, generations: &mut BTreeMap<&'a str, &'a str>) -> Result<&'a ActivityKey> {
+    fn validated_key(
+        row: &'a Row,
+        ids_are_unique: bool,
+        generations: &mut BTreeMap<&'a str, &'a str>,
+    ) -> Result<&'a ActivityKey> {
         if !row.entry_is_valid() {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let key = row.activity_key();
-        if generations
-            .insert(&key.session.id, &key.session.generation)
-            .is_some_and(|before| before != key.session.generation)
-        {
+        let before = generations.insert(&key.session.id, &key.session.generation);
+        if ids_are_unique && before.is_some_and(|before| before != key.session.generation) {
             return Err(CollectionStop::SourceChanged.error());
         }
         Ok(key)
@@ -73,10 +75,14 @@ impl<'a, Row: ActivityFrameEntry> ActivityIndex<'a, Row> {
     /// Validate structural row validity, key uniqueness, and a single generation per session ID
     /// without computing or granting session-generation authority.
     pub fn validate(rows: impl IntoIterator<Item = &'a Row>) -> Result<()> {
+        Self::validate_rows(rows, true)
+    }
+
+    fn validate_rows(rows: impl IntoIterator<Item = &'a Row>, ids_are_unique: bool) -> Result<()> {
         let mut by_key = BTreeSet::new();
         let mut generations = BTreeMap::new();
         for row in rows {
-            let key = Self::validated_key(row, &mut generations)?;
+            let key = Self::validated_key(row, ids_are_unique, &mut generations)?;
             if !by_key.insert(key) {
                 return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
             }
@@ -104,6 +110,23 @@ impl<'a, Row: ActivityFrameEntry> ActivityIndex<'a, Row> {
 
     pub fn with_authority(
         rows: impl IntoIterator<Item = &'a Row>,
+        has_authority: impl FnMut(&'a Row) -> bool,
+    ) -> Result<Self> {
+        Self::index(rows, true, has_authority)
+    }
+
+    /// The rows of one poll, which says what it lists.
+    pub fn of_population(
+        rows: impl IntoIterator<Item = &'a Row>,
+        population: ActivityPopulation,
+        has_authority: impl FnMut(&'a Row) -> bool,
+    ) -> Result<Self> {
+        Self::index(rows, population.names_each_session(), has_authority)
+    }
+
+    fn index(
+        rows: impl IntoIterator<Item = &'a Row>,
+        ids_are_unique: bool,
         mut has_authority: impl FnMut(&'a Row) -> bool,
     ) -> Result<Self> {
         let mut by_key = BTreeMap::new();
@@ -111,7 +134,7 @@ impl<'a, Row: ActivityFrameEntry> ActivityIndex<'a, Row> {
         let mut generations = BTreeMap::new();
         let mut disqualified_sessions = BTreeSet::new();
         for row in rows {
-            let key = Self::validated_key(row, &mut generations)?;
+            let key = Self::validated_key(row, ids_are_unique, &mut generations)?;
             if by_key.insert(key.clone(), row).is_some() {
                 return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
             }
@@ -218,6 +241,46 @@ mod tests {
         let concurrent = ActivityIndex::new([&original, &peer]).unwrap();
         assert!(concurrent.has_session_generation_authority(&original.key.session));
         assert!(concurrent.sole_session_member(&original.key.session).is_none());
+    }
+
+    #[test]
+    fn two_queries_of_one_user_are_two_sessions_in_a_list_of_queries_and_nowhere_else() {
+        fn index(rows: &[Row], population: ActivityPopulation) -> Result<ActivityIndex<'_, Row>> {
+            ActivityIndex::of_population(rows, population, |_| true)
+        }
+        let query = |id: &str| Row {
+            key: ActivityKey {
+                session: NativeActivityIdentity { id: "app".into(), generation: format!("of {id}") },
+                request: Some(NativeActivityIdentity { id: id.into(), generation: "75000000".into() }),
+                transaction: None,
+            },
+            established: true,
+        };
+        let rows = [query("one"), query("two")];
+        let listed = index(&rows, ActivityPopulation::InitialQueriesInCurrentDatabase).unwrap();
+        for row in &rows {
+            assert!(std::ptr::eq(listed.sole_session_member(&row.key.session).unwrap(), row));
+        }
+        for population in [
+            ActivityPopulation::ClientBackends,
+            ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
+            ActivityPopulation::UserSessionsCurrentRequestsAndBlockers,
+            ActivityPopulation::DefaultDatabaseConnections,
+            ActivityPopulation::NodeClientBackendsAndConnectionWorkers,
+        ] {
+            let refused = index(&rows, population).err().unwrap();
+            assert_eq!(CollectionStop::from_error(&refused), CollectionStop::SourceChanged, "{population:?}");
+        }
+        let mut snapshot = super::super::tests::description(2, true);
+        for (population, complete) in
+            [(ActivityPopulation::InitialQueriesInCurrentDatabase, true), (ActivityPopulation::ClientBackends, false)]
+        {
+            snapshot.population = population;
+            assert_eq!(crate::ActivityReferenceCoverage::for_rows(&snapshot, &rows).complete, complete);
+        }
+        let twice = [query("one"), query("one")];
+        let refused = index(&twice, ActivityPopulation::InitialQueriesInCurrentDatabase).err().unwrap();
+        assert_eq!(CollectionStop::from_error(&refused), CollectionStop::InvalidPage);
     }
 
     #[test]

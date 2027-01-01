@@ -14,6 +14,7 @@ use culprit_model::{
     plan::digest,
     runtime_measurement::MeasurementValue,
 };
+use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql::{
     publication_references,
     resources::performance::{
@@ -22,7 +23,6 @@ use culprit_mssql::{
         database_performance_name_is_admissible,
     },
 };
-use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourcePartition, TelemetryStream};
 
 fn native() -> NativeIdentity {
@@ -195,8 +195,8 @@ fn database_body_cannot_borrow_shared_total_foreign_names_times_or_native_databa
     }
 }
 #[test]
-fn original_header_refuses_target_scope_missing_epoch_role_and_generic_snapshot_substitutes() {
-    for cause in ["target", "member", "epoch", "guid", "role", "generic", "foreign-engine", "empty"] {
+fn original_header_refuses_target_scope_missing_epoch_and_generic_snapshot_substitutes() {
+    for cause in ["target", "member", "epoch", "guid", "generic", "foreign-engine", "empty"] {
         let mut source = source();
         match cause {
             "target" => source.partition = SourcePartition::Target,
@@ -222,7 +222,7 @@ fn original_header_refuses_target_scope_missing_epoch_role_and_generic_snapshot_
                     scope:
                         Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::DatabasePerformanceCountersScope {
                             native_database,
-                            database_writable,
+                            ..
                         })),
                 } = &mut source.observation
                 else {
@@ -232,7 +232,6 @@ fn original_header_refuses_target_scope_missing_epoch_role_and_generic_snapshot_
                     "guid" => {
                         native_database.qualifiers.remove("database_guid");
                     }
-                    "role" => *database_writable = false,
                     _ => {
                         snapshot.records = 0;
                         snapshot.sources = vec![StateSourceCoverage::collected(
@@ -246,6 +245,26 @@ fn original_header_refuses_target_scope_missing_epoch_role_and_generic_snapshot_
         assert!(!source.partition_is_consistent(), "{cause}");
         assert!(export(&source, sample()).is_err(), "{cause}");
     }
+}
+/// A replica on a server of its own, or a database that somebody set to read-only. The server that answers counts for it.
+#[test]
+fn a_database_that_can_only_be_read_has_counters_of_its_own_server() {
+    let mut source = source();
+    let SourceObservation::Snapshot {
+        scope:
+            Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::DatabasePerformanceCountersScope {
+                database_writable,
+                ..
+            })),
+        ..
+    } = &mut source.observation
+    else {
+        panic!()
+    };
+    *database_writable = false;
+    assert!(source.partition_is_consistent());
+    assert_eq!(source.snapshot_read_context().unwrap().database_writable, Some(false));
+    export(&source, sample()).unwrap();
 }
 #[test]
 fn unavailable_original_header_retains_known_database_and_never_establishes_zero_or_wide_name_binding() {

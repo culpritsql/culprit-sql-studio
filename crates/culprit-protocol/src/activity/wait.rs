@@ -21,7 +21,7 @@ pub struct ActivityWait<Native> {
 }
 
 /// What an engine recorded about a lock that a request waits for.
-pub trait ActivityLock: Sized {
+pub trait ActivityLock: Sized + 'static {
     /// Whether it can stand beside this wait of this request. The host keeps the evidence of all engines in one type, so
     /// nobody looks at the evidence that the wait itself holds.
     fn is_valid_for_lock<Native>(&self, key: &ActivityKey, lock: &LockWait<Native>) -> bool;

@@ -9,7 +9,7 @@ use crate::{
         SourceReadStage, SourceReadStageState as State,
         tests::{
             at,
-            episode::{Asked, Episode, Never, Question, Signal, database, evidence},
+            episode::{Answer, Asked, Episode, Question, Signal, database, evidence},
             incident,
         },
     },
@@ -155,7 +155,7 @@ fn restored(history: &History) -> History {
     History { told: kept, ..history.clone() }
 }
 
-fn with_a_followup(state: State<Never>) -> History {
+fn with_a_followup(state: State<Answer>) -> History {
     let mut history = incident(Signal::Waits);
     let stage = SourceReadStage::new(Asked::new(Question::Live), state);
     history.source_reads = SourceReadStages::from_stages(vec![stage]).unwrap();
@@ -256,7 +256,7 @@ fn a_reason_that_nobody_asks_ends_with_the_question_and_that_is_news() {
     assert!(told.general(Admitted));
     assert_eq!((told.now.analysis, &told.now.issue), (Status::Collecting, &None));
 
-    let refused = Refused { issue: Issue::Refused { refusal: SourceRefusal::ReadOnly } };
+    let refused = Refused { issue: Issue::Refused { refusal: SourceRefusal::NOT_OFFERED } };
     assert!(told.general(refused.clone()));
     assert!(!told.general(Admitted));
     assert!(!told.general(refused), "the server said the same again");

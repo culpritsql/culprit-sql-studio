@@ -4,7 +4,7 @@ mod source;
 pub use admission::{ProfileSelection, SourceProfileAdmission};
 pub use source::{ProfileDomain, bind_profiled_source};
 
-use culprit_model::{Error, ObservationBounds, Result, locate_error};
+use culprit_model::{Error, ObservationBounds, Result, coverage::UnplacedAnswer, error::SourceRefusal, locate_error};
 use culprit_protocol::{CollectionStop, NativeReadContext};
 use std::sync::{
     Arc, OnceLock,
@@ -15,7 +15,12 @@ use std::sync::{
 /// responsible for revocation and for authenticating the native execution context.
 pub trait NativeProfileApproval: Send + Sync {
     fn approval_is_active(&self) -> bool;
+    /// Whether it holds for this run of this server. A server that hides a part of that never matches.
     fn matches_native_context(&self, context: &NativeReadContext) -> bool;
+    /// Whether it holds for a server that hides one part of who it is, because the login lacks a right.
+    fn spares_hidden_part(&self, _: &NativeReadContext) -> bool {
+        false
+    }
 }
 
 #[derive(Clone)]
@@ -27,8 +32,14 @@ struct ReadAuthority {
     admission: Arc<dyn NativeProfileApproval>,
     refused: AtomicBool,
     generation: OnceLock<u64>,
-    binding: OnceLock<NativeReadContext>,
+    binding: OnceLock<BoundServer>,
     ended: OnceLock<Error>,
+}
+
+/// Who answers a read, and why the server hid a part of that.
+struct BoundServer {
+    context: NativeReadContext,
+    hidden: Option<UnplacedAnswer>,
 }
 
 impl NativeProfileGuard {
@@ -49,7 +60,22 @@ impl NativeProfileGuard {
 
     /// The approval doesn't cover the target, member or role that this read observed.
     fn refuse_context(&self) -> Error {
-        self.refuse_as(locate_error!(changed(), "capture.context.approved"))
+        self.refuse_server(None)
+    }
+
+    /// If the server hides the part that is missing, that is the reason, and not that anything changed.
+    fn refuse_server(&self, hidden: Option<&UnplacedAnswer>) -> Error {
+        let reason = hidden.map_or_else(changed, |answer| SourceRefusal::hidden_server(answer).into_error());
+        self.refuse_as(locate_error!(reason, "capture.context.approved"))
+    }
+
+    /// An engine says why a part of its server is missing. If a right would show it, the rest is proof enough. A server that
+    /// just doesn't say it can be any server.
+    fn covers(&self, server: &NativeReadContext, hidden: Option<&UnplacedAnswer>) -> bool {
+        match hidden {
+            None => self.state.admission.matches_native_context(server),
+            Some(answer) => answer.right.is_some() && self.state.admission.spares_hidden_part(server),
+        }
     }
 
     fn refuse_as(&self, reason: Error) -> Error {
@@ -85,12 +111,24 @@ impl NativeProfileGuard {
     }
     /// The existing original native authority must bind the held socket before any population query.
     pub fn bind_native(&self, context: &NativeReadContext, connection_generation: Option<u64>) -> Result<()> {
+        self.bind_server(context, None, connection_generation)
+    }
+
+    /// Like [`Self::bind_native`], for a server that hides a part of who it is.
+    pub fn bind_server(
+        &self,
+        context: &NativeReadContext,
+        hidden: Option<&UnplacedAnswer>,
+        connection_generation: Option<u64>,
+    ) -> Result<()> {
         self.ensure_active()?;
         self.observe_generation(connection_generation.ok_or_else(|| self.refuse())?)?;
-        if !self.state.admission.matches_native_context(context) {
-            return Err(self.refuse_context());
+        let hidden = hidden.filter(|_| !context.partition.is_qualified());
+        if !self.covers(context, hidden) {
+            return Err(self.refuse_server(hidden));
         }
-        self.state.binding.set(context.clone()).map_err(|_| self.refuse())
+        let server = BoundServer { context: context.clone(), hidden: hidden.cloned() };
+        self.state.binding.set(server).map_err(|_| self.refuse())
     }
 
     /// A binding lasts for one read, so a source starts with a guard nobody has bound.
@@ -100,11 +138,11 @@ impl NativeProfileGuard {
 
     /// Bind the context that a finished description names. A read that bound its approval before its first row
     /// keeps that binding, and must have described the same context.
-    fn bind_described(&self, context: &NativeReadContext) -> Result<()> {
+    fn bind_described(&self, context: &NativeReadContext, hidden: Option<&UnplacedAnswer>) -> Result<()> {
         if self.state.binding.get().is_some() {
-            self.verify_final(context, self.observed_generation())
+            self.verify_server(context, hidden, self.observed_generation())
         } else {
-            self.bind_native(context, self.observed_generation())
+            self.bind_server(context, hidden, self.observed_generation())
         }
     }
 
@@ -116,8 +154,8 @@ impl NativeProfileGuard {
             None if self.observed_generation().is_some() => return Err(self.refuse()),
             None => return Ok(()),
         }
-        if let Some(context) = self.state.binding.get()
-            && !self.state.admission.matches_native_context(context)
+        if let Some(BoundServer { context, hidden }) = self.state.binding.get()
+            && !self.covers(context, hidden.as_ref())
         {
             return Err(self.refuse());
         }
@@ -127,16 +165,35 @@ impl NativeProfileGuard {
     /// Population and completion calls require a live, bound reader. Discovery alone cannot admit data.
     pub fn checked_binding(&self) -> Result<&NativeReadContext> {
         self.check_connection(self.observed_generation())?;
-        self.state.binding.get().ok_or_else(|| self.refuse())
+        self.bound().ok_or_else(|| self.refuse())
+    }
+
+    /// Who answers this read, once it has bound its approval.
+    fn bound(&self) -> Option<&NativeReadContext> {
+        self.state.binding.get().map(|server| &server.context)
     }
 
     /// The source's existing final witness remains mandatory; matching old profile names is insufficient.
     pub fn verify_final(&self, context: &NativeReadContext, connection_generation: Option<u64>) -> Result<()> {
+        self.verify_server(context, None, connection_generation)
+    }
+
+    /// Like [`Self::verify_final`]. `hidden` says why the server says less about itself than at the start of the read.
+    pub fn verify_server(
+        &self,
+        context: &NativeReadContext,
+        hidden: Option<&UnplacedAnswer>,
+        connection_generation: Option<u64>,
+    ) -> Result<()> {
         self.check_connection(connection_generation)?;
-        if !self.state.admission.matches_native_context(context) {
+        let BoundServer { context: binding, hidden: hidden_before } =
+            self.state.binding.get().ok_or_else(|| self.refuse())?;
+        if binding.partition.is_qualified() && !context.partition.is_qualified() {
+            return Err(self.refuse_server(hidden));
+        }
+        if !self.covers(context, hidden_before.as_ref()) {
             return Err(self.refuse_context());
         }
-        let binding = self.state.binding.get().ok_or_else(|| self.refuse())?;
         if binding.target != context.target
             || binding.partition != context.partition
             || binding.database_writable != context.database_writable
@@ -156,11 +213,21 @@ impl culprit_protocol::text_query::ReadBinding for NativeProfileGuard {
     fn check_connection(&self, generation: Option<u64>) -> Result<()> {
         self.check_connection(generation)
     }
-    fn bind_native(&self, context: &NativeReadContext, generation: Option<u64>) -> Result<()> {
-        self.bind_native(context, generation)
+    fn bind_server(
+        &self,
+        context: &NativeReadContext,
+        hidden: Option<&UnplacedAnswer>,
+        generation: Option<u64>,
+    ) -> Result<()> {
+        self.bind_server(context, hidden, generation)
     }
-    fn verify_final(&self, context: &NativeReadContext, generation: Option<u64>) -> Result<()> {
-        self.verify_final(context, generation)
+    fn verify_server(
+        &self,
+        context: &NativeReadContext,
+        hidden: Option<&UnplacedAnswer>,
+        generation: Option<u64>,
+    ) -> Result<()> {
+        self.verify_server(context, hidden, generation)
     }
 }
 

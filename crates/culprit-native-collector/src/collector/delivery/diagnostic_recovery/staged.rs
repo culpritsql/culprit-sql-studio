@@ -240,6 +240,7 @@ impl<'a> StagedDiagnostics<'a> {
                 && authenticated_signals.insert(episode.id.clone())
             {
                 let poll = built_from::authenticate(store, &manifest.contract, &episode.signal, &from).await?;
+                // This poll opened the incident, so what the poll found out besides is in the incident too.
                 if poll.range().manifest().source.diagnostic_scope()? != episode.scope {
                     return Err(locate_error!(invalid(), "delivery.staged_diagnostics.signal_scope_matches"));
                 }
@@ -331,9 +332,11 @@ impl<'a> StagedDiagnostics<'a> {
             }
             let intent = native_intent(capture)?;
             let is_new_process = proof.is_by_new_process();
+            let goes_on = matches!(proof, DiagnosticRecoveryProof::GoesOnAtTheServer { .. });
             if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. })
                 && episode.signal.heavy_statement().is_none()
                 && !is_new_process
+                && !goes_on
             {
                 let shown = if let Some(before) = proof.compared_with() {
                     let [before, original] = neighbours(store, capture, before, original_sources).await?;
@@ -354,6 +357,7 @@ impl<'a> StagedDiagnostics<'a> {
             }
             // The header is the whole proof of these.
             if is_new_process
+                || goes_on
                 || matches!(
                     proof,
                     DiagnosticRecoveryProof::QuietHours { .. } | DiagnosticRecoveryProof::HistoryReplaced { .. }
@@ -361,7 +365,12 @@ impl<'a> StagedDiagnostics<'a> {
             {
                 continue;
             }
-            if !matches!(proof, DiagnosticRecoveryProof::CompleteScope { .. }) || intent.is_some() {
+            // A poll asks nothing. A later read says only something about the requests that its question names.
+            let has_its_question = match intent {
+                None => capture.source.is_poll(),
+                Some(intent) => !capture.source.is_poll() && episode.is_asked_about_by(&intent.focus),
+            };
+            if !matches!(proof, DiagnosticRecoveryProof::CompleteScope { .. }) || !has_its_question {
                 return Err(locate_error!(invalid(), "delivery.staged_diagnostics.recovery_proof_is_complete_scope"));
             }
             activity.entry(key).or_default().push((episode, proof));
@@ -371,6 +380,12 @@ impl<'a> StagedDiagnostics<'a> {
             let capture = ManifestUse::Recovery.cached(manifests, &key)?;
             let recovered = reopen_recovery(store, capture).await?;
             let rows = input_rows(&recovered)?;
+            if !capture.source.is_poll() {
+                if claims.into_iter().any(|(episode, _)| !episode.is_absent_from(rows.iter().map(|(row, _)| row))) {
+                    return Err(locate_error!(invalid(), "delivery.staged_diagnostics.later_read_excludes_trouble"));
+                }
+                continue;
+            }
             let frame = ActivityFrameEvidence::new(&capture.source, &activity_rows(&rows)?, true)?;
             if claims.into_iter().any(|(episode, proof)| !episode.matches_activity_roster(proof, &frame)) {
                 return Err(locate_error!(invalid(), "delivery.staged_diagnostics.activity_recovery_matches_roster"));
@@ -715,6 +730,12 @@ fn validate_original_transition(before: &DiagnosticEpisode, current: &Diagnostic
         }
         TransitionViolation::EarlierIncident => {
             locate_error!(invalid(), "delivery.staged_diagnostics.original_earlier_incident_kept")
+        }
+        TransitionViolation::HiddenRun => {
+            locate_error!(invalid(), "delivery.staged_diagnostics.original_hidden_run_kept")
+        }
+        TransitionViolation::RecordedRun => {
+            locate_error!(invalid(), "delivery.staged_diagnostics.original_recorded_run_kept")
         }
         TransitionViolation::Investigation => {
             locate_error!(invalid(), "delivery.staged_diagnostics.original_investigation_matches")

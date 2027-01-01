@@ -1,7 +1,10 @@
-//! The statements of each read, in the order of their first use. Bound values never enter their text.
+//! The statements of each read, in the order of their first use. Bound values never enter their text. Only the poll sends the name
+//! of its database in the place of a `?`, see `activity::of_database`.
 use super::{Flavor, Server};
 use crate::{
-    activity as sessions, galera as cluster,
+    activity as sessions,
+    conflict_losers::ConflictTrace,
+    galera as cluster,
     grants::SHOW_GRANTS_SQL,
     group_replication as group,
     innodb_transactions::{gaps, lists::InnodbLists},
@@ -12,10 +15,13 @@ use crate::{
     operations::{GROUP_LAYOUT, GroupKind, GroupLayout},
     read_request::ReadDeclaration,
     reads::{
-        Availability, AvailabilityRule, ServerFeatures, acquire::deadlocks as history, capture::blocking as locks,
-        member_expression, native,
+        Availability, AvailabilityRule, ServerFeatures,
+        acquire::deadlocks as history,
+        capture::blocking as locks,
+        member_expression,
+        native::{self, activity::client_waits},
     },
-    request_work, session_memory as memory, thread_pool as pool, workload,
+    replica_writers as writers, request_work, session_memory as memory, thread_pool as pool, workload,
 };
 use culprit_model::Result;
 
@@ -72,6 +78,7 @@ pub(super) fn activity(read: &ReadDeclaration, server: Server<'_>) -> Statements
     if list == RowLockList::InnoDb {
         statements.push(lock_capture::LATEST_INNODB_STATUS_SQL.into());
     }
+    statements.extend([true, false].map(|applications| client_waits::query(server.flavor, applications)));
     Ok(statements)
 }
 
@@ -93,7 +100,7 @@ fn who_blocks_whom(read: &ReadDeclaration, server: Server<'_>) -> Statements {
     let participants = read.budget().max_snapshot_rows;
     let edges = locks::edge_limit(participants) + 1;
     let mut statements = instrumented_context(server);
-    statements.push(sessions::selected_request_query(native::activity::payload::COLUMNS, 2));
+    statements.push(sessions::selected_request_query(server.flavor, native::activity::payload::COLUMNS, 2));
     statements.push(lock_capture::METADATA_INSTRUMENT_SQL.into());
     for family in [SelectedLockFamily::Data, SelectedLockFamily::Metadata { waiters: participants as usize }] {
         statements.push(lock_capture::selected_lock_query(server.flavor, server.version, family, edges)?);
@@ -122,7 +129,7 @@ pub(super) fn current_request(_: &ReadDeclaration, server: Server<'_>) -> Statem
     statements.extend([
         server.started(),
         sessions::consumers_query(true).into(),
-        request_work::statement_query(),
+        request_work::statement_query(server.flavor),
         request_work::stage_query(server.flavor, server.version),
     ]);
     Ok(statements)
@@ -168,6 +175,24 @@ pub(super) fn member_log(_: &ReadDeclaration, _: Server<'_>) -> Statements {
     Ok(statements)
 }
 
+pub(super) fn conflict_losers(_: &ReadDeclaration, server: Server<'_>) -> Statements {
+    let mut statements = vec![instance::PLATFORM_SQL.to_owned()];
+    // Without one the read ends there.
+    statements.extend(server.configuration());
+    statements.extend([server.started(), ConflictTrace::of(server.flavor).query().into()]);
+    Ok(statements)
+}
+
+pub(super) fn replica_writers(_: &ReadDeclaration, server: Server<'_>) -> Statements {
+    Ok(vec![
+        instance::connection_context_sql(),
+        server.started_member(),
+        SHOW_GRANTS_SQL.into(),
+        writers::LOGINS_SQL.into(),
+        writers::WHO_MAY_WRITE_SQL.into(),
+    ])
+}
+
 pub(super) fn session_memory(_: &ReadDeclaration, _: Server<'_>) -> Statements {
     let mut statements = instance_context(memory::SERVER_UUID_SQL, Flavor::Mysql);
     statements.extend([memory::CONSUMERS_SQL.into(), memory::thread_query(), memory::EVENT_QUERY.into()]);
@@ -190,6 +215,7 @@ pub(super) fn galera(_: &ReadDeclaration, _: Server<'_>) -> Statements {
 
 pub(super) fn thread_pool(_: &ReadDeclaration, _: Server<'_>) -> Statements {
     let mut statements = instance_context(pool::CONFIGURATION_QUERY, Flavor::Mariadb);
-    statements.push(pool::groups_query());
+    statements.push(pool::GROUPS_QUERY.into());
+    statements.extend([true, false].map(pool::sessions::query));
     Ok(statements)
 }

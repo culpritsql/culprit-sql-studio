@@ -19,8 +19,18 @@ use culprit_protocol::{
 use std::{future::Future, pin::Pin, time::Duration};
 
 const NATIVE_CONNECTION: &str = "owned-builtin-pg";
-const BASELINES: [&str; 5] =
-    ["postgres.activity", "postgres.indexes", "postgres.settings", "postgres.statement-counters", "postgres.tables"];
+const BASELINES: [&str; 10] = [
+    "postgres.activity",
+    "postgres.cleanup",
+    "postgres.indexes",
+    "postgres.operational",
+    "postgres.replication",
+    "postgres.sequences",
+    "postgres.settings",
+    "postgres.statement-counters",
+    "postgres.tables",
+    "postgres.timescale-jobs",
+];
 const SOURCE_CAPTURE_CAP: usize = BASELINES.len() + 2; // One blocking investigation and one recovery sample.
 
 /// The statement counters can ask one question more: which statements to list on a crowded server. A poll can ask two
@@ -29,10 +39,11 @@ fn most_queries(schedule: &str) -> u32 {
     match schedule {
         "postgres.blocking" => super::BLOCKING_QUERIES,
         "postgres.readable-secondary-recovery" => 9,
-        "postgres.activity" => 8,
+        "postgres.activity" | "postgres.cleanup" | "postgres.operational" | "postgres.replication" => 8,
         "postgres.statement-counters" => 7,
+        "postgres.timescale-jobs" => 11,
         // Enough for a long list in parts.
-        "postgres.tables" | "postgres.indexes" => 115,
+        "postgres.tables" | "postgres.indexes" | "postgres.sequences" => 115,
         _ => 6,
     }
 }
@@ -56,7 +67,7 @@ async fn normal_builtin_pg_enrollment_automatically_explains_one_native_lock_inc
 
 #[tokio::test]
 #[ignore = "requires the nonce-owned PostgreSQL18 fixture and explicit private safety receipt directory"]
-async fn normal_builtin_pg_incident_resolves_at_the_real_default_cadence_and_retains_the_original_answer() {
+pub(super) async fn normal_builtin_pg_incident_resolves_at_the_real_default_cadence_and_retains_the_original_answer() {
     MaintenanceFixture::run_automatic(AutomaticCase::DefaultCadenceRecovery, |fixture| Box::pin(prove(fixture, true)))
         .await;
 }

@@ -51,10 +51,11 @@ pub(crate) async fn run(
 ) -> Result<u8> {
     match command {
         QualificationCommand::Run(args) => {
+            let selection = requested_selection(&args.selection)?;
             let request = CollectionRequest {
                 subject: requested_subject(args.resource.as_deref())?,
-                selection: requested_selection(&args.selection)?,
-                budget: args.budget.budget(),
+                budget: args.budget.budget(selection.collection().standard_budget()),
+                selection,
             };
             request.validate()?;
             let workspace = args.identity.configure(Workspace::open(roster)?)?;

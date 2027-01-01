@@ -70,6 +70,8 @@ pub struct OwnPolicies {
     pub statement_error: Option<fn(&Profile, &str) -> Option<String>>,
     /// The node that ran a statement, if the identity of the statement names it.
     pub statement_member: Option<fn(&NativeQueryIdentity) -> Option<SharedResourceIdentity>>,
+    /// For an engine with troubles that only the files of its log show: which ones they are, and how to let Culprit read it.
+    pub only_in_its_log: Option<fn() -> Message>,
     pub replication: Option<ReplicationPolicy>,
     pub settings: SettingPolicy,
     /// `None` if no poll shows the requests of its sessions.

@@ -103,7 +103,7 @@ impl OwnHistory for SqliteFact {
                 }
                 fact
             }),
-            Self::BrokenForeignKeys(_) => None,
+            _ => None,
         }
     }
 

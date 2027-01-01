@@ -1,6 +1,5 @@
 //! What a shared copy of PostgreSQL's and TimescaleDB's own facts says.
 
-use culprit_model::redact::redact_resource_identity;
 use culprit_model::{NativeIdentity, Result, error_detail::CollectionStop, hide_secrets, message};
 use culprit_protocol::redact::{FactShareDisposition, redact_read_context};
 
@@ -8,7 +7,6 @@ use crate::facts::{
     PostgresFact,
     rows::{FactIn, OwnRow},
 };
-use crate::native_failures::log::PostgresLogFailuresSnapshot;
 use crate::retention::RetentionCoverage;
 use crate::timescale::jobs::evidence::{
     SchedulerRow, TIMESCALE_JOBS_SOURCE, TimescaleContinuousAggregate, TimescaleJobLastRun, TimescaleJobPoint,
@@ -29,6 +27,7 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
             Self::Retention(_)
             | Self::RetentionCoverage(_)
             | Self::PostgresTransactionMetadata(_)
+            | Self::SubscriptionWriters(_)
             | Self::SourceQuestion(_)
             | Self::ReadableSecondaryRecoveryScope
             | Self::PostgresLog(_)
@@ -66,7 +65,7 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
             }
             Self::LogFailures(evidence) => {
                 hide_secrets([&mut evidence.source]);
-                redact_log_failures(evidence);
+                evidence.redact_for_sharing();
             }
             Self::RetentionRead(read) => {
                 if read.share_for_database(database).is_err() {
@@ -83,6 +82,7 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
             Self::Retention(_)
             | Self::RetentionCoverage(_)
             | Self::PostgresTransactionMetadata(_)
+            | Self::SubscriptionWriters(_)
             | Self::SourceQuestion(_)
             | Self::ReadableSecondaryRecoveryScope
             | Self::PostgresLog(_)
@@ -106,6 +106,7 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
                     actor(&mut row.actor);
                 }
             }
+            Self::SubscriptionWriters(writers) => writers.redact(culprit_postgres_portable::PROFILE.grammar()),
             Self::ReadableSecondaryRecovery(point) => original(&mut point.focus),
             Self::CurrentRequestWork(observation) => observation.redact(),
             // Names, IDs, states, clocks and counts. A holder's client name lost its passwords when it was read.
@@ -220,13 +221,6 @@ pub fn redact_timescale_continuous_aggregate(point: &mut TimescaleContinuousAggr
     point.key()
 }
 
-pub fn redact_log_failures(evidence: &mut PostgresLogFailuresSnapshot) {
-    evidence.redact_for_sharing();
-    if let Some(resource) = &mut evidence.resource {
-        redact_resource_identity(resource);
-    }
-}
-
 fn redact_procedure(value: &mut TimescaleJobProcedure) {
     hide_secrets([&mut value.schema, &mut value.name]);
 }
@@ -236,6 +230,7 @@ mod tests {
     use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 
     use super::*;
+    use crate::native_failures::PostgresLogFailuresSnapshot;
     use crate::timescale::jobs::evidence::{TimescaleJobStatistics, TimescaleRelationLabel};
 
     #[test]
@@ -246,6 +241,7 @@ mod tests {
             job_id: "1001".into(),
             procedure: TimescaleJobProcedure { schema: "public".into(), name: "/private/proc".into() },
             owner: "private_role".into(),
+            runs_shown: true,
             scheduled: true,
             schedule_interval: "00:05:00".into(),
             max_runtime: "00:00:00".into(),
@@ -261,6 +257,7 @@ mod tests {
                 last_run_status: Some(TimescaleJobLastRun::Unknown { native: "custom_status".into() }),
                 last_run_started_at: None,
                 last_successful_finish: None,
+                last_run_finished_at: None,
                 next_start: None,
                 last_run_duration: None,
                 total_runs: Some("5".into()),
@@ -307,7 +304,7 @@ mod tests {
         .unwrap();
         let named = failures.resource.clone();
         assert!(named.is_some());
-        redact_log_failures(&mut failures);
+        failures.redact_for_sharing();
         assert_eq!(failures.resource, named);
     }
 }

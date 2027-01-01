@@ -70,7 +70,9 @@ impl OpenTransactions {
 
     pub fn read(answer: &NativeRow) -> Result<Self, UnreadAnswer> {
         match optional_integer(answer, REFUSED) {
-            Ok(Some(_)) => Err(UnreadAnswer::Refused(Box::new(SourceRefusal::missing_right(rights::SERVER_STATE)))),
+            Ok(Some(_)) => {
+                Err(UnreadAnswer::Refused(Box::new(SourceRefusal::missing_right(rights::SERVER_STATE.named))))
+            }
             Ok(None) => Self::join(answer).unwrap_or(Err(UnreadAnswer::Stopped(CollectionStop::InvalidPage))),
             Err(_) => Err(UnreadAnswer::Stopped(CollectionStop::InvalidPage)),
         }

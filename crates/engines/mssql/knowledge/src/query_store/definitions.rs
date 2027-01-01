@@ -13,8 +13,13 @@ pub const STATEMENT_HANDLE: &str = "statement_sql_handle";
 /// Query Store records it only for a statement that uses temporary tables or table variables. It isn't the handle of a
 /// statement, and it can't stand in for one.
 pub const BATCH_HANDLE: &str = "batch_sql_handle";
-/// The procedure, function or trigger that has the statement, with its schema. It's missing when the object is gone.
+/// The procedure, function or trigger that has the statement, with its schema. It's missing when the object is gone, and
+/// when the login may not see it.
 pub const OBJECT_NAME: &str = "object_name";
+/// The command that shows the name to a login with the right. It's there only when this login may not see the name.
+pub const OBJECT_LOOKUP: &str = "object_lookup";
+/// The right that the command needs.
+pub const LOOKUP_RIGHT: &str = "object_lookup_right";
 
 pub struct StoredQuery {
     pub identity: NativeQueryIdentity,

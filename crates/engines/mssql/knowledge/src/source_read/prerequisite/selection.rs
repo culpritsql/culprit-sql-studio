@@ -3,9 +3,13 @@
 use super::{CurrentExecutionPrerequisite, MssqlPrerequisite, MssqlQuestion, NamedStatement};
 use crate::{
     diagnostic_report::MssqlDiagnosticReport,
-    diagnostic_signal::{MssqlDiagnosticSignal, original::MssqlOriginalCondition},
-    operations::{compiler_receipts::CompilationAdmissionReport, transactions::MssqlCleanupTransaction},
+    diagnostic_signal::{LogWriteLimit, MssqlDiagnosticSignal, original::MssqlOriginalCondition},
+    operations::{
+        compiler_receipts::CompilationAdmissionReport,
+        transactions::{CleanupBoundary, MssqlCleanupTransaction},
+    },
     query_store::{failure::QueryHistoryFailure, identity::same_query_incarnation},
+    request_work::task_space::HeldTemporarySpace,
 };
 use culprit_model::{ActivityKey, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity};
 use culprit_protocol::{
@@ -52,7 +56,8 @@ impl<'a> ReadTrigger<'a> {
     pub fn from_wait(wait: &MssqlDiagnosticSignal) -> Option<Self> {
         match wait {
             MssqlDiagnosticSignal::WorkerStarvation { .. } => Some(Self::WorkerQueue),
-            MssqlDiagnosticSignal::LogRateGovernance { .. } => Some(Self::LogRate),
+            // The components explain only what the database itself may write. A pool or a server has another limit.
+            MssqlDiagnosticSignal::LogRateGovernance { limit: LogWriteLimit::Database, .. } => Some(Self::LogRate),
             _ => None,
         }
     }
@@ -73,7 +78,7 @@ impl<'a> ReadTrigger<'a> {
         match cause {
             FollowupCause::ClientOutput { key, statement } => Some(Self::ClientOutput { key, statement: statement? }),
             FollowupCause::CurrentWork(observation) => Some(Self::CurrentWork(observation)),
-            FollowupCause::FailedRuns { query, query_ids } => Some(Self::History { query, query_ids }),
+            FollowupCause::StatementHour { query, query_ids, .. } => Some(Self::History { query, query_ids }),
             FollowupCause::UnseenWork(_) => Some(Self::UnseenWork),
             FollowupCause::LockWait(_) => None,
         }
@@ -81,11 +86,11 @@ impl<'a> ReadTrigger<'a> {
 
     pub fn from_original(condition: &'a MssqlOriginalCondition) -> Option<Self> {
         match condition {
-            MssqlOriginalCondition::CleanupBoundary { session, transaction } => {
+            MssqlOriginalCondition::CleanupBoundary(CleanupBoundary { session, transaction }) => {
                 Some(Self::Cleanup { session, transaction })
             }
             MssqlOriginalCondition::WorkerQueue => Some(Self::WorkerQueue),
-            MssqlOriginalCondition::TemporarySpace { request, statement_identity } => {
+            MssqlOriginalCondition::TemporarySpace(HeldTemporarySpace { request, statement_identity }) => {
                 Some(Self::Allocation { request, statement: statement_identity })
             }
             _ => None,

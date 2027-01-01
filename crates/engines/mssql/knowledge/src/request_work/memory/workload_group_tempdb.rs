@@ -1,7 +1,6 @@
 //! SQL Server group data-space accounting excludes version stores and transaction-log space. Historical peaks
 //! and error1138 counts belong to native group statistics, never to the request selecting this group context.
 use super::*;
-use culprit_model::SharedResourceKind;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -21,6 +20,9 @@ pub struct MssqlWorkloadGroupTempdbObservation {
     /// None is unavailable catalog evidence. Some with both native NULLs means no stored group limits.
     #[serde(deserialize_with = "Option::deserialize")]
     pub stored_limits: Option<MssqlStoredTempdbDataLimits>,
+    /// The right that shows these limits, if the login doesn't have it.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub limits_need: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -61,6 +63,7 @@ impl MssqlWorkloadGroupTempdbObservation {
             && native_id(&self.pool_id)
             && self.statistics_started_without_offset.as_deref().is_none_or(valid_local_time)
             && self.stored_limits.as_ref().is_none_or(MssqlStoredTempdbDataLimits::is_valid)
+            && self.limits_need.as_ref().is_none_or(|right| !right.is_empty() && self.stored_limits.is_none())
     }
 
     pub fn matches_grant<Request>(&self, grant: &ExecutionGrantObservation<Request>) -> bool {
@@ -73,14 +76,6 @@ impl MssqlWorkloadGroupTempdbObservation {
                 pool.id == self.pool_id
                     && pool.qualifiers.get("kind").map(String::as_str) == Some("sql-server-resource-governor")
             })
-    }
-
-    pub(super) fn matches_context(&self, context: &NativeReadContext) -> bool {
-        context.has_qualified_local_owner()
-            && context.target.engine() == crate::ID
-            && context.target.database().is_some()
-            && matches!(&context.partition, SourcePartition::InstanceLocal { member: Some(member), .. }
-                if member.kind == SharedResourceKind::Instance)
     }
 }
 
@@ -99,6 +94,7 @@ mod tests {
             peak_kibibytes: None,
             limit_violations: None,
             stored_limits: None,
+            limits_need: None,
         };
         let labelled = |id: &str, kind: &str| Some(NativeIdentity::new(id).qualified("kind", kind));
         let (own_group, own_pool) = ("sql-server-resource-governor-group", "sql-server-resource-governor");

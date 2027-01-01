@@ -10,4 +10,10 @@ export type PageTaskHolderFocus<Row> = {
 /**
  * The original request owns its generations. A parallel task need not share its coordinator's wait type.
  */
-participant: ActivityRequestFocus<Row>, page: DiagnosticEvidenceRef, address: PageWaitAddress, task: MssqlPageTaskWait, target: MappedPageTarget<NativeReadContext>, original_observed_until: string, };
+participant: ActivityRequestFocus<Row>, page: DiagnosticEvidenceRef, address: PageWaitAddress, task: MssqlPageTaskWait, 
+/**
+ * What the page belonged to. `None` if a poll of a whole server saw the wait: its connection has the catalog of one
+ * database only. `None` too for a page of tempdb, and before SQL Server 2019. The server says who holds the page all
+ * the same.
+ */
+target?: MappedPageTarget<NativeReadContext>, original_observed_until: string, };

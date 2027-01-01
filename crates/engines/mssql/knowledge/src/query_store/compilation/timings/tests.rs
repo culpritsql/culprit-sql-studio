@@ -1,6 +1,6 @@
 use super::{MssqlCompilationStage, MssqlCompilationTimings};
 use crate::query_store::{
-    compilation::{MssqlQueryCompilation, compilation_namespace},
+    compilation::{MssqlQueryCompilation, compilation_owner},
     identity::query_store_database_namespace,
 };
 use culprit_model::{
@@ -9,10 +9,11 @@ use culprit_model::{
     resources::CompilationMemory,
     workload::StatementOrigin,
 };
-use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
+use culprit_protocol::{CollectionTarget, NativeReadContext, QueryIdGeneration, SourcePartition};
 
 fn observation() -> MssqlQueryCompilation {
     MssqlQueryCompilation {
+        query_ids: QueryIdGeneration::InTarget,
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         origin: StatementOrigin::Unknown,
         identity: NativeQueryIdentity {
@@ -129,10 +130,11 @@ fn logical_database_namespace_is_shared_without_inventing_acquisition_bounds() {
         observed_until: "2020-01-01T06:00:01Z".into(),
         database_writable: None,
     };
-    assert_eq!(compilation_namespace(&context), Some(expected));
+    let in_target = QueryIdGeneration::InTarget;
+    assert_eq!(compilation_owner(&context, &in_target).map(|owner| owner.database), Some(expected));
     let mut invalid = context.clone();
     invalid.observed_until = "2020-01-01T05:00:00Z".into();
-    assert!(compilation_namespace(&invalid).is_none());
+    assert!(compilation_owner(&invalid, &in_target).is_none());
     let mut unknown = target.clone();
     let CollectionTarget::Database(database) = &mut unknown else { panic!("database") };
     database.incarnation = None;

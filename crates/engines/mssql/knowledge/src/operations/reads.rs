@@ -14,6 +14,7 @@ use crate::resources::files::MssqlDatabaseFile;
 use crate::resources::space::{SpaceReading, StoragePopulation};
 use crate::row::{integer, invalid_data};
 use crate::session::{ReadError, SqlServerSession};
+use crate::sql_parameter::SqlParameter;
 use culprit_model::Result;
 use culprit_protocol::CollectionStop;
 pub const MAX_OPERATION_ROWS: usize = 10_000;
@@ -48,8 +49,7 @@ impl Kind {
             Self::Log | Self::TempLog => serial_select(&log::query(self)),
             Self::Filegroups => files_sql(),
             Self::Temp => serial_select(TEMP_SQL),
-            // A schema and a table are found by their number. To hash them all would take megabytes of query memory.
-            Self::Sequences => format!("{SEQUENCES_SQL} OPTION(LOOP JOIN,MAXDOP 1)"),
+            Self::Sequences => sequences_sql(),
             Self::SuspectPages => suspect_pages::query(),
         }
     }
@@ -67,8 +67,14 @@ pub async fn read<R: SqlServerSession>(io: &mut R, kind: Kind, limit: usize) -> 
         log::require_tempdb_layout(io).await?;
     }
     let sql = kind.sql();
-    let rows = io.query(&sql, vec![], limit.min(MAX_OPERATION_ROWS) + 1).await.map_err(ReadError::into_error)?;
-    if rows.len() > limit.min(MAX_OPERATION_ROWS) {
+    let limit = limit.min(MAX_OPERATION_ROWS);
+    if kind == Kind::Sequences && limit == 0 {
+        return Err(CollectionStop::RowLimit.error());
+    }
+    // The server itself keeps the first sequences, and counts the others.
+    let parameters = if kind == Kind::Sequences { vec![SqlParameter::Integer(limit as i64)] } else { vec![] };
+    let rows = io.query(&sql, parameters, limit + 1).await.map_err(ReadError::into_error)?;
+    if rows.len() > limit {
         return Err(CollectionStop::RowLimit.error());
     }
     match kind {
@@ -94,9 +100,19 @@ pub async fn read<R: SqlServerSession>(io: &mut R, kind: Kind, limit: usize) -> 
         Kind::Log => read_space(&rows, StoragePopulation::DatabaseTransactionLog),
         Kind::Temp => read_space(&rows, StoragePopulation::SharedTempdbDataFiles),
         Kind::TempLog => read_space(&rows, StoragePopulation::SharedTempdbTransactionLog),
-        Kind::Sequences => rows.iter().map(SequenceReading::decode).collect::<Result<Vec<_>>>().map(Facts::Sequences),
+        Kind::Sequences => sequences(&rows),
         Kind::SuspectPages => suspect_pages::decode(&rows).map(Facts::SuspectPages),
     }
+}
+/// Those closest to their end, and how many there are.
+fn sequences(rows: &[crate::row::NativeRow]) -> Result<Facts> {
+    let all = rows.first().map_or(Ok(0), |first| crate::row::code::<u64>(first, ALL_SEQUENCES))?;
+    let rows = rows.iter().map(SequenceReading::decode).collect::<Result<Vec<_>>>()?;
+    // A server that counts fewer than it shows has no list that anybody can trust.
+    if all < rows.len() as u64 {
+        return Err(invalid_data());
+    }
+    Ok(Facts::Sequences { rows, all })
 }
 fn read_space(rows: &[crate::row::NativeRow], population: StoragePopulation) -> Result<Facts> {
     let [row] = rows else { return Err(invalid_data()) };
@@ -149,7 +165,7 @@ pub const TEMP_SQL: &str =
  SUM(version_store_reserved_page_count)*CONVERT(bigint,8192) AS versions
  FROM tempdb.sys.dm_db_file_space_usage";
 
-use crate::catalog::sql::SEQUENCES_SQL;
+use crate::catalog::sql::{ALL_SEQUENCES, sequences_sql};
 
 #[cfg(test)]
 mod tests;

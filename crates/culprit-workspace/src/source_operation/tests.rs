@@ -941,6 +941,7 @@ fn discovery_admission(workspace: &Workspace, name: &str) -> FleetSourceAdmissio
         profile: None,
         definitions: None,
         statements: None,
+        when_busy: Default::default(),
     }
 }
 

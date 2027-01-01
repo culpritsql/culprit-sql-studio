@@ -1,7 +1,7 @@
 //! Bind each selected history family to its own original source, count and positions.
 use super::{OriginalProjection, SelectedOriginals, references::validate_capture};
 use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain};
-use culprit_model::{EngineId, Error, Result, error_detail::DeliveryProblem, time::UtcInstant};
+use culprit_model::{EngineId, Error, Result, TelemetryInterval, error_detail::DeliveryProblem, time::UtcInstant};
 use culprit_protocol::captured_snapshot::history::definitions::{QueryDefinitionEvidence, ReferencedQueryDefinition};
 use culprit_protocol::captured_snapshot::{
     CapturedReadRef, CapturedStreamRows,
@@ -40,6 +40,28 @@ pub fn history_beside<'a, Row>(
 where
     Row: RetainedRecord<Source: HistorySource<Record = Row> + CollectionSource>,
 {
+    newest_history(selection, |_| Ok(true))
+}
+
+/// The newest one whose statements had all run when the primary capture was read. What they did is in its counters, if
+/// these were already counted when the history began.
+pub fn history_before<'a, Row>(
+    selection: &SelectedOriginals<'a, Row>,
+) -> Result<Option<&'a OriginalProjection<'a, Row>>>
+where
+    Row: RetainedRecord<Source: HistorySource<Record = Row> + CollectionSource>,
+{
+    let read_at = UtcInstant::parse(selection.primary().collected_from())?;
+    newest_history(selection, |ran| Ok(UtcInstant::parse(&ran.until)? <= read_at))
+}
+
+fn newest_history<'a, Row>(
+    selection: &SelectedOriginals<'a, Row>,
+    counts: impl Fn(&TelemetryInterval) -> Result<bool>,
+) -> Result<Option<&'a OriginalProjection<'a, Row>>>
+where
+    Row: RetainedRecord<Source: HistorySource<Record = Row> + CollectionSource>,
+{
     let database = |original: &OriginalProjection<'_, Row>| {
         let (target, _) = original.source().target_partition();
         target.database().map(database_resource_id).transpose()
@@ -47,7 +69,8 @@ where
     let Some(wanted) = database(selection.primary())? else { return Ok(None) };
     let mut newest = None;
     for (_, original) in selection.others() {
-        if original.source().history_scope().is_none() || database(original)?.as_ref() != Some(&wanted) {
+        let Some(scope) = original.source().history_scope() else { continue };
+        if database(original)?.as_ref() != Some(&wanted) || !counts(&scope.history.interval)? {
             continue;
         }
         let ended = UtcInstant::parse(original.collected_until())?;
@@ -186,6 +209,27 @@ mod tests {
         }
         let none = [&primary, &other, &later];
         assert!(history_beside(&SelectedOriginals::check(&none).unwrap()).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_statement_that_ran_after_the_capture_says_nothing_about_its_counters() {
+        // It was read from 6:00 on.
+        let primary = Capture::snapshot(Dataset::Tables, 6);
+        let old = Capture::history(4).ran_until("2026-10-01T05:00:00Z");
+        let before = Capture::history(5).ran_until("2026-10-01T06:00:00Z");
+        let after = Capture::history(6).ran_until("2026-10-01T06:00:01Z");
+        let primary = primary.original();
+        let (old, before, after) = (old.original(), before.original(), after.original());
+        let cases = [
+            (vec![&primary, &old, &after, &before], Some(&before)),
+            (vec![&primary, &old, &after], Some(&old)),
+            (vec![&primary, &after], None),
+        ];
+        for (originals, expected) in cases {
+            let selected = SelectedOriginals::check(&originals).unwrap();
+            let newest = history_before(&selected).unwrap().map(OriginalProjection::capture);
+            assert_eq!(newest, expected.map(OriginalProjection::capture));
+        }
     }
 
     #[test]

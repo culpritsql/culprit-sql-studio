@@ -38,12 +38,20 @@ pub fn has_its_definition(sql: &DefinitionPayload, evidence: &[DiagnosticEvidenc
         }),
         _ => evidence.iter().any(|row| row.native_key.defines_counted_statements() && row.origin == measured.origin),
     };
-    let mut measured = evidence.iter().filter(|row| match &row.native_key {
+    if matches!(sql, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }) {
+        return is_measured(evidence);
+    }
+    evidence.iter().filter(|row| measures(row)).any(is_defined)
+}
+
+/// Whether a row has the numbers of a statement.
+pub fn is_measured(evidence: &[DiagnosticEvidenceRef]) -> bool {
+    evidence.iter().any(measures)
+}
+
+fn measures(row: &DiagnosticEvidenceRef) -> bool {
+    match &row.native_key {
         Key::Runtime(_) => true,
         key => matches!(key, Key::Operational { .. }) && !key.defines_counted_statements(),
-    });
-    if matches!(sql, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }) {
-        return measured.next().is_some();
     }
-    measured.any(is_defined)
 }

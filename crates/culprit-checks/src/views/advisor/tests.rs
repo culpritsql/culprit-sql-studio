@@ -128,6 +128,7 @@ impl<'a> Case<'a> {
             findings: &self.findings,
             workload: fields.workload.as_ref(),
             sources: &fields.sources,
+            settings: &fields.settings,
             reading,
         }
         .compose(sources, |_| self.optimizer)
@@ -467,6 +468,10 @@ fn notes_say_what_the_advice_left_out() {
     assert!(says(copy(Some("app.ix_day")), Vec::new(), "1 index on partitions"));
     assert!(!says(copy(None), Vec::new(), "on partitions"));
     assert!(!says(orders(), Vec::new(), "Left out"));
+
+    let on_a_replica = || orders().setting(culprit_model::catalog::REPLICA_SETTING, "standby");
+    assert!(says(on_a_replica(), Vec::new(), "Make the change on the primary"));
+    assert!(!says(orders(), Vec::new(), "Make the change on the primary"));
 
     let small = |role: FindingRole, kind: SubjectKind| {
         let finding = finding("unindexed-fk", "small", Category::Indexes, subject(kind, "orders"));

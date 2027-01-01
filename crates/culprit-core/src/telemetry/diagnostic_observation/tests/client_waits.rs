@@ -1,8 +1,11 @@
 //! Requests that wait for their client, beside others that wait for the same session or for nothing.
+mod uncounted;
+
 use super::{
     ActivityObservation, DiagnosticEpisode, DiagnosticObservationUpdate, DiagnosticSignal, EngineId,
-    client_output_actor,
+    client_output_actor, frame_for,
     limits::{after, lock_waiters, resource_waiters},
+    observe, of_a_known_process,
     request_memory::reserve,
 };
 use culprit_model::{Counter, NativeIdentity, plan::ActivityClient};
@@ -124,10 +127,11 @@ fn an_application_that_hangs_is_one_incident_with_one_question_and_another_one_b
         rows.push(of("reports", 900, 7));
         rows
     };
-    let polls = after(vec![(1, rows(), true), (2, rows(), true)]);
-    assert!(of_clients(&polls[0]).is_empty());
+    let poll = |minute| of_a_known_process(frame_for(minute, rows(), true, MSSQL, 1433));
+    let first = observe(&poll(1), None);
+    assert!(of_clients(&first).is_empty());
     let expected = [("reports".into(), "900".into(), 1, true), ("shop-api".into(), "100".into(), 480, true)];
-    assert_eq!(of_clients(&polls[1]), expected);
+    assert_eq!(of_clients(&observe(&poll(2), Some(&first.checkpoint))), expected);
 }
 
 #[test]

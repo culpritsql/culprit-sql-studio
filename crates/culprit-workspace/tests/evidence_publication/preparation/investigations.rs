@@ -16,7 +16,7 @@ use culprit_protocol::{
 
 use culprit_core::evidence::{Envelope, capture_context};
 use culprit_model::DatabaseIdentity;
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql::dataset::MssqlDataset;
 
 const PRIVATE_VALUES: &[&str] = &[
     "private-investigation-database",

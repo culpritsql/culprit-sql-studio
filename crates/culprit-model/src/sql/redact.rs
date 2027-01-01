@@ -611,6 +611,13 @@ impl<'a> NamePlace<'a> {
     }
 }
 
+/// A server that normalizes statements writes `IN (...)` for a list of values. Nothing is between these brackets, so there
+/// is nothing to hide. Dots anywhere else have to join two names.
+fn leaves_out_a_list(text: &str, before: &[Tok<'_>], after: &[StmtItem<'_>]) -> bool {
+    let next = after.iter().find(|item| !matches!(item, StmtItem::Trivia(_)));
+    before.last().is_some_and(|token| &text[token.start..token.end] == "(") && matches!(next, Some(StmtItem::Raw(")")))
+}
+
 /// Join the tokens that the multimode scanner admitted, and mask the parts of names that can hold a value.
 fn render_items(items: &[StmtItem<'_>], grammar: &GrammarProfile, is_name: &dyn Fn(&str) -> bool) -> Option<String> {
     let mut text = String::new();
@@ -637,6 +644,7 @@ fn render_items(items: &[StmtItem<'_>], grammar: &GrammarProfile, is_name: &dyn 
             StmtItem::QuotedIdent(raw) if !grammar.is_valid_quoted_identifier_token(raw) => TokKind::InvalidQuotedIdent,
             StmtItem::QuotedIdent(_) | StmtItem::AmbiguousDq(_) | StmtItem::Raw("?") => TokKind::ChainPart,
             StmtItem::Ellipsis => TokKind::EllipsisPart,
+            StmtItem::Dot("...") if leaves_out_a_list(&text, &tokens, &items[at + 1..]) => TokKind::EllipsisPart,
             StmtItem::Dot(dots) => {
                 for offset in 0..dots.len() {
                     tokens.push(Tok { start: start + offset, end: start + offset + 1, kind: TokKind::Dot });
@@ -3337,6 +3345,17 @@ mod tests {
     }
 
     /// The forms in which the engines' reads name the key of an index.
+    /// Nothing is hidden where the server left out a whole list. Dots beside a word could join it to a name.
+    #[test]
+    fn dots_are_only_a_left_out_list_if_they_are_alone_between_brackets() {
+        let shown = |sql: &str| redact_sql_for_grammar(sql, &dual_mode_grammar());
+        let whole = "SELECT id FROM orders WHERE state IN (...) AND total > ?";
+        assert_eq!(shown(whole), whole);
+        for sql in ["(...CANARY)", "(CANARY...)"] {
+            assert_eq!(shown(&format!("SELECT id FROM orders WHERE state IN {sql}")), "…", "{sql}");
+        }
+    }
+
     #[test]
     fn the_key_of_an_index_keeps_its_name_and_loses_the_literals_of_an_expression() {
         let grammar = dual_mode_grammar();

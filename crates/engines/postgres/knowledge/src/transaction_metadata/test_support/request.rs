@@ -19,8 +19,9 @@ use culprit_protocol::{
     },
 };
 
-pub(in crate::transaction_metadata) struct Backend(BackendSample);
-pub(in crate::transaction_metadata) type Point = RequestPoint<Backend, PostgresLockPoint>;
+#[derive(Clone, PartialEq)]
+pub(crate) struct Backend(BackendSample);
+pub(crate) type Point = RequestPoint<Backend, PostgresLockPoint>;
 
 impl NativeSessionDetails for Backend {
     fn fits_engine(&self, engine: &EngineId) -> bool {
@@ -53,6 +54,14 @@ impl NativeSessionDetails for Backend {
     fn transaction_log(&self) -> Option<TransactionLog> {
         self.0.transaction_log()
     }
+    fn works_for(
+        &self,
+    ) -> Option<(
+        culprit_model::derived_diagnosis::DerivedPartKind,
+        culprit_protocol::derived_diagnosis::responsibility::PartName,
+    )> {
+        self.0.works_for()
+    }
     fn hide_for_sharing(&mut self) {
         self.0.hide_for_sharing()
     }
@@ -65,9 +74,12 @@ impl RequestSession for Backend {
     fn waits_between_statements(_: &EngineId) -> bool {
         false
     }
+    fn reads_one_as_a_chain(engine: &EngineId) -> bool {
+        *engine == crate::ID
+    }
 }
 
-pub(in crate::transaction_metadata) fn continuation(previous_key: String) -> TransactionMetadataContinuation<Point> {
+pub(crate) fn continuation(previous_key: String) -> TransactionMetadataContinuation<Point> {
     let at = "2026-11-15T10:01:00.000003Z";
     let row = cache_row_at(Some("0"), Some("false"), at);
     let mut frame = activity::ActivityFrame::of(at.into(), vec![activity::decode_row(row, "16384").unwrap()]);
@@ -80,7 +92,7 @@ pub(in crate::transaction_metadata) fn continuation(previous_key: String) -> Tra
         partition: observed.partition,
         database_writable: observed.database_writable,
         source: "postgres-activity".into(),
-        epoch: "generation".into(),
+        epoch: Some("generation".into()),
         original_observed_at: at.into(),
         statement_identity: original.statement_identity.clone(),
         original,

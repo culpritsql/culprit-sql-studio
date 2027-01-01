@@ -101,7 +101,7 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Cancell
         .inspect_err(|error| report_failure("worker load of a database read", error))?;
     assert_eq!((refused.resource, refused.value.is_some()), (Some(LimitedResource::Workers), true), "{refused:?}");
     let checkpoint = checkpoint.expect("two reads");
-    assert!(checkpoint.watch.is_none(), "no poll took part");
+    assert!(checkpoint.watches.is_empty(), "no poll took part");
     assert_eq!(checkpoint.episodes.len(), 1, "one incident for all schedulers: {queue_during_burst:?}");
     let (episode, focus, execution) = opened.expect("the second read opens the incident");
     let [first, basis] = &schedulers[..] else { panic!("two reads") };

@@ -16,6 +16,7 @@ fn read(from: u32, until: u32) -> RecoveryInventory {
         until: at(until),
         complete: [("waits".to_owned(), SourceState::Collected)].into(),
         partial: BTreeMap::new(),
+        read_back_to: BTreeMap::new(),
         declared: 1,
         healthy: HashMap::new(),
         troubled: HashSet::new(),
@@ -41,6 +42,18 @@ fn a_listed_state_is_over_if_its_row_says_so_or_a_complete_read_has_no_row_of_it
 }
 
 #[test]
+fn a_later_read_can_confirm_a_row_only_if_this_one_shows_everything_that_its_source_has() {
+    let task = |source: &str| NativeRecordIdentity::Operational { source: source.into(), key: "a".repeat(64) };
+    let channel = |source: &str| NativeRecordIdentity::Replication { source: source.into(), key: "a".repeat(64) };
+    let whole = OriginalAcquisition::Snapshot(read(5, 6));
+    assert_eq!([task("waits"), channel("waits")].map(|row| whole.whole_source_of(&row).is_some()), [true; 2]);
+    assert_eq!([task("jobs"), channel("jobs")].map(|row| whole.whole_source_of(&row).is_some()), [false; 2]);
+    let partial = RecoveryInventory { complete: BTreeMap::new(), ..read(5, 6) };
+    assert_eq!(OriginalAcquisition::Snapshot(partial).whole_source_of(&task("waits")), None);
+    assert_eq!(OriginalAcquisition::Point(Some(at(6))).whole_source_of(&task("waits")), None, "it lists nothing");
+}
+
+#[test]
 fn a_read_that_cannot_tell_ends_no_listed_state() {
     let open = incident(Signal::Listed);
     let mut undecided = read(5, 6);
@@ -57,6 +70,24 @@ fn a_read_that_cannot_tell_ends_no_listed_state() {
     assert!(proof(&read(5, 6), &seen_since).is_none(), "an older read came later");
     seen_since.last_seen_at = at(5);
     assert!(proof(&read(4, 6), &seen_since).is_none(), "it could have looked before that");
+}
+
+/// The login may not read one sequence. That says nothing about another one, whose row shows that it's all right again.
+#[test]
+fn a_healthy_row_ends_its_incident_whatever_the_read_left_out_beside_it() {
+    let right = ReadLacks::Right { right: culprit_model::coverage::MissingRight::NotKnown };
+    for lacks in [ReadLacks::Part, right] {
+        let mut healthy = read(5, 6);
+        healthy.complete.clear();
+        healthy.partial.insert("waits".to_owned(), lacks);
+        assert!(proof(&healthy, &incident(Signal::Listed)).is_none(), "the row could be what it left out");
+        healthy.healthy.insert(TASK.clone(), evidence("later"));
+        let ended = proof(&healthy, &incident(Signal::Listed));
+        assert!(matches!(ended, Some(DiagnosticRecoveryProof::ObservedHealthySubject { .. })), "{ended:?}");
+        let mut seen_since = incident(Signal::Listed);
+        seen_since.last_seen_at = at(7);
+        assert!(proof(&healthy, &seen_since).is_none(), "an older read came later");
+    }
 }
 
 /// A statement that got slower: each read only has a running total, and the row can be another one the next time.
@@ -139,4 +170,25 @@ fn whoever_takes_the_place_of_what_failed_ends_its_incident() {
     let mut partial = read_with(&["second", "third", "new"], "waits");
     partial.complete.clear();
     assert!(!is_over(&partial, &failed), "nobody knows if these are all");
+}
+
+/// Otherwise an incident ends by a row of a list that wasn't read, or by one that was read before its trouble was seen last.
+#[test]
+fn a_healthy_row_proves_the_end_only_with_its_own_time_from_a_read_that_came_later() {
+    let open = incident(Signal::Listed);
+    let healthy = |from, until| {
+        let mut healthy = read(from, until);
+        healthy.healthy.insert(TASK.clone(), evidence("later"));
+        healthy
+    };
+    let after = healthy(5, 6);
+    let proof = proof(&after, &open).unwrap();
+    assert!(after.supports(&open.scope, &open, &proof));
+
+    let not_read = RecoveryInventory { complete: BTreeMap::new(), ..healthy(5, 6) };
+    assert!(!not_read.supports(&open.scope, &open, &proof), "nobody read the list");
+    assert!(!healthy(5, 7).supports(&open.scope, &open, &proof), "the row is of another moment");
+    let mut seen_since = open.clone();
+    seen_since.last_seen_at = at(5);
+    assert!(!healthy(4, 6).supports(&seen_since.scope, &seen_since, &proof), "it could have looked before that");
 }

@@ -2,13 +2,13 @@ use super::*;
 use crate::instance::test_support::{epoch, metadata};
 use crate::local_source::Context;
 use crate::read::{Parameter, ReadError, ReadResult};
-use crate::resources::test_support::{FakeRead, replace};
+use crate::resources::test_support::{FakeRead, replace, with_native_role};
 use crate::value::{Rec, Val};
 use culprit_model::{ErrorCode, SharedResourceKind};
 use culprit_mssql_knowledge::activity::reads::held::fixture::details;
 use culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::participant;
 use culprit_mssql_knowledge::activity::reads::held::tempdb::fixture::task;
-use culprit_mssql_knowledge::{request_work::task_space::TaskSpaceRead, session::SqlServerSession};
+use culprit_mssql_knowledge::session::{SqlServerSession, scripted::refusal};
 use culprit_protocol::{CollectionStop, LocalResourceReadScope};
 use std::sync::{
     Mutex,
@@ -19,16 +19,6 @@ type TaskSpaceReader<R> = Reader<R, TaskSpaceRequest>;
 
 fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     bounded("mssql.task-space", requested)
-}
-
-pub(super) async fn script(read: &CaptureRead, server: Server) -> Captured {
-    let session = server.answering(vec![
-        (&["@targets.nodes("], vec![participant(0, &task(0))]),
-        (&["sys.dm_exec_sql_text("], vec![details(0, "SELECT value FROM dbo.orders WHERE id=42")]),
-        (&["sys.dm_db_task_space_usage"], vec![server.reports(&task(0)), server.reports(&task(1))]),
-    ]);
-    let sources = |frame: &TaskSpaceRead| vec![frame.coverage().unwrap().source];
-    capture(read, TaskSpaceRequest(None), session, sources).await
 }
 
 fn default_budget() -> CollectionBudget {
@@ -166,59 +156,50 @@ async fn question_scope(writable: bool) -> LocalResourceReadScope {
     LocalResourceReadScope::from_context(&execution).unwrap()
 }
 
-fn with_native_role(mut rows: Vec<ReadResult<Vec<Rec>>>, role: Option<&str>) -> Vec<ReadResult<Vec<Rec>>> {
-    for rows in rows.iter_mut().flatten() {
-        for row in rows {
-            *row = replace(row, &[("updateability", role.map(|role| Val::Text(role.into())).unwrap_or(Val::Null))]);
-        }
-    }
-    rows
-}
-
 #[tokio::test]
 async fn boxed_reader_reuses_the_shared_native_owner_without_global_database_authority() {
-    let (mut source, trace) = source(FakeRead::new(replies(3, 16)), None, &default_budget());
-    let read = source.observe().await.unwrap();
-    assert!(
-        matches!(&read.context.partition, SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) } if member.kind == SharedResourceKind::Instance)
-    );
-    assert!(read.context.target.database().unwrap().incarnation.is_none());
-    assert!(read.complete_scope);
-    assert_eq!(source.query_count(), 10);
-    assert_eq!(read.snapshot.observations.len(), 2);
-    assert!(source.verify().await.unwrap());
-    assert_eq!(source.query_count(), culprit_mssql_knowledge::scan::areas::task_space::MAX_BOXED_QUERIES);
-    assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    assert_eq!(trace.closed.load(Ordering::SeqCst), 1);
-    assert!(trace.queries.lock().unwrap().iter().all(|sql| !sql.contains("sys.dm_user_db_resource_governance")));
-    let queries = trace.queries.lock().unwrap();
-    for index in [2, 9, 12] {
-        assert!(queries[index].contains("sys.database_recovery_status"));
-        assert!(queries[index].contains(" AS task_space_permission"));
-        assert_eq!(
-            queries[index].matches(culprit_mssql_knowledge::activity::reads::visibility::SERVER_STATE).count(),
-            1
+    // A managed instance has the view whatever version it calls itself.
+    for (edition, major) in [(3, 16), (8, 12)] {
+        let (mut source, trace) = source(FakeRead::new(replies(edition, major)), None, &default_budget());
+        let read = source.observe().await.unwrap();
+        assert!(
+            matches!(&read.context.partition, SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) } if member.kind == SharedResourceKind::Instance)
         );
+        assert!(read.context.target.database().unwrap().incarnation.is_none());
+        assert!(read.part.is_none() && read.failure.is_none());
+        assert_eq!(source.query_count(), 10);
+        assert_eq!(read.snapshot.observations.len(), 2);
+        assert!(source.verify().await.unwrap());
+        assert_eq!(source.query_count(), culprit_mssql_knowledge::scan::areas::task_space::BOXED_QUERIES);
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        assert_eq!(trace.closed.load(Ordering::SeqCst), 1);
+        assert!(trace.queries.lock().unwrap().iter().all(|sql| !sql.contains("sys.dm_user_db_resource_governance")));
+        let queries = trace.queries.lock().unwrap();
+        for index in [2, 9, 12] {
+            assert!(queries[index].contains("sys.database_recovery_status"));
+            assert!(queries[index].contains(" AS task_space_permission"));
+            assert_eq!(
+                queries[index].matches(culprit_mssql_knowledge::activity::reads::visibility::SERVER_STATE).count(),
+                1
+            );
+        }
     }
 }
 
 #[tokio::test]
-async fn azure_reader_retains_native_identity_and_primary_admission_before_task_inventory() {
+async fn azure_reader_retains_native_identity_and_asks_no_database_of_an_unknown_role_for_its_tasks() {
     for role in [Some("READ_WRITE"), Some("READ_ONLY"), None] {
-        let mut rows = replies(5, 12);
-        rows[1] = Ok(vec![replace(
-            &authority(5, 12),
-            &[("updateability", role.map(|role| Val::Text(role.into())).unwrap_or(Val::Null))],
-        )]);
+        let rows = with_native_role(replies(5, 12), role);
         let (mut source, trace) = source(FakeRead::new(rows), None, &default_budget());
         let read = source.observe().await;
-        if role == Some("READ_WRITE") {
+        if role.is_some() {
             let read = read.unwrap();
+            assert_eq!(read.context.database_writable, Some(role == Some("READ_WRITE")));
             assert_eq!(read.context.target.database().unwrap().incarnation.as_deref(), Some("logical-guid"));
             assert!(read.context.partition.is_qualified());
             assert_eq!(read.snapshot.observations.len(), 2);
             assert!(source.verify().await.unwrap());
-            assert_eq!(source.query_count(), culprit_mssql_knowledge::scan::areas::task_space::MAX_AZURE_QUERIES);
+            assert_eq!(source.query_count(), culprit_mssql_knowledge::scan::areas::task_space::AZURE_QUERIES);
             let queries = trace.queries.lock().unwrap();
             for index in [1, 6, 7] {
                 assert!(queries[index].contains("sys.dm_user_db_resource_governance"));
@@ -236,9 +217,9 @@ async fn azure_reader_retains_native_identity_and_primary_admission_before_task_
 }
 
 #[tokio::test]
-async fn unsupported_native_profiles_permissions_and_missing_socket_proof_refuse_before_task_inventory() {
+async fn unsupported_native_profiles_and_missing_socket_proof_refuse_before_task_inventory_and_a_right_does_there() {
     let budget = default_budget();
-    for (edition, major) in [(3, 15), (8, 16), (6, 16)] {
+    for (edition, major) in [(3, 10), (6, 16)] {
         let (mut source, trace) = source(FakeRead::new(replies(edition, major)), None, &budget);
         assert_eq!(source.observe().await.err().unwrap().code, ErrorCode::Unsupported);
         assert!(trace.queries.lock().unwrap().iter().all(|sql| !sql.contains("FROM sys.dm_db_task_space_usage")));
@@ -246,14 +227,13 @@ async fn unsupported_native_profiles_permissions_and_missing_socket_proof_refuse
     }
     let mut rows = replies(3, 16);
     rows[2] = Ok(vec![replace(&authority(3, 16), &[("task_space_permission", Val::Int(0))])]);
+    rows[3] = Err(refusal(ErrorCode::PermissionDenied, 300));
     let (mut denied, trace) = source(FakeRead::new(rows), None, &budget);
     assert_eq!(denied.observe().await.err().unwrap().code, ErrorCode::PermissionDenied);
-    assert_eq!(denied.query_count(), 3);
+    assert_eq!(denied.query_count(), 4);
     assert_eq!(denied.close().await, SourceShutdown::Quiescent);
-    assert!(trace.queries.lock().unwrap().iter().all(|sql| !sql.contains("FROM sys.dm_db_task_space_usage")));
-    for (field, value) in
-        [("updateability", Val::Text("READ_ONLY".into())), ("database_guid", Val::Null), ("database_wide", Val::Int(0))]
-    {
+    assert!(trace.queries.lock().unwrap()[3].contains("FROM sys.dm_db_task_space_usage"));
+    for (field, value) in [("updateability", Val::Null), ("database_guid", Val::Null), ("database_wide", Val::Int(0))] {
         let mut rows = replies(3, 16);
         rows[2] = Ok(vec![replace(&authority(3, 16), &[(field, value)])]);
         let (mut unavailable, trace) = source(FakeRead::new(rows), None, &budget);
@@ -348,12 +328,16 @@ async fn cancelled_failed_and_stricter_caller_reads_keep_the_original_close_owne
     assert_eq!(trace.closed.load(Ordering::SeqCst), 1);
     let mut capped_budget = default_budget();
     capped_budget.max_snapshot_rows = 1;
-    let (mut capped, _) = source(FakeRead::new(replies(3, 16)), None, &capped_budget);
+    let mut rows = replies(3, 16);
+    rows.insert(4, Ok(frame(3, 16).split_off(1)));
+    let (mut capped, _) = source(FakeRead::new(rows), None, &capped_budget);
     let read = capped.observe().await.unwrap();
-    assert_eq!(read.snapshot.observations.len(), 1);
-    assert!(!read.complete_scope);
+    let [large] = &read.snapshot.observations[..] else { panic!("one row was asked for") };
+    assert_eq!(large.task.execution_context_id, "1", "it holds much, and the list was cut before it");
+    assert!(!read.coverage().unwrap().complete_scope);
     assert!(capped.verify().await.unwrap());
-    assert_eq!(capped.query_count(), culprit_mssql_knowledge::scan::areas::task_space::MAX_BOXED_QUERIES);
+    use culprit_mssql_knowledge::scan::areas::task_space::{BOXED_QUERIES, QUERIES_FOR_A_CUT_LIST};
+    assert_eq!(capped.query_count(), BOXED_QUERIES + QUERIES_FOR_A_CUT_LIST);
     assert_eq!(capped.close().await, SourceShutdown::Quiescent);
     for stop in [CollectionStop::TimedOut, CollectionStop::Cancelled, CollectionStop::CancellationUnconfirmed] {
         let mut rows = replies(3, 16);
@@ -371,23 +355,23 @@ fn bounded_budget_includes_session_setup_and_clamps_limits() {
     let bounded = bounded_budget(&default_budget());
     assert_eq!(
         (bounded.max_snapshot_rows, bounded.statement_timeout_ms, bounded.total_timeout_ms, bounded.max_queries),
-        (200, 1000, 5000, 13 + ReadSession::SESSION_SETUP_QUERIES)
+        (200, 1000, 5000, 14 + ReadSession::SESSION_SETUP_QUERIES)
     );
 }
 
 #[tokio::test]
-async fn source_question_reuses_native_task_reader_on_a_known_readable_member_without_changing_default_policy() {
+async fn the_schedule_and_a_question_ask_a_readable_member_like_the_primary() {
     let budget = default_budget();
-    for writable in [true, false] {
-        let scope = question_scope(writable).await;
+    for (writable, asked) in [(true, true), (true, false), (false, true), (false, false)] {
+        let scope = if asked { Some(question_scope(writable).await) } else { None };
         let role = if writable { "READ_WRITE" } else { "READ_ONLY" };
         let (mut source, trace) =
-            self::source(FakeRead::new(with_native_role(replies(3, 16), Some(role))), Some(scope), &budget);
+            self::source(FakeRead::new(with_native_role(replies(3, 16), Some(role))), scope, &budget);
         let read = source.observe().await.unwrap();
         assert_eq!(read.context.database_writable, Some(writable));
         assert_eq!(read.snapshot.observations.len(), 2);
         assert!(source.verify().await.unwrap());
-        assert_eq!(source.query_count(), culprit_mssql_knowledge::scan::areas::task_space::MAX_BOXED_QUERIES);
+        assert_eq!(source.query_count(), culprit_mssql_knowledge::scan::areas::task_space::BOXED_QUERIES);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(trace.closed.load(Ordering::SeqCst), 1);
         assert_eq!(
@@ -395,11 +379,6 @@ async fn source_question_reuses_native_task_reader_on_a_known_readable_member_wi
             1
         );
     }
-    let (mut ordinary, _) =
-        self::source(FakeRead::new(with_native_role(replies(3, 16), Some("READ_ONLY"))), None, &budget);
-    assert_eq!(ordinary.observe().await.err().unwrap().code, ErrorCode::Unsupported);
-    assert_eq!(ordinary.query_count(), 3);
-    assert_eq!(ordinary.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]

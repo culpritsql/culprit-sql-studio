@@ -107,6 +107,7 @@ async fn aggregate_conflicts_snapshot_wait_empty_limited_ended_and_reused_points
         Case::MssqlEnded,
         Case::MssqlLimited,
         Case::MssqlNoRedo,
+        Case::MssqlNoSecondary,
         Case::Unavailable,
     ]
     .into_iter()
@@ -335,7 +336,7 @@ async fn topology_failover_writable_promotion_and_member_mismatch_refuse_mixed_r
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             target: episode.scope.target.clone(),
             input: episode.latest.capture_ref(),
-            watch: None,
+            watches: Default::default(),
             ended: vec![],
             recorded: vec![],
             episodes: vec![episode.clone()],
@@ -376,5 +377,24 @@ async fn long_running_secondary_load_without_startup_or_redo_wait_keeps_the_read
         assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
         assert!(incident.only(Role::Context).sql().is_some());
         assert!(incident.entry.reasons.iter().any(|text| text.as_str() == t!("view.secondary_recovery.limit.owner")));
+    }
+}
+
+/// SQL Server's poll can't tell a secondary from another database that takes no writes. The answer can, and then nobody has to
+/// look for a replay that is behind.
+#[tokio::test]
+async fn an_incident_in_a_read_only_database_says_that_it_is_in_no_availability_group() {
+    for (case, sequence, is_no_secondary) in
+        [(Case::MssqlNoSecondary, 953_200, true), (Case::Unavailable, 953_210, false)]
+    {
+        let (basis, result, episode) = scenario(case, sequence).await;
+        let revisions = history(episode, sequence + 2).await;
+        let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
+        output.validate().unwrap();
+        let [incident] = output.incidents.as_slice() else { panic!() };
+        let says = |text: String| incident.entry.reasons.iter().any(|reason| reason.as_str() == text);
+        assert_eq!(says(t!("view.secondary_recovery.in_no_group")), is_no_secondary, "{:?}", incident.entry.reasons);
+        assert_eq!(says(t!("view.secondary_recovery.unavailable")), !is_no_secondary);
+        assert!(incident.with(Role::Holder).is_empty());
     }
 }

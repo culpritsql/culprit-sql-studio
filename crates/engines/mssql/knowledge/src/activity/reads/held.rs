@@ -35,8 +35,8 @@ use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 
 use crate::activity::MssqlActivityPoint;
-use crate::statement_texts::{StatementText, StatementTexts, WantedText, statement_texts};
-use culprit_model::coverage::{QueryMemoryGap, UnreadCount};
+use crate::statement_texts::{StatementText, StatementTexts, WantedText, statement_texts, texts_by_handle};
+use culprit_model::coverage::{HiddenRows, QueryMemoryGap, SourcePart, UnreadCount};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{ActivityKey, Error, ErrorCode, Result, SourceFailure, StateSourceCoverage};
 use culprit_protocol::activity::{
@@ -48,7 +48,7 @@ use std::collections::BTreeSet;
 
 const DETAIL_METADATA_ALLOWANCE: u32 = 4096;
 use crate::activity::reads::query_memory::{self, Reservations};
-use crate::activity::reads::roster::{self, Roster};
+use crate::activity::reads::roster::{self, Roster, SessionNumber};
 pub use crate::activity::reads::{ActivityContext, IdentityDetail, page_server_reads, sql};
 pub use crate::activity::reads::{CURRENT_DATABASE_SCOPE, census_scope, session_context, visibility};
 pub struct ReadOptions {
@@ -173,6 +173,10 @@ pub struct ActivityBaseline {
     pub coverage: StateSourceCoverage,
     /// Also of those who have no row here.
     pub reservations: Reservations,
+    /// Those that belong to this poll and have no row here.
+    left_out: BTreeSet<SessionNumber>,
+    /// Who stood in the chain that this poll was asked about, in the list of everybody.
+    chain: BTreeSet<SessionNumber>,
     restriction: Option<Error>,
 }
 impl ActivityBaseline {
@@ -182,8 +186,10 @@ impl ActivityBaseline {
             frame: ActivityFrame { context: owner.activity.clone(), records: Vec::new() },
             native_rows: 0,
             counted: CountedSessions::default(),
-            coverage: StateSourceCoverage::observed(blocking::SOURCE.into(), 0, false),
+            coverage: blocking::asked_for(0),
             reservations: Reservations::default(),
+            left_out: BTreeSet::new(),
+            chain: BTreeSet::new(),
             restriction: None,
         }
     }
@@ -198,21 +204,21 @@ impl ActivityBaseline {
         let unread_counts = crate::row::unread_counts(records.iter().map(|record| &record.unread));
         let frame = ActivityFrame { context, records };
         frame.validate()?;
-        let mut coverage = StateSourceCoverage::observed(
+        let mut coverage = StateSourceCoverage::collected(
             culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE.into(),
             frame.records.len() as u32,
-            restriction.is_none() && !limited,
         )
         .with_unread_counts(unread_counts);
         if restriction.is_some() {
-            coverage = coverage.with_failure(Some(SourceFailure::missing(rights::STATE)));
+            coverage = coverage.with_failure(Some(SourceFailure::missing(rights::STATE.named)));
             coverage.stopped = Some(CollectionStop::SourceUnavailable);
         }
         if limited {
-            coverage.stopped = Some(CollectionStop::RowLimit);
+            coverage = coverage.with_part(Some(SourcePart::FirstRows { of: None }));
         }
         let (counted, reservations) = (CountedSessions::default(), Reservations::default());
-        Ok(Self { frame, native_rows, counted, coverage, reservations, restriction })
+        let (left_out, chain) = (BTreeSet::new(), BTreeSet::new());
+        Ok(Self { frame, native_rows, counted, coverage, reservations, left_out, chain, restriction })
     }
 
     pub fn into_complete(self) -> Result<ActivityFrame> {
@@ -229,11 +235,12 @@ impl ActivityFrame {
     pub fn validate(&self) -> Result<()> {
         NativeActivityIndex::new(self.records.iter().map(|record| &record.facts)).map(|_| ())
     }
-    /// What the read of the texts is given for these rows.
+    /// The statement that reads the texts of these rows, and what it is given.
     #[cfg(any(test, feature = "native-test-support"))]
-    pub fn text_selectors(&self, targets: &[usize], largest: u32) -> Result<String> {
+    pub fn asks_for_texts(&self, targets: &[usize], largest: u32) -> Result<(String, Vec<SqlParameter>)> {
         let wanted = targets.iter().map(|&index| self.records[index].wanted_text(largest));
-        Ok(crate::statement_texts::selectors(&wanted.collect::<Option<Vec<_>>>().ok_or_else(invalid_data)?))
+        let wanted = wanted.collect::<Option<Vec<_>>>().ok_or_else(invalid_data)?;
+        Ok(crate::statement_texts::question_by_handle(&wanted))
     }
 
     pub fn keys(&self) -> BTreeSet<ActivityKey> {
@@ -272,20 +279,12 @@ pub struct ActivityReader<R> {
     observed: bool,
     /// The columns whose number was out of range, for a read that keeps all its rows in one record.
     unread: Vec<String>,
+    /// What the login may not see of that record.
+    hidden: Option<HiddenRows>,
     request_page_server_read_capability: page_server_reads::Availability,
-    /// Unknown before the source is read, and then the poll doesn't ask for them.
-    statement_names: bool,
     census_scope: census_scope::CensusScope,
+    asks_for_a_replica: bool,
 }
-impl<R> ActivityReader<R> {
-    fn request_fields(&self) -> sql::RequestFields {
-        sql::RequestFields {
-            page_server_reads: self.request_page_server_read_capability,
-            statement_names: self.statement_names,
-        }
-    }
-}
-
 impl<R: SqlServerSession> ActivityReader<R> {
     pub fn new(io: R, options: ReadOptions, host: String, port: u16) -> Self {
         Self {
@@ -295,10 +294,16 @@ impl<R: SqlServerSession> ActivityReader<R> {
             port,
             observed: false,
             unread: Vec::new(),
+            hidden: None,
             request_page_server_read_capability: page_server_reads::Availability::Unknown,
-            statement_names: false,
             census_scope: census_scope::CensusScope::Database,
+            asks_for_a_replica: false,
         }
+    }
+
+    /// What the connection asked the server for. The poll says it if the server gave something else.
+    pub fn asking_for_a_replica(self, asks_for_a_replica: bool) -> Self {
+        Self { asks_for_a_replica, ..self }
     }
     pub fn select_census_scope(&mut self, scope: census_scope::CensusScope) {
         self.census_scope = scope;
@@ -317,12 +322,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
     pub fn connection_generation(&self) -> Option<u64> {
         self.io.connection_generation()
     }
-    /// Whether this is provably still the session that it was. One that doesn't say which it is proves nothing.
-    ///
-    /// Only then may a read go on after a statement that ran into its time limit. The driver keeps a session for that when
-    /// SQL Server has confirmed the stop.
     fn still_holds(&self, connection: Option<u64>) -> bool {
-        connection.is_some() && self.connection_generation() == connection
+        self.io.still_holds(connection)
     }
     /// What SQL Server refused to show costs only that part of an answer. The read goes on if the refusal left it its
     /// connection, and every other error still stops it.
@@ -347,12 +348,12 @@ impl<R: SqlServerSession> ActivityReader<R> {
         self.io.close().await
     }
     pub async fn observe_census_baseline(&mut self) -> Result<ActivityBaseline> {
-        let details = sql::chosen_sessions(self.options.identity, self.request_fields());
-        self.observe_sessions(Some(self.options.identity), &details, None).await
+        let details = sql::chosen_sessions(self.options.identity, self.request_page_server_read_capability);
+        self.observe_sessions(Some(self.options.identity), &details, None, None).await
     }
     pub async fn observe_baseline(&mut self) -> Result<ActivityBaseline> {
-        let details = sql::chosen_sessions(self.options.identity, self.request_fields());
-        self.observe_sessions(None, &details, None).await
+        let details = sql::chosen_sessions(self.options.identity, self.request_page_server_read_capability);
+        self.observe_sessions(None, &details, None, None).await
     }
     /// Each optional investigation checks the current load on its own verified connection.
     async fn admit_investigation(&mut self, owner: &crate::local_source::Context) -> Result<()> {
@@ -376,24 +377,32 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if !focus.waits_for_lock {
             return Ok(ActivityBaseline::of_nobody(owner));
         }
+        let asked = super::session_id(&focus.origin.as_origin().actor.session.id, invalid_data)?;
+        let asked = Some(SessionNumber::try_from(asked).map_err(|_| invalid_data())?);
+        let (identity, reads) = (self.options.identity, self.request_page_server_read_capability);
         if let blocking::BlockingScope::AzureDatabase = scope {
-            return self.observe_baseline().await;
+            return self.observe_sessions(None, &sql::chosen_sessions(identity, reads), asked, None).await;
         }
-        let (details, cohort) = blocking::output_context::query(focus, self.options.identity, self.request_fields())?;
-        self.observe_sessions(None, &details, Some(SqlParameter::Text(cohort))).await
+        let (details, cohort) = blocking::output_context::query(focus, identity, reads)?;
+        self.observe_sessions(None, &details, asked, Some(SqlParameter::Text(cohort))).await
     }
 
-    /// Asks who is there, picks the sessions that matter most, and asks for their details.
+    /// Asks who is there, picks the sessions that matter most, and asks for their details. For a question about the chain
+    /// in front of one session, those that matter are the ones that can take part in it.
     async fn observe_sessions(
         &mut self,
         connections: Option<IdentityDetail>,
         details: &str,
+        asked: Option<SessionNumber>,
         cohort: Option<SqlParameter>,
     ) -> Result<ActivityBaseline> {
         let (limit, scope) = (self.options.budget.max_snapshot_rows as usize, self.census_scope.native_parameter());
         let everybody = self.ask(&roster::query(connections), vec![SqlParameter::Integer(scope)], 1).await?;
         let roster = Roster::read(everybody.first().ok_or_else(invalid_data)?, self.census_scope.is_database())?;
-        let chosen = roster.choose(limit);
+        let chosen = match asked {
+            Some(session) => roster.choose_chain(session, limit),
+            None => roster.choose(limit),
+        };
         // Some of them can have begun another request by now, and the limit must not cut off what was asked for.
         let most = 2 * limit;
         let whom = SqlParameter::Text(chosen.parameter());
@@ -415,9 +424,11 @@ impl<R: SqlServerSession> ActivityReader<R> {
         self.census_scope.validate_rows(records.iter().map(|record| &record.facts.scope))?;
         let native_rows = chosen.in_scope.min(culprit_protocol::activity::MAX_ACTIVITY_NATIVE_ROWS as usize) as u32;
         let unread = roster.unread_transactions().filter(|_| !records.is_empty()).cloned();
-        let mut baseline = ActivityBaseline::observed(context, records, native_rows, chosen.is_cut_off(), restriction)?;
+        let mut baseline = ActivityBaseline::observed(context, records, native_rows, chosen.is_cut_off, restriction)?;
         baseline.coverage = baseline.coverage.with_unread_transactions(unread);
         baseline.counted = chosen.counted;
+        baseline.left_out = chosen.left_out;
+        baseline.chain = chosen.chain;
         baseline.reservations = roster.reservations();
         Ok(baseline)
     }
@@ -477,21 +488,21 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let restriction = (!database_wide).then(|| ActivityContext::visibility_error(first, &context)).transpose()?;
         Ok((context, restriction))
     }
-    /// Adds the texts of the selected rows of this frame: of a request its statement, or the batch that SQL Server names no
-    /// statement of, and of an idle session its last batch, if the caller asks for those. One query reads all of them.
+    /// Adds the texts of the selected requests of this frame: the statement of each, or the batch that SQL Server names no
+    /// statement of. One query reads all of them, and it needs no page of tempdb.
     pub async fn enrich(
         &mut self,
         frame: &mut ActivityFrame,
         selected: &BTreeSet<ActivityKey>,
-        previous_batches: bool,
         max_sql_bytes: u32,
     ) -> Result<ActivityDetailStatus> {
-        let targets = self.wanted_texts(frame, selected, previous_batches, max_sql_bytes)?;
+        let targets = self.wanted_texts(frame, selected, false, max_sql_bytes)?;
         if targets.wanted.is_empty() {
             return Ok(ActivityDetailStatus::NotNeeded);
         }
         let connection = self.connection_generation();
-        let failed = self.take_texts(frame, targets).await?;
+        let read = texts_by_handle(&mut self.io, &targets.wanted).await?;
+        let failed = targets.attach(frame, read);
         // A refusal costs only the texts. Whoever needs the same session for the rest checks that there.
         if failed == Some(MissingReason::NotInTime) && !self.still_holds(connection) {
             return Err(CollectionStop::TimedOut.error());
@@ -511,10 +522,6 @@ impl<R: SqlServerSession> ActivityReader<R> {
         max_sql_bytes: u32,
     ) -> Result<Option<MissingReason>> {
         let targets = self.wanted_texts(frame, selected, true, max_sql_bytes)?;
-        self.take_texts(frame, targets).await
-    }
-
-    async fn take_texts(&mut self, frame: &mut ActivityFrame, targets: RowTexts) -> Result<Option<MissingReason>> {
         let read = statement_texts(&mut self.io, &targets.wanted).await?;
         Ok(targets.attach(frame, read))
     }
@@ -583,16 +590,10 @@ impl<R> ActivityReader<R> {
     pub fn map_fixture_session(self, transform: impl FnOnce(R) -> R) -> Self {
         Self { io: transform(self.io), ..self }
     }
-    pub fn fixture_request_fields(&self) -> sql::RequestFields {
-        self.request_fields()
+    pub fn fixture_page_server_reads(&self) -> page_server_reads::Availability {
+        self.request_page_server_read_capability
     }
 }
-
-#[cfg(test)]
-mod current_request_work_tests;
-
-#[cfg(test)]
-mod readable_secondary_recovery_tests;
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod current_execution_profile_fixture;

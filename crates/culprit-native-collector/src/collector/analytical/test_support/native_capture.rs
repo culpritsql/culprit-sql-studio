@@ -3,6 +3,7 @@
 
 use crate::collector::{
     capture::{CaptureResult, SourceFactory, collect_diagnosed},
+    diagnostics::{DiagnosticPolicies, analyze_pending},
     outbox::{CaptureRoute, Outbox},
 };
 use culprit_admission::SourceGate;
@@ -15,9 +16,11 @@ use culprit_model::{
     plan::{DefinitionPayload, digest},
 };
 use culprit_protocol::{
-    CollectionStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, OutboxLimits,
+    CollectionStatus, CollectionSubject, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, OutboxLimits,
+    collector_fleet::{ActivityPolicy, MissingIdentity},
 };
 use std::{
+    collections::BTreeMap,
     io::Read,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -34,6 +37,7 @@ pub struct OwnedCaptures {
     outbox: Outbox,
     _directory: tempfile::TempDir,
     gate: SourceGate,
+    may_lack_accounts: bool,
 }
 
 pub struct Captured {
@@ -45,6 +49,14 @@ pub struct Captured {
     pub capture_export_ms: f64,
 }
 
+/// What the collector asks about an incident.
+pub struct CaseQuestion {
+    pub selector: RecipeSelector,
+    pub selection: CollectionSelection,
+    /// An approval of its read has to be for exactly this.
+    pub scope: RecipeCostScope,
+}
+
 impl OwnedCaptures {
     pub fn new() -> Result<Self> {
         let directory = tempfile::tempdir().map_err(|_| invalid("owned artifact directory could not be created"))?;
@@ -53,7 +65,12 @@ impl OwnedCaptures {
             &directory.path().join("outbox"),
             OutboxLimits::default(),
         )?;
-        Ok(Self { outbox, _directory: directory, gate: SourceGate::default() })
+        Ok(Self { outbox, _directory: directory, gate: SourceGate::default(), may_lack_accounts: false })
+    }
+
+    /// Also take the captures of a driver that doesn't count its own work. Then only the server knows what they cost.
+    pub fn also_without_accounts(self) -> Self {
+        Self { may_lack_accounts: true, ..self }
     }
 
     pub fn delivery(&self) -> crate::collector::outbox::OutboxDelivery {
@@ -170,13 +187,17 @@ impl OwnedCaptures {
                 tell_load(&error, manifest.read_metrics.as_ref().map_or(&[], |metrics| &metrics.measured_loads.high));
                 return Err(error);
             }
-            let metrics = manifest.read_metrics.as_ref().ok_or_else(|| invalid("native source accounting absent"))?;
-            if !metrics.is_valid()
-                || metrics.has_unconfirmed_work()
-                || metrics.untracked_tasks != 0
-                || metrics.templates.iter().map(|task| task.completed_tasks).sum::<u32>() != manifest.source_queries
-            {
-                return Err(invalid("native source work was not completely accounted and settled"));
+            let is_settled = |metrics: &ReadWorkMetrics| {
+                metrics.is_valid()
+                    && !metrics.has_unconfirmed_work()
+                    && metrics.untracked_tasks == 0
+                    && metrics.templates.iter().map(|task| task.completed_tasks).sum::<u32>() == manifest.source_queries
+            };
+            match &manifest.read_metrics {
+                Some(metrics) if is_settled(metrics) => {}
+                Some(_) => return Err(invalid("native source work was not completely accounted and settled")),
+                None if self.may_lack_accounts => {}
+                None => return Err(invalid("native source accounting absent")),
             }
             lease.finish().await?;
             // The immutable original is the verified persisted representation. Native elapsed-time floats can
@@ -221,6 +242,43 @@ impl OwnedCaptures {
             })
         })
         .await
+    }
+
+    async fn diagnose(&mut self, connection: &str, subject: CollectionSubject) -> Result<()> {
+        let policies = DiagnosticPolicies::for_activity(connection, subject, ActivityPolicy::default())?;
+        while analyze_pending(&mut self.outbox, &policies, &CancellationToken::new(), 16, None).await? > 0 {}
+        Ok(())
+    }
+
+    /// Every incident that the diagnosis has opened in all that has been captured so far, as it wrote it down last. Some
+    /// were over before anybody read about them, so nothing follows them any more.
+    pub async fn incidents(&mut self, connection: &str, subject: CollectionSubject) -> Result<Vec<DiagnosticEpisode>> {
+        self.diagnose(connection, subject).await?;
+        let status = self.outbox.status(100, None).await?;
+        assert!(status.next_cursor.is_none(), "one owner of captures has more of them than a page");
+        let mut last: BTreeMap<String, DiagnosticEpisode> = BTreeMap::new();
+        for entry in status.entries {
+            let id = entry.capture.observation_id;
+            let written = self.outbox.files.run(|| move |files| files.validated(&id)).await?;
+            for DiagnosticRevision { episode, .. } in written.diagnostic_revisions {
+                if last.get(&episode.id).is_none_or(|known| known.revision < episode.revision) {
+                    last.insert(episode.id.clone(), episode);
+                }
+            }
+        }
+        Ok(last.into_values().collect())
+    }
+
+    /// Those of them that go on, or that still have a question.
+    pub async fn open_incidents(
+        &mut self,
+        connection: &str,
+        subject: CollectionSubject,
+    ) -> Result<Vec<DiagnosticEpisode>> {
+        self.diagnose(connection, subject).await?;
+        let page = self.outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 16).await?;
+        assert!(page.next_cursor.is_none(), "one owner of captures has more scopes than a page");
+        Ok(page.checkpoints.into_iter().flat_map(|checkpoint| checkpoint.episodes).collect())
     }
 
     pub async fn verify_retained(&mut self, capture: &Captured) -> Result<()> {
@@ -275,11 +333,75 @@ impl Captured {
         inspect(&ActivityFrameEvidence::new(self.source()?, &rows, true)?)
     }
 
+    /// The questions about an incident that start from this read. Another read may have the start of the others.
+    pub fn questions(&self, incident: &DiagnosticEpisode) -> Result<Vec<CaseQuestion>> {
+        let source = self.source()?;
+        let references = (0..self.records.len()).map(|index| self.reference(index)).collect::<Result<Vec<_>>>()?;
+        let row = |wanted: &DiagnosticEvidenceRef| {
+            references.iter().position(|reference| reference == wanted).map(|index| &self.records[index])
+        };
+        let mut questions = vec![];
+        for selector in incident.primary_questions() {
+            let plan = match incident.question_start(&selector) {
+                QuestionStart::WholePoll(reference) if row(reference).is_some() => {
+                    self.with_activity_frame(|poll| incident.plan_from_poll(&selector, poll))?
+                }
+                QuestionStart::OneRow(reference) => match row(reference).map(|row| &row.record) {
+                    Some(TelemetryRecord::Activity(original)) => incident.plan_focus(source, original, reference)?,
+                    _ => continue,
+                },
+                // A log names the run, and the record of this run is asked for.
+                QuestionStart::Record(reference) => match row(reference) {
+                    Some(row) => match RecordedExecutionFocus::from_record(source, row, reference) {
+                        Some(focus) => {
+                            let focus = DiagnosticFocus::RecordedExecution { focus: Box::new(focus) };
+                            DiagnosticFocusPlan::Ready(Box::new(focus))
+                        }
+                        None => continue,
+                    },
+                    None => continue,
+                },
+                QuestionStart::WholePoll(_) | QuestionStart::LaterRow(_) => continue,
+            };
+            if let DiagnosticFocusPlan::Ready(focus) = plan
+                && let Some(selection) = focus.activity_selection()
+            {
+                let scope = RecipeCostScope::from_diagnostic(&incident.scope, &selector);
+                questions.push(CaseQuestion { selector, selection, scope });
+            }
+        }
+        for stage in incident.source_reads.iter() {
+            let Some(row) = row(&stage.focus.basis) else { continue };
+            let question = stage.focus.question;
+            let execution = SourceReadExecutionScope::from_context(question, &place_of(source)?)?;
+            let plan = incident.plan_source_read_for_execution(&stage.focus, source, row, &execution)?;
+            if let DiagnosticFocusPlan::Ready(focus) = plan
+                && let DiagnosticFocus::SourceRead { focus } = *focus
+            {
+                let (scope, execution) = (RecipeCostScope::NativeRead(execution.clone()), Box::new(execution));
+                let selection = CollectionSelection::SourceRead { focus, execution };
+                questions.push(CaseQuestion { selector: question.selector(), selection, scope });
+            }
+        }
+        Ok(questions)
+    }
+
     pub fn reference(&self, index: usize) -> Result<DiagnosticEvidenceRef> {
         let row = self.records.get(index).ok_or_else(|| invalid("native selected record absent"))?;
         let ordinal = self.records[..index].iter().filter(|prior| prior.record.stream() == row.record.stream()).count();
         DiagnosticEvidenceRef::from_export(self.source()?, &self.manifest_sha256, row, ordinal as u32)
     }
+}
+
+/// The server that a question goes to. The rows of a read can leave out whether it lets clients write. The collector knows
+/// that from its poll of the same server, and here the read itself says it.
+fn place_of(source: &CollectionDescription) -> Result<NativeReadContext> {
+    let of_rows = source.source_read_context()?;
+    let of_read = source.observation.snapshot_acquisition_context();
+    Ok(match of_read.filter(|_| of_rows.missing_part() == Some(MissingIdentity::Role)) {
+        Some(of_read) => of_read.clone(),
+        None => of_rows,
+    })
 }
 
 fn bounded_read(path: &Path, limit: usize) -> Result<Vec<u8>> {

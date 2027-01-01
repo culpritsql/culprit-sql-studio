@@ -25,6 +25,9 @@ impl RequestSession for Infallible {
     fn waits_between_statements(_: &EngineId) -> bool {
         false
     }
+    fn reads_one_as_a_chain(_: &EngineId) -> bool {
+        false
+    }
 }
 
 /// What a read recorded about itself.
@@ -132,6 +135,7 @@ impl<D: 'static> HeaderSource for SavedRead<D> {
             dataset: &self.snapshot.dataset,
             observed_from: &self.snapshot.observed_from,
             observed_until: Some(&self.snapshot.observed_until),
+            hidden_start: None,
             says: if self.bare { ReadSays::Nothing } else { ReadSays::More },
         })
     }

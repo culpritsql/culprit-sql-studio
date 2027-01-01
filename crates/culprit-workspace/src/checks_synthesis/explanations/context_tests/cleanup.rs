@@ -3,7 +3,8 @@ use crate::capture_fixtures::cleanup::CleanupCase;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::source_id;
 use culprit_model::{
-    coverage::{SourceState, StateSourceCoverage},
+    UnplacedAnswer,
+    coverage::{HiddenStart, SourceState, StateSourceCoverage},
     derived_diagnosis::{DerivedAttributionStatus, DerivedContextIssue},
     t,
 };
@@ -14,7 +15,7 @@ fn local_resource(
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     source.observation = SourceObservation::Snapshot {
         snapshot: source.observation.snapshot().unwrap().clone(),
-        header: Some(SnapshotCaptureHeader::LocalResource { database_writable: true }),
+        header: Some(SnapshotCaptureHeader::LocalResource { database_writable: true, shared_with: None }),
         scope: None,
     };
     assert!(source.partition_is_consistent());
@@ -70,7 +71,7 @@ async fn hyperscale_cleanup_replays_under_the_observed_logical_database_and_repl
 }
 
 #[tokio::test]
-async fn hyperscale_cleanup_rejects_mismatched_namespaces_incomplete_replica_identity_and_missing_epochs() {
+async fn hyperscale_cleanup_rejects_mismatched_namespaces_incomplete_replica_identity_and_unexplained_missing_epochs() {
     let (original, records) = hyperscale_cleanup();
     let corruptions: [fn(&mut culprit_model::SharedResourceIdentity); 5] = [
         |member| member.namespace.id = "unrelated-database".into(),
@@ -97,6 +98,16 @@ async fn hyperscale_cleanup_rejects_mismatched_namespaces_incomplete_replica_ide
     assert!(matches!(
         diagnostic_original_input_qualification(Some(&missing_epoch)),
         DiagnosticInputQualification::Ineligible { .. }
+    ));
+    let mut hidden_epoch = missing_epoch;
+    let answer = UnplacedAnswer::new("sqlserver_start_time", None).needs("##MS_ServerStateReader##");
+    let SourceObservation::Snapshot { snapshot, .. } = &mut hidden_epoch.observation else { unreachable!() };
+    for source in &mut snapshot.sources {
+        *source = source.clone().with_hidden_start(Some(HiddenStart { answer: answer.clone(), ran_since: None }));
+    }
+    assert!(matches!(
+        diagnostic_original_input_qualification(Some(&hidden_epoch)),
+        DiagnosticInputQualification::Qualified { .. }
     ));
 }
 
@@ -143,8 +154,7 @@ async fn cleanup_originals_project_shared_cleanup_report_to_gold_without_inventi
         assert_eq!(incident.developer_action, expected_entry.investigation.as_str());
         assert!(incident.developer_action.contains(&expected_action), "{case:?}");
         assert_eq!(incident.verification, expected_entry.verify.as_str());
-        assert!(incident.case.participants.is_empty());
-        assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
+        only_the_retainer(incident);
         for limitation in &expected_report.limitations {
             assert!(incident.entry.reasons.contains(limitation), "{case:?}: missing limitation {limitation}");
         }
@@ -223,7 +233,7 @@ async fn cleanup_original_retains_sibling_pvs_skip_mechanisms_and_resolved_histo
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: basis.source().target.clone(),
         input: basis_original.original().clone(),
-        watch: None,
+        watches: Default::default(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![active_episode.clone()],
@@ -277,7 +287,7 @@ async fn cleanup_original_retains_sibling_pvs_skip_mechanisms_and_resolved_histo
     assert!(incident.verification.contains(&t!("view.cleanup.transaction.verify")));
     assert!(incident.verification.contains(&t!("view.cleanup.pvs.verify")));
     assert!(incident.entry.evidence.iter().any(|evidence| evidence.reference.as_ref() == Some(&pvs_reference)));
-    assert!(incident.case.participants.is_empty());
+    only_the_retainer(incident);
 
     let missing = project(&[&revisions], vec![DerivedContextIssue::MissingOriginal]).unwrap();
     assert_eq!(missing.incidents[0].entry.lifecycle, DiagnosticLifecycle::Resolved);
@@ -295,8 +305,9 @@ async fn cleanup_original_combined_with_task_space_followup_retains_cleanup_mech
     assert!(incident.claimed().contains(&t!("view.cleanup.transaction.context.snapshot_zero_log")));
     assert!(incident.developer_action.contains(&t!("view.cleanup.transaction.investigate_snapshot")));
     assert_eq!(incident.verification, t!("view.cleanup.transaction.verify"));
-    assert_eq!(incident.case.participants.entries.len(), 1, "both tasks are of one request");
-    assert!(incident.case.participants.entries.iter().any(Ran::is_supported));
+    assert_eq!(incident.others().len(), 2, "the session that keeps the old rows, and one request for both tasks");
+    assert!(incident.only(Role::Contributor).is_supported());
+    assert!(incident.only(Role::Retainer).session_id().is_some());
     assert!(!incident.case.participants.entries.iter().any(Ran::is_responsible));
     assert!(incident.with(Role::Affected).is_empty());
     assert_eq!(incident.case.status, DerivedAttributionStatus::CandidatesOnly);

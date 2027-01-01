@@ -657,6 +657,14 @@ mod tests {
         fn plan_id(&self) -> Option<&str> {
             None
         }
+        fn works_for(
+            &self,
+        ) -> Option<(
+            culprit_model::derived_diagnosis::DerivedPartKind,
+            crate::derived_diagnosis::responsibility::PartName,
+        )> {
+            None
+        }
         fn hide_for_sharing(&mut self) {}
     }
 
@@ -690,6 +698,14 @@ mod tests {
             vec![]
         }
         fn plan_id(&self) -> Option<&str> {
+            None
+        }
+        fn works_for(
+            &self,
+        ) -> Option<(
+            culprit_model::derived_diagnosis::DerivedPartKind,
+            crate::derived_diagnosis::responsibility::PartName,
+        )> {
             None
         }
         fn hide_for_sharing(&mut self) {}

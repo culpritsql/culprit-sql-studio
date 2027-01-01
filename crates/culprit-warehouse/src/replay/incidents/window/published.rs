@@ -23,7 +23,7 @@ use culprit_protocol::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 mod placement;
-use placement::ObservationTimes;
+use placement::{AnalysisTime, ObservationTimes};
 
 /// What one page has of the analyses that it lists.
 pub(super) struct ReadPage<D: ArchiveDomain> {
@@ -145,7 +145,7 @@ impl<D: ArchiveDomain> Assembly<'_, D> {
         self.named(range, request, |source| Ok(if is_analysis(source) { FAMILIES.to_vec() } else { vec![] })).await
     }
 
-    /// The warehouse only named the range. Its capture says whether it belongs to this database, and `choose` which of its
+    /// The warehouse only named the range. Its capture says whether it belongs to this database or its servers, and `choose` which of its
     /// rows are worth a read.
     pub(super) async fn named(
         &mut self,
@@ -161,8 +161,8 @@ impl<D: ArchiveDomain> Assembly<'_, D> {
             Err(error) if self.stops_at(&error) => return Ok(Named::NoRoom),
             Err(error) => return Err(error),
         };
-        let database = target::<D>(capture.source())?.database().ok_or_else(invalid)?;
-        let is_asked_for = IncidentDatabaseSelector::from_route(database)? == request.resource.database
+        let own = IncidentDatabaseSelector::of(target::<D>(capture.source())?)?.ok_or_else(invalid)?;
+        let is_asked_for = (own == request.resource.database || self.servers.contains(&own))
             && PublishedResourceRequest { window: None, after: None, ..selection_of(request) }
                 .accepts_acquisition(capture.collected_from(), capture.collected_until());
         if !is_asked_for {
@@ -359,7 +359,7 @@ pub(super) fn place<D: ArchiveDomain>(
     gaps: &mut Vec<WarehouseWindowGap>,
     window: &PublishedResourceWindow,
 ) -> Result<()> {
-    let mut placed = BTreeSet::new();
+    let (mut placed, mut of_several_times) = (BTreeSet::new(), BTreeSet::new());
     for analysis in output {
         let mut basis = ObservationTimes::default();
         for input in &analysis.description().inputs {
@@ -377,12 +377,18 @@ pub(super) fn place<D: ArchiveDomain>(
                 source.map(|source| source.observation_envelope().native_clock()).unwrap_or(WindowNativeClock::Unknown),
             )?;
         }
-        let native_clock = basis.single_clock();
-        if !matches!(native_clock, WindowNativeClock::Unknown) {
-            for copy in analysis.copies() {
-                placed.insert(copy.capture.observation_id.clone());
+        let copies = analysis.copies().iter().map(|copy| copy.capture.observation_id.clone());
+        let native_clock = match basis.of_the_analysis() {
+            AnalysisTime::At(clock) => {
+                placed.extend(copies);
+                clock
             }
-        }
+            AnalysisTime::Several => {
+                of_several_times.extend(copies);
+                WindowNativeClock::Unknown
+            }
+            AnalysisTime::Unknown => WindowNativeClock::Unknown,
+        };
         analysis.set_clock(native_clock, window)?;
         for (finding, placement) in analysis.findings_mut() {
             *placement = basis.finding(finding.references(), placement.read_complete, window)?;
@@ -392,6 +398,13 @@ pub(super) fn place<D: ArchiveDomain>(
         !matches!(gap, WarehouseWindowGap::UnplacedNativeClock { original }
             if placed.contains(&original.capture.observation_id))
     });
+    for gap in gaps {
+        if let WarehouseWindowGap::UnplacedNativeClock { original } = gap
+            && of_several_times.contains(&original.capture.observation_id)
+        {
+            *gap = WarehouseWindowGap::AnalysisOfSeveralTimes { analysis: original.clone() };
+        }
+    }
     Ok(())
 }
 

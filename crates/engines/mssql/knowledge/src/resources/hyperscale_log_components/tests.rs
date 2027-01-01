@@ -2,7 +2,7 @@ use crate::resources::hyperscale_log_components::{
     ComponentPoint, ComponentRead, HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent,
     MAX_HYPERSCALE_LOG_COMPONENT_ROWS,
 };
-use culprit_model::{Counter, DatabaseIdentity, EngineId, EngineOwners, StateSourceCoverage};
+use culprit_model::{Counter, DatabaseIdentity, EngineId, EngineOwners, StateSourceCoverage, UnplacedAnswer};
 use culprit_protocol::{NativeReadContext, SourcePartition};
 
 fn point() -> HyperscaleLogComponent {
@@ -48,6 +48,25 @@ fn exact_native_values_and_independent_offset_free_report_clock_survive_roundtri
     changed.role = 255;
     changed.role_desc = None;
     assert!(changed.is_valid());
+}
+
+/// In an elastic pool the components are there without the role on the server, and only their process isn't known.
+#[test]
+fn the_report_of_a_database_in_a_pool_names_the_right_that_shows_its_server() {
+    let component = point();
+    let key = component.key().unwrap();
+    let said = |unplaced: Option<UnplacedAnswer>| {
+        let coverage = StateSourceCoverage::observed(HYPERSCALE_LOG_COMPONENTS_SOURCE.into(), 1, false);
+        let coverage = coverage.with_unplaced(unplaced);
+        let points = vec![ComponentPoint { key: &key, component: &component }];
+        let context = context(&component.database_incarnation);
+        let section = super::explain(&ComponentRead::from_original(context, None, &coverage, points, true).unwrap());
+        serde_json::to_string(&section.unwrap().header.limitations).unwrap()
+    };
+    const ROLE: &str = "##MS_ServerStateReader##";
+    assert!(!said(None).contains(ROLE));
+    let missing = UnplacedAnswer::new("sqlserver_start_time", Some("Hyperscale")).needs(ROLE);
+    assert!(said(Some(missing)).contains(ROLE));
 }
 
 #[test]

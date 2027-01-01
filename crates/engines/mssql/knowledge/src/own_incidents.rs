@@ -2,11 +2,12 @@
 //! Agent job.
 
 use crate::{
-    agent_jobs::{AgentObservation, incidents::AgentOriginal},
+    agent_jobs::{AgentObservation, MssqlAgentHistory, incidents::AgentOriginal},
     diagnostic_incident::{MssqlDiagnosticIncident, MssqlIncidentFamily as Family},
     facts::MssqlFact,
     own_scans::{ScanRow, ScanSource},
     read_sources::resources::SCHEDULERS,
+    replication::suspended::SuspendedCopy,
     request_work::compiler::focus::CompilerEvidence,
     resources::schedulers::waiting_for_a_worker,
 };
@@ -19,7 +20,7 @@ use culprit_model::i18n::Message;
 use culprit_protocol::{
     DatasetFields,
     activity::{ActivityFocusSource, ActivityLock, RequestPoint, RequestSession},
-    diagnostic_revision::{Moment, WorkRow},
+    diagnostic_revision::WorkRow,
     own_rows::{RowSource, RowView, SharedBody, StoredRow},
     scheduler::SchedulerOriginal,
 };
@@ -33,6 +34,21 @@ fn agent_jobs<'a, Request, Read, Row, Source: RowSource<Row>>(
 ) -> Option<AgentOriginal<'a>> {
     let Recorded::Scope(MssqlFact::MssqlAgentJobsScope { metadata }) = read.recorded else { return None };
     metadata.original(SchedulerOriginal::of(read.source, read.source.operational_header()?)?)
+}
+
+/// How many tasks wait for a worker, and for how long if the server measures that. A database shows its queue, an instance
+/// the queue of each scheduler. A count under another name is no such queue.
+pub(crate) fn tasks_without_a_worker<Request, Read, Row: StoredRow>(
+    row: &RowView<'_, MssqlFact<Request, Read, Row>, Row>,
+) -> Option<Extent> {
+    let source = row.row.sample().source.as_str();
+    match (row.own, row.row.shared_body()) {
+        (Some(MssqlFact::Queue(queue)), _) if row.row.is_valid() => queue.waiting_for_a_worker(source),
+        (None, Some(SharedBody::Counters(sample))) if source == SCHEDULERS.id && row.row.is_valid() => {
+            waiting_for_a_worker(sample)
+        }
+        _ => None,
+    }
 }
 
 impl<Session, Lock, Source, Row> OwnIncidents<Source, Row> for Fact<Session, Lock, Source, Row>
@@ -60,21 +76,29 @@ where
     ) -> Option<MssqlDiagnosticIncident> {
         match (family, row) {
             (Family::AvailabilityGroups, IncidentRow::Replica { source, sample: ReplicaSample::Own(own) }) => {
-                MssqlDiagnosticIncident::from_movement(own.replication_row()?, source)
+                SuspendedCopy::from_sample(own.replication_row()?, source)
+                    .map(MssqlDiagnosticIncident::MovementSuspended)
             }
             (Family::AgentJobs, IncidentRow::Operational(row)) => {
-                Some(MssqlDiagnosticIncident::from_run(&agent_jobs(read)?.failed_run(row.row)?))
+                Some(MssqlDiagnosticIncident::AgentJobFailed(agent_jobs(read)?.failed_run(row.row)?.into()))
             }
             (Family::AvailabilityGroups | Family::AgentJobs, _) => None,
         }
     }
 
     fn incidents_of_all(
-        _: Family,
-        _: &IncidentRead<'_, Self, Source>,
-        _: &[Option<RowView<'_, Self, Row>>],
+        family: Family,
+        read: &IncidentRead<'_, Self, Source>,
+        rows: &[Option<RowView<'_, Self, Row>>],
     ) -> Option<Vec<(usize, MssqlDiagnosticIncident)>> {
-        None
+        match family {
+            Family::AvailabilityGroups => None,
+            Family::AgentJobs => {
+                let rows = rows.iter().enumerate().filter_map(|(place, row)| Some((place, row.as_ref()?.row)));
+                let failed = agent_jobs(read)?.failed_runs(rows).into_iter();
+                Some(failed.map(|(place, run)| (place, MssqlDiagnosticIncident::AgentJobFailed(run))).collect())
+            }
+        }
     }
 
     fn still_says(
@@ -85,15 +109,12 @@ where
         None
     }
 
-    fn moment(
-        incident: &MssqlDiagnosticIncident,
+    fn dated_row<'a>(
         read: &IncidentRead<'_, Self, Source>,
-        row: &IncidentRow<'_, Self, Row>,
-    ) -> Option<Moment> {
-        let (MssqlDiagnosticIncident::AgentJobFailed { .. }, IncidentRow::Operational(row)) = (incident, row) else {
-            return None;
-        };
-        agent_jobs(read)?.failed_run(row.row)?.moment()
+        row: &IncidentRow<'a, Self, Row>,
+    ) -> Option<&'a MssqlAgentHistory> {
+        let IncidentRow::Operational(row) = row else { return None };
+        agent_jobs(read)?.failed_run(row.row)
     }
 
     fn work(
@@ -132,18 +153,9 @@ where
         None
     }
 
-    /// How many tasks wait for a worker, and for how long if the server measures that. A database shows its queue, an
-    /// instance the queue of each scheduler. A count under another name is no such queue.
-    fn extent(_: &IncidentRead<'_, Self, Source>, row: &RowView<'_, Self, Row>) -> Option<Extent> {
-        let source = StoredRow::sample(row.row).source.as_str();
-        let is_valid = || StoredRow::is_valid(row.row);
-        match (row.own, StoredRow::shared_body(row.row)) {
-            (Some(MssqlFact::Queue(queue)), _) if is_valid() => queue.waiting_for_a_worker(source),
-            (None, Some(SharedBody::Counters(sample))) if source == SCHEDULERS.id && is_valid() => {
-                waiting_for_a_worker(sample)
-            }
-            _ => None,
-        }
+    fn extent(_: &IncidentRead<'_, Self, Source>, row: &IncidentRow<'_, Self, Row>) -> Option<Extent> {
+        let IncidentRow::Operational(row) = row else { return None };
+        tasks_without_a_worker(row)
     }
 
     /// The Agent keeps the steps of a run beside the run itself.
@@ -159,3 +171,6 @@ where
         Some(Box::new(agent_jobs(read)?.failed_steps(complete, rows)?))
     }
 }
+
+#[cfg(test)]
+mod tests;

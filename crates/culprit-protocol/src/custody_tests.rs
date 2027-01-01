@@ -1,29 +1,30 @@
 use crate::{
-    CollectionManifest, ExportedRecord, SavedInvestigation, TelemetryRange, TelemetryStream, batch_id, canonical_time,
+    CollectionManifest, DiagnosticEvidenceRef, ExportedRecord, NativeRecordIdentity, SavedInvestigation,
+    TelemetryRange, TelemetryStream, batch_id, canonical_time,
 };
-use culprit_model::Result;
+use culprit_model::{CaptureIdentity, Result};
 use serde_json::Value;
 
 #[test]
 fn original_export_sha256_uses_the_canonical_record_without_a_line_terminator() {
     let bytes = concat!(
-        r#"{"format_version":99,"representation_version":8,"capture":{"observation_id":"fixture","revision":null},"#,
+        r#"{"format_version":101,"representation_version":8,"capture":{"observation_id":"fixture","revision":null},"#,
         r#""batch_id":"4d0a88c95ae7faee9e32f5a5bdae8c606d36bff61985fb7701ade1f5395b731b","#,
         r#""record_id":null,"record":{"waiting":null}}"#,
     );
     let export = ExportedRecord::<Value>::decode_current(bytes.as_bytes()).unwrap();
     assert_eq!(export.batch_id, batch_id("fixture", TelemetryStream::QueryWaits).unwrap());
     assert_eq!(serde_json::to_string(&export).unwrap(), bytes);
-    assert_eq!(export.payload_sha256().unwrap(), "0f886e6f569f2f1a97ea872f6609841a5db8263a0af01ec3e3682cae5b96d4ec");
+    assert_eq!(export.payload_sha256().unwrap(), "c3ec58a1285bb2c542fceb2f1337a5a70add76a5605749c746690aa34b8dc18d");
 }
 
 #[test]
 fn unsupported_original_versions_are_refused_before_the_native_record() {
     use culprit_model::{ErrorDetail, error_detail::DeliveryProblem};
     for (bytes, problem) in [
-        (r#"{"format_version":98,"representation_version":8}"#, DeliveryProblem::UnsupportedSchema),
-        (r#"{"format_version":99,"representation_version":7,"record":false}"#, DeliveryProblem::UnsupportedSchema),
-        (r#"{"format_version":99,"representation_version":8,"record":false}"#, DeliveryProblem::Integrity),
+        (r#"{"format_version":100,"representation_version":8}"#, DeliveryProblem::UnsupportedSchema),
+        (r#"{"format_version":101,"representation_version":7,"record":false}"#, DeliveryProblem::UnsupportedSchema),
+        (r#"{"format_version":101,"representation_version":8,"record":false}"#, DeliveryProblem::Integrity),
     ] {
         let error = ExportedRecord::<String>::decode_current(bytes.as_bytes()).unwrap_err();
         assert_eq!(error.detail, Some(ErrorDetail::Delivery(problem)));
@@ -51,7 +52,7 @@ impl SavedInvestigation<Value> for Proof {
 #[test]
 fn manifest_keeps_nulls_and_omits_only_absent_investigation_provenance() {
     let bytes = concat!(
-        r#"{"format_version":99,"capture":{"observation_id":"fixture","revision":null},"#,
+        r#"{"format_version":101,"capture":{"observation_id":"fixture","revision":null},"#,
         r#""started_at":"2020-01-01T00:00:00Z","finished_at":null,"request":{"budget":1},"#,
         r#""description":null,"status":{"state":"incomplete","reason":"pending"},"#,
         r#""source_queries":0,"read_metrics":null,"directory_synced":false,"files":[],"#,
@@ -82,4 +83,24 @@ fn range_keys_keep_the_same_clock_precision_and_focused_key_checks() {
     );
     assert!(canonical_time("2020-01-01T00:00:00.0000000001Z").is_err());
     assert!(TelemetryRange::Focused { key: "A".repeat(64) }.canonical().is_err());
+}
+
+#[test]
+fn a_reference_is_of_the_row_with_the_same_source_and_key() {
+    let row = |source: &str, key: &str| NativeRecordIdentity::Operational { source: source.into(), key: key.into() };
+    let reference = DiagnosticEvidenceRef {
+        origin: Default::default(),
+        capture: CaptureIdentity { observation_id: "poll".into(), revision: None },
+        manifest_sha256: Default::default(),
+        source_scope_id: String::new(),
+        stream: TelemetryStream::OperationalSamples,
+        native_key: row("members", "a"),
+        batch_id: String::new(),
+        record_id: Default::default(),
+        payload_sha256: Default::default(),
+        representation_version: 1,
+        row_ordinal: 0,
+    };
+    assert!(reference.is_of(&row("members", "a")));
+    assert!(!reference.is_of(&row("members", "b")) && !reference.is_of(&row("waits", "a")));
 }

@@ -1,6 +1,9 @@
 //! What the read saw of sessions on real servers that a script had made.
+use super::{MAX_LOCK_HEADS, sql};
 use crate::row::{NativeRow, Val};
+use crate::sql_parameter::SqlParameter;
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// What the read saw on SQL Server 2025, with optimized locking and without. A script played each case, so the
 /// statement that took the lock is known. `cursors` was asked for apart, as the read does without the list of locks.
@@ -12,6 +15,19 @@ pub const RECORDED: &str = include_str!("recorded.jsonl");
 /// played it with that edition in the statement, and the cases that begin with a letter were tried only there. The ones
 /// with `forced` ran in a database that replaces every constant by a parameter.
 pub const RECORDED_FOR_A_GUEST: &str = include_str!("recorded_for_a_guest.jsonl");
+
+/// Whether a statement asks about the locks of heads.
+pub fn asks_about_heads(sql: &str) -> bool {
+    sql == sql::query()
+}
+
+/// The heads that a question names, each by its columns in the statement.
+pub fn heads_asked_about(parameters: &[SqlParameter]) -> Vec<BTreeMap<&'static str, &SqlParameter>> {
+    assert_eq!(parameters.len(), MAX_LOCK_HEADS * sql::HEAD.len());
+    let columns = || sql::HEAD.iter().map(|(name, ..)| *name);
+    let heads = parameters.chunks(sql::HEAD.len()).map(|head| columns().zip(head).collect::<BTreeMap<_, _>>());
+    heads.filter(|head| *head["session_id"] != SqlParameter::NullInteger).collect()
+}
 
 pub fn recorded(case: &str) -> Value {
     played(RECORDED, case, |_| true)
@@ -43,7 +59,6 @@ pub fn row(ordinal: i64, line: &Value) -> NativeRow {
     ];
     for column in [
         "list",
-        "locks_held",
         "all_visible",
         "clr_enabled",
         "still_runs",

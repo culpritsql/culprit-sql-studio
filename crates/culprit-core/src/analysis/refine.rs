@@ -87,6 +87,7 @@ pub(super) fn core_snapshot<'a>(
         &snapshot.sources,
     )
     .grown_since(sizes_before)
+    .settings(&snapshot.settings)
 }
 
 type SnapshotRefinement<'a> = RefineContext<

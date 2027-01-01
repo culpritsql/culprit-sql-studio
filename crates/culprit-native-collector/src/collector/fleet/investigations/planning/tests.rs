@@ -61,8 +61,8 @@ async fn a_native_lock_wait_without_duration_selects_its_question_but_unqualifie
     assert_eq!(
         roster(episode),
         [
-            EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::Mssql(statements))),
             EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::Blocking)),
+            EpisodeQuestion::Primary(RecipeSelector::Focused(FocusedRecipeKind::Mssql(statements))),
         ]
     );
     assert!(harness.prepare(&CancellationToken::new()).await.unwrap().is_empty());

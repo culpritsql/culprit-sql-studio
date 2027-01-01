@@ -378,7 +378,7 @@ async fn native_memory_acquisition_context_remains_distinct_from_logical_snapsho
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: input.source.target.clone(),
         input: input.focus.basis.capture_ref(),
-        watch: Some(after_quiet_minutes(&deferred)),
+        watches: after_quiet_minutes(&deferred).into(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![deferred],
@@ -387,7 +387,7 @@ async fn native_memory_acquisition_context_remains_distinct_from_logical_snapsho
         let (policy, at) = (ActivityPolicy::default(), "2020-01-01T12:00:11Z");
         observe_diagnostic_activity(&empty, &capture, &[], Some(previous), &policy, at).unwrap()
     };
-    let just_seen = DiagnosticCheckpoint { watch: None, ..previous.clone() };
+    let just_seen = DiagnosticCheckpoint { watches: Default::default(), ..previous.clone() };
     assert!(observe(&just_seen).revisions.is_empty(), "the client can take its next rows in a moment");
     let update = observe(&previous);
     assert!(update.revisions.iter().any(|revision| {
@@ -433,10 +433,13 @@ async fn a_complete_large_native_reservation_roster_publishes_a_bounded_incident
     assert_eq!(incident.with(Role::Context).len(), MAX_PARTICIPANTS - 1);
     assert_eq!(incident.case.participants.omitted_entries, 9);
     assert_eq!(incident.case.status, DerivedAttributionStatus::Unestablished);
-    // The report interprets the whole roster, before anybody selects whom to show. Then the poll says how often it saw it.
+    // The report interprets the whole roster, before anybody selects whom to show. The poll already had the cause, and then
+    // it says how often it saw it.
+    let at_its_client = "The server had more rows for it, and they were taken slowly or not at all. So the cause isn't in \
+                         the server. It is the application, its host or the network between them.";
     let how_often = "The activity poll saw this wait in 1 of 1 samples. \
                      The largest number of requests that waited for it at the same moment was 1.";
-    assert_eq!(incident.claimed(), [full_report.summary.as_str(), how_often].join("\n\n"));
+    assert_eq!(incident.claimed(), [full_report.summary.as_str(), at_its_client, how_often].join("\n\n"));
     assert!(
         incident.entry.reasons.iter().any(|reason| reason
             == &t!("view.synthesis.limit.participants", participants = "9", waits = "0", resources = "0"))
@@ -503,7 +506,7 @@ async fn drain_resolution_cancelled_followup_and_zero_client_inference_hold_in_g
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: basis.source().target.clone(),
         input: answered_ep.latest.capture_ref(),
-        watch: Some(after_quiet_minutes(&answered_ep)),
+        watches: after_quiet_minutes(&answered_ep).into(),
         ended: vec![],
         recorded: vec![],
         episodes: vec![answered_ep.clone()],
