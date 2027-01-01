@@ -171,21 +171,6 @@ impl Assignments {
         Ok(assignments)
     }
 
-    pub async fn restore(
-        &self,
-        outbox: &mut Outbox,
-        recovery: &crate::collector::delivery::object_store::ObjectRecoveryStore,
-        cancellation: &CancellationToken,
-    ) -> Result<()> {
-        for feed in self.feeds.values() {
-            if cancellation.is_cancelled() {
-                return Ok(());
-            }
-            outbox.restore_file_feed(&feed.id, recovery).await?;
-        }
-        Ok(())
-    }
-
     /// A log in the server's own folder can hold entries of earlier runs, so its reader has to know when this run began. The
     /// last known start stays in use while the server doesn't answer, so that the reason for that can still be read.
     pub(super) fn heard(&self, connection: &str, answer: &CollectionManifest) {

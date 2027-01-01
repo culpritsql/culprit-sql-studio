@@ -25,6 +25,7 @@ use culprit_native_collector::collector::fleet::{FleetCaptureOutcome, FleetMetad
 use culprit_native_collector::collector::outbox::Outbox;
 use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
 use culprit_protocol::connection_control::AttemptPurpose;
+use culprit_protocol::followed_log::LogPositions;
 use culprit_protocol::lost_read::SessionJournal;
 use std::{
     path::Path,
@@ -40,6 +41,8 @@ struct AuthenticatedSource<'a> {
     sessions: Mutex<Option<Arc<dyn SessionJournal>>>,
     selection: SourceSelection<'a>,
     route: &'a SavedRoute,
+    /// How far each log was read. `None` for a capture outside of a queue, which reads only the newest entries of a log.
+    logs: Option<Arc<dyn LogPositions>>,
 }
 enum SourceSelection<'a> {
     Ordinary { admitted: Option<&'a FleetSourceAdmission<'a>> },
@@ -135,6 +138,9 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Authenticat
             (admitted.and_then(|admitted| admitted.statements.clone()), provider.telemetry())
         {
             telemetry.remember_statements(seen);
+        }
+        if let Ok(telemetry) = provider.telemetry() {
+            telemetry.follow_logs(self.logs.clone());
         }
         if let Some(admitted) = admitted {
             admitted.start.window()?.check_start()?;
@@ -246,6 +252,7 @@ impl Workspace {
             sessions: Mutex::default(),
             selection: SourceSelection::Ordinary { admitted: None },
             route: &route,
+            logs: None,
         };
         let result =
             capture::collect(&admission.gate, &source, request, output, identity.clone(), cancellation, None).await;
@@ -361,6 +368,7 @@ impl Workspace {
                 sessions: Mutex::default(),
                 selection: SourceSelection::Ordinary { admitted },
                 route: &route,
+                logs: Some(lease.log_positions()),
             };
             let capture_started = std::time::Instant::now();
             let result = capture::collect_diagnosed(

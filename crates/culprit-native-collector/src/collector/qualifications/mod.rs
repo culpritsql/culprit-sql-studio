@@ -43,7 +43,7 @@ impl Outbox {
         let mut lease = self.reserve_saved(input.connection, &input.request, source.capture_route()).await?;
         let identity = lease.identity().clone();
         let directory = lease.directory().to_owned();
-        let factory = source.source_factory(&identity);
+        let factory = source.source_factory(&identity, lease.log_positions());
         let result = capture::collect(
             gate,
             factory.as_ref(),
