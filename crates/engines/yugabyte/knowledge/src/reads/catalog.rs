@@ -23,19 +23,27 @@ pub struct FirstRows<T> {
 }
 
 impl<T> FirstRows<T> {
-    fn read(rows: Vec<Row>, decode: impl Fn(Row) -> Result<T>) -> Result<Self> {
+    pub(crate) fn read(rows: Vec<Row>, decode: impl Fn(Row) -> Result<T>) -> Result<Self> {
         let all = rows.first().and_then(|row| row.string(catalog_scan::ALL_ROWS).parse().ok());
         Ok(Self { of: all.unwrap_or(rows.len()), rows: rows.into_iter().map(decode).collect::<Result<_>>()? })
     }
 
-    /// A row that is missing isn't gone, so the scan says how many it lacks.
-    pub(crate) fn told(list: Result<Self>, source: &Source, coverage: &mut Coverage) -> Vec<T> {
+    pub(crate) fn is_cut(&self) -> bool {
+        self.of > self.rows.len()
+    }
+
+    /// A row that is missing isn't gone, so the scan says how many it lacks. None if the read failed.
+    pub(crate) fn told(list: Result<Self>, source: &Source, coverage: &mut Coverage) -> Option<Self> {
         let of = list.as_ref().map_or(0, |list| list.of);
-        let rows = coverage.read_rows(source, list.map(|list| list.rows)).unwrap_or_default();
-        if of > rows.len() {
-            coverage.lacks(source, rows.len(), SourcePart::FirstRows { of: Some(of as u64) });
+        let list = Self { rows: coverage.read_rows(source, list.map(|list| list.rows))?, of };
+        if list.is_cut() {
+            coverage.lacks(source, list.rows.len(), SourcePart::FirstRows { of: Some(of as u64) });
         }
-        rows
+        Some(list)
+    }
+
+    pub(crate) fn kept(list: Result<Self>, source: &Source, coverage: &mut Coverage) -> Vec<T> {
+        Self::told(list, source, coverage).map_or_else(Vec::new, |list| list.rows)
     }
 }
 
@@ -57,9 +65,9 @@ pub(crate) async fn details(
 ) -> catalog_scan::DocdbStorage {
     let mut first = async |sql: String| query(client, &sql).await.and_then(|rows| FirstRows::read(rows, Ok));
     let properties = first(catalog_scan::properties_sql(CATALOG_ROW_LIMIT)).await;
-    let properties = FirstRows::told(properties, &sources::STORAGE, coverage);
+    let properties = FirstRows::kept(properties, &sources::STORAGE, coverage);
     let sizes = first(catalog_scan::sizes_sql(CATALOG_ROW_LIMIT)).await;
-    let sizes = FirstRows::told(sizes, &sources::SIZES, coverage);
+    let sizes = FirstRows::kept(sizes, &sources::SIZES, coverage);
     catalog_scan::apply_storage(tables, indexes, &properties, &sizes)
 }
 
@@ -180,7 +188,7 @@ mod tests {
         for (all, state) in [("1", SourceState::Collected), ("12345", SourceState::Partial)] {
             let mut coverage = Coverage::default();
             let list = tables(&mut ListReader(vec![table(all)])).await;
-            assert_eq!(FirstRows::told(list, &sources::TABLES, &mut coverage).len(), 1);
+            assert_eq!(FirstRows::kept(list, &sources::TABLES, &mut coverage).len(), 1);
             let outcomes = coverage.outcomes();
             let [outcome] = &outcomes[..] else { panic!("{outcomes:?}") };
             assert_eq!((outcome.source.as_str(), outcome.state), (sources::TABLES.name, state));

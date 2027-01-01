@@ -5,12 +5,12 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
     workload::CounterScope,
 };
-use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::{connection::ConnectionSpec, text_query::Row};
 use culprit_yugabyte_provider::{YugabyteProvider, native_test_support as native};
 
 use culprit_core::coverage::CoverageExt as _;
 use culprit_pgwire::rows::tagged;
-use culprit_pgwire_host::{BorrowedRead, COLLECTOR};
+use culprit_pgwire_host::{BorrowedRead, COLLECTOR, QueryRead as _};
 use culprit_pgwire_host::{INTERACTIVE, query_one};
 use culprit_portable_roster::engine_ids;
 
@@ -96,6 +96,19 @@ async fn live_partitioned_indexes_preserve_physical_catalog_and_cluster_usage() 
             (fields.tables.clone(), fields.indexes.clone())
         };
         native::read_index_usage(&mut BorrowedRead::new(&global), &probe, &tables, &mut indexes, &mut coverage).await;
+        if whole_cluster {
+            let mut lists = vec![];
+            for limit in [1, 1_000] {
+                let sql = culprit_yugabyte_knowledge::docdb::index_usage_sql(true, limit).unwrap();
+                lists.push(BorrowedRead::new(&global).query(&sql, limit as usize).await?);
+            }
+            let first =
+                |list: &[Row]| (list[0].text("schemaname"), list[0].text("indexrelname"), list[0].text("reads"));
+            assert_eq!(first(&lists[0]), first(&lists[1]), "the one that nobody reads stays");
+            let all = Some(lists[1].len().to_string());
+            assert!(lists.iter().flatten().all(|row| row.text("all_rows") == all), "{lists:?}");
+            assert!((lists[0].len(), lists[1].len() > 1) == (1, true), "{lists:?}");
+        }
         for (index, reading) in snapshot.indexes.iter_mut().zip(indexes) {
             index.reads = reading.reads;
             index.counters_since = reading.counters_since;

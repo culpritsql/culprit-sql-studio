@@ -80,8 +80,8 @@ pub async fn observe(
     if options.collect_request_memory {
         coverage.request_memory_unavailable_in(target.owner.label());
     }
-    let mut tables = FirstRows::told(catalog::tables(session).await, &sources::TABLES, &mut coverage);
-    let mut indexes = FirstRows::told(catalog::indexes(session).await, &sources::INDEXES, &mut coverage);
+    let mut tables = FirstRows::kept(catalog::tables(session).await, &sources::TABLES, &mut coverage);
+    let mut indexes = FirstRows::kept(catalog::indexes(session).await, &sources::INDEXES, &mut coverage);
     let columns = coverage.read_bounded(&sources::COLUMNS, catalog::columns(session, &probe).await).unwrap_or_default();
     let foreign_keys =
         coverage.read_bounded(&sources::FOREIGN_KEYS, catalog::foreign_keys(session, &probe).await).unwrap_or_default();
