@@ -9,7 +9,7 @@ use crate::{
         telemetry::statements::execution_budget,
         worker_starvation::sql as workers,
     },
-    capture_recipes::{CaptureLimit, Reader, Selects},
+    capture_recipes::{CaptureLimit, Most::AtMost, Reader, Selects, Uses},
     dataset::{DatabaseAnalysis, PlainSubject, SAMPLES, Unscoped},
     local_source::Detail,
     plan_cache::reads::relational_inputs::sql::VERIFY,
@@ -68,7 +68,14 @@ impl DeclaredRecipe for CurrentExecutionProfile {
         without_rights: WithoutRights::Refused,
         parts: &[TASKS_AND_OPERATORS, RUNS_AND_INPUTS],
         limit: CaptureLimit::Source(execution_budget),
-        cost: Cost::ApprovedUnmeasured("not measured yet"),
+        // The highest number of the measured releases, on a small server.
+        cost: Cost::Measured(Uses {
+            workers: AtMost(1),
+            data_reads: AtMost(1_103),
+            log_writes: AtMost(2_940),
+            memory_grants: AtMost(1_056),
+            ..Uses::UNMEASURED
+        }),
         repeats: Repeats::WhenAsked,
         on_standby: OnStandby::Answers,
         builtin_safety: true,
