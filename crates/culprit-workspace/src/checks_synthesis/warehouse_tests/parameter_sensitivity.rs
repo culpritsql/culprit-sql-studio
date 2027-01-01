@@ -465,7 +465,7 @@ async fn synthesize_scalar_episode(case: ScalarCase, seq_base: u64) -> DerivedDi
             analyzed_at: revision.analyzed_at.clone(),
             records: 1,
             checkpoint_records: 1,
-            scope_bindings: [(revision.episode.scope.key().unwrap(), revision.episode.scope.clone())].into(),
+            scope_bindings: [(revision.episode.scope.binding_key().unwrap(), revision.episode.scope.clone())].into(),
         }),
     };
     let diag_rows = vec![
@@ -780,7 +780,8 @@ async fn recycled_incarnations_vanished_plans_and_compilation_followups_preserve
                 analyzed_at: revision.analyzed_at.clone(),
                 records: 1,
                 checkpoint_records: 1,
-                scope_bindings: [(revision.episode.scope.key().unwrap(), revision.episode.scope.clone())].into(),
+                scope_bindings: [(revision.episode.scope.binding_key().unwrap(), revision.episode.scope.clone())]
+                    .into(),
             }),
         };
         let diag_rows = vec![

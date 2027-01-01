@@ -328,7 +328,7 @@ fn capture_of_revision(
             analyzed_at: revision.analyzed_at.clone(),
             records: 1,
             checkpoint_records: 1,
-            scope_bindings: [(revision.episode.scope.key().unwrap(), revision.episode.scope.clone())].into(),
+            scope_bindings: [(revision.episode.scope.binding_key().unwrap(), revision.episode.scope.clone())].into(),
         }),
     };
     (source, vec![record_of(revision), TelemetryRecord::DiagnosticCheckpoint(checkpoint)])

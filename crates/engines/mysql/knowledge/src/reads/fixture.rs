@@ -60,6 +60,17 @@ impl Recording {
         self
     }
 
+    /// The same server without a row for the read.
+    pub fn without_rows(mut self) -> Self {
+        self.answers.iter_mut().for_each(|(_, rows)| rows.clear());
+        self
+    }
+
+    /// Whether the read itself sends this statement.
+    pub fn is_of_its_read(&self, sql: &str) -> bool {
+        self.answers.iter().any(|(part, _)| sql.contains(part.as_str()))
+    }
+
     /// `None` if nobody has said what the server answers.
     pub fn answer(&self, sql: &str, at: Moment) -> Option<Vec<Rec>> {
         self.said(sql, &at.text()).or_else(|| self.server.answer(sql, at))

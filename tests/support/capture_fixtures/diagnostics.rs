@@ -149,7 +149,7 @@ fn diagnostic_evidence_partition(
     };
     checkpoint.id = checkpoint.expected_id().unwrap();
     assert!(checkpoint.is_valid());
-    let scope_bindings = [(revision.episode.scope.key().unwrap(), revision.episode.scope.apart().0)].into();
+    let scope_bindings = [(revision.episode.scope.binding_key().unwrap(), revision.episode.scope.apart().0)].into();
     let row = TelemetryRecord::Operational(culprit_core::Observation::sample(
         DIAGNOSTICS_SOURCE,
         revision.id.clone(),

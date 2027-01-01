@@ -56,7 +56,7 @@ impl SystemRead for SendingStops {
     };
     type Sent = SendingStopRow;
     const READ_BY: ReadBy = HEALTH;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str = r#"[
         {"node":"node","is_read":1,"of_table":"everywhere","is_stop":1,"query_id":"query-7","family":"77",
             "started_us":1767322900000000,"ended_us":1767322900010000,"by_user":"operator","application":"console",

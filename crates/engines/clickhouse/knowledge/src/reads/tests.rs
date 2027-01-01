@@ -45,7 +45,7 @@ mod texts;
 #[path = "../../../../../../dev/captured_read_trial/clickhouse/read.rs"]
 mod trial;
 
-pub(crate) const FROM: &str = "2026-01-02T03:04:00.000000Z";
+pub(crate) const FROM: &str = EXAMPLE_TIME;
 const UNTIL: &str = "2026-01-02T03:04:02.000000Z";
 
 /// The rows that a server would send for this read, before anything is made of them.

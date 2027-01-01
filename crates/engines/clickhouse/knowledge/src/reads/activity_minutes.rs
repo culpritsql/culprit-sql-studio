@@ -36,7 +36,7 @@ impl SystemRead for ActivityMinutes {
     type Sent = ClickHouseActivityMinute;
     const READ_BY: ReadBy =
         ReadBy::Rows(RowUse::Judged(&[ClickhouseCheck::ClickhouseHealth.name(), SharedCheck::SlowStorage.name()]));
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str = r#"[
         {"node":"node","database":"demo","minute":1767322980,"running_queries":4,"merges":2,"mutations":1,
             "replica_fetches":0,"disk_reads":100,"disk_read_us":250000,"disk_read_bytes":1048576},

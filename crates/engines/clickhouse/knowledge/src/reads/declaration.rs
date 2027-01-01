@@ -47,12 +47,16 @@ pub trait SystemRead: 'static {
     const READ_BY: ReadBy;
     /// Two rows as a server sends them, or the only one that there can be. The tests read them. Each text of a customer has
     /// [`CUSTOMER_VALUE`](culprit_protocol::declared_reads::test_support::CUSTOMER_VALUE) in it.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str;
     /// A part of what only this read makes of its example.
     #[cfg(test)]
     fn saves() -> serde_json::Value;
 }
+
+/// When the server with the rows of every [`SystemRead::EXAMPLE`] is asked.
+#[cfg(any(test, feature = "native-test-support"))]
+pub const EXAMPLE_TIME: &str = "2026-01-02T03:04:00.000000Z";
 
 /// A read for a scan or for a screen. Its rows become a part of the scan, and no capture has them as they are.
 pub trait ScanRead: 'static {
@@ -372,6 +376,9 @@ pub struct SavedRead {
     pub read_by: RowUse,
     /// The rows, if a check looks at them as they are.
     pub checked: Option<CheckedRows>,
+    /// The rows of its [`SystemRead::EXAMPLE`].
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub example: &'static str,
     pub(super) asks: fn(&Asked<'_>) -> Question,
     binds: fn(&Asked<'_>, &Window) -> Result<Parameters>,
     servers: Servers,
@@ -393,6 +400,8 @@ impl SavedRead {
             turn,
             read_by: R::READ_BY.rows(),
             checked: R::READ_BY.checked(&R::RECIPE),
+            #[cfg(any(test, feature = "native-test-support"))]
+            example: R::EXAMPLE,
             asks,
             binds,
             servers,

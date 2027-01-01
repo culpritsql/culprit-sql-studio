@@ -39,7 +39,7 @@ impl SystemRead for PartHistory {
     };
     type Sent = ClickHousePartEvent;
     const READ_BY: ReadBy = EXPLAINS_AN_INCIDENT;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str = r#"[
         {"node":"node","database":"demo","table":"events","partition_id":"value of a customer",
             "part_name":"value of a customer_1_1_0","query_id":"insert-1","event":"NewPart","occurred_us":1767322900000000,

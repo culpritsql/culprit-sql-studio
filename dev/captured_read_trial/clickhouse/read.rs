@@ -43,7 +43,7 @@ impl SystemRead for DetachedParts {
     type Sent = ClickHouseDetachedParts;
     // It says why a table has fewer rows than somebody wrote into it.
     const READ_BY: ReadBy = ReadBy::Rows(RowUse::EvidenceOnly(EvidenceUse::OtherCaptures));
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str = r#"[
         {"node":"node","database":"demo","table":"events","reason":"broken-on-start","parts":2},
         {"node":"node","database":"demo","table":"events","reason":null,"parts":1}

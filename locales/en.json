@@ -3746,6 +3746,8 @@
   "collector.end.unknown": "The last run ended without a reason, as when the process is killed or needs too much memory.",
   "collector.end.work_unconfirmed": "The last run ended because nobody could say any more which reads still run on a server, at {rule}.",
   "collector.file_feed.other_engine": "The log files are from {expected}, but this saved connection leads to {found}.",
+  "collector.health_address_in_use": "Another program uses {address}, where the collector should give its health output. Set `health_listen` to another address.",
+  "collector.health_address_refused": "The collector can't listen at {address}, where it should give its health output. Set `health_listen` to an address of this machine that the collector may use.",
   "collector.pool_rests": "The pool {pool} has rested since {since}, because {first} and {second} gave no answer. After each rest one of its databases is asked first, and the others follow when it answers.",
   "collector.quarantine.archive": "Quarantines in the archive journal",
   "collector.quarantine.capture": "Capture {observation} of {connection} is quarantined. Rule: {rule}.",

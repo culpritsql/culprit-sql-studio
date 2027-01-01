@@ -51,7 +51,7 @@ impl SystemRead for QueryFamilies {
     };
     type Sent = FamilyRow;
     const READ_BY: ReadBy = HEALTH;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str = r#"[
         {"node":"node","family":"42","executions":2,"failures":0,"elapsed_ms":60,"max_ms":35,"rows_read":4,
             "bytes_read":8192,"rows_returned":2,"max_memory_bytes":4096,"cpu_samples":2,"total_cpu_us":3000,

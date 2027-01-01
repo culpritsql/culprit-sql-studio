@@ -38,7 +38,7 @@ impl SystemRead for RunningStatements {
     };
     type Sent = RunningStatementRow;
     const READ_BY: ReadBy = HEALTH;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str = r#"[
         {"node":"node","family":"44","by_user":"reports","application":"dashboard","host":"reports.example.test",
             "used_database":"sales","runs":1,"threads_ms":240000,"new_parts":0,"from_us":1767321000000000,

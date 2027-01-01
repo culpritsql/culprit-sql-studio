@@ -58,7 +58,7 @@ impl SystemRead for RecordedExecution {
     };
     type Sent = ExecutionRow;
     const READ_BY: ReadBy = EXPLAINS_AN_INCIDENT;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str = r#"[
         {"node":"node","query_id":"query-1","initial_query_id":"query-1","outcome":"ExceptionWhileProcessing",
             "family":"42","started_us":1767322900000000,"ended_us":1767322900010000,"query_duration_ms":10,"read_rows":0,

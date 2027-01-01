@@ -199,7 +199,7 @@ pub fn temporary_resource_history(partial: bool) -> (CollectionDescription, Vec<
             analyzed_at: revision.analyzed_at.clone(),
             records: 1,
             checkpoint_records: 1,
-            scope_bindings: [(revision.episode.scope.key().unwrap(), revision.episode.scope.clone())].into(),
+            scope_bindings: [(revision.episode.scope.binding_key().unwrap(), revision.episode.scope.clone())].into(),
             refusals: Default::default(),
         }),
     };

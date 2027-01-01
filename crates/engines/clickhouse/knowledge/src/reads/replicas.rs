@@ -34,7 +34,7 @@ impl SystemRead for Replicas {
     };
     type Sent = ClickHouseReplica;
     const READ_BY: ReadBy = HEALTH;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str = r#"[
         {"node":"node","database":"demo","table":"events","replica_name":"replica-1","is_readonly":1,
             "is_session_expired":0,"queue_size":4,"oldest_seconds":1767322000,"absolute_delay":900,

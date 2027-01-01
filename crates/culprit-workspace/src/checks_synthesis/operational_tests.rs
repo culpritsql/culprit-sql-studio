@@ -886,7 +886,7 @@ pub(super) fn diagnosed(original: &NativeProjection<'_>) -> RetainedCaptureBuffe
             analyzed_at: revision.analyzed_at.clone(),
             records: 1,
             checkpoint_records: 1,
-            scope_bindings: [(settled.scope.key().unwrap(), settled.scope.clone())].into(),
+            scope_bindings: [(settled.scope.binding_key().unwrap(), settled.scope.clone())].into(),
         }),
     };
     let revision = culprit_core::Observation::sample(

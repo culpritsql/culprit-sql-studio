@@ -1265,11 +1265,14 @@ A finding can need a read of its own. Then the file of the read holds its check 
 finding names. In `READ_BY` the read says that a scan takes the row itself, with `CheckedRows::of`. A live scan then asks
 this read, and a saved capture brings the same rows, so the check sees no difference. All such reads of a scan share a
 short time. The coverage names each read that was stopped, and the rest of the scan stays. The source of the read is among
-those of the engine without another line. Every engine has this. The trials add such a finding to
-[SQL Server](../dev/finding_trial/trial.toml) and to [SQLite](../dev/finding_trial/sqlite/trial.toml) with six edits, all in
-the packages of the engine. [A test of Workspace](../crates/culprit-workspace/tests/checked_reads.rs) requires the same
-findings of a live scan and of a saved capture, for every such read in the tables. The
-[new engine trial](#extension-proof) runs it for every pull request with the two findings that the trials add.
+those of the engine without another line. Every engine has this. MySQL saves these rows for a whole server, so there the
+declaration of the check says in `judges` that it judges one. The trials add such a finding to
+[SQL Server](../dev/finding_trial/trial.toml), to [SQLite](../dev/finding_trial/sqlite/trial.toml), to
+[ClickHouse](../dev/finding_trial/clickhouse/trial.toml), to [MySQL](../dev/finding_trial/mysql/trial.toml), to
+[PostgreSQL](../dev/finding_trial/postgres/trial.toml) and to [YugabyteDB](../dev/finding_trial/yugabyte/trial.toml) with
+six edits, all in the packages of the engine. [A test of Workspace](../crates/culprit-workspace/tests/checked_reads.rs)
+requires the same findings of a live scan and of a saved capture, for every such read in the tables. The
+[new engine trial](#extension-proof) runs it for every pull request with the findings that the trials add.
 
 A read can also fill a dataset that `every_engine` has, such as the tables. Its row names the dataset instead of adding
 one. A dataset with a row in the table belongs to that read alone, and a recipe of another read for it doesn't compile.

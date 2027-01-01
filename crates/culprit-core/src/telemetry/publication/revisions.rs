@@ -189,7 +189,7 @@ pub(super) fn archive(revision: &DiagnosticRevision) -> Result<Value> {
     let mut row = cell(&copy)?;
     *row.pointer_mut(SCOPE)
         .ok_or_else(|| locate_error!(invalid(), "evidence.operational_projection.diagnostic_scope"))? =
-        cell(&NamedScope { key: copy.episode.scope.key()?, seen: copy.episode.scope.apart().1 })?;
+        cell(&NamedScope { key: copy.episode.scope.binding_key()?, seen: copy.episode.scope.apart().1 })?;
     named_rows::name_once(&mut row)?;
     Ok(row)
 }
@@ -205,7 +205,7 @@ pub(super) fn restore(source: &CollectionDescription, kind: &str, details: &mut 
         return Err(locate_error!(invalid()));
     };
     let original = description.scope_bindings.get(&key).ok_or_else(|| locate_error!(invalid()))?;
-    if original.key().map_err(|_| locate_error!(invalid()))? != key {
+    if original.binding_key().map_err(|_| locate_error!(invalid()))? != key {
         return Err(locate_error!(invalid()));
     }
     *scope = cell(&original.with_seen(seen))?;

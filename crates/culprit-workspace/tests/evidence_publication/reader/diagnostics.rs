@@ -81,7 +81,7 @@ fn missing_unrelated_or_wrong_private_scope_bindings_reject_revisions_and_checkp
             scope.source = "unrelated-native-source".into();
             description.scope_bindings = match shape {
                 "missing" => Default::default(),
-                "unrelated" => [(scope.key().unwrap(), scope)].into(),
+                "unrelated" => [(scope.binding_key().unwrap(), scope)].into(),
                 "wrong-value" => [(key, scope)].into(),
                 _ => unreachable!(),
             };

@@ -45,7 +45,7 @@ impl SystemRead for DistributedRegressions {
     };
     type Sent = ClickHouseDistributedRegression;
     const READ_BY: ReadBy = HEALTH;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str = r#"[
         {"node":"node","database":"demo","family":"42","from_us":1767321240000000,"boundary_us":1767322140000000,
             "until_us":1767323040000000,"earlier_runs":5,"recent_runs":5,"earlier_ms":500,"recent_ms":10000,

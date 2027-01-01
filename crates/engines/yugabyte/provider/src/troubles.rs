@@ -10,10 +10,13 @@ use culprit_pgwire::scripted_server::{Product, Reply, Server};
 use culprit_pgwire_host::scripted_rows::reply;
 use culprit_protocol::CollectionSubject;
 use culprit_read::scripted_trouble::{
-    Dialled, Moment, Running, ScriptedLog, ServerTime, Stage, Trouble, UnknownStatements,
+    Dialled, Has, Moment, Running, ScriptedLog, ServerTime, Stage, Trouble, UnknownStatements,
 };
 use culprit_yugabyte_knowledge::{docdb, family::scripted::Answers, own_node::OwnNode, probe, statements::node_member};
-use std::{iter, time::Duration};
+use std::{
+    iter,
+    time::{Duration, SystemTime},
+};
 
 const SECOND: Duration = Duration::from_secs(1);
 const MINUTE: Duration = Duration::from_secs(60);
@@ -24,6 +27,8 @@ const ONE_OF_SEVEN_HOURS: [Duration; 3] =
     [Duration::from_secs(3 * 3_600 + 600), HOUR, Duration::from_secs(3 * 3_600 + 600)];
 const DATABASE: &str = "shop";
 const DATABASE_OID: &str = "16384";
+const SYNTAX_ERROR: &str = "42601";
+const ACCESS_DENIED: &str = "42501";
 /// The release that the reads have numbers for, as it names itself to a login. The others differ in statements, not in the
 /// way through the collector.
 const VERSION: &str = "15.12-YB-2026.1.2.0-b0";
@@ -326,10 +331,31 @@ pub async fn node_that_answers(version: &'static str, recorded: Answers) -> (Ser
         Some(rows) => reply(rows),
         None => {
             refused.note(sql);
-            Reply::Refuse("42601")
+            Reply::Refuse(SYNTAX_ERROR)
         }
     };
     (server(version, answers).await, unknown)
+}
+
+/// A healthy node with an empty catalog, for a scan too. `has` says what it has for the read with this recording.
+pub async fn without_trouble(recording: Answers, has: Has) -> Running {
+    let now = ServerTime::from(SystemTime::now());
+    let answers = move |sql: &str, asked_about: &[String]| match (recording.rows(sql), has) {
+        (Some(rows), Has::ItsExample) => reply(rows),
+        (Some(_), Has::NoRow) => Reply::Empty,
+        (Some(_), Has::NoRight) => Reply::Refuse(ACCESS_DENIED),
+        (None, _) => {
+            let at = Moment { now, lasts_from: now, over_from: now + HOUR };
+            Node::healthy(at, VERSION, "3d2d9e10555b4ae2a683a8402505e411")
+                .answers(sql, asked_about)
+                .unwrap_or(Reply::Empty)
+        }
+    };
+    running(server(VERSION, answers).await, UnknownStatements::default())
+}
+
+fn running(server: Server, unknown: UnknownStatements) -> Running {
+    Running { port: server.port, dialled: Dialled::ByTheTest, unknown, server: Box::new(server) }
 }
 
 /// `changes` makes a healthy node into the one with the trouble, at each look at it.
@@ -356,11 +382,10 @@ fn trouble(version: &'static str, kind: &'static str, node: &'static str, change
                     changes(&mut node);
                     node.answers(sql, asked_about).unwrap_or_else(|| {
                         refused.note(sql);
-                        Reply::Refuse("42601")
+                        Reply::Refuse(SYNTAX_ERROR)
                     })
                 });
-                let server = server.await;
-                Running { port: server.port, dialled: Dialled::ByTheTest, unknown, server: Box::new(server) }
+                running(server.await, unknown)
             })
         }),
     }
@@ -887,7 +912,7 @@ mod tests {
     };
     use culprit_read::{NativeFrozenCapture as _, NativePagedCapture};
     use culprit_yugabyte_knowledge::reads::{Form, Listed as _, READS, RELEASES, Read, operational::Operational};
-    use std::{sync::Arc, time::SystemTime};
+    use std::sync::Arc;
 
     /// The test of the whole collector takes minutes, so a statement without an answer shows here first.
     #[tokio::test]

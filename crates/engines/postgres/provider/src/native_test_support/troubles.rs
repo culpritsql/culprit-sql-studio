@@ -1,14 +1,17 @@
 //! The kinds of incidents that only PostgreSQL has, each with a server that has its trouble. Those that every engine can
 //! have are here too, as PostgreSQL shows them. A test of the whole collector causes them all.
+use crate::reads::{PageRead, Read};
 use culprit_pgwire::scripted_server::{Reply, Server};
 use culprit_pgwire_host::scripted_rows::reply;
-use culprit_postgres_knowledge::family::scripted::Answers;
+use culprit_postgres_knowledge::{family::scripted::Answers, probe::VERSION_SQL};
 use culprit_protocol::CollectionSubject;
-use culprit_read::scripted_trouble::{Dialled, Moment, Running, ScriptedLog, Stage, Trouble, UnknownStatements};
+use culprit_read::scripted_trouble::{
+    Dialled, Has, Moment, Running, ScriptedLog, ServerTime, Stage, Trouble, UnknownStatements,
+};
 use database::{ADDRESS, Database, PORT, in_its_zone, some, system_of};
 use jobs::Jobs;
 use serde_json::json;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 mod catalog;
 mod database;
@@ -24,6 +27,8 @@ const ONE_OF_SEVEN_HOURS: [Duration; 3] =
     [Duration::from_secs(3 * 3_600 + 600), HOUR, Duration::from_secs(3 * 3_600 + 600)];
 /// The scripted server has no certificate.
 const WITHOUT_TLS: (&str, &str) = ("sslmode", "disable");
+const SYNTAX_ERROR: &str = "42601";
+const ACCESS_DENIED: &str = "42501";
 /// What the driver sends first. Nothing else has it.
 const SETS_UP_A_SESSION: &str = "SET default_transaction_read_only = on";
 /// The two that happen to a whole server.
@@ -296,10 +301,37 @@ pub async fn server_that_answers(recorded: Answers) -> (Server, UnknownStatement
         Some(rows) => reply(rows),
         None => {
             refused.note(sql);
-            Reply::Refuse("42601")
+            Reply::Refuse(SYNTAX_ERROR)
         }
     });
     (server.await, unknown)
+}
+
+/// A healthy server with an empty catalog, for a scan too. `has` says what it has for this read.
+pub async fn without_trouble(read: PageRead, has: Has) -> Running {
+    let now = ServerTime::from(SystemTime::now());
+    let server = Server::start_with_lists(move |sql, asked_about| {
+        let healthy = Database::healthy(Moment { now, lasts_from: now, over_from: now + HOUR }, "");
+        match (Read::Page(read).recorded(healthy.version(), false).rows(sql), has) {
+            (Some(rows), Has::ItsExample) => reply(rows),
+            (Some(_), Has::NoRow) => Reply::Empty,
+            (Some(_), Has::NoRight) => Reply::Refuse(ACCESS_DENIED),
+            (None, _) if sql.contains(VERSION_SQL) => Reply::Row("build", "PostgreSQL 18.0".into()),
+            (None, _) if sql.contains("AS version_num") => Reply::Row("now", in_its_zone(now)),
+            (None, _) => answers(&healthy, sql, asked_about).unwrap_or(Reply::Empty),
+        }
+    });
+    running(server.await, UnknownStatements::default())
+}
+
+fn running(server: Server, unknown: UnknownStatements) -> Running {
+    Running { port: server.port, dialled: Dialled::ByTheTest, unknown, server: Box::new(server) }
+}
+
+/// A read whose rows no trouble changes has those of its recording. So a new one needs no answer here.
+fn answers(database: &Database, sql: &str, asked_about: &[String]) -> Option<Reply> {
+    let recorded = || Read::ALL.iter().find_map(|read| read.recorded(database.version(), false).rows(sql).map(reply));
+    database.answers(sql, asked_about).or_else(recorded)
 }
 
 /// `changes` makes a healthy server into the one with the trouble, at each look at it.
@@ -324,13 +356,12 @@ fn trouble(kind: &'static str, shown_by: &'static str, changes: fn(&mut Database
                 let server = Server::start_with_lists(move |sql, asked_about| {
                     let mut database = Database::healthy(clock(), kind);
                     changes(&mut database);
-                    database.answers(sql, asked_about).unwrap_or_else(|| {
+                    answers(&database, sql, asked_about).unwrap_or_else(|| {
                         refused.note(sql);
-                        Reply::Refuse("42601")
+                        Reply::Refuse(SYNTAX_ERROR)
                     })
                 });
-                let server = server.await;
-                Running { port: server.port, dialled: Dialled::ByTheTest, unknown, server: Box::new(server) }
+                running(server.await, unknown)
             })
         }),
     }

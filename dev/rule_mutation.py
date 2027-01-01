@@ -36,27 +36,27 @@ from signature_probes import run_child
 
 ROOT = Path(__file__).resolve().parent.parent
 SURVIVORS = "dev/rule_mutation.toml"
-# The packages that decide what Culprit says about a database, what it hides, or which reads go on after a failure.
+# They decide what Culprit says about a database, what it hides, which reads go on after a failure, or what starts an incident.
 OWNERS = ("crates/culprit-checks", "crates/culprit-check-kit", "crates/culprit-plans", "crates/engines/*/knowledge",
           "crates/engines/*/portable", "crates/culprit-model", "crates/culprit-protocol", "crates/culprit-evidence",
-          "crates/culprit-synthesis", "crates/culprit-core", "crates/culprit-pgwire-host")
-# One change in Core takes a minute or two, because it joins every engine. So guards.yml asks for its rules on another machine,
-# with `--package` and a list of their own. A run that names no package leaves them to that one.
-ON_THEIR_OWN = ("culprit-core",)
+          "crates/culprit-synthesis", "crates/culprit-core", "crates/culprit-pgwire-host", "crates/culprit-collector",
+          "crates/culprit-native-collector")
+# One change in Core takes a minute or two, because it joins every engine, and the native collector is built on it. So guards.yml
+# asks for their rules on another machine, with `--package` and a list of their own. A run that names no package leaves them to it.
+ON_THEIR_OWN = ("culprit-core", "culprit-native-collector")
 # Every other package, by the reason why its rules aren't tried. A new package has to be in one of the two lists.
 LEFT_OUT = {
     "It is built on Core, so one change takes even longer there. Only its own tests cover what it hides.": (
         "crates/culprit-workspace",),
     "It describes or decodes data, and decides nothing about it.": (
         "crates/culprit-portable-roster", "crates/culprit-querylog", "crates/culprit-model/engine-owners-derive",
-        "crates/culprit-typescript", "crates/culprit-typescript/macros"),
+        "crates/culprit-typescript", "crates/culprit-typescript/macros", "crates/culprit-workspace/contracts"),
     "It decides how to talk to a server or a file, not what the answer means.": (
         "crates/engines/*/provider", "crates/engines/*/host", "crates/culprit-provider-contract", "crates/culprit-provider-roster",
         "crates/authentication/*", "crates/culprit-admission", "crates/culprit-cloud", "crates/culprit-driver-stream",
-        "crates/culprit-http", "crates/culprit-pgwire", "crates/culprit-process", "crates/culprit-read",
-        "crates/culprit-warehouse", "crates/notify/*", "crates/recovery/*", "crates/telemetry/*"),
-    "It decides when to collect and what to run, not what a finding says.": (
-        "crates/culprit-collector", "crates/culprit-native-collector", "crates/culprit-workspace/*"),
+        "crates/culprit-http", "crates/culprit-pgwire", "crates/culprit-process", "crates/culprit-read", "crates/culprit-warehouse",
+        "crates/culprit-workspace/store-registry", "crates/notify/*", "crates/recovery/*", "crates/telemetry/*"),
+    "It decides when to collect and what to run, not what a finding says.": ("crates/culprit-workspace/collector-host",),
     "It is generated and only joins what the engines say. `--answers` silences each of these answers.": (
         "crates/culprit-knowledge-roster",),
     "It shows what the others decided.": (
@@ -242,8 +242,9 @@ def build(tree, package, seconds, again=True):
 
 def run_tests(program, seconds, only=(), variables=None):
     """What a package's tests say: passed or noticed. One that fails is enough, so it ends the run."""
-    # The switch isn't stable yet, but the toolchain is pinned, and none of these tests starts a compiler.
-    command = [str(program.path), "-Z", "unstable-options", "--fail-fast", *only]
+    # The switch isn't stable yet, but the toolchain is pinned, and no test starts a compiler. A flipped loop can collect forever.
+    limit = ["prlimit", f"--data={4 << 30}"] * (sys.platform == "linux")
+    command = [*limit, program.path, "-Z", "unstable-options", "--fail-fast", *only]
     environment = os.environ | program.environment | {"RUSTC_BOOTSTRAP": "1"} | (variables or {})
     try:
         done = run_child(command, cwd=program.environment["CARGO_MANIFEST_DIR"], env=environment, timeout=seconds)

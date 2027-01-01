@@ -1,0 +1,69 @@
+# A YugabyteDB finding with a read of its own, from an empty file to a scan and to a saved capture. Each step is one hand
+# edit. When a step no longer fits the code, move it. When it takes one more, add it. ../trial.toml is the same for SQL Server.
+what = "a YugabyteDB finding with a read of its own"
+guards = ["catalog ownership", "stale translations", "source catalogs", "table of reads"]
+builds.compiler = ["cargo", "check", "--locked", "-p", "culprit-yugabyte-knowledge", "--lib"]
+builds."message keys" = ["cargo", "test", "--locked", "-p", "culprit-model", "--lib", "every_key_the_code_uses"]
+builds."owner's tests" = ["cargo", "test", "--locked", "-p", "culprit-yugabyte-knowledge", "--lib"]
+builds."Core's tests" = ["cargo", "test", "--locked", "-p", "culprit-core", "--lib", "analysis::", "--", "--skip", "owner_output_tests"]
+builds."live and saved" = ["cargo", "test", "--locked", "-p", "culprit-workspace", "--features", "evidence", "--test", "all", "checked_reads::"]
+owner = "crates/engines/yugabyte/"
+# What exists when the work stops halfway: the read and the check are written, but no table names them.
+halfway = ["read", "module", "english"]
+generate = ["dev/catalog.py", "bundle", "--write"]
+
+[[step]]
+name = "read"
+file = "crates/engines/yugabyte/knowledge/src/reads/lists/uncached_sequences.rs"
+new = "read.rs"
+
+[[step]]
+name = "module"
+file = "crates/engines/yugabyte/knowledge/src/reads/lists.rs"
+after = "pub mod triggers;"
+insert = "pub mod uncached_sequences;"
+
+[[step]]
+name = "table"
+file = "crates/engines/yugabyte/knowledge/src/reads.rs"
+after = "            own {"
+insert = """
+                UncachedSequences = crate::reads::lists::uncached_sequences::UncachedSequences
+                    => YsqlUncachedSequence(crate::reads::lists::uncached_sequences::YsqlUncachedSequence);"""
+
+[[step]]
+name = "check"
+file = "crates/engines/yugabyte/knowledge/src/check_list.rs"
+after = '        TerminatedQueries = "terminated-queries",'
+insert = '        UncachedSequences = "uncached-sequences",'
+
+[[step]]
+name = "check-place"
+file = "crates/engines/yugabyte/knowledge/src/own_checks.rs"
+after = "    const CHECKS: &'static [OwnCheck<Self>] = &["
+insert = """
+        OwnCheck {
+            declaration: &crate::reads::lists::uncached_sequences::DECLARATION,
+            place: CheckPlace::Before(SharedCheck::LargeRows),
+            observed: None,
+            bind: |evidence| {
+                let observed = evidence.facts().observed;
+                let found = crate::reads::lists::uncached_sequences::UncachedSequencesDiagnosis::bind(
+                    evidence.origin(),
+                    &observed,
+                );
+                Ok(Box::new(found))
+            },
+        },"""
+
+[[step]]
+name = "english"
+file = "crates/engines/yugabyte/locales/knowledge/en.json"
+[step.messages]
+"check.yugabyte.uncached_sequences.fix" = "Give {sequence} a cache of 100 values or more with ALTER SEQUENCE. Each session then takes that many at once, so the values have more gaps and come less in order."
+"check.yugabyte.uncached_sequences.impact" = "A request for each new value"
+"check.yugabyte.uncached_sequences.info.description" = "Sequences that hand out one value at a time. Each new value then waits for the node that has the sequence."
+"check.yugabyte.uncached_sequences.info.title" = "Sequences without a cache"
+"check.yugabyte.uncached_sequences.summary" = "{sequence} has a cache of one value. So each insert that takes a value from it waits for a request to the node that has the sequence."
+"check.yugabyte.uncached_sequences.title" = "{sequence} hands out one value at a time"
+"check.yugabyte.uncached_sequences.verify" = "Scan again after that. The sequence should no longer be listed."

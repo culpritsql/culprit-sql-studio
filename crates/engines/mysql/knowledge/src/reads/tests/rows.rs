@@ -16,7 +16,7 @@ use super::super::{
 use crate::{
     capture_dataset::MysqlCaptureDataset,
     facts::MysqlFact,
-    galera::{MARIADB_GALERA_FIELDS, MariadbGaleraPoint},
+    galera::{ClusterHealth, MARIADB_GALERA_FIELDS, MariadbGaleraPoint},
     group_replication::{MysqlGroupMember, MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint},
     instance::resource,
     jobs::{MysqlEventStatus, MysqlEventType, MysqlScheduledEvent},
@@ -24,6 +24,7 @@ use crate::{
     saved_cluster::tests::node,
     session_memory::SessionMemoryObservation,
 };
+use culprit_check_kit::{own_checks::OwnChecks, test_support::ScanFixture};
 use culprit_model::{
     DatabaseIdentity, Error, ErrorCode, MeasurementScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
     StateSourceCoverage,
@@ -237,6 +238,19 @@ fn a_saved_capture_keeps_only_rows_of_its_own_server_source_and_time() {
         }
         let database = CollectionTarget::Database(DatabaseIdentity::server(crate::ID, "app", "db.invalid", 3306, None));
         assert!(!keeps::<SessionMemory, _>(&saved.0, &database, &saved.2));
+    });
+}
+
+/// No check looks at the memory of a session as it is. An attached capture of it can be about another server.
+#[test]
+fn the_checks_see_the_health_of_the_cluster_and_no_row_that_none_of_them_asks_for() {
+    type Fact = MysqlFact<(), (), ()>;
+    let scan = ScanFixture::shipped(&culprit_mysql_portable::PROFILE).admit();
+    let is_seen = |fact: Fact| fact.is_about(&scan.base().fields().server, None);
+    assert!(is_seen(ClusterHealth::default().into()));
+    complete(async {
+        let row = read_memory().await.frame.rows.remove(0);
+        assert!(!is_seen(Fact::SessionMemory(Box::new(row))));
     });
 }
 

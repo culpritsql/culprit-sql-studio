@@ -65,7 +65,7 @@ pub struct ReadDeclaration {
     /// What the checks do with its rows.
     pub(crate) read_by: fn() -> ScanUse<ServerAnalysis>,
     /// The rows, if a check looks at them as they are. A scan asks such a read too.
-    pub(crate) checked: Option<CheckedRows>,
+    pub checked: Option<CheckedRows>,
 }
 
 /// What the form of a read says about it.

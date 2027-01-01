@@ -36,7 +36,7 @@ impl SystemRead for ReplicationQueue {
     };
     type Sent = ClickHouseReplicationTask;
     const READ_BY: ReadBy = HEALTH;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str = r#"[
         {"node":"node","database":"demo","table":"events","replica_name":"replica-1","node_name":"queue-0000000001",
             "type":"GET_PART","source_replica":"replica-2","num_tries":3,"num_postponed":2,"created_seconds":1767320000,"attempted_seconds":1767323000,

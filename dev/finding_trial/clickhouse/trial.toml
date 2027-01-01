@@ -1,0 +1,66 @@
+# A ClickHouse finding with a read of its own, from an empty file to a scan and to a saved capture. Each step is one hand edit.
+# When a step no longer fits the code, move it. When it takes one more, add it. ../trial.toml is the same for SQL Server.
+what = "a ClickHouse finding with a read of its own"
+guards = ["catalog ownership", "stale translations", "source catalogs", "table of reads"]
+builds.compiler = ["cargo", "check", "--locked", "-p", "culprit-clickhouse-knowledge", "--lib"]
+builds."message keys" = ["cargo", "test", "--locked", "-p", "culprit-model", "--lib", "every_key_the_code_uses"]
+builds."owner's tests" = ["cargo", "test", "--locked", "-p", "culprit-clickhouse-knowledge", "--lib"]
+builds."Core's tests" = ["cargo", "test", "--locked", "-p", "culprit-core", "--lib", "analysis::", "--", "--skip", "owner_output_tests"]
+builds."live and saved" = ["cargo", "test", "--locked", "-p", "culprit-workspace", "--features", "evidence", "--test", "all", "checked_reads::"]
+owner = "crates/engines/clickhouse/"
+# What exists when the work stops halfway: the read and the check are written, but no table names them.
+halfway = ["read", "module", "english"]
+generate = ["dev/catalog.py", "bundle", "--write"]
+
+[[step]]
+name = "read"
+file = "crates/engines/clickhouse/knowledge/src/reads/broken_parts.rs"
+new = "read.rs"
+
+[[step]]
+name = "module"
+file = "crates/engines/clickhouse/knowledge/src/reads.rs"
+after = "pub mod async_inserts;"
+insert = "pub mod broken_parts;"
+
+[[step]]
+name = "table"
+file = "crates/engines/clickhouse/knowledge/src/reads.rs"
+after = "                crate::reads::part_limits::PartLimits => PartLimit(crate::reads::part_limits::ClickHousePartLimit);"
+insert = """
+                crate::reads::broken_parts::BrokenParts
+                    => BrokenParts(crate::reads::broken_parts::ClickHouseBrokenParts);"""
+
+[[step]]
+name = "check"
+file = "crates/engines/clickhouse/knowledge/src/check_list.rs"
+after = '        PartLimit = "part-limit",'
+insert = '        BrokenParts = "broken-parts",'
+
+[[step]]
+name = "check-place"
+file = "crates/engines/clickhouse/knowledge/src/own_checks.rs"
+after = "                Ok(Box::new(part_limit::bind(evidence.origin(), observations(&facts), logged)))"
+insert = """
+            },
+        },
+        OwnCheck {
+            declaration: &crate::reads::broken_parts::DECLARATION,
+            place: CheckPlace::After(SharedCheck::TempSpill),
+            observed: Some(has_observations),
+            bind: |evidence| {
+                let facts = evidence.facts();
+                let found = crate::reads::broken_parts::BrokenPartsDiagnosis::bind(evidence.origin(), observations(&facts));
+                Ok(Box::new(found))"""
+
+[[step]]
+name = "english"
+file = "crates/engines/clickhouse/locales/knowledge/en.json"
+[step.messages]
+"check.clickhouse.broken_parts.fix" = "Restore the missing rows of {table} from a replica or a backup. Then remove the broken parts from its folder detached."
+"check.clickhouse.broken_parts.impact" = "Rows are missing"
+"check.clickhouse.broken_parts.info.description" = "Tables that lost rows because ClickHouse found broken parts and put them aside."
+"check.clickhouse.broken_parts.info.title" = "Broken parts"
+"check.clickhouse.broken_parts.summary" = "On {node}, ClickHouse couldn't read some parts of this table and put them aside: {parts}. Queries no longer see their rows, and no query says so."
+"check.clickhouse.broken_parts.title" = "{table} has lost rows because parts of it are broken"
+"check.clickhouse.broken_parts.verify" = "Scan again after that. The table should no longer be listed."

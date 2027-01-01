@@ -1,7 +1,7 @@
 //! What a node with one trouble answers. It gets the same statement twice a minute, and its log of queries has each run.
 use super::{
     MINUTE,
-    http::Statement,
+    http::{ACCESS_DENIED, SYNTAX_ERROR, Statement},
     minutes::{self, Shortage},
     tables::{self, OfTables},
 };
@@ -9,13 +9,27 @@ use culprit_clickhouse_knowledge::{
     evidence::ClickHousePressureEvent,
     lost_read::IDENTIFY,
     reads::{
-        self, Activity, DeclaredRead, IDENTITY_SQL, Identity, PROCESS_POLICY_SQL, async_inserts::AsyncInserts,
-        distributed_regressions::DistributedRegressions, distribution_queue::DistributionQueue,
-        execution::RecordedExecution, execution_pressure::ExecutionPressure, failures::Failures, mutations::Mutations,
-        node_minutes::NodeMinutes, node_statements::NodeStatements, parameter, parse_utc,
-        plan_comparison::PlanComparison, query_families::QueryFamilies, replicas::Replicas,
-        replication_queue::ReplicationQueue, running_statements::RunningStatements, sending_stops::SendingStops,
-        shown::CHECK_TABLES_SQL, view_events::ViewEvents, worker_pool::WorkerPool,
+        self, Activity, Columns, DeclaredRead, IDENTITY_SQL, Identity, LogTimeline, PROCESS_POLICY_SQL, SavedRead,
+        Tables,
+        async_inserts::AsyncInserts,
+        distributed_regressions::DistributedRegressions,
+        distribution_queue::DistributionQueue,
+        execution::RecordedExecution,
+        execution_pressure::ExecutionPressure,
+        failures::Failures,
+        mutations::Mutations,
+        node_minutes::NodeMinutes,
+        node_statements::NodeStatements,
+        parameter, parse_utc,
+        plan_comparison::PlanComparison,
+        query_families::QueryFamilies,
+        replicas::Replicas,
+        replication_queue::ReplicationQueue,
+        running_statements::RunningStatements,
+        sending_stops::SendingStops,
+        shown::{CHECK_COLUMNS_SQL, CHECK_TABLES_SQL},
+        view_events::ViewEvents,
+        worker_pool::WorkerPool,
     },
 };
 use culprit_model::SharedResourceIdentity;
@@ -58,6 +72,10 @@ pub(super) enum Wrong {
     /// The whole node is short of this.
     Short(Shortage),
     Tables(OfTables),
+    /// Nothing, and this read has the rows of its example.
+    Example(&'static SavedRead),
+    /// Nothing, but the login may not see what this read needs.
+    Denied(&'static SavedRead),
 }
 
 /// A query that runs for long.
@@ -84,6 +102,11 @@ const ANSWERS: &[(&str, Answer)] = &[
     (IDENTITY_SQL, identity),
     (IDENTIFY, session),
     (CHECK_TABLES_SQL, |_| vec![json!({ "result": 1 })]),
+    (CHECK_COLUMNS_SQL, |_| vec![json!({ "result": 1 })]),
+    // Only a scan asks these three. What it says about them isn't what a trouble is about.
+    (sql::<Tables>(), |_| vec![]),
+    (sql::<Columns>(), |_| vec![]),
+    (sql::<LogTimeline>(), |_| vec![]),
     (PROCESS_POLICY_SQL, |_| vec![json!({ "explain": EVERYBODY })]),
     (sql::<Activity>(), running),
     (sql::<NodeMinutes>(), minutes::of_the_node),
@@ -100,6 +123,7 @@ const ANSWERS: &[(&str, Answer)] = &[
     (sql::<ViewEvents>(), tables::view_events),
     (sql::<DistributedRegressions>(), tables::distributed_regressions),
     (sql::<ExecutionPressure>(), slow_runs),
+    // A scan sends the same statement for its workload.
     (sql::<QueryFamilies>(), families),
     (sql::<RecordedExecution>(), execution),
     (PlanComparison::READ.statements[1], plans),
@@ -109,12 +133,33 @@ const fn sql<R: DeclaredRead>() -> &'static str {
     R::READ.statements[0]
 }
 
-/// `None` if it's no statement of a read. A node has no rows for a read that isn't named above.
-pub(super) fn answer(look: &Look) -> Option<Vec<Value>> {
-    if let Some((_, answer)) = ANSWERS.iter().find(|(sql, _)| *sql == look.asked.sql) {
-        return Some(answer(look));
+/// The rows, or the code of an error. A node has no rows for a read that isn't named above, and it doesn't understand what is
+/// no statement of a read.
+pub(super) fn answer(look: &Look) -> Result<Vec<Value>, u32> {
+    let is_about = |read: &SavedRead| read.read.sent() == look.asked.sql;
+    match look.wrong {
+        Wrong::Example(read) if is_about(read) => return Ok(example(look, read)),
+        Wrong::Denied(read) if is_about(read) => return Err(ACCESS_DENIED),
+        _ => {}
     }
-    reads::SAVED_READS.iter().any(|saved| saved.read.statements.contains(&look.asked.sql.as_str())).then(Vec::new)
+    if let Some((_, answer)) = ANSWERS.iter().find(|(sql, _)| *sql == look.asked.sql) {
+        return Ok(answer(look));
+    }
+    let is_declared = reads::SAVED_READS.iter().any(|saved| saved.read.statements.contains(&look.asked.sql.as_str()));
+    if is_declared { Ok(vec![]) } else { Err(SYNTAX_ERROR) }
+}
+
+/// As this node sends them about the database that it's asked about.
+fn example(look: &Look, read: &SavedRead) -> Vec<Value> {
+    let mut rows: Vec<Value> = serde_json::from_str(read.example).unwrap();
+    for row in &mut rows {
+        for (name, here) in [("node", NODE), ("database", look.database())] {
+            if let Some(value) = row.get_mut(name) {
+                *value = here.into();
+            }
+        }
+    }
+    rows
 }
 
 fn identity(look: &Look) -> Vec<Value> {
@@ -187,7 +232,9 @@ impl Look<'_> {
             Stage::Over => false,
         };
         let lasted = match self.wrong {
-            Wrong::Fails { .. } | Wrong::Short(_) | Wrong::Running(_) => Duration::from_millis(120),
+            Wrong::Fails { .. } | Wrong::Short(_) | Wrong::Running(_) | Wrong::Example(_) | Wrong::Denied(_) => {
+                Duration::from_millis(120)
+            }
             Wrong::Slow(_) => Duration::from_millis(1_800),
             Wrong::Busy if then.at.stage() == Stage::Lasts => Duration::from_millis(4_000),
             Wrong::Busy => Duration::from_millis(1_790),
@@ -386,4 +433,12 @@ pub(super) fn resource() -> SharedResourceIdentity {
         timezone: nothing(),
     };
     owner.node_identity()
+}
+
+/// Two reads can send the same statement. Then the node would only ever give the first answer.
+#[test]
+fn each_statement_has_one_answer() {
+    for (at, (sql, _)) in ANSWERS.iter().enumerate() {
+        assert!(ANSWERS[..at].iter().all(|(other, _)| other != sql), "a second answer to {sql}");
+    }
 }

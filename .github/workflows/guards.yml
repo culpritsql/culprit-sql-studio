@@ -63,9 +63,9 @@ jobs:
             list: changed-rules
             asks: --minutes 9 --answers
           # One change in Core takes a minute or two, and its build six. With the others, most of its rules would never get their turn.
-          - name: Changed rules of Core
+          - name: Changed rules of Core and the native collector
             list: changed-core-rules
-            asks: --package culprit-core --minutes 18
+            asks: --package culprit-core --package culprit-native-collector --minutes 18
     permissions:
       actions: read
       contents: read

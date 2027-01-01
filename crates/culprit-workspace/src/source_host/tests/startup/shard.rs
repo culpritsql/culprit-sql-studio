@@ -735,9 +735,25 @@ pub(super) async fn during_at_most<T>(
     result
 }
 
-/// For the health output, which a test can ask only when it knows the port.
+/// For the health output, which a test can ask only when it knows the port. Whoever asks the system for any port gets one
+/// above these. So nobody takes this one before the service listens there, and another test program begins somewhere else.
 pub(super) fn free_address() -> SocketAddr {
-    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap()
+    static GIVEN: AtomicUsize = AtomicUsize::new(0);
+    let first = std::process::id() as usize % 100 * 100;
+    loop {
+        let port = 20_000 + (first + GIVEN.fetch_add(1, Ordering::SeqCst)) % 10_000;
+        let address = SocketAddr::from(([127, 0, 0, 1], port.try_into().unwrap()));
+        if std::net::TcpListener::bind(address).is_ok() {
+            return address;
+        }
+    }
+}
+
+#[test]
+fn nobody_else_gets_the_port_that_a_test_keeps_for_the_service() {
+    let given: BTreeSet<_> = (0..50).map(|_| free_address().port()).collect();
+    assert_eq!(given.len(), 50);
+    assert!(given.iter().all(|port| (20_000..30_000).contains(port)), "{given:?}");
 }
 
 pub(super) async fn get(address: SocketAddr, path: &str) -> Option<String> {

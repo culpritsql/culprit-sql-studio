@@ -35,7 +35,7 @@ impl SystemRead for PartMinutes {
     };
     type Sent = ClickHousePartsMinute;
     const READ_BY: ReadBy = HEALTH;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str = r#"[
         {"node":"node","database":"demo","minute":1767322980,"table":"events","new_parts":12,"merged_parts":3,
             "inserted_rows":1200,"merge_input_parts":18},

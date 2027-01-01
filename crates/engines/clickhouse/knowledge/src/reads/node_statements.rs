@@ -54,7 +54,7 @@ impl SystemRead for NodeStatements {
     };
     type Sent = NodeStatementRow;
     const READ_BY: ReadBy = HEALTH;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str = r#"[
         {"node":"node","family":"42","by_user":"reports","application":"nightly","host":"::ffff:10.0.0.7",
             "used_database":"sales","runs":12,"threads_ms":90000,"new_parts":0,"from_us":1767322800000000,

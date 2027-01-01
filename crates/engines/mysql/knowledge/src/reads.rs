@@ -354,6 +354,16 @@ macro_rules! declare_reads {
         }
 
         impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
+            /// Whether a check looks at the rows of its read as they are.
+            pub(crate) fn is_checked(&self) -> bool {
+                let read = match self {
+                    $(Self::$fact(_) => InstanceRead::$dataset,)*
+                    $(Self::$common_fact(_) => InstanceRead::$common,)*
+                    _ => return false,
+                };
+                read.declared().checked.is_some()
+            }
+
             /// Whether a saved capture of a point read can have this row. `None` for a dataset that another read fills.
             pub(crate) fn is_kept_in<D>(
                 &self,

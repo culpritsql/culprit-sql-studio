@@ -1045,7 +1045,7 @@ async fn revision_capture() -> EvidenceCapture {
             analyzed_at: revision.analyzed_at.clone(),
             records: 1,
             checkpoint_records: 1,
-            scope_bindings: [(scope.key().unwrap(), scope.clone())].into(),
+            scope_bindings: [(scope.binding_key().unwrap(), scope.clone())].into(),
         }),
     };
     let mut checkpoint = DiagnosticCheckpointPart {

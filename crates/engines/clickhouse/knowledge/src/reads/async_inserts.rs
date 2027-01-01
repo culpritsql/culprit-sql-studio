@@ -36,7 +36,7 @@ impl SystemRead for AsyncInserts {
     };
     type Sent = ClickHouseAsyncInsert;
     const READ_BY: ReadBy = HEALTH;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str = r#"[
         {"node":"node","database":"demo","table":"events","query_id":"insert-1","flush_query_id":"flush-1",
             "status":"FlushError","queued_us":1767322900000000,"flushed_us":1767322901000000,"bytes":42},

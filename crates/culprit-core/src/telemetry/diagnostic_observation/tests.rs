@@ -11,6 +11,7 @@ use crate::telemetry::{
     SnapshotDataset, SourceObservation, StateSnapshotDescription, analyze_diagnostic_own_answer,
 };
 use crate::telemetry::{ActivityWaitFocus, ActivityWaitFocusResult, DiagnosticCheckpointPart, DiagnosticOriginalRow};
+use crate::telemetry::{DiagnosticRevision, ObservationReferences};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, digest};
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity, NativeIdentity,
@@ -1285,7 +1286,7 @@ fn export_refuses_checkpoint_and_revision_bindings_before_normalized_shape() {
         analyzed_at: revision.analyzed_at.clone(),
         records: 1,
         checkpoint_records: 1,
-        scope_bindings: [(episode_scope.key().unwrap(), episode_scope.clone())].into(),
+        scope_bindings: [(episode_scope.binding_key().unwrap(), episode_scope.clone())].into(),
     };
     let source = CollectionDescription {
         source: DIAGNOSTICS_SOURCE.into(),
@@ -1310,14 +1311,32 @@ fn export_refuses_checkpoint_and_revision_bindings_before_normalized_shape() {
     let foreign_parent = altered(foreign_parent);
     let wrong_controller =
         altered(DiagnosticCaptureDescription { controller_version: header.controller_version + 1, ..header.clone() });
+    let another_step = altered(DiagnosticCaptureDescription {
+        analyzed_at: culprit_model::UtcInstant::parse("2020-01-01T09:00:00Z").unwrap(),
+        ..header.clone()
+    });
     let missing_scope = altered(DiagnosticCaptureDescription { scope_bindings: Default::default(), ..header });
     let corrupt = DiagnosticCheckpointPart { id: String::new(), ..part.clone() };
-    let revision = TelemetryRecord::Operational(crate::Observation::sample(
-        DIAGNOSTICS_SOURCE,
-        revision.id.clone(),
-        crate::ObservationBody::DiagnosticRevision(Box::new(revision)),
-    ));
+    let recorded = |revision: DiagnosticRevision| {
+        TelemetryRecord::Operational(crate::Observation::sample(
+            DIAGNOSTICS_SOURCE,
+            revision.id.clone(),
+            crate::ObservationBody::DiagnosticRevision(Box::new(revision)),
+        ))
+    };
+    let renamed = recorded(DiagnosticRevision { id: digest(b"another revision"), ..revision.clone() });
+    let revision = recorded(revision);
     let checkpoint = TelemetryRecord::DiagnosticCheckpoint(part);
+
+    // A capture is whole only if its checkpoint and each revision belong to it.
+    let is_whole = |source: &CollectionDescription, revision: &TelemetryRecord| {
+        let references: ObservationReferences = [&checkpoint, revision].into_iter().collect();
+        references.coverage(true, Some(source)).integrity_complete
+    };
+    assert!(is_whole(&source, &revision));
+    assert!(!is_whole(&source, &renamed));
+    assert!(!is_whole(&another_step, &revision));
+
     assert!(
         checkpoint
             .clone()

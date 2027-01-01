@@ -10,7 +10,7 @@ publish.workspace = true
 doctest = false
 
 [features]
-native-test-support = ["culprit-read/test-support", "tokio/io-util", "tokio/net"]
+native-test-support = ["culprit-clickhouse-knowledge/native-test-support", "culprit-read/test-support", "tokio/io-util", "tokio/net"]
 
 [dependencies]
 culprit-clickhouse-knowledge = { path = "../knowledge" }
@@ -30,5 +30,6 @@ ureq.workspace = true
 libc = "0.2"
 
 [dev-dependencies]
+culprit-clickhouse-knowledge = { path = "../knowledge", features = ["native-test-support"] }
 culprit-read = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["io-util", "net", "test-util"] }

@@ -66,7 +66,7 @@ pub fn shared_investigation_evidence() -> (CollectionDescription, Vec<TelemetryR
             analyzed_at: culprit_model::UtcInstant::parse(at).unwrap(),
             records: 1,
             checkpoint_records: 1,
-            scope_bindings: [(revision.episode.scope.key().unwrap(), revision.episode.scope.clone())].into(),
+            scope_bindings: [(revision.episode.scope.binding_key().unwrap(), revision.episode.scope.clone())].into(),
             refusals: Default::default(),
         }),
     };

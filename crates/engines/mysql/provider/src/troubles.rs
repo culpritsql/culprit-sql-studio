@@ -7,6 +7,7 @@ use crate::{
 use culprit_model::{SharedResourceIdentity, products::ProductDescriptor};
 use culprit_mysql_knowledge::{
     instance,
+    probe::probe_sql,
     reads::{
         Recording,
         session::Rec,
@@ -15,14 +16,14 @@ use culprit_mysql_knowledge::{
 };
 use culprit_mysql_portable::{MARIADB_PRODUCT, PRIMARY_PRODUCT};
 use culprit_protocol::CollectionSubject;
-use culprit_read::scripted_trouble::{self, Clock, Dialled, Running, Trouble, UnknownStatements};
+use culprit_read::scripted_trouble::{self, Clock, Dialled, Has, Running, ServerTime, Trouble, UnknownStatements};
 use std::{
     collections::BTreeMap,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU32, Ordering},
     },
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 use tokio::{net::TcpListener, task::JoinHandle};
 
@@ -43,6 +44,7 @@ const ONE_OF_SEVEN_HOURS: [Duration; 3] =
 /// when the collector starts.
 const UP_BEFORE: u64 = 4 * 3_600;
 const SYNTAX_ERROR: u16 = 1064;
+const ACCESS_DENIED: u16 = 1142;
 
 pub fn troubles() -> Vec<Trouble> {
     let of_the_statements = [PRIMARY_PRODUCT, MARIADB_PRODUCT].iter().flat_map(of_the_statements);
@@ -268,8 +270,22 @@ fn trouble(kind: &'static str, shown_by: &'static str, product: &ProductDescript
     }
 }
 
+/// The server of a recording, and itself as a collector names it. `has` says what it has for the read of the recording.
+pub async fn without_trouble(recording: Recording, has: Has) -> (Running, CollectionSubject) {
+    let subject = CollectionSubject::Shared { resource: resource(&recording.server) };
+    let now = ServerTime::from(SystemTime::now());
+    let clock = Arc::new(move || scripted_trouble::Moment { now, lasts_from: now, over_from: now + HOUR });
+    let recording = if has == Has::NoRow { recording.without_rows() } else { recording };
+    (listen(recording, Some(has), clock).await, subject)
+}
+
 /// A server that answers what the recording says, and everything else as the scripted [`Server`] does.
 pub async fn start(recording: Recording, clock: Clock) -> Running {
+    listen(recording, None, clock).await
+}
+
+/// A server without trouble also answers a scan, which finds nothing but what the recording `has`.
+async fn listen(recording: Recording, has: Option<Has>, clock: Clock) -> Running {
     let version = recording.server.version;
     let unknown = UnknownStatements::default();
     let (refused, answered) = (unknown.clone(), Answered::default());
@@ -281,7 +297,8 @@ pub async fn start(recording: Recording, clock: Clock) -> Running {
         while let Ok((socket, _)) = listener.accept().await {
             let id = last_session.fetch_add(1, Ordering::Relaxed) + 1;
             let (clock, unknown, answered) = (Arc::clone(&clock), refused.clone(), answers.clone());
-            let session = Session { id, recording: recording.clone(), clock, unknown, answered, statements: 0 };
+            let recording = recording.clone();
+            let session = Session { id, recording, has, clock, unknown, answered, statements: 0 };
             // An answer of several packets would wait for the client between them.
             socket.set_nodelay(true).unwrap();
             tokio::spawn(async move {
@@ -316,6 +333,7 @@ impl Drop for Scripted {
 struct Session {
     id: u32,
     recording: Recording,
+    has: Option<Has>,
     clock: Clock,
     unknown: UnknownStatements,
     answered: Answered,
@@ -337,6 +355,18 @@ impl Session {
             millisecond: now.timestamp_subsec_millis().into(),
         }
     }
+
+    /// What a scan asks first.
+    fn about_it(&self) -> Rec {
+        Rec::from_values(vec![
+            ("database_name", "shop".into()),
+            ("names_case", 0_u64.into()),
+            ("version", self.recording.server.version.into()),
+            ("now", (self.clock)().now.format("%Y-%m-%dT%H:%M:%SZ").to_string().into()),
+            ("user_name", "culprit@%".into()),
+            ("ps", 1_u64.into()),
+        ])
+    }
 }
 
 impl scripted_wire::Session for Session {
@@ -351,9 +381,17 @@ impl scripted_wire::Session for Session {
             return wire.ok().await;
         }
         self.statements += 1;
-        let Some(rows) = self.recording.answer(sql, self.now()) else {
-            self.unknown.note(sql);
-            return wire.error(SYNTAX_ERROR).await;
+        if self.has == Some(Has::NoRight) && self.recording.is_of_its_read(sql) {
+            return wire.error(ACCESS_DENIED).await;
+        }
+        let rows = match (self.recording.answer(sql, self.now()), self.has) {
+            (Some(rows), _) => rows,
+            (None, Some(_)) if sql == probe_sql() => vec![self.about_it()],
+            (None, Some(_)) => vec![],
+            (None, None) => {
+                self.unknown.note(sql);
+                return wire.error(SYNTAX_ERROR).await;
+            }
         };
         let same = rows.iter().map(|row| row.with_fields(&[])).collect();
         self.answered.lock().unwrap().insert(sql.to_owned(), same);

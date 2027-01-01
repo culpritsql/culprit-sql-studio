@@ -34,7 +34,7 @@ impl SystemRead for Mutations {
     };
     type Sent = ClickHouseMutation;
     const READ_BY: ReadBy = HEALTH;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test-support"))]
     const EXAMPLE: &'static str = r#"[
         {"node":"node","database":"demo","table":"events","mutation_id":"mutation_7.txt","created_seconds":1767320000,
             "parts_to_do":3,"latest_failed_part":"value of a customer_1_1_0","last_failure_seconds":1767323000},

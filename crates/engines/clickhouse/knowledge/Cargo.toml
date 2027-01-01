@@ -9,6 +9,10 @@ publish.workspace = true
 [lib]
 doctest = false
 
+[features]
+# Lets the tests of other packages play the example of each read.
+native-test-support = []
+
 [dependencies]
 culprit-check-kit.workspace = true
 culprit-model = { path = "../../../culprit-model", default-features = false, features = ["native-profile"] }
