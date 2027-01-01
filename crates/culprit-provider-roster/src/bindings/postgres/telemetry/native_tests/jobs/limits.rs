@@ -4,8 +4,9 @@ use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::error_detail::CollectionStop;
 use culprit_postgres_knowledge::timescale::jobs::evidence::{
-    MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS, MAX_TIMESCALE_JOB_OBSERVATIONS, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
-    TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
+    MAX_JOB_STATE_ROWS, MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS, MAX_TIMESCALE_JOB_OBSERVATIONS,
+    TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
+    TimescaleReportedJobState,
 };
 use culprit_postgres_provider::{PostgresProvider, native_test_support::inspection::held_connector};
 use culprit_protocol::{SourceShutdown, TelemetryStream};
@@ -81,6 +82,52 @@ async fn views_with_an_objective_stay_in_a_list_that_has_no_room_for_all() {
         }
     }
     admin.batch_execute("DROP SCHEMA zz_many CASCADE").await.unwrap();
+}
+
+/// By number these two jobs are the last ones. One has been paused, and the other one runs for a long time.
+#[tokio::test]
+#[ignore = "requires nonce-owned Timescale jobs fixture; see dev/timescale/jobs.md"]
+async fn paused_and_running_jobs_stay_in_a_list_that_has_no_room_for_all() {
+    let fixture = Fixture::open().await;
+    let provider = PostgresProvider::new(&fixture.admin).unwrap();
+    let admin = held_connector(&provider).connect_unconfigured().await.unwrap().into_fixture_client();
+    let setup = format!(
+        "CREATE SCHEMA zz_jobs;
+         CREATE PROCEDURE zz_jobs.sleeps(job_id integer, config jsonb) LANGUAGE plpgsql
+             AS $$ BEGIN PERFORM pg_catalog.pg_sleep(60); END $$;
+         SELECT public.add_job('zz_jobs.sleeps', '1 day', initial_start => '2100-01-01')
+             FROM pg_catalog.generate_series(0, {MAX_JOB_STATE_ROWS})"
+    );
+    admin.batch_execute(&setup).await.unwrap();
+    let mut added = vec![];
+    for scheduled in [false, true] {
+        let sql = format!("SELECT public.add_job('zz_jobs.sleeps', '1 day', scheduled => {scheduled})::text");
+        added.push(admin.query_one(&sql, &[]).await.unwrap().get::<_, String>(0));
+    }
+    let [paused, running] = added.as_slice() else { panic!("{added:?}") };
+    let runs = format!(
+        "SELECT count(*) FROM timescaledb_information.job_stats WHERE job_id={running} AND job_status='Running'"
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        while admin.query_one(&runs, &[]).await.unwrap().get::<_, i64>(0) == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the scheduler starts the job");
+    // With fewer rows in all, each of the three lists has fewer places.
+    let mut selected = request();
+    selected.budget.max_snapshot_rows = MAX_TIMESCALE_JOB_OBSERVATIONS as u32;
+    let captured = capture(&fixture.admin, selected).await;
+    let cleanup = "SELECT public.delete_job(job_id) FROM timescaledb_information.jobs WHERE proc_schema='zz_jobs'";
+    admin.batch_execute(cleanup).await.unwrap();
+    admin.batch_execute("DROP SCHEMA zz_jobs CASCADE").await.unwrap();
+    let read = &captured.snapshot;
+    let shown = coverage(read, TIMESCALE_JOBS_SOURCE);
+    assert_eq!((shown.records, &shown.stopped), (MAX_JOB_STATE_ROWS, &Some(CollectionStop::RowLimit)));
+    assert!(!state(read, paused).scheduled);
+    let statistics = state(read, running).statistics.as_ref().unwrap();
+    assert_eq!(statistics.reported_job_state, Some(TimescaleReportedJobState::Running));
 }
 
 #[tokio::test]
