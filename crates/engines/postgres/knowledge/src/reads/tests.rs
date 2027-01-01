@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     backend_activity,
     catalog_scan::TABLE_NUMBERS,
-    family::{self, rights, scripted::Answers},
+    family::{self, rights, scripted::Answers, server_log::connection::log_server::LogServer},
     fixtures::{
         job_rows,
         scripted::{AT, member, row},
@@ -111,6 +111,20 @@ impl Host {
         (1..=there_are).map(table).collect()
     }
 
+    /// The first state writes the log as CSV. In the second, the login may read every file and needs no function of ours.
+    fn log(&self) -> LogServer {
+        const CSV: &str = "2026-11-14 12:00:00.000 UTC,\"app\",\"shop\",539,\"client.invalid:54320\",6915c000.21b,7,\"SELECT\",\
+                           2026-11-14 11:30:00 UTC,4/42,838,ERROR,53200,\"out of memory\",,,,,,\"SELECT 1\",,,\"shop\",\
+                           \"client backend\",,0\n";
+        LogServer {
+            destinations: if self.first { "stderr, csvlog" } else { "stderr, jsonlog" },
+            reads_files: self.second,
+            has_function: !self.second,
+            reads_log: !self.second,
+            ..LogServer::with(&[("postgresql.json", &server_log::recorded_log()), ("postgresql.csv", CSV)])
+        }
+    }
+
     /// The second state has one statement more than a read lists.
     fn survey(&self) -> Row {
         let statements = (culprit_check_kit::statement_changes::MAX_LISTED + u32::from(self.second)).to_string();
@@ -214,6 +228,9 @@ impl Session {
         }
         if let Some(rows) = self.page.rows(sql) {
             return rows.to_vec();
+        }
+        if let Some(rows) = self.host.log().rows(sql).unwrap() {
+            return rows;
         }
         let version = self.host.version;
         let is = |known: String| shape(&known) == shape(sql);
@@ -353,6 +370,7 @@ async fn run(read: Read, session: &mut Session, host: Host) -> Result<()> {
         Read::Jobs => {
             jobs::capture_with_objectives(session, HOST, PORT, &budget, &Default::default(), None, None).await.map(drop)
         }
+        Read::NativeFailures => server_log::capture(session, (HOST, PORT), &budget, None, None).await.map(drop),
         Read::Blocking => {
             let selection = locks::BlockingSelection {
                 origin: seen.origin(),
@@ -525,6 +543,7 @@ fn each_capture_keeps_its_queries_and_its_deadline() {
             Read::MaintenanceProgress | Read::Jobs => 11,
             Read::TransactionMetadata => 12,
             Read::SubscriptionWriters => 8,
+            Read::NativeFailures => 23,
             Read::Blocking => 27,
             Read::Page(PageRead::Cleanup) => {
                 // One row says what the read covers.
@@ -604,7 +623,7 @@ fn a_dataset_of_a_database_or_of_a_server_has_its_own_read() {
         (Operational, Some(Read::Page(PageRead::Operational)), Some(Read::Page(PageRead::InstanceOperational))),
         (Tables, Some(Read::Page(PageRead::Tables)), None),
         (Jobs, Some(Read::Jobs), None),
-        (NativeFailures, None, None),
+        (NativeFailures, None, Some(Read::NativeFailures)),
     ] {
         assert_eq!((filled(dataset, false), filled(dataset, true)), (of_a_database, of_a_server), "{dataset:?}");
     }

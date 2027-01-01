@@ -120,7 +120,7 @@ fn question(read: Read, seen: Option<&Seen>) -> CollectionRequest {
 
 /// Whether the read is about something that an earlier answer of this server showed.
 fn follows_an_answer(read: Read) -> bool {
-    !matches!(read, Read::Activity | Read::Jobs | Read::Page(_))
+    !matches!(read, Read::Activity | Read::Jobs | Read::NativeFailures | Read::Page(_))
 }
 
 /// A read of a server with these answers, which asks it nothing else. An approved read goes the way of the collector.

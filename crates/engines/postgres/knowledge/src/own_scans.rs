@@ -180,7 +180,6 @@ where
                 ScanUse::NotCollected
             }
             // The server's log, which a file brings.
-            SavedSource::Snapshot(NativeFailures) => ScanUse::EvidenceOnly(EvidenceUse::Incidents),
             SavedSource::Snapshot(dataset) => of_the_table(Fills::Dataset(dataset)),
         }
     }

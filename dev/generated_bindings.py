@@ -432,7 +432,6 @@ def binding_owners():
             PostgresPrerequisite PostgresAnswer TransactionMetadataContinuation
             SubscriptionWritersAnswer
             FreezeAge PostgresIndexBuildWait PostgresIndexWaitPhase
-            PostgresLogDeadlock PostgresLogDeadlockProcess PostgresLogDeadlockResource
             PostgresReplicationGauge PostgresRecoveryConflictKind PostgresReplicationError
             RecoveryConflictChange RecoveryConflictDeltaGap
         """.split()),

@@ -7,6 +7,7 @@
 //! https://www.postgresql.org/docs/18/view-pg-sequences.html
 use super::catalog;
 use culprit_pgwire::scripted_server::Reply;
+use culprit_postgres_knowledge::family::server_log::connection::log_server::LogServer;
 use culprit_read::scripted_trouble::{Moment, ServerTime};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, time::Duration};
@@ -88,10 +89,24 @@ pub(super) struct Database {
     /// The one of them that has too many subtransactions.
     overflowed: Option<u32>,
     pub(super) jobs: Option<super::jobs::Jobs>,
+    /// What the server has written into the file of its log.
+    pub(super) log: String,
 }
 
 pub(super) fn some(value: impl ToString) -> Option<String> {
     Some(value.to_string())
+}
+
+/// The first entry of each log.
+fn says_that_it_is_ready(at: Moment) -> String {
+    let time = (at.lasts_from - Duration::from_secs(40 * 86_400)).format("%Y-%m-%d %H:%M:%S%.3f UTC").to_string();
+    let message = "database system is ready to accept connections";
+    let rest = json!({
+        "pid": 1, "session_id": "6870c1a0.1", "line_num": 6, "session_start": time, "error_severity": "LOG",
+        "state_code": "00000", "message": message, "backend_type": "postmaster", "query_id": 0,
+    });
+    // The server writes the time first.
+    format!("{{\"timestamp\":\"{time}\",{}\n", &rest.to_string()[1..])
 }
 
 /// The number that this server got when it was created.
@@ -176,6 +191,7 @@ impl Database {
             calls: 91_204,
             overflowed: None,
             jobs: None,
+            log: says_that_it_is_ready(at),
         }
     }
 
@@ -367,6 +383,9 @@ impl Database {
     /// The answer to one statement, which can name what it asks about. Each is known by a part that no other has.
     pub(super) fn answers(&self, sql: &str, asked_about: &[String]) -> Option<Reply> {
         let has = |part| sql.contains(part);
+        if let Some(of_the_log) = LogServer::with(&[("postgresql.json", &self.log)]).answer(sql).unwrap() {
+            return Some(rows_or(&["name", "size", "files", "beginning"], of_the_log));
+        }
         let reply = if has(super::SETS_UP_A_SESSION) {
             Reply::Empty
         } else if has("pg_stat_get_activity(pg_catalog.pg_backend_pid())") {
