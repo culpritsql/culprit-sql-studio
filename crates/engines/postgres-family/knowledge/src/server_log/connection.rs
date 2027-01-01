@@ -332,15 +332,20 @@ async fn listed(reader: &mut (impl QueryRead + ?Sized), access: Access) -> Resul
     let answers = query(reader, &access.files_sql()).await?;
     let all = answers.first().map(|answer| answer.unsigned_text("files")).transpose()?.flatten();
     let has_more = all.is_some_and(|all| all.parse::<u64>().is_ok_and(|all| all > answers.len() as u64));
-    let mut files = Vec::with_capacity(answers.len());
+    let (mut files, mut has_bytes) = (Vec::with_capacity(answers.len()), false);
     for answer in &answers {
         // The server can have begun a file without an entry in it yet.
         let beginning = bytes_of(answer, "beginning")?;
+        has_bytes |= !beginning.is_empty();
         let Some(began) = access.format.began(&beginning).map(str::to_owned) else { continue };
         let name = answer.text("name").ok_or_else(invalid)?;
         // The server shows no number of the file. A name that it uses again begins at another time.
         let file_id = digest(&json(&("server-log-file-v1", &name, &began))?);
         files.push(ListedFile { file: LogFile { began, name, file_id }, size: size_of(answer)? });
+    }
+    // The server says itself that it writes this log. So nothing is wrong, and only the first entry hasn't come yet.
+    if !has_bytes {
+        return Err(CollectionStop::SourceNotReady.error());
     }
     files.sort_unstable_by(|one, other| one.file.cmp(&other.file));
     Ok((files, has_more))

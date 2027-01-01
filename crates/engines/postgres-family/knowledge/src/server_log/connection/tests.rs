@@ -315,6 +315,20 @@ async fn nobody_reads_an_older_file_again_while_the_one_that_somebody_emptied_ha
     assert_eq!((minutes(&read), read.left_out.lost), (vec!["05".to_owned()], true));
 }
 
+/// Somebody has just switched the log for programs on. That's no fault, and the next read has the entry. A file with something
+/// else in it is one.
+#[tokio::test]
+async fn a_log_without_an_entry_yet_is_waited_for_and_one_that_nobody_can_read_is_a_fault() {
+    for files in [&[][..], &[("a.json", "")], &[("a.json", ""), ("b.json", "")]] {
+        let (kept, mut server) = (Kept::default(), Server::with(files));
+        assert_eq!(kept.stops(&mut server).await, CollectionStop::SourceNotReady, "{files:?}");
+        server.append("b.json", &entry(1, "53200"));
+        assert_eq!(minutes(&kept.read(&mut server).await.unwrap()), ["01"], "{files:?}");
+    }
+    let mut server = Server::with(&[("a.json", "something else\n"), ("b.json", "")]);
+    assert_eq!(Kept::default().stops(&mut server).await, CollectionStop::SourceUnavailable);
+}
+
 #[tokio::test]
 async fn an_entry_longer_than_a_read_hides_nothing_behind_it() {
     let (kept, mut server) = (Kept::default(), Server::with(&[("a.json", &entry(1, "53200"))]));

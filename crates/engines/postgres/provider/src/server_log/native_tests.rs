@@ -423,6 +423,11 @@ async fn a_log_that_grows_faster_than_a_read_goes_on_at_its_newest_entries() {
 async fn grows_faster_than_a_read(admin: &Client, format: &str) {
     let file = rotate(admin, format).await.replace("log/", "");
     let collector = Collector::new();
+    // As if somebody had just switched this log on. Only an entry of the server itself can come in between.
+    let (_, ending) = file.rsplit_once('.').unwrap();
+    shell(admin, &format!("for file in log/*.{ending}; do : > $file; done")).await;
+    let stopped = collector.read().await.err().map(|error| CollectionStop::from_error(&error));
+    assert!(matches!(stopped, None | Some(CollectionStop::SourceNotReady)), "{stopped:?}");
     fails_with(admin, "53200").await;
     collector.reads_until("53200").await;
     // More than 16 MiB, which is more than a read makes up for. Each message has lines that look like a failure in the log.
