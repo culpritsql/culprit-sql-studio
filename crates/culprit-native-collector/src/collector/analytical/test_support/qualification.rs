@@ -174,6 +174,7 @@ impl NativeQualificationSource for QualificationFixture {
     fn source_factory<'a>(
         &'a self,
         _: &'a CaptureIdentity,
+        _: std::sync::Arc<dyn culprit_protocol::followed_log::LogPositions>,
     ) -> Box<dyn SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> + 'a> {
         Box::new(self.clone())
     }
