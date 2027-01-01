@@ -1,7 +1,7 @@
 //! A file observation supplies the scan budget, database size, settings and WAL decision together.
 use super::{ScanSession, journal_mode_unknown, pragma, pragmas_partial};
 use crate::{
-    file::{DBSTAT_PROBE, FilePragma, JournalMode, PragmaValue, SqliteFileHealth, full_file_budget_ms},
+    file::{DBSTAT_PROBE, FilePragma, JournalMode, PragmaValue, SqliteFileHealth, full_file_budget_ms, full_read_ms},
     reads::{SETTINGS_SOURCE, WAL_SOURCE},
     session::Session,
 };
@@ -45,8 +45,17 @@ impl FilePragmas {
     }
 
     fn budget(&self, dbstat: bool) -> Result<u32, Message> {
-        // An unknown journal mode gets the stricter rollback budget without claiming that mode was observed.
-        full_file_budget_ms(dbstat, self.database_bytes(), self.journal_mode.unwrap_or(JournalMode::Delete))
+        full_file_budget_ms(dbstat, self.database_bytes(), self.strictest_mode())
+    }
+
+    /// The same time, for reads that can need less of the file, so its size doesn't matter.
+    pub(super) fn full_read_ms(&self) -> u32 {
+        full_read_ms(self.strictest_mode())
+    }
+
+    /// An unknown journal mode gets the stricter rollback budget without claiming that mode was observed.
+    fn strictest_mode(&self) -> JournalMode {
+        self.journal_mode.unwrap_or(JournalMode::Delete)
     }
 
     pub(super) fn project(

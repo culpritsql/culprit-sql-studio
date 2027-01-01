@@ -1,5 +1,5 @@
 //! Native replication gauges and their original measurement bindings.
-use crate::{capture_dataset::MysqlCaptureDataset, resource_discovery::InstanceRead};
+use crate::{capture_dataset::MysqlCaptureDataset, reads::InstanceRead};
 use culprit_check_kit::{
     incident_limit::IncidentLimit,
     replication::{ChannelMeasurement, OwnGauge},
@@ -7,11 +7,10 @@ use culprit_check_kit::{
 use culprit_model::Counter;
 use culprit_model::native_counters::{CounterNature, CounterUnit, NativeCounterSet};
 use culprit_model::{EngineId, MeasurementScope, NativeIdentity, SourceContinuity, StateSourceCoverage, i18n::Message};
-use culprit_protocol::DatasetFields;
 use culprit_protocol::replication_pressure::{ReplicationGaugeSample, ReplicationMeasurement};
 use culprit_protocol::{
-    CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, SourcePartition,
-    StateSnapshotDescription,
+    CollectionTarget, DatasetFields, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, SourcePartition,
+    StateSnapshotDescription, declared_reads::ReadRow,
 };
 
 use crate::{

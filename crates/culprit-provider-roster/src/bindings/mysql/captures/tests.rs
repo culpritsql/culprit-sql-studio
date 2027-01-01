@@ -1,9 +1,9 @@
 use super::{bind_mysql_activity_point, bind_mysql_frozen};
 use culprit_core::telemetry::{CollectionRequest, CollectionSelection, SourceObservation};
-use culprit_model::{SharedResourceIdentity, SourceState, StateSourceCoverage};
+use culprit_model::{SharedResourceIdentity, SourceState, StateSourceCoverage, coverage::SourcePart};
 use culprit_mysql_knowledge::{
-    frozen_capture::FrozenCapture, native_failures::error_log::MysqlErrorLogSnapshot, reads::sources,
-    resource_discovery::InstanceRead, session_memory::SessionMemorySnapshot,
+    frozen_capture::{FrozenCapture, InstanceCapture},
+    reads::{Flavor, FrozenRows, InstanceRead, RowsFrame, sources},
 };
 use culprit_protocol::{CollectionStop, CollectionSubject};
 
@@ -36,79 +36,60 @@ fn assert_partial_empty(capture: FrozenCapture, read: InstanceRead) -> StateSour
     source
 }
 
-#[test]
-fn the_empty_error_log_cannot_be_relabelled_from_another_native_source() {
-    let snapshot = MysqlErrorLogSnapshot {
-        source: sources::NATIVE_FAILURES.name.into(),
+/// A read of this server that found nothing before its limit ended it.
+fn empty<Row>(source: &str) -> RowsFrame<Row> {
+    let owner = InstanceCapture {
+        member: instance(),
+        process_epoch: "observed-process".into(),
         observed_from: "2020-01-01T00:00:00Z".into(),
         observed_until: "2020-01-01T00:00:01Z".into(),
-        resource: Some(instance()),
-        observations: vec![],
     };
-    let capture = |snapshot| FrozenCapture::ErrorLog {
-        snapshot,
-        process_epoch: "observed-process".into(),
-        complete_scope: false,
-    };
-    let read = InstanceRead::NativeFailures;
-    let cut = assert_partial_empty(capture(snapshot.clone()), read);
+    let coverage = StateSourceCoverage::collected(source.into(), 0).with_part(Some(SourcePart::FirstRows { of: None }));
+    RowsFrame { owner, coverage, rows: vec![] }
+}
+
+/// What the host keeps of a read that found nothing, and everything that it refuses instead.
+fn only_the_server_that_answered_owns<Row>(
+    read: InstanceRead,
+    [source, another]: [&str; 2],
+    capture: fn(RowsFrame<Row>) -> FrozenRows,
+) {
+    let capture = |frame| FrozenCapture::Rows(Box::new(capture(frame)));
+    let refused = |frame, request: &CollectionRequest| bind_mysql_frozen(capture(frame), request).is_err();
+    let cut = assert_partial_empty(capture(empty(source)), read);
     assert_eq!(cut.stopped, Some(CollectionStop::RowLimit), "whoever reads the list has to know that it goes on");
-    let mut conflicting = snapshot.clone();
-    conflicting.source = sources::SESSION_MEMORY.name.into();
-    assert!(conflicting.is_valid());
-    assert!(bind_mysql_frozen(capture(conflicting), &request(read)).is_err());
+    assert!(refused(empty(another), &request(read)), "another read's source");
 
-    let mut maria = snapshot.clone();
-    let member = culprit_mysql_knowledge::instance::resource(
-        culprit_mysql_knowledge::reads::Flavor::Mariadb,
-        "q83hHHfky00d9QAi5bwmy+JVlfE=",
-    )
-    .unwrap();
-    maria.resource = Some(member.clone());
+    let mut claimed = empty(source);
+    claimed.coverage = StateSourceCoverage::observed(source.into(), 1, true);
+    assert!(refused(claimed, &request(read)), "a row that isn't there");
+
+    let member = |product, id| culprit_mysql_knowledge::instance::resource(product, id).unwrap();
+    let mut foreign = empty(source);
+    foreign.owner.member = member(Flavor::Mysql, "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee");
+    assert!(refused(foreign, &request(read)), "another server than the request names");
+
+    let mut maria = empty(source);
+    maria.owner.member = member(Flavor::Mariadb, "q83hHHfky00d9QAi5bwmy+JVlfE=");
     let mut unsupported = request(read);
-    unsupported.subject = CollectionSubject::Shared { resource: member };
-    assert!(bind_mysql_frozen(capture(maria), &unsupported).is_err());
+    unsupported.subject = CollectionSubject::Shared { resource: maria.owner.member.clone() };
+    assert!(refused(maria, &unsupported), "a product without such rows");
 
-    let mut reversed = snapshot;
-    std::mem::swap(&mut reversed.observed_from, &mut reversed.observed_until);
-    assert!(bind_mysql_frozen(capture(reversed), &request(read)).is_err());
+    let mut reversed = empty(source);
+    std::mem::swap(&mut reversed.owner.observed_from, &mut reversed.owner.observed_until);
+    assert!(refused(reversed, &request(read)), "a read that ended before it began");
 }
 
 #[test]
-fn empty_session_memory_keeps_its_source_owner_and_partial_coverage() {
-    let snapshot = SessionMemorySnapshot {
-        source: sources::SESSION_MEMORY.name.into(),
-        observed_from: "2020-01-01T00:00:00Z".into(),
-        observed_until: "2020-01-01T00:00:01Z".into(),
-        resource: instance(),
-        observations: vec![],
-    };
-    let coverage = StateSourceCoverage::observed(snapshot.source.clone(), 0, false);
-    let capture = |snapshot, coverage| FrozenCapture::SessionMemory { snapshot, coverage };
-    let read = InstanceRead::SessionMemory;
-    assert_partial_empty(capture(snapshot.clone(), coverage.clone()), read);
-    let mut conflicting = snapshot.clone();
-    conflicting.source = sources::NATIVE_FAILURES.name.into();
-    assert!(conflicting.is_valid());
-    assert!(bind_mysql_frozen(capture(conflicting, coverage.clone()), &request(read)).is_err());
-
-    let claimed = StateSourceCoverage::observed(snapshot.source.clone(), 1, true);
-    assert!(bind_mysql_frozen(capture(snapshot.clone(), claimed), &request(read)).is_err());
-    let mut foreign = snapshot;
-    foreign.resource = culprit_mysql_knowledge::instance::resource(
-        culprit_mysql_knowledge::reads::Flavor::Mysql,
-        "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee",
-    )
-    .unwrap();
-    assert!(bind_mysql_frozen(capture(foreign, coverage), &request(read)).is_err());
+fn an_empty_answer_keeps_its_source_its_server_and_its_time() {
+    let [log, memory] = [sources::NATIVE_FAILURES.name, sources::SESSION_MEMORY.name];
+    only_the_server_that_answered_owns(InstanceRead::NativeFailures, [log, memory], FrozenRows::NativeFailures);
+    only_the_server_that_answered_owns(InstanceRead::SessionMemory, [memory, log], FrozenRows::SessionMemory);
 }
 
 #[test]
 fn thread_pool_admission_preserves_a_cut_list_and_refuses_groups_that_the_read_never_lists() {
-    use culprit_mysql_knowledge::{
-        frozen_capture::InstanceCapture,
-        thread_pool::{MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup},
-    };
+    use culprit_mysql_knowledge::thread_pool::{MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup};
     let member = culprit_mysql_knowledge::instance::resource(
         culprit_mysql_knowledge::reads::Flavor::Mariadb,
         "q83hHHfky00d9QAi5bwmy+JVlfE=",

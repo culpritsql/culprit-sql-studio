@@ -24,6 +24,7 @@ use culprit_mysql_knowledge::request_work::{
     MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlStageEvent, MysqlStageObservation,
     MysqlStageUnavailable,
 };
+use culprit_protocol::declared_reads::ReadRow;
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, CollectionBudget, CollectionSubject,
     DiagnosticEvidenceRef, SourcePartition,

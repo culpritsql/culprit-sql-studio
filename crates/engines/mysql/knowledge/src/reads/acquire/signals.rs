@@ -107,7 +107,7 @@ pub async fn collect(
     if let Ok(reading) = &mut replicas
         && let Some(error) = reading.error.take()
     {
-        let error = if error.code == culprit_model::ErrorCode::PermissionDenied && error.detail.is_none() {
+        let error = if error.is_about_a_right() {
             let message = needs_replica_privilege(&error.message, mariadb, &probe.version);
             error.with_message(message)
         } else {

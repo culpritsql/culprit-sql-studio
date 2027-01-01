@@ -13,7 +13,7 @@ pub(super) fn source<Q: DatabaseQuery>(
     query: Q,
     requested: &CollectionBudget,
 ) -> FrozenReader {
-    let budget = Q::budget(requested);
+    let budget = (Q::RECIPE.limit)(requested);
     Box::new(Reader {
         io: ReadSession::new(connector.clone(), budget.clone(), Scope::Server),
         connector,

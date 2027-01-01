@@ -25,7 +25,9 @@ type Fact = MysqlFact<(), (), ()>;
 
 #[test]
 fn an_allocation_belongs_to_a_plain_read_of_the_sessions_memory() {
-    let point = observation("native-thread-1");
+    const SERVER: &str = "b4571c74-3001-4000-8000-000000000001";
+    let mut point = observation("native-thread-1");
+    point.identity.qualifiers.insert("server_uuid".into(), SERVER.into());
     let row = SavedRow {
         source: ObservedSourceId::new(point.source.clone()),
         key: point.key().unwrap(),
@@ -33,12 +35,7 @@ fn an_allocation_belongs_to_a_plain_read_of_the_sessions_memory() {
         identity: None,
     };
     let read = SavedRead {
-        target: CollectionTarget::Shared(SharedResourceIdentity {
-            engine: crate::ID,
-            kind: SharedResourceKind::Instance,
-            namespace: NativeIdentity::new("server-uuid"),
-            native: NativeIdentity::new("native-server"),
-        }),
+        target: CollectionTarget::Shared(crate::instance::resource(Flavor::Mysql, SERVER).unwrap()),
         partition: SourcePartition::Target,
         source: point.source.clone(),
         snapshot: StateSnapshotDescription {

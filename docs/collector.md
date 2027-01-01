@@ -1533,22 +1533,22 @@ work is at least the difference.
 
 | Read | MySQL 8.0 | MySQL 8.4 | MySQL 9.7 | MariaDB 10.6 from 10.6.19 | MariaDB 10.11 from 10.11.9 | MariaDB 11.4 from 11.4.3 | MariaDB 11.8 | MariaDB 12.3 |
 |---|---|---|---|---|---|---|---|---|
+| `mysql.native-failures` | from 8.0.22 | yes | yes | no | no | no | no | no |
+| `mysql.group-replication` | yes | yes | yes | no | no | no | no | no |
+| `mariadb.galera` | no | no | no | yes | yes | yes | yes | yes |
+| `mariadb.thread-pool` | no | no | no | yes | yes | yes | yes | yes |
+| `mysql.group-member-log` | from 8.0.22 | yes | yes | no | no | no | no | no |
+| `mysql.replica-writers` | yes | yes | yes | yes | yes | yes | yes | yes |
+| `mysql.conflict-losers` | yes | yes | yes | yes | yes | yes | yes | yes |
 | `mysql.activity` | yes | yes | yes | yes | yes | yes | yes | yes |
 | `mysql.blocking` | yes | yes | yes | yes | yes | yes | yes | yes |
 | `mysql.metadata-lock-context` | yes | yes | yes | yes | yes | yes | yes | yes |
 | `mysql.deadlock-history` | yes | yes | yes | yes | yes | yes | yes | yes |
-| `mysql.statement-counters` | yes | yes | yes | yes | yes | yes | yes | yes |
+| `mysql.current-request-work` | yes | yes | yes | yes | yes | yes | yes | yes |
 | `mysql.operational` | yes | yes | yes | yes | yes | yes | yes | yes |
 | `mysql.replication` | yes | yes | yes | yes | yes | yes | yes | yes |
 | `mysql.settings` | yes | yes | yes | yes | yes | yes | yes | yes |
-| `mysql.native-failures` | from 8.0.22 | yes | yes | no | no | no | no | no |
-| `mysql.group-replication` | yes | yes | yes | no | no | no | no | no |
-| `mysql.group-member-log` | from 8.0.22 | yes | yes | no | no | no | no | no |
-| `mysql.conflict-losers` | yes | yes | yes | yes | yes | yes | yes | yes |
-| `mysql.replica-writers` | yes | yes | yes | yes | yes | yes | yes | yes |
-| `mariadb.galera` | no | no | no | yes | yes | yes | yes | yes |
-| `mariadb.thread-pool` | no | no | no | yes | yes | yes | yes | yes |
-| `mysql.current-request-work` | yes | yes | yes | yes | yes | yes | yes | yes |
+| `mysql.statement-counters` | yes | yes | yes | yes | yes | yes | yes | yes |
 | `mysql.tables` | yes | yes | yes | yes | yes | yes | yes | yes |
 | `mysql.indexes` | yes | yes | yes | yes | yes | yes | yes | yes |
 | `mysql.sequences` | yes | yes | yes | yes | yes | yes | yes | yes |

@@ -102,8 +102,8 @@ impl DatasetRead for SecurityPredicates {
     type Row = MssqlSecurityPredicate;
     const SAVED: Saved =
         Saved { source: "security-predicates", capture: "security-predicate-state", process: Process::IfKnown };
-    // It says why a plan has a filter that its statement doesn't show.
-    const READ_BY: ScanUse<DatabaseAnalysis> = ScanUse::EvidenceOnly(EvidenceUse::OtherCaptures);
+    // After somebody switched a policy on, every statement on its tables has a filter that its text doesn't show.
+    const READ_BY: ScanUse<DatabaseAnalysis> = ScanUse::EvidenceOnly(EvidenceUse::Incidents);
 }
 
 #[async_trait::async_trait]

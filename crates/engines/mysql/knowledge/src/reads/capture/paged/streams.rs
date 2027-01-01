@@ -371,7 +371,7 @@ impl PagedRead {
         if self.streams.is_some() {
             return Err(native::invalid());
         }
-        self.streams = Some(NativeStreams::new(&self.declared, self.metadata()?));
+        self.streams = Some(NativeStreams::new(self.declared, self.metadata()?));
         Ok(())
     }
 

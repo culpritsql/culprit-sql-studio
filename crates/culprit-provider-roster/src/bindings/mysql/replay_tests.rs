@@ -19,17 +19,14 @@ use culprit_mysql_knowledge::{
     operational_history::OperationalChange,
     own_histories::MysqlChange,
     paged_capture::{MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotRow},
-    read_request::{ReadDeclaration, ReadKind},
+    read_request::ReadDeclaration,
     reads::{
-        Flavor,
+        DECLARED, Flavor, InstanceVisitor, ReadKind,
         capture::{
-            galera::Galera,
-            group_replication::GroupReplication,
-            instance::{InstanceQuery, NativeFailures},
+            instance::InstanceQuery,
             paged::{EarlierDigests, PagedRead},
             profile::{CaptureHost, CaptureProfile, check_release},
-            recipes::{DECLARED, DECLARED_READS},
-            thread_pool::ThreadPool,
+            recipes::DECLARED_READS,
         },
         native::metadata::Metadata,
         session::{QueryRead, Rec, Scope, SessionHost, Target, Value},
@@ -38,7 +35,6 @@ use culprit_mysql_knowledge::{
             server::{BUSY_APPLICATION, IDLE_SESSION, Moment, READS, Server, Troubles},
         },
     },
-    resource_discovery::InstanceRead,
 };
 use culprit_native_collector::collector::analytical::test_support::native_capture::OwnedCaptures;
 use culprit_portable_roster::{builtin_roster, engine_ids};
@@ -280,19 +276,26 @@ fn open(reads: &Reads, number: u64, request: &CollectionRequest) -> Result<Box<T
             let read = PagedRead::new(kind, &request.budget).after(last.get());
             Ok(Box::new(SnapshotSource::new(Pages { session, host, read, last }, MysqlPageBinding, request)?))
         }
-        ReadKind::Instance(InstanceRead::NativeFailures) => instance_of::<NativeFailures>(session, request),
-        ReadKind::Instance(InstanceRead::GroupReplication) => instance_of::<GroupReplication>(session, request),
-        ReadKind::Instance(InstanceRead::Galera) => instance_of::<Galera>(session, request),
-        ReadKind::Instance(InstanceRead::ThreadPool) => instance_of::<ThreadPool>(session, request),
+        ReadKind::Instance(read) => read.visit(OpensInstance { session, request }),
         _ => unreachable!("this read has tests of its own"),
     }
 }
 
-fn instance_of<C: InstanceQuery>(session: Session, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
-    let CollectionSubject::Shared { resource } = &request.subject else { unreachable!("it reads the whole server") };
-    let limit = C::row_limit(&C::budget(&request.budget));
-    let read = Instance::<C> { session, expected: resource.clone(), limit, context: None };
-    Ok(Box::new(FrozenSource::bind(Box::new(read), bind_mysql_frozen, request)?))
+struct OpensInstance<'a> {
+    session: Session,
+    request: &'a CollectionRequest,
+}
+
+impl InstanceVisitor for OpensInstance<'_> {
+    type Output = Result<Box<TelemetrySource>>;
+
+    fn read<C: InstanceQuery>(self) -> Result<Box<TelemetrySource>> {
+        let Self { session, request } = self;
+        let CollectionSubject::Shared { resource } = &request.subject else { unreachable!("it reads a whole server") };
+        let read =
+            Instance::<C> { session, expected: resource.clone(), limit: C::row_limit(&request.budget), context: None };
+        Ok(Box::new(FrozenSource::bind(Box::new(read), bind_mysql_frozen, request)?))
+    }
 }
 
 #[tokio::test]

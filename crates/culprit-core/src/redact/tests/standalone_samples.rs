@@ -5,10 +5,12 @@ use culprit_check_kit::incident_limit::FailureWeight;
 use culprit_model::{
     MeasurementScope, NativeIdentity,
     catalog::{NativeCatalogCounters, NativeCatalogDefinition},
+    coverage::sources::NATIVE_FAILURES,
     native_counters::NativeCounterSet,
 };
 use culprit_mysql_knowledge::facts::{MysqlFact, scan};
 use culprit_mysql_knowledge::native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot};
+use culprit_protocol::declared_reads::ReadRow;
 
 const PRIVATE: &str = "sample-private-3bd72d";
 
@@ -46,7 +48,7 @@ fn error_row() -> MysqlErrorLogObservation {
 fn error_sample() -> Observation {
     let row = error_row();
     Observation::engine_sample(
-        "native-failures",
+        NATIVE_FAILURES,
         row.key().unwrap(),
         EngineFact::Mysql(MysqlFact::MysqlErrorLog(Box::new(row))),
     )
@@ -56,7 +58,7 @@ fn error_sample() -> Observation {
 fn a_bare_row_does_not_hide_the_owning_reads_redacted_failure_evidence() {
     let mut snapshot = mysql_snapshot();
     let read = MysqlErrorLogSnapshot::from_observations(
-        "native-failures".into(),
+        NATIVE_FAILURES.into(),
         "2020-01-01T01:02:03Z".into(),
         "2020-01-01T01:02:04Z".into(),
         None,

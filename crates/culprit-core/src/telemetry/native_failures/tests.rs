@@ -10,6 +10,7 @@ use culprit_model::{
 use culprit_mysql_knowledge::native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot};
 use culprit_mysql_knowledge::own_conditions::MysqlOriginalCondition;
 use culprit_protocol::CollectionTarget;
+use culprit_protocol::declared_reads::ReadRow;
 
 fn row(position: u32) -> MysqlErrorLogObservation {
     MysqlErrorLogObservation {

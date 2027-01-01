@@ -6,6 +6,7 @@ metadata = "crates/culprit-model/locales/metadata"
 [owners."engine.clickhouse.knowledge"]
 fragment = "crates/engines/clickhouse/locales/knowledge"
 prefixes = [
+  "check.clickhouse.",
   "incident.unanswered.clickhouse.",
   "provider.clickhouse.disk.",
   "provider.clickhouse.execution_pressure.",
@@ -149,6 +150,7 @@ prefixes = [
   "check.missing_index.verify.",
   "check.missing_index.window.",
   "check.missing_index.window_of.",
+  "check.mssql.",
   "check.plan_regression.",
   "check.query_spills.",
   "check.storage_capacity.",
@@ -642,6 +644,7 @@ prefixes = [
   "check.config.statements_digest.",
   "check.metadata_lock_waits.",
   "check.missing_histogram.",
+  "check.mysql.",
   "check.row_lock_waits.",
   "incident.galera.",
   "incident.innodb.",
@@ -884,6 +887,7 @@ prefixes = [
   "check.jit_overhead.",
   "check.large_rows.json.",
   "check.multixact_age.",
+  "check.postgres.",
   "check.table_bloat.",
   "check.worker_shortfall.",
   "check.xid_age.",
@@ -1163,6 +1167,7 @@ prefixes = [
   "check.config.sqlite_index_statistics.",
   "check.config.sqlite_statistics.",
   "check.logged_errors.",
+  "check.sqlite.",
   "check.sqlite_wal.",
   "provider.sqlite.catalog_section.",
 ]
@@ -1259,6 +1264,7 @@ fragment = "crates/engines/yugabyte/locales/knowledge"
 prefixes = [
   "check.internal_retries.",
   "check.terminated_queries.",
+  "check.yugabyte.",
   "incident.native.ysql.",
   "incident.unanswered.ysql.",
   "incident.ysql.",

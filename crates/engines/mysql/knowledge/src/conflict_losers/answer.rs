@@ -9,6 +9,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, SharedResourceReadScope,
+    declared_reads::ReadRow,
     derived_diagnosis::{
         explanation::IncidentExplanation,
         participants::{DerivedPartProof, ResponsiblePart},

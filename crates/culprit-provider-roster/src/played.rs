@@ -63,9 +63,11 @@ fn as_played<'a>(capture: &CollectionDescription, record: &'a TelemetryRecord) -
 }
 
 pub(crate) fn sources(capture: &CollectionDescription) -> &[StateSourceCoverage] {
-    match (capture.observation.snapshot(), capture.observation.activity()) {
-        (Some(snapshot), _) => &snapshot.sources,
-        (_, Some(sessions)) => std::slice::from_ref(&sessions.coverage),
+    match (capture.observation.snapshot(), capture.observation.activity(), &capture.observation) {
+        (Some(snapshot), ..) => &snapshot.sources,
+        (_, Some(sessions), _) => std::slice::from_ref(&sessions.coverage),
+        // It says how far back it goes instead.
+        (.., SourceObservation::EventHistory { .. }) => &[],
         _ => panic!("the capture says nothing about its sources: {capture:?}"),
     }
 }

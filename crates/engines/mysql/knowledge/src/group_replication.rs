@@ -2,11 +2,14 @@
 use crate::{
     invalid,
     operations::{GroupCounter, GroupKind},
-    reads::{Availability, AvailabilityRule, Flavor, NativeEvidenceRow, ServerFeatures, row_text},
+    reads::{
+        Availability, AvailabilityRule, Flavor, NativeEvidenceRow, ReadRow, ServerFeatures, Shared, Texts, row_text,
+    },
 };
 use culprit_model::Counter;
 use culprit_model::{
-    Error, ErrorCode, Result, ids::valid_evidence_key as valid_key, plan::digest, time::ObservationBounds,
+    Error, ErrorCode, MeasurementScope, Result, ids::valid_evidence_key as valid_key, plan::digest,
+    time::ObservationBounds,
 };
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
@@ -294,7 +297,27 @@ impl MysqlGroupReplicationPoint {
             Self::Statistics(row) => &row.observed_at,
         }
     }
-    pub fn is_valid(&self) -> bool {
+    pub fn fits_capture(&self, metadata: &MysqlGroupReplicationMetadata, from: &str, until: &str) -> bool {
+        self.is_valid()
+            && metadata.available(self.source())
+            && metadata.group_id.as_deref() == Some(self.group_id())
+            && ObservationBounds::new(from, until).is_some_and(|bounds| bounds.contains(self.observed_at()))
+    }
+}
+
+impl ReadRow for MysqlGroupReplicationPoint {
+    const TEXTS: Texts<Self> = Texts::None;
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Server;
+
+    fn key(&self) -> Result<String> {
+        if !self.is_valid() {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        mysql_group_point_key(self.source(), self.group_id(), self.channel(), self.member_id())
+    }
+
+    fn is_valid(&self) -> bool {
         valid_key(self.group_id())
             && valid_key(self.member_id())
             && valid_key(self.channel())
@@ -308,18 +331,6 @@ impl MysqlGroupReplicationPoint {
                 }
                 Self::Statistics(row) => row.view_id.as_deref().is_none_or(valid_key),
             }
-    }
-    pub fn key(&self) -> Result<String> {
-        if !self.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        mysql_group_point_key(self.source(), self.group_id(), self.channel(), self.member_id())
-    }
-    pub fn fits_capture(&self, metadata: &MysqlGroupReplicationMetadata, from: &str, until: &str) -> bool {
-        self.is_valid()
-            && metadata.available(self.source())
-            && metadata.group_id.as_deref() == Some(self.group_id())
-            && ObservationBounds::new(from, until).is_some_and(|bounds| bounds.contains(self.observed_at()))
     }
 }
 

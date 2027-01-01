@@ -13,6 +13,7 @@ use culprit_postgres_knowledge::native_failures::deadlock::{
     PostgresLogDeadlock, PostgresLogDeadlockProcess, PostgresLogDeadlockResource,
 };
 use culprit_protocol::CollectionTarget;
+use culprit_protocol::declared_reads::ReadRow;
 
 pub fn native_failure_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     vec![mysql(), postgres(), mssql()]
@@ -40,7 +41,8 @@ fn mysql() -> (CollectionDescription, Vec<TelemetryRecord>) {
             )
         })
         .collect();
-    capture(culprit_portable_roster::engine_ids::MYSQL, "native-error-buffer", rows, true)
+    let source = culprit_mysql_knowledge::reads::sources::NATIVE_FAILURES.name;
+    capture(culprit_portable_roster::engine_ids::MYSQL, source, rows, true)
 }
 
 fn postgres() -> (CollectionDescription, Vec<TelemetryRecord>) {

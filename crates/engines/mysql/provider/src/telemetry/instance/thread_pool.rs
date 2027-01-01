@@ -1,5 +1,8 @@
 use super::*;
-use culprit_mysql_knowledge::reads::{capture::thread_pool::budget, session::SESSION_SETUP_QUERIES};
+use culprit_mysql_knowledge::reads::{
+    capture::thread_pool::{ThreadPool, budget},
+    session::SESSION_SETUP_QUERIES,
+};
 type Reader<R> = InstanceReader<R, ThreadPool>;
 
 use crate::rows::Value;

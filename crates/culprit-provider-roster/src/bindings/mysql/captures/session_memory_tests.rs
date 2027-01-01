@@ -1,6 +1,9 @@
 use culprit_core::{SnapshotOptIn, telemetry::TelemetryRecord};
 use culprit_model::{NativeActivityIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
-use culprit_mysql_knowledge::session_memory::{SessionMemoryContext, SessionMemoryObservation, SessionMemorySnapshot};
+use culprit_mysql_knowledge::{
+    reads::ReadRow,
+    session_memory::{SessionMemoryContext, SessionMemoryObservation, SessionMemorySnapshot},
+};
 
 const SOURCE: &str = culprit_mysql_knowledge::reads::sources::SESSION_MEMORY.name;
 const INSTANCE_UUID: &str = "b4571c74-3001-4000-8000-000000000001";
@@ -67,7 +70,10 @@ fn exporting_and_reopening_a_session_allocation_require_its_native_owner_dataset
         SourceObservation,
     };
     use culprit_model::{CaptureIdentity, StateSourceCoverage};
-    use culprit_mysql_knowledge::{frozen_capture::FrozenCapture, resource_discovery::InstanceRead};
+    use culprit_mysql_knowledge::{
+        frozen_capture::{FrozenCapture, InstanceCapture},
+        reads::{FrozenRows, InstanceRead, RowsFrame},
+    };
     use culprit_protocol::CollectionSubject;
 
     let batch = snapshot();
@@ -76,10 +82,16 @@ fn exporting_and_reopening_a_session_allocation_require_its_native_owner_dataset
         selection: CollectionSelection::plain_snapshot(InstanceRead::SessionMemory.dataset()),
         budget: Default::default(),
     };
-    let capture = FrozenCapture::SessionMemory {
-        snapshot: batch,
+    let capture = FrozenCapture::Rows(Box::new(FrozenRows::SessionMemory(RowsFrame {
+        owner: InstanceCapture {
+            member: batch.resource,
+            process_epoch: "observed-process".into(),
+            observed_from: batch.observed_from,
+            observed_until: batch.observed_until,
+        },
         coverage: StateSourceCoverage::observed(SOURCE.into(), 1, true),
-    };
+        rows: batch.observations,
+    })));
     let mut frame = bind_mysql_frozen(capture, &request).unwrap();
     let row = frame.records.pop().unwrap();
     let roster = culprit_portable_roster::builtin_roster();

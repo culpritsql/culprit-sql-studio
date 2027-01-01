@@ -14,11 +14,15 @@ pub mod scheduled_events;
 pub mod session_memory;
 pub mod statements;
 use crate::{reads::session::QueryRead, reads::session::Rec};
-use culprit_model::{Error, Result};
+use culprit_model::{Error, Result, i18n::Message};
 use culprit_protocol::CollectionStop;
 
 pub fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
+}
+/// A login that lacks a right learns what it needs.
+pub(crate) fn with_hint(error: Error, needed: impl FnOnce() -> Message) -> Error {
+    if error.is_about_a_right() { error.with_hint(needed()) } else { error }
 }
 pub fn text(row: &Rec, field: &str) -> Result<String> {
     row.native_text(field)?.filter(|value| !value.is_empty()).ok_or_else(invalid)

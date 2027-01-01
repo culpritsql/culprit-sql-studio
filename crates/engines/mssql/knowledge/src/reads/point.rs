@@ -64,6 +64,10 @@ impl Proof {
 
 pub(super) const fn assert_sound<R: PointRead>() {
     assert!(R::PROOF.covers(R::RECIPE.subjects), "the read has another proof than its subjects need");
+    assert!(
+        super::checked::of::<R>().is_none() || matches!(R::PROOF, Proof::Database(_)),
+        "a scan knows its database, and no name of a whole server or pool"
+    );
 }
 
 pub(super) fn answered_by<R: PointRead>() -> Option<LocalResourceRead> {

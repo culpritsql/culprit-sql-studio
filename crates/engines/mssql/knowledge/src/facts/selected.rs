@@ -7,7 +7,7 @@ use crate::{
     backup_history::BackupHistoryRead,
     dataset::MssqlDataset,
     facts::snapshot::{FactIn, OwnSource},
-    reads::selected::AnyOriginal,
+    reads::{RowsOfReads, selected::AnyOriginal},
 };
 use culprit_model::{Result, SourceContinuity, StateSourceCoverage};
 use culprit_protocol::{

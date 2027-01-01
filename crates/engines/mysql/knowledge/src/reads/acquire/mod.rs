@@ -1,6 +1,7 @@
 //! MySQL acquisition over a caller-owned session. No connection or driver crosses this boundary.
 pub mod application_locks;
 pub mod catalog;
+pub(crate) mod checked;
 pub mod collect;
 pub mod deadlocks;
 mod digest_status;

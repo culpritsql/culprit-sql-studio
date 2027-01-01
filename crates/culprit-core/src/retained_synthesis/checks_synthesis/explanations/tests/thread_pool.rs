@@ -24,6 +24,7 @@ use culprit_mysql_knowledge::{
         sessions::{GroupSession, SOURCE as SESSIONS, ThreadGroupSession},
     },
 };
+use culprit_protocol::declared_reads::ReadRow;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 fn session(id: &str, running_ms: u64, sql: &str) -> ThreadGroupSession {
@@ -72,7 +73,7 @@ fn read(sessions: &[ThreadGroupSession]) -> (CollectionDescription, Vec<Telemetr
     let group = Observation::from_counters(MARIADB_THREAD_POOL_GROUPS, group.counters().unwrap()).unwrap();
     let ran = |one: &ThreadGroupSession| {
         let fact = EngineFact::Mysql(MysqlFact::ThreadGroupSession(Box::new(one.clone())));
-        Observation::engine_sample(SESSIONS, one.key(), fact)
+        Observation::engine_sample(SESSIONS, one.key().unwrap(), fact)
     };
     let rows = std::iter::once(group).chain(sessions.iter().map(ran));
     (source, rows.map(TelemetryRecord::Operational).collect())

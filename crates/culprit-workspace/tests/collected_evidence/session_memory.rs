@@ -14,6 +14,7 @@ use culprit_mysql_knowledge::{
     own_reports::{MysqlReport, MysqlReportKind},
     session_memory::{SessionMemoryObservation, SessionMemorySnapshot},
 };
+use culprit_protocol::declared_reads::ReadRow;
 use culprit_protocol::{CollectionTarget, TelemetryStream};
 use culprit_workspace::collected_resources;
 

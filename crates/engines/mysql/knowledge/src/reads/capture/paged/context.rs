@@ -1,6 +1,6 @@
 //! The same observed member, native connection and layout must survive the entire read.
 use super::{DigestRead, MysqlSettingsFrame, MysqlSnapshotKind, PagedRead, Recipe};
-use crate::read_request::ReadKind;
+use crate::reads::ReadKind;
 use crate::reads::{
     capture::{
         profile::{CaptureHost, CaptureProfile},

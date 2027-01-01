@@ -2,6 +2,7 @@
 use super::*;
 use crate::session::FrozenRequest;
 
+mod checked;
 mod histories;
 mod own;
 mod pages;

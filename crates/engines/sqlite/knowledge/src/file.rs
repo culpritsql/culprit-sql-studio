@@ -175,6 +175,11 @@ fn pragmas(file: &mut impl Session) -> Result<Vec<PragmaRow>> {
     FilePragma::ALL.into_iter().map(|pragma| Ok(PragmaRow { pragma, raw: scan::pragma(file, pragma)? })).collect()
 }
 
+/// How long reads that can go through the whole file may take together. Writers wait for them with a rollback journal.
+pub(crate) const fn full_read_ms(mode: JournalMode) -> u32 {
+    if matches!(mode, JournalMode::Wal) { WHOLE_FILE_TIMEOUT_MS } else { 500 }
+}
+
 /// dbstat visits every page. Rollback mode has a smaller size cap and a shorter writer-blocking deadline.
 pub fn full_file_budget_ms(
     dbstat: bool,
@@ -185,8 +190,7 @@ pub fn full_file_budget_ms(
         return Err(message!("provider.sqlite.sizes.no_dbstat"));
     }
     let bytes = bytes.ok_or_else(|| message!("provider.sqlite.sizes.file_size_unknown"))?.get();
-    let (cap, timeout) =
-        if mode == JournalMode::Wal { (4_u64 << 30, WHOLE_FILE_TIMEOUT_MS) } else { (128_u64 << 20, 500) };
+    let cap = if mode == JournalMode::Wal { 4_u64 << 30 } else { 128_u64 << 20 };
     if bytes > cap {
         let size = MessageValue::Bytes(bytes as f64);
         return Err(if mode == JournalMode::Wal {
@@ -195,7 +199,7 @@ pub fn full_file_budget_ms(
             message!("provider.sqlite.sizes.too_large_rollback", size = size)
         });
     }
-    Ok(timeout)
+    Ok(full_read_ms(mode))
 }
 
 pub const LIVE_PLAN_RELATIONS_SQL: &str = "/* culprit */ SELECT schema, name FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'";

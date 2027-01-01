@@ -2,7 +2,11 @@
 //! The pool must still confirm shutdown before the readings can leave the driver.
 use crate::{MssqlProvider, execution, probe, query_store, read::ReadSession};
 use culprit_model::{Result, snapshot_options::SnapshotOptions};
-use culprit_mssql_knowledge::scan::{MssqlAcquisition, acquisition::ScanRequest};
+use culprit_mssql_knowledge::{
+    capture_recipes::CaptureRead,
+    scan::{MssqlAcquisition, acquisition::ScanRequest},
+};
+use culprit_protocol::CollectionBudget;
 
 #[cfg(test)]
 pub(crate) use culprit_mssql_knowledge::scan::coverage::{
@@ -21,8 +25,11 @@ pub(crate) struct Scan<'a>(pub(crate) &'a MssqlProvider);
 
 impl culprit_mssql_knowledge::scan::ScanSessions for Scan<'_> {
     type Session = ReadSession;
-    fn open(&self, budget: culprit_protocol::CollectionBudget) -> Self::Session {
+    fn open(&self, budget: CollectionBudget) -> Self::Session {
         ReadSession::new(self.0.pool.clone(), budget)
+    }
+    fn declared(&self, read: &CaptureRead, left: &CollectionBudget) -> Result<(Self::Session, CollectionBudget)> {
+        ReadSession::declared(self.0.pool.clone(), read, left, None)
     }
     fn query_store(&self) -> query_store::reader::Reader<Self::Session> {
         query_store::reader::open(self.0.pool.clone())
@@ -54,10 +61,10 @@ pub(super) async fn acquire(
     let probe = provider.pool.observe(|c| Box::pin(probe::run(c))).await?;
     let sessions = Scan(provider);
     let scan = request.bind(&sessions, probe);
-    let (workloads, schema, server, resources) =
-        tokio::join!(scan.workloads(), scan.schema(), scan.server(), scan.resources(),);
+    let (workloads, schema, server, resources, checked) =
+        tokio::join!(scan.workloads(), scan.schema(), scan.server(), scan.resources(), scan.checked_reads());
     provider.pool.ensure_available()?;
-    let result = scan.finish(workloads?, schema?, server?, resources?).await;
+    let result = scan.finish(workloads?, schema?, server?, resources?, checked).await;
     provider.pool.ensure_available()?;
     result
 }

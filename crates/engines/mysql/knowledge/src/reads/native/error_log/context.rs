@@ -1,6 +1,15 @@
-use super::{Availability, availability};
-pub use crate::native_failures::error_log::unavailable;
-use crate::{reads::native, reads::native::instance, reads::session::QueryRead};
+use crate::{
+    native_failures::error_log::CONTEXT_SQL,
+    reads::{
+        Flavor, Proof,
+        capture::recipes::Server,
+        native::{
+            self,
+            instance::{self, Platform},
+        },
+        session::QueryRead,
+    },
+};
 use culprit_model::Result;
 
 /// The route's verified native hosting instance, and the run of it that answers. An entry of the log can come from an
@@ -11,19 +20,32 @@ pub struct Context {
     log_error_services: String,
 }
 
-pub async fn read<R: QueryRead>(reader: &mut R) -> Result<(Context, String)> {
-    let platform = instance::platform(reader).await?;
-    let support = availability(platform.flavor, &platform.version, platform.performance_schema);
-    if support != Availability::Available {
-        return Err(unavailable(support));
+impl Proof for Context {
+    fn statements(_: Server<'_>) -> Vec<String> {
+        let started = crate::instance::process_started_sql(Flavor::Mysql);
+        vec![crate::instance::PLATFORM_SQL.into(), CONTEXT_SQL.into(), started]
     }
-    let configuration = native::one(reader, crate::native_failures::error_log::CONTEXT_SQL, vec![]).await?;
-    let context = Context {
-        instance: platform.identify(reader, &configuration).await?,
-        // An empty current pipeline must not erase diagnostics retained from an earlier configuration.
-        log_error_services: configuration.native_text("log_error_services")?.ok_or_else(native::invalid)?,
-    };
-    Ok((context, platform.observed_at))
+
+    async fn read(reader: &mut impl QueryRead, require: fn(&Platform) -> Result<()>) -> Result<(Self, String)> {
+        let platform = instance::platform(reader).await?;
+        require(&platform)?;
+        let configuration = native::one(reader, CONTEXT_SQL, vec![]).await?;
+        let context = Self {
+            instance: platform.identify(reader, &configuration).await?,
+            // An empty current pipeline must not erase diagnostics retained from an earlier configuration.
+            log_error_services: configuration.native_text("log_error_services")?.ok_or_else(native::invalid)?,
+        };
+        Ok((context, platform.observed_at))
+    }
+
+    fn server(&self) -> &instance::Identity {
+        &self.instance
+    }
+}
+
+/// Which server answers a question about its log.
+pub async fn read(reader: &mut impl QueryRead) -> Result<(Context, String)> {
+    Context::read(reader, super::require).await
 }
 
 #[cfg(any(test, feature = "native-test-support"))]

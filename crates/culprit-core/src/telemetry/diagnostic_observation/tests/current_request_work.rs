@@ -19,6 +19,7 @@ use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 use culprit_mysql_knowledge::request_work::MysqlCurrentRequestWorkObservation;
 use culprit_mysql_knowledge::request_work::{MysqlCurrentRequestWork, MysqlStageObservation};
 use culprit_protocol::collector_fleet::MissingIdentity;
+use culprit_protocol::declared_reads::ReadRow;
 
 fn current_actor() -> ActivityObservation {
     let mut row = actor();
@@ -472,13 +473,13 @@ fn altered_raw_points_or_receipts_fail_and_partial_evidence_cannot_claim_complet
 }
 
 #[test]
-fn a_valid_point_from_an_undeclared_native_source_cannot_supply_the_report() {
+fn a_point_from_an_undeclared_native_source_cannot_supply_the_report() {
     let (first, focus) = original();
     let mut captured = result(&focus, FocusedRequestBinding::Matched, FocusedRequestMembership::Observed, true);
     let update = apply(&captured, &first.checkpoint);
     let episode = &update.checkpoint.episodes[0];
     captured.2[0].1.source = "another-native-source".into();
-    assert!(captured.2[0].1.is_valid());
+    assert!(!captured.2[0].1.is_valid());
     let [(reference, row)] = captured.2.as_slice() else { panic!() };
     let record = TelemetryRecord::Operational(row.clone());
     let rows = [crate::telemetry::DiagnosticOriginalRow { reference, record: &record }];

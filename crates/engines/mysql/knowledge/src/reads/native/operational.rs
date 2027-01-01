@@ -35,8 +35,6 @@ pub enum Kind {
     Tables,
     Transactions,
 }
-pub const ALL: &[Kind] =
-    &[Kind::Status, Kind::Clients, Kind::InnoDb, Kind::ReadViews, Kind::Waits, Kind::Files, Kind::Tables];
 
 /// How a source is asked. Only [`Kind::Clients`] and [`Kind::ReadViews`] have more than the usual way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,7 +53,7 @@ pub enum Unanswered {
     LeftOut,
 }
 impl Kind {
-    pub fn source(self) -> &'static str {
+    pub const fn source(self) -> &'static str {
         match self {
             Self::Status => owner::GLOBAL_STATUS,
             Self::Clients => connection_clients::SOURCE,

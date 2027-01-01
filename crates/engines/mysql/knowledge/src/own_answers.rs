@@ -6,6 +6,7 @@ use culprit_model::{
 use culprit_protocol::{
     DefinitionFields, ObservedSourceId,
     capture_history::SavedCapture,
+    declared_reads::RowsOfReads,
     redact::{FactShareDisposition, ShareRows},
     required_answers::{ReplacedPart, RequiredAnswers},
 };
@@ -20,20 +21,29 @@ where
         Some((None, self.singleton_envelope()?))
     }
 
-    fn redact_sample(&mut self, _: &GrammarProfile) {
-        self.redact_sample();
+    /// What a read was asked has no text. The request in it comes from a row that is already in the archive, and the archive
+    /// takes the rows of a whole read one by one.
+    fn redact_sample(&mut self, grammar: &GrammarProfile) {
+        if let Some(row) = self.read_row_mut() {
+            row.mask_texts(grammar);
+        }
     }
 
     fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>) {
-        self.record_definitions(fields);
+        if let Some(row) = self.read_row() {
+            row.record_texts(fields);
+        }
     }
 
     fn replaced_parts(&self) -> Result<Vec<ReplacedPart>> {
         Ok(vec![])
     }
 
-    fn withdraw_for_sharing(&mut self, _: &mut HiddenValues) -> FactShareDisposition {
-        self.snapshot_disposition()
+    fn withdraw_for_sharing(&mut self, hidden: &mut HiddenValues) -> FactShareDisposition {
+        match self.read_row_mut() {
+            Some(row) => row.share(hidden),
+            None => self.snapshot_disposition(),
+        }
     }
 
     fn redact_for_sharing(

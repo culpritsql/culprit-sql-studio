@@ -3,8 +3,7 @@
 use crate::{
     capture_dataset::MysqlCaptureDataset,
     facts::MysqlFact,
-    reads::native::operational::counter_set_fits,
-    session_memory::SessionMemorySnapshot,
+    reads::{ReadRow, native::operational::counter_set_fits},
     source_question::MysqlQuestion,
     synthesis::accepts_runtime_distribution,
     thread_pool::{MARIADB_THREAD_POOL_GROUPS, MariadbThreadGroup},
@@ -72,10 +71,10 @@ where
             let Some(snapshot) = source.operational_header().filter(|_| source.is_bare() && sample.is_plain()) else {
                 return Ok(RowFits::No);
             };
+            if let Some(kept) = row.own.and_then(|own| own.is_kept_in(dataset, target, snapshot)) {
+                return Ok(kept.into());
+            }
             return Ok(match (dataset, row.own, body) {
-                (MysqlCaptureDataset::SessionMemory, Some(Self::SessionMemory(point)), _) => {
-                    SessionMemorySnapshot::accepts_allocation(target, snapshot, point)
-                }
                 (MysqlCaptureDataset::RuntimeDistributions, _, Some(SharedBody::RuntimeDistribution(point))) => {
                     accepts_runtime_distribution(target, snapshot, point)
                 }

@@ -17,6 +17,7 @@ use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDatase
 use culprit_mysql_knowledge::galera::MARIADB_GALERA_SOURCE;
 use culprit_mysql_knowledge::galera::{MARIADB_GALERA_FIELDS, MariadbGaleraMetadata, MariadbGaleraPoint};
 use culprit_mysql_knowledge::replication_reports::galera::GaleraReport;
+use culprit_protocol::declared_reads::ReadRow;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<TelemetryRecord>) {

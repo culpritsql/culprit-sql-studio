@@ -7,7 +7,7 @@ const LONG: &str = "LongRequest";
 /// before anybody can see that no row is taken.
 const EXPORT: &str = "ClientWait";
 const SESSION: u64 = 51;
-const THREAD: u64 = 94;
+pub const REQUEST_THREAD: u64 = 94;
 const STATEMENT: u64 = 3;
 /// Nobody knows how long its statement usually takes. Then five minutes are too long.
 const IS_NOT_LONG_FOR: u64 = 5 * 60;
@@ -65,11 +65,11 @@ impl Server {
             // Only the list of processes says that it sends something.
             ("state", if is_mysql { "executing".into() } else { Value::Null }),
             ("seconds", request.seconds.into()),
-            ("thread_id", THREAD.into()),
+            ("thread_id", REQUEST_THREAD.into()),
             ("thread_type", "FOREGROUND".into()),
             ("thread_name", "thread/sql/one_connection".into()),
             ("instrumented", "YES".into()),
-            ("statement_thread_id", THREAD.into()),
+            ("statement_thread_id", REQUEST_THREAD.into()),
             ("event_id", STATEMENT.into()),
             ("timer_start", (request.began * PICOSECONDS).into()),
             ("elapsed_ps", (request.seconds * PICOSECONDS).into()),

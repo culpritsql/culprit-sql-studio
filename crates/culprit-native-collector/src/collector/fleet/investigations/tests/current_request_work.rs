@@ -28,6 +28,7 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::SourceContinuity,
 };
+use culprit_protocol::declared_reads::ReadRow;
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, CollectionStatus, DiagnosticAnalysisStatus, DiagnosticLifecycle,
     SourcePartition, collector_fleet::DiagnosticAnalysisIssue,

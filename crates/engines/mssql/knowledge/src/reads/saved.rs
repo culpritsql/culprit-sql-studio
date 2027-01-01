@@ -1,5 +1,5 @@
 //! Which saved rows a capture of a declared read may hold.
-use super::{AnyRow, DeclaredRead, Process};
+use super::{AnyRow, DeclaredRead, Process, RowsOfReads};
 use crate::{capture_recipes::Selects, facts::MssqlFact, plan_capture::cache::CacheSource};
 use culprit_protocol::{
     CollectionTarget, ObservedSample, SourcePartition,

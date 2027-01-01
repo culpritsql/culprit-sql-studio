@@ -2,7 +2,8 @@
 
 use culprit_model::{Capability, Result, Source as DeclaredSource, SourceId, SourceState};
 use culprit_protocol::{
-    DatasetFields::{self, Operational},
+    DatasetFields::{self, Native, Operational},
+    declared_reads::CheckedRows,
     saved_scan::{
         CaptureSubject, OnlyLive, RowUse, RowsBySource, SavedCapture, SavedIndexReads, SavedRow, SavedScans,
         SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse, rows_by_source,
@@ -22,6 +23,8 @@ use crate::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileAnalysis {
     LogSize,
+    /// A check looks at each row as it is, and a scan asks the read itself.
+    TheRowItself(CheckedRows),
 }
 
 const WAL: RowUse = RowUse::Judged(&[SqliteCheck::SqliteWal.name()]);
@@ -40,6 +43,7 @@ impl<Source: 'static, Row: SavedRow + 'static> SavedScans<Source, Row> for Sqlit
                 let Some(read) = Read::from_snapshot(&dataset) else { return ScanUse::NotCollected };
                 (read.read_by)().map(|analysis| match analysis {
                     FileAnalysis::LogSize => ScanRead::Rows(file_health),
+                    FileAnalysis::TheRowItself(rows) => ScanRead::themselves(rows),
                 })
             }
         }
@@ -67,6 +71,8 @@ impl<Source: 'static, Row: SavedRow + 'static> SavedScans<Source, Row> for Sqlit
     fn rows(source: SavedSource<SqliteDataset>, _: CaptureSubject) -> RowsBySource {
         match source {
             SavedSource::Snapshot(Operational) => rows_by_source([FILE_SOURCE], &[(FILE_SOURCE, WAL)]),
+            // Its one source has the answer of its dataset.
+            SavedSource::Snapshot(Native(dataset)) => rows_by_source([dataset.read().source], &[]),
             _ => RowsBySource::new(),
         }
     }

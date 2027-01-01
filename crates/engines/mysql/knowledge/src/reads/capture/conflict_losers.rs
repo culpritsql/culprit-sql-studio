@@ -1,10 +1,19 @@
 //! A member that had to give up changes is asked which accounts they were of.
-use super::{database::DatabaseQuery, profile::CaptureHost, resources::unsupported};
 use crate::{
     conflict_losers::{CONFLICT_LOSERS_SOURCE, ConflictLoser, ConflictRequest, ConflictTrace, MAX_LOSERS},
     frozen_capture::{FrozenCapture, InstanceCapture},
     invalid,
+    own_scans::ServerAnalysis,
+    read_request::A_SERVER,
     reads::{
+        Approval, Captures, CapturesOf, DeclaredRecipe, FillsDataset, OnStandby, OwnRead, ReadId, Recipe, Records,
+        Repeats,
+        capture::{
+            database::DatabaseQuery,
+            profile::{Approved, CaptureHost},
+            recipes::rights::INSTRUMENTS,
+            resources::unsupported,
+        },
         native::{self, instance, local_context},
         session::{QUERIES_WITH_VALUES, QueryRead, SESSION_SETUP_QUERIES, Value},
     },
@@ -12,14 +21,69 @@ use crate::{
 use culprit_model::{
     Result, SharedResourceIdentity, StateSourceCoverage, catalog_key,
     coverage::SourcePart,
+    derived_diagnosis::EvidenceUse,
     error::{SourceRefusal, SwitchOn},
 };
-use culprit_protocol::{CollectionBudget, CollectionStop};
+use culprit_protocol::{CollectionBudget, CollectionStop, RecipePurpose, recipes::RecipeSubject, saved_scan::ScanUse};
 
 /// One member, and the time in which it had to give up changes.
 pub struct ConflictLosersRead {
     pub server: SharedResourceIdentity,
     pub asked: ConflictRequest,
+}
+
+impl DeclaredRecipe for ConflictLosersRead {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("mysql.conflict-losers"),
+        version: 1,
+        purpose: RecipePurpose::Investigation,
+        repeats: Repeats::WhenAsked,
+        approval: Approval::Measured(Approved::EVERY),
+        on_standby: OnStandby::Answers,
+        rights: INSTRUMENTS,
+        limit: |requested| {
+            requested.intersection(&CollectionBudget {
+                max_queries: QUERIES,
+                max_snapshot_rows: MAX_LOSERS as u32,
+                page_rows: 1,
+                page_bytes: 64 * 1024,
+                total_bytes: 256 * 1024,
+                // The server goes over all its sessions for each login, so many logins need long.
+                statement_timeout_ms: 500,
+                total_timeout_ms: 5_000,
+                ..CollectionBudget::ordinary_read()
+            })
+        },
+        statements: |server| {
+            let mut statements = server.identity();
+            statements.push(ConflictTrace::of(server.flavor).query().into());
+            Ok(statements)
+        },
+    };
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recordings() -> Vec<crate::reads::Recording> {
+        vec![
+            crate::reads::Recording::in_trouble("8.4.6", "ReplicationMemberChange"),
+            crate::reads::Recording::in_trouble("11.8.9-MariaDB", "ReplicationMemberChange"),
+        ]
+    }
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "losers": [{ "login": "import", "host": "10.0.0.7" }] })
+    }
+}
+
+impl OwnRead for ConflictLosersRead {
+    const SUBJECTS: &'static [RecipeSubject] = A_SERVER;
+    const SOURCES: &'static [&'static str] = &[CONFLICT_LOSERS_SOURCE];
+}
+
+impl FillsDataset for ConflictLosersRead {
+    const CAPTURES: Captures<Self> =
+        Captures { of: CapturesOf::THIS, name: CONFLICT_LOSERS_SOURCE, records: Records::ItsIncident, history: None };
+    const READ_BY: ScanUse<ServerAnalysis> = ScanUse::EvidenceOnly(EvidenceUse::Incidents);
 }
 
 /// Which server answers, which member it is and when it started. That is read before, after and at the end.
@@ -49,20 +113,6 @@ impl ConflictLosersRead {
 
 impl DatabaseQuery for ConflictLosersRead {
     type Context = instance::Identity;
-
-    fn budget(requested: &CollectionBudget) -> CollectionBudget {
-        requested.intersection(&CollectionBudget {
-            max_queries: QUERIES,
-            max_snapshot_rows: MAX_LOSERS as u32,
-            page_rows: 1,
-            page_bytes: 64 * 1024,
-            total_bytes: 256 * 1024,
-            // The server goes over all its sessions for each login, so many logins need long.
-            statement_timeout_ms: 500,
-            total_timeout_ms: 5_000,
-            ..CollectionBudget::ordinary_read()
-        })
-    }
 
     async fn observe(
         &self,

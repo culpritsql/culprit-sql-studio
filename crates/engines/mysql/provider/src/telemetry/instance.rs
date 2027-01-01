@@ -4,13 +4,7 @@ use crate::read::OwnedRead;
 use culprit_model::{Result, SharedResourceIdentity};
 use culprit_mysql_knowledge::{
     frozen_capture::FrozenCapture,
-    reads::capture::{
-        galera::Galera,
-        group_replication::GroupReplication,
-        instance::{InstanceQuery, NativeFailures, SessionMemory},
-        thread_pool::ThreadPool,
-    },
-    resource_discovery::InstanceRead,
+    reads::{InstanceRead, InstanceVisitor, capture::instance::InstanceQuery},
 };
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
@@ -22,28 +16,22 @@ pub(super) fn source(
     expected: SharedResourceIdentity,
     read: InstanceRead,
     requested: &CollectionBudget,
-) -> Result<FrozenReader> {
-    match read {
-        InstanceRead::NativeFailures => open::<NativeFailures>(connector, expected, requested),
-        InstanceRead::SessionMemory => open::<SessionMemory>(connector, expected, requested),
-        InstanceRead::GroupReplication => open::<GroupReplication>(connector, expected, requested),
-        InstanceRead::Galera => open::<Galera>(connector, expected, requested),
-        InstanceRead::ThreadPool => open::<ThreadPool>(connector, expected, requested),
-    }
+) -> FrozenReader {
+    read.visit(Open { connector, expected, budget: read.declared().bounded(requested) })
 }
-fn open<C: InstanceQuery>(
+struct Open {
     connector: Arc<Connector>,
     expected: SharedResourceIdentity,
-    requested: &CollectionBudget,
-) -> Result<FrozenReader> {
-    let budget = C::budget(requested);
-    let limit = C::row_limit(&budget);
-    Ok(Box::new(InstanceReader::<_, C> {
-        io: ReadSession::new(connector, budget, Scope::Server),
-        context: None,
-        expected,
-        limit,
-    }))
+    budget: CollectionBudget,
+}
+impl InstanceVisitor for Open {
+    type Output = FrozenReader;
+    fn read<C: InstanceQuery>(self) -> FrozenReader {
+        let Self { connector, expected, budget } = self;
+        let limit = C::row_limit(&budget);
+        let io = ReadSession::new(connector, budget, Scope::Server);
+        Box::new(InstanceReader::<_, C> { io, context: None, expected, limit })
+    }
 }
 struct InstanceReader<R, C: InstanceQuery> {
     io: R,

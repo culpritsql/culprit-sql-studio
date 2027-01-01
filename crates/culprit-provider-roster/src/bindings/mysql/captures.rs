@@ -22,8 +22,8 @@ use culprit_mysql_knowledge::{
     frozen_capture::{FrozenCapture, instance::InstanceHeader},
     metadata_locks::MetadataLockContextDescription,
     paged_capture::{MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotRow},
-    read_request::{CaptureSelection, ReadDeclaration, ReadKind},
-    reads::capture::recipes::DECLARED,
+    read_request::{CaptureSelection, ReadDeclaration},
+    reads::{DECLARED, ReadKind, ReadRow},
     request_work::{MysqlCurrentRequestRead, MysqlProgress, valid_current_request_read},
     resource_discovery::DiscoveredInstance,
     settings::MysqlSettingsFormat,
@@ -330,14 +330,8 @@ fn bind_mysql_blocking(read: BlockingCapture, request: &CollectionRequest) -> Re
 pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) -> Result<FrozenObservation> {
     match capture {
         FrozenCapture::Blocking(frame) => bind_mysql_blocking(*frame, request),
-        FrozenCapture::ErrorLog { snapshot, process_epoch, complete_scope } => {
-            let header = InstanceHeader::error_log(&request.subject, &snapshot, process_epoch, complete_scope)?;
-            let rows = snapshot.observations.into_iter().map(|row| MysqlFact::MysqlErrorLog(Box::new(row)));
-            bind_instance_rows(header, None, rows)
-        }
-        FrozenCapture::SessionMemory { snapshot, coverage } => {
-            let header = InstanceHeader::session_memory(&request.subject, &snapshot, coverage)?;
-            let rows = snapshot.observations.into_iter().map(|row| MysqlFact::SessionMemory(Box::new(row)));
+        FrozenCapture::Rows(rows) => {
+            let (header, rows) = rows.bind(&request.subject)?;
             bind_instance_rows(header, None, rows)
         }
         FrozenCapture::Galera { owner, metadata, point, coverage } => {
@@ -476,7 +470,7 @@ fn bind_instance_rows(
 }
 
 fn instance_record(fact: FactIn<Observation>) -> Result<TelemetryRecord> {
-    let (source, key) = fact.instance_record()?;
+    let (source, key) = fact.row_record()?;
     Ok(TelemetryRecord::Operational(Observation::engine_sample(source, key, EngineFact::Mysql(fact))))
 }
 

@@ -1,0 +1,72 @@
+# A finding with a read of its own, from an empty file to a scan and to a saved capture. The read is one of the table, and one
+# check looks at its row. Each step is one hand edit. When a step no longer fits the code, move it. When it takes one more,
+# add it.
+what = "a SQL Server finding with a read of its own"
+guards = ["catalog ownership", "stale translations", "source catalogs", "table of reads"]
+builds.compiler = ["cargo", "check", "--locked", "-p", "culprit-mssql", "--lib"]
+builds."message keys" = ["cargo", "test", "--locked", "-p", "culprit-model", "--lib", "every_key_the_code_uses"]
+builds."owner's tests" = ["cargo", "test", "--locked", "-p", "culprit-mssql", "--lib"]
+# A saved report lists every check, so a new one changes the recorded reports. `dev/refresh-demo.py` records them anew, and
+# `CULPRIT_PIN_RECORD=1 cargo test -p culprit-cli --test all said::` what the CLI prints.
+builds."Core's tests" = ["cargo", "test", "--locked", "-p", "culprit-core", "--lib", "analysis::", "--", "--skip", "owner_output_tests"]
+# The finding appears in a live scan and from a saved capture of the same server.
+builds."live and saved" = ["cargo", "test", "--locked", "-p", "culprit-workspace", "--features", "evidence", "--test", "all", "checked_reads::"]
+owner = "crates/engines/mssql/"
+halfway = ["read", "module", "english"]
+generate = ["dev/catalog.py", "bundle", "--write"]
+
+[[step]]
+name = "read"
+file = "crates/engines/mssql/knowledge/src/resources/log_pieces.rs"
+new = "read.rs"
+
+[[step]]
+name = "module"
+file = "crates/engines/mssql/knowledge/src/resources.rs"
+after = "mod load_check;"
+insert = "pub mod log_pieces;"
+
+[[step]]
+name = "table"
+file = "crates/engines/mssql/knowledge/src/reads.rs"
+within = "            forms {"
+after = "                    => MssqlCachedRuntime(crate::plan_cache::runtime::CachedStatementRuntime);"
+insert = """
+                LogPieces = point crate::resources::log_pieces::LogPiecesRead
+                    => LogPieces(crate::resources::log_pieces::LogPieces);"""
+
+[[step]]
+name = "check"
+file = "crates/engines/mssql/knowledge/src/check_list.rs"
+after = '        LogReuseBlocked = "log-reuse-blocked",'
+insert = '        LogPieces = "log-pieces",'
+
+[[step]]
+name = "check-place"
+file = "crates/engines/mssql/knowledge/src/own_checks.rs"
+after = "                Ok(Box::new(DamagedPagesDiagnosis::bind(evidence.origin(), read)))"
+insert = """
+            },
+        },
+        OwnCheck {
+            declaration: &crate::resources::log_pieces::DECLARATION,
+            place: CheckPlace::After(SharedCheck::IntegrityCheckOverdue),
+            observed: None,
+            bind: |evidence| {
+                let read = only!(evidence, LogPieces);
+                Ok(Box::new(crate::resources::log_pieces::LogPiecesDiagnosis::bind(evidence.origin(), read)))"""
+
+[[step]]
+name = "english"
+file = "crates/engines/mssql/locales/knowledge/en.json"
+[step.messages]
+"check.mssql.log_pieces.fix" = "Shrink the log file once with DBCC SHRINKFILE after a log backup, then let it grow back in large steps, for example 1 GB. Set the same step for the growth of the file."
+"check.mssql.log_pieces.impact" = "{count} pieces"
+"check.mssql.log_pieces.info.description" = "A transaction log that is cut into at least 5,000 pieces. SQL Server goes through all of them when it recovers or restores the database."
+"check.mssql.log_pieces.info.title" = "Transaction logs in too many pieces"
+"check.mssql.log_pieces.metric.pieces" = "Pieces of the log"
+"check.mssql.log_pieces.summary" = "The transaction log is in {count} pieces. SQL Server goes through all of them before the database is available again after a restart, a failover or a restore, and that can take minutes."
+"check.mssql.log_pieces.summary.step" = "The log grows in steps of {step}, and every step adds more pieces."
+"check.mssql.log_pieces.title" = "The log of {database} is in {count} pieces"
+"check.mssql.log_pieces.verify" = "Scan again after that. The log should be in a few hundred pieces."
+"check.mssql.log_pieces.who" = "The log was cut by many small steps of growth over a long time. No session and no statement is responsible."

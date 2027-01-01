@@ -22,7 +22,7 @@ use culprit_model::{
 };
 use culprit_mssql::capture_recipes::DECLARED;
 use culprit_mssql::dataset::MssqlDataset;
-use culprit_mssql::reads::{Repeats, Tried};
+use culprit_mssql::reads::{Cost, Repeats, Tried};
 use culprit_native_collector::collector::analytical::test_support::QualificationFixture;
 use culprit_native_collector::collector::analytical::test_support::QualificationFixtureCase;
 use culprit_native_collector::collector::fleet::{FleetBackend, FleetJournal, FleetRunner};
@@ -38,6 +38,7 @@ use culprit_protocol::{
     NativeReadContext, SourcePartition, SourceShutdown, TelemetryStream,
     collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest, MIN_ACTIVITY_POLL_SECONDS, MonitoringPolicy},
 };
+use culprit_provider_roster::ProviderDeclaration;
 use std::sync::{
     Mutex,
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -891,8 +892,52 @@ fn automatic_activity_preserves_its_eight_queries_and_the_exact_distinct_followu
     }
 }
 
+/// What SQL Server's adapter declares.
 #[cfg(feature = "mssql")]
-fn builtin_mssql_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<AtomicUsize>) {
+fn declared_today() -> ProviderDeclaration {
+    culprit_provider_roster::mssql::declaration()
+}
+
+/// A read of standard monitoring that nobody measured yet waits for its approval, and no connection sends it.
+#[cfg(feature = "mssql")]
+fn is_standard(recipe: &&RecipeDescriptor) -> bool {
+    recipe.is_scheduled_for(&CollectionSubject::Database) && recipe.is_approved_baseline()
+}
+
+#[cfg(feature = "mssql")]
+fn in_standard_monitoring(declaration: &ProviderDeclaration) -> Vec<String> {
+    declaration.recipes.iter().filter(is_standard).map(|recipe| recipe.id.to_string()).collect()
+}
+
+/// The same with one more read in standard monitoring, which so far only a question asks for. A test that counts the reads
+/// or has a list of them fails here, and not for whoever adds the next one.
+#[cfg(feature = "mssql")]
+fn declared_with_one_more() -> ProviderDeclaration {
+    let mut declaration = declared_today();
+    let safety = declaration.builtin_safety.as_mut().unwrap();
+    let limits = declaration.recipes.iter().filter(is_standard).map(|recipe| recipe.budget.total_timeout_ms);
+    let longest = limits.max().unwrap();
+    // Any read that standard monitoring doesn't have yet. One that may take longer than those would slow down the polls.
+    let is_asked = |recipe: &&mut RecipeDescriptor| {
+        recipe.purpose == RecipePurpose::Investigation
+            && recipe.budget.total_timeout_ms <= longest
+            && recipe.subjects.contains(&RecipeSubject::Database)
+            && matches!(recipe.selector, RecipeSelector::Collection(_))
+    };
+    let read = declaration.recipes.iter_mut().find(is_asked).unwrap();
+    read.purpose = RecipePurpose::Baseline;
+    let (id, component, sql) = ("one-more".into(), safety.component.clone(), culprit_model::plan::digest(b"one more"));
+    read.admission = RecipeAdmission::builtin(Some(BuiltinRecipeSafety::for_recipe(read, id, 1, component, sql)));
+    let recipes = declaration.recipes.clone();
+    safety.verifier = Arc::new(move |policy| Ok(policy.is_registered_in(&recipes)));
+    declaration
+}
+
+#[cfg(feature = "mssql")]
+fn builtin_mssql_workspace(
+    root: &Path,
+    declaration: ProviderDeclaration,
+) -> (CollectorConfig, Workspace, Arc<AtomicUsize>) {
     let mut config = config(root);
     config.inventory.targets[0].schedules.clear();
     config.source_credentials.clear();
@@ -900,7 +945,7 @@ fn builtin_mssql_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<Atom
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
     let registration = ProviderRegistration::declared_with(
-        culprit_provider_roster::mssql::declaration(),
+        declaration,
         Arc::new(move |_, _| {
             count.fetch_add(1, Ordering::SeqCst);
             panic!("metadata-only enrollment cannot open a provider")
@@ -922,8 +967,17 @@ fn builtin_mssql_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<Atom
 #[cfg(feature = "mssql")]
 #[test]
 fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constructs_a_provider() {
+    enrolls_without_a_receipt(declared_today());
+    enrolls_without_a_receipt(declared_with_one_more());
+}
+
+#[cfg(feature = "mssql")]
+fn enrolls_without_a_receipt(declaration: ProviderDeclaration) {
+    let today = in_standard_monitoring(&declared_today());
+    let mut joined = in_standard_monitoring(&declaration);
+    joined.retain(|id| !today.contains(id));
     let root = tempfile::tempdir().unwrap();
-    let (mut config, workspace, calls) = builtin_mssql_workspace(root.path());
+    let (mut config, workspace, calls) = builtin_mssql_workspace(root.path(), declaration);
     let plan = Enrollment::resolve(&workspace, &config).unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     let mut enrolled: Vec<&str> = plan.summary.automatic.iter().map(|entry| entry.recipe_id.as_str()).collect();
@@ -976,6 +1030,9 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
     }
     for read in declared {
         match read.repeats {
+            Repeats::EverySeconds(_) if matches!(read.cost, Cost::Unmeasured(_)) => {
+                assert_eq!(period(read.id), None, "{} waits for its approval", read.id);
+            }
             Repeats::EverySeconds(seconds) => {
                 expected.push(read.id);
                 assert_eq!(period(read.id), Some(seconds), "{}", read.id);
@@ -984,6 +1041,7 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
             Repeats::WhenAsked => {}
         }
     }
+    expected.extend(joined.iter().map(String::as_str));
     expected.sort_unstable();
     assert_eq!(enrolled, expected);
     assert!(
@@ -1096,8 +1154,12 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
 
 /// Databases with standard monitoring and two more reads, each in the pool that is given for it.
 #[cfg(feature = "mssql")]
-fn five_databases(root: &Path, groups: &[&str]) -> (CollectorConfig, Workspace, Arc<AtomicUsize>) {
-    let (mut config, workspace, calls) = builtin_mssql_workspace(root);
+fn five_databases(
+    root: &Path,
+    groups: &[&str],
+    declaration: ProviderDeclaration,
+) -> (CollectorConfig, Workspace, Arc<AtomicUsize>) {
+    let (mut config, workspace, calls) = builtin_mssql_workspace(root, declaration);
     let budget = CollectionBudget { total_timeout_ms: 15_000, statement_timeout_ms: 1_500, ..Default::default() };
     config.monitoring = MonitoringPolicy::Standard { budget: Some(budget.clone()) };
     let mut template = config.inventory.targets.remove(0);
@@ -1134,34 +1196,34 @@ fn five_databases(root: &Path, groups: &[&str]) -> (CollectorConfig, Workspace, 
 #[cfg(feature = "mssql")]
 pub(super) fn standard_schedules(groups: &[&str]) -> Vec<FleetSchedule> {
     let root = tempfile::tempdir().unwrap();
-    let (config, workspace, _) = five_databases(root.path(), groups);
+    let (config, workspace, _) = five_databases(root.path(), groups, declared_today());
     Enrollment::resolve(&workspace, &config).unwrap().inventory.unwrap().targets.remove(0).schedules
 }
 
 #[cfg(feature = "mssql")]
 #[test]
 fn five_databases_share_three_groups_without_losing_polls_history_or_the_supplemental_jobs() {
-    let root = tempfile::tempdir().unwrap();
-    let (config, workspace, calls) = five_databases(root.path(), &["west", "west", "north", "east", "east"]);
-    let preview = Enrollment::preview(&workspace, &config).unwrap();
-    let enrollment = Enrollment::resolve(&workspace, &config).unwrap();
-    assert_eq!(serde_json::to_value(&preview).unwrap(), serde_json::to_value(&enrollment.summary).unwrap());
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
-    assert_eq!(preview.explicit_schedules, 10);
-    let is_standard = |read: &&culprit_mssql::capture_recipes::CaptureRead| {
-        read.purpose.serves(RecipePurpose::Baseline) && read.subjects.contains(&RecipeSubject::Database)
-    };
-    let standard = culprit_mssql::capture_recipes::DECLARED.iter().filter(is_standard).count();
-    assert!(standard >= 21, "a read of standard monitoring is gone: {standard}");
-    assert_eq!(preview.automatic.len(), 5 * standard);
-    for target in &enrollment.inventory.unwrap().targets {
-        let period = |name| target.schedules.iter().find(|job| job.id == name).unwrap().every_seconds;
-        assert_eq!(period("log"), 900);
-        assert_eq!(period("tuning"), 3600);
-        assert_eq!(period("mssql.activity"), 60);
-        assert_eq!(period("mssql.deadlock-history"), 60);
-        assert_eq!(period("mssql.query-history"), enrollment::QUERY_STEP_SECONDS);
-        assert_eq!(period("mssql.tables"), CATALOG_PERIOD_SECONDS);
+    let today = in_standard_monitoring(&declared_today()).len();
+    assert!(today >= 21, "a read of standard monitoring is gone: {today}");
+    for (declaration, reads) in [(declared_today(), today), (declared_with_one_more(), today + 1)] {
+        let root = tempfile::tempdir().unwrap();
+        let groups = ["west", "west", "north", "east", "east"];
+        let (config, workspace, calls) = five_databases(root.path(), &groups, declaration);
+        let preview = Enrollment::preview(&workspace, &config).unwrap();
+        let enrollment = Enrollment::resolve(&workspace, &config).unwrap();
+        assert_eq!(serde_json::to_value(&preview).unwrap(), serde_json::to_value(&enrollment.summary).unwrap());
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(preview.explicit_schedules, 10);
+        assert_eq!(preview.automatic.len(), 5 * reads);
+        for target in &enrollment.inventory.unwrap().targets {
+            let period = |name| target.schedules.iter().find(|job| job.id == name).unwrap().every_seconds;
+            assert_eq!(period("log"), 900);
+            assert_eq!(period("tuning"), 3600);
+            assert_eq!(period("mssql.activity"), 60);
+            assert_eq!(period("mssql.deadlock-history"), 60);
+            assert_eq!(period("mssql.query-history"), enrollment::QUERY_STEP_SECONDS);
+            assert_eq!(period("mssql.tables"), CATALOG_PERIOD_SECONDS);
+        }
     }
 }
 
@@ -1284,7 +1346,7 @@ fn a_poll_lists_1000_sessions_and_no_other_read_takes_more_than_500_rows_unless_
 #[test]
 fn a_poll_and_a_catalog_read_share_a_configured_limit_and_have_their_own_without_one() {
     let root = tempfile::tempdir().unwrap();
-    let (mut config, workspace, _) = builtin_mssql_workspace(root.path());
+    let (mut config, workspace, _) = builtin_mssql_workspace(root.path(), declared_today());
     for (configured, sessions, tables, followup) in
         [(None, 1_000, 500, 500), (Some(300), 300, 300, 300), (Some(5_000), 1_000, 5_000, 5_000)]
     {

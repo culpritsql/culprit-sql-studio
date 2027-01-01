@@ -1,10 +1,7 @@
 //! A client that has stopped, one that takes a row each second, and one that has stopped and may do so for five seconds only.
 use super::*;
 use culprit_model::Counter;
-use culprit_mysql_knowledge::reads::{
-    Flavor,
-    capture::recipes::{DECLARED, Server},
-};
+use culprit_mysql_knowledge::reads::{DECLARED, Flavor, capture::recipes::Server};
 use mysql_async::{Conn, OptsBuilder, prelude::Queryable};
 use std::time::Duration;
 
@@ -129,7 +126,7 @@ async fn a_client_that_takes_no_rows_is_told_from_a_slow_one_by_the_rows_that_th
 /// The rows of those who wait for their client, as the poll reads them.
 pub(super) async fn waiting_clients(admin: &mut Conn, version: &str) -> Vec<mysql_async::Row> {
     let poll = DECLARED.iter().find(|read| read.id == "mysql.activity").unwrap();
-    let statements = poll.statements(Server { flavor: Flavor::of_version(version), version }).unwrap();
+    let statements = (poll.statements)(Server { flavor: Flavor::of_version(version), version }).unwrap();
     let clients = statements.iter().find(|sql| sql.contains("session_connect_attrs")).unwrap();
     let clients = culprit_mysql_knowledge::activity::of_database(clients, "culprit_smoke").unwrap();
     admin.query(clients).await.unwrap()

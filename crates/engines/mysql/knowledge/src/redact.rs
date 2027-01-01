@@ -6,7 +6,7 @@ use culprit_protocol::redact::FactShareDisposition;
 
 use crate::facts::MysqlFact;
 use crate::facts::rows::OwnRow;
-use crate::reads::sources::SESSION_MEMORY;
+use crate::reads::{facts_of_reads, sources::SESSION_MEMORY};
 use crate::session_memory::SessionMemorySnapshot;
 
 const SESSION_MEMORY_SOURCE: &str = SESSION_MEMORY.name;
@@ -21,21 +21,12 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             | Self::SessionMemorySnapshot(_)
             | Self::ScheduledEvents { .. }
             | Self::ErrorLog(_) => FactShareDisposition::Keep,
-            Self::MysqlErrorLog(_)
-            | Self::MysqlScheduledEvent(_)
-            | Self::MysqlGroupReplication(_)
-            | Self::MariadbGalera(_)
-            | Self::GroupMemberLog(_)
-            | Self::ReplicaWriters(_)
-            | Self::ConflictLosers(_)
-            | Self::ThreadGroupSession(_)
-            | Self::SessionMemory(_)
-            | Self::CurrentRequestWork(_)
-            | Self::MysqlEventsScope { .. }
+            Self::MysqlEventsScope { .. }
             | Self::GroupReplicationScope { .. }
             | Self::GaleraScope { .. }
             | Self::SourceQuestion(_)
             | Self::MetadataLockContextScope(_) => FactShareDisposition::OutsideSnapshot,
+            facts_of_reads!() => FactShareDisposition::OutsideSnapshot,
         }
     }
 
@@ -67,21 +58,12 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             // Events keep their names and schedules. The host redacts the two cluster reads with its own capture types.
             Self::ScheduledEvents { .. } | Self::ClusterHealth(_) | Self::GroupReplication(_) | Self::Galera(_) => {}
             // They left the report before (`snapshot_disposition`).
-            Self::MysqlErrorLog(_)
-            | Self::MysqlScheduledEvent(_)
-            | Self::MysqlGroupReplication(_)
-            | Self::MariadbGalera(_)
-            | Self::GroupMemberLog(_)
-            | Self::ReplicaWriters(_)
-            | Self::ConflictLosers(_)
-            | Self::ThreadGroupSession(_)
-            | Self::SessionMemory(_)
-            | Self::CurrentRequestWork(_)
-            | Self::MysqlEventsScope { .. }
+            Self::MysqlEventsScope { .. }
             | Self::GroupReplicationScope { .. }
             | Self::GaleraScope { .. }
             | Self::SourceQuestion(_)
             | Self::MetadataLockContextScope(_) => return FactShareDisposition::OutsideSnapshot,
+            facts_of_reads!() => return FactShareDisposition::OutsideSnapshot,
         }
         FactShareDisposition::Keep
     }

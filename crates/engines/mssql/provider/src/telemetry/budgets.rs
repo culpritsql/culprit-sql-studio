@@ -60,6 +60,17 @@ mod tests {
     use culprit_mssql_knowledge::capture_recipes as native;
     use culprit_protocol::CollectionStop;
 
+    /// A scan gives each read only the time that the others left.
+    #[test]
+    fn no_read_takes_more_time_than_its_caller_has() {
+        let left = CollectionBudget { statement_timeout_ms: 300, total_timeout_ms: 400, ..CollectionBudget::default() };
+        for read in native::DECLARED {
+            let given = of(read, &left);
+            let (statement, total) = (given.statement_timeout_ms, given.total_timeout_ms);
+            assert!(statement <= 300 && total <= 400, "{}: {statement} ms and {total} ms", read.id);
+        }
+    }
+
     #[test]
     fn an_approval_holds_only_for_the_limits_it_names() {
         let cap = CollectionBudget { max_queries: 4, ..CollectionBudget::upper_limits() };

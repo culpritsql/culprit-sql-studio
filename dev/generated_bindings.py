@@ -515,25 +515,24 @@ def binding_owners():
         "mysql-knowledge": frozenset(name + ".ts" for name in """
             MysqlReport MysqlReportKind IndexPart
             GaleraOrigin GaleraReport GroupReplicationOrigin GroupReplicationReport
-            MysqlCurrentRequestWorkObservation MysqlCurrentRequestWork PurgeHolder ReadViewHolder
-            MysqlStageEvent MysqlStageObservation MysqlStageUnavailable ConnectionClient ConnectionClients ConnectionsInUse MostConnections ApplicationNames
+            PurgeHolder ReadViewHolder
+            ConnectionClient ConnectionClients ConnectionsInUse MostConnections ApplicationNames
             MysqlSessionContext MysqlSettingsFormat MysqlStatusReading MysqlConnectionRefusalInterval
             MysqlDigestReading MysqlChannelFailure MysqlDiagnosticIncident MysqlIncidentFamily MysqlVerdict MysqlOriginalCondition MysqlDigestRegression
             ReplicationMemberCondition ReplicationMemberCounters ReplicationMemberIdentity ReplicationMemberInterval ReplicationMemberReading
-            GroupListRead GroupMemberLoss GroupMemberLog MemberLogAnswer MemberLogEntry MemberLogEvent
-            ConflictLoser ConflictLosers ConflictLosersAnswer ConflictTrace
-            ReplicaClientWrites ReplicaWriters ReplicaWritersAnswer
+            GroupListRead GroupMemberLoss MemberLogAnswer
+            ConflictLosersAnswer
+            ReplicaWritersAnswer
             MysqlQuestion MysqlPrerequisite MysqlAnswer MetadataLockContextAnswer MysqlDataset
             MetadataLockContextDescription MetadataQueueCandidate MysqlMetadataLockAvailability MysqlMetadataLockOrigin MysqlMetadataLockPoint
             MysqlMetadataLockResource MysqlMetadataLockTicket MysqlMetadataTransactionEvent
-            MysqlErrorLogObservation SessionMemoryContext SessionMemoryObservation SessionMemorySnapshot
+            SessionMemorySnapshot
             MysqlFact MysqlEventsMetadata
-            MysqlScheduledEvent MysqlEventCatalogLayout MysqlEventStatus MysqlEventType MysqlEventSchedulerSetting
+            MysqlEventCatalogLayout MysqlEventSchedulerSetting
             EventStartIdentity EventLocalTime EventRunIdentity EventRunTime
-            MysqlReplicationGauge GroupMemberName MysqlGroupMember MysqlGroupReplicationMetadata MysqlGroupReplicationPoint
-            MysqlGroupStatistics
-            ClusterHealth GroupMember RecentPause MariadbGaleraMetadata MariadbGaleraPoint InnodbPurgeBacklog InnodbPurgeReading
-            InnodbWait InnodbWaitInterval InnodbWaitReading GroupSession GroupSessions ThreadGroupSession
+            MysqlReplicationGauge GroupMemberName MysqlGroupReplicationMetadata
+            ClusterHealth GroupMember RecentPause MariadbGaleraMetadata InnodbPurgeBacklog InnodbPurgeReading
+            InnodbWait InnodbWaitInterval InnodbWaitReading GroupSessions
         """.split()),
         "sqlite-knowledge": frozenset({"BrokenForeignKey.ts", "BrokenForeignKeys.ts", "SqliteDataset.ts",
                                        "SqliteFact.ts", "SqliteFileHealth.ts"}),

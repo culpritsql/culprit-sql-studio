@@ -14,17 +14,30 @@ use crate::{
     lock_capture::{self, RowLockList, SelectedLockFamily},
     member_log::MemberLogRequest,
     operations::GROUP_LAYOUT,
-    paged_capture::MysqlSettingsFrame,
+    paged_capture::{MysqlSettingsFrame, MysqlSnapshotKind::StatementCounters},
     read_request::BlockingRequest,
     reads::{
+        InstanceRead, InstanceVisitor, ReadKind,
         capture::{
-            blocking::tests::{edge, only_numbers, row_edge, updating, waiter, without_the_list},
-            events::tests::STATUS,
+            activity,
+            blocking::{
+                self,
+                tests::{edge, only_numbers, row_edge, updating, waiter, without_the_list},
+            },
+            conflict_losers::ConflictLosersRead,
+            database::{DatabaseQuery, ScheduledEvents},
+            events::{DeadlockHistory, tests::STATUS},
+            instance::InstanceQuery,
+            member_log::MemberLog,
             paged::PagedRead,
             profile::{CaptureHost, CaptureProfile, check_release},
-            progress::test_support as request,
+            progress::{self, test_support as request},
+            replica_writers::ReplicaWritersRead,
+            resources::offered,
+            runtime_distributions::RuntimeDistributions,
         },
         native::{
+            self,
             activity::{client_waits, payload, test_support as actor},
             galera::tests::status_rows,
             group_replication::tests as group,
@@ -33,6 +46,7 @@ use crate::{
             scheduled_events::test_support as events,
             session_memory::tests as memory,
         },
+        recorded,
         session::{
             QUERIES_WITH_VALUES, QueryRead, Rec, SESSION_SETUP_QUERIES, Scope, SessionHost, Target, Value,
             selected_columns::take_never_selected,
@@ -44,8 +58,8 @@ use crate::{
 };
 use culprit_model::{Counter, Error, ErrorCode, NativeIdentity, coverage::WhyPartial, plan::DefinitionPayload};
 use culprit_protocol::{
-    CollectionStop, LocalResourceReadScope, NativeReadContext, QueryAllowance, SnapshotRecheck, SnapshotScope,
-    SourceShutdown,
+    CollectionStop, LocalResourceReadScope, NativeReadContext, QueryAllowance, RecipePurpose, SnapshotRecheck,
+    SnapshotScope, SourceShutdown,
     activity::{
         ActivityBlockingStatus, ActivityWaitOwner, AnswerPart, MissingPart, MissingReason, PreviousRequest,
         TransactionWaitOwner,
@@ -53,7 +67,7 @@ use culprit_protocol::{
     list_parts::Took,
     request_work::RequestOrigin,
 };
-use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use std::{collections::BTreeSet, pin::Pin, sync::Arc, time::Duration};
 
 mod measured_cost;
 
@@ -412,6 +426,13 @@ impl Session {
             _ if sql.contains("AS lock_waiting_sessions") => {
                 vec![waiter().with_fields(&[("sessions", 1u64.into()), ("lock_waiting_sessions", 1u64.into())])]
             }
+            _ => recorded(sql, &self.now()).unwrap_or_else(|| self.usual(sql)),
+        })
+    }
+
+    /// What it answers if neither this test nor a read of the table says something else.
+    fn usual(&self, sql: &str) -> Vec<Rec> {
+        match sql {
             _ if sql.contains("FROM performance_schema.threads") => vec![waiter()],
             _ if sql.contains("FROM performance_schema.events_statements_histogram_by_digest")
                 || sql.contains("performance_schema.replication_group_member")
@@ -421,7 +442,7 @@ impl Session {
                 vec![]
             }
             _ => vec![self.point()],
-        })
+        }
     }
 
     /// The table can hold up to 1,048,576 digests. That's more than any read lists.
@@ -601,13 +622,7 @@ async fn run(read: &ReadDeclaration, session: &mut Session, host: &Host) -> Resu
         ReadKind::ReplicaWriters => database(ReplicaWritersRead, session, host, &budget).await,
         ReadKind::ConflictLosers => database(losers_of(host)?, session, host, &budget).await,
         ReadKind::CurrentRequestWork => progress::current_request(session, host, 7, None, &budget).await.map(drop),
-        ReadKind::Instance(InstanceRead::NativeFailures) => instance::<NativeFailures>(session, host, &budget).await,
-        ReadKind::Instance(InstanceRead::SessionMemory) => instance::<SessionMemory>(session, host, &budget).await,
-        ReadKind::Instance(InstanceRead::GroupReplication) => {
-            instance::<GroupReplication>(session, host, &budget).await
-        }
-        ReadKind::Instance(InstanceRead::Galera) => instance::<Galera>(session, host, &budget).await,
-        ReadKind::Instance(InstanceRead::ThreadPool) => instance::<ThreadPool>(session, host, &budget).await,
+        ReadKind::Instance(read) => read.visit(Runs { session, host, budget: &budget }).await,
         ReadKind::Snapshot(kind) => {
             let mut earlier = None;
             for reads in 0..if matches!(kind, StatementCounters) { 2 } else { 1 } {
@@ -694,10 +709,23 @@ async fn database<Q: DatabaseQuery>(
     verified(query.verify(session, host, &before).await)
 }
 
-async fn instance<Q: InstanceQuery>(session: &mut Session, host: &Host, budget: &CollectionBudget) -> Result<()> {
-    let member = identity::resource(host.flavor(), host.member())?;
-    let (_, before) = Q::observe(session, &member, Q::row_limit(budget)).await?;
-    verified(Q::verify(session, &before).await)
+struct Runs<'a> {
+    session: &'a mut Session,
+    host: &'a Host,
+    budget: &'a CollectionBudget,
+}
+
+impl<'a> InstanceVisitor for Runs<'a> {
+    type Output = Pin<Box<dyn Future<Output = Result<()>> + 'a>>;
+
+    fn read<Q: InstanceQuery>(self) -> Self::Output {
+        let Self { session, host, budget } = self;
+        Box::pin(async move {
+            let member = identity::resource(host.flavor(), host.member())?;
+            let (_, before) = Q::observe(session, &member, Q::row_limit(budget)).await?;
+            verified(Q::verify(session, &before).await)
+        })
+    }
 }
 
 fn verified(unchanged: Result<bool>) -> Result<()> {
@@ -741,7 +769,8 @@ fn every_read_sends_exactly_the_statements_of_its_row() {
                     read.id
                 );
                 assert!(!session.allowance.refused(), "{} needs more queries than it may send to {version}", read.id);
-                let row = read.statements(host.server()).unwrap().iter().map(|sql| shape(sql)).collect::<BTreeSet<_>>();
+                let row =
+                    (read.statements)(host.server()).unwrap().iter().map(|sql| shape(sql)).collect::<BTreeSet<_>>();
                 let covered = check_release(read.approved, Flavor::of_version(version), version).is_ok();
                 let signed = if host.profiled && covered { read.guarded_templates().unwrap() } else { vec![] };
                 let signed = signed.iter().map(|sql| shape(sql)).collect::<BTreeSet<_>>();
@@ -1109,7 +1138,7 @@ fn a_row_names_the_right_that_opens_what_its_statements_read() {
                 .filter(|right| right.on.is_empty() || right.on.contains(&platform))
                 .flat_map(|right| right.right.split(" + "))
                 .collect();
-            let mut sent = read.statements(server).unwrap();
+            let mut sent = (read.statements)(server).unwrap();
             // A login that may not see who holds a table, or the names of the applications, gets the rest of the answer from
             // the statement without them.
             sent.retain(|sql| !FROM_INSTRUMENTS.iter().any(|name| sql.contains(name)));
@@ -1189,9 +1218,9 @@ fn an_approved_read_goes_to_every_release_that_has_what_it_asks_for_and_misses_n
             let server = server::Server { version, is_replica: false, troubles: server::Troubles::None };
             let answer = server.answer(crate::instance::PLATFORM_SQL, server::Moment::default()).unwrap();
             let platform = complete(native::instance::platform(&mut Read::with(vec![Ok(answer)]))).unwrap();
-            let has = |kind| instance_reads(&platform).contains(&kind);
+            let has = |kind| offered(&platform).contains(&kind);
             let is_there = match read.kind {
-                Instance(kind) => has(kind),
+                ReadKind::Instance(kind) => has(kind),
                 ReadKind::GroupMemberLog => has(InstanceRead::GroupReplication) && has(InstanceRead::NativeFailures),
                 _ => true,
             };
@@ -1211,7 +1240,7 @@ fn the_scripted_server_answers_every_statement_of_the_reads_that_a_schedule_can_
         for release in Approved::EVERY.known() {
             let version: &'static str = release.first_version.leak();
             let server = server::Server { version, is_replica: false, troubles: server::Troubles::None };
-            for sql in read.statements(Server { flavor: release.flavor, version }).unwrap() {
+            for sql in (read.statements)(Server { flavor: release.flavor, version }).unwrap() {
                 if server.answer(&sql, server::Moment::default()).is_none() {
                     unanswered.entry(sql).or_default().insert(read.id);
                 }
@@ -1227,7 +1256,7 @@ fn a_later_release_gets_the_statements_of_the_newest_known_one() {
     let newest = |flavor| Approved::EVERY.known().filter(|known| known.flavor == flavor).last().unwrap().first_version;
     for (flavor, later) in [(Flavor::Mysql, "99.0.0"), (Flavor::Mariadb, "99.0.0-MariaDB")] {
         for read in DECLARED {
-            let sent = |version| read.statements(Server { flavor, version }).unwrap();
+            let sent = |version| (read.statements)(Server { flavor, version }).unwrap();
             assert_eq!(sent(later), sent(&newest(flavor)), "{}", read.id);
         }
     }
@@ -1248,7 +1277,7 @@ fn every_version_that_a_read_goes_to_gets_only_signed_statements() {
     for read in DECLARED.iter().filter(|read| read.is_guarded()) {
         let signed: BTreeSet<_> = read.guarded_templates().unwrap().into_iter().collect();
         for (flavor, version) in versions.iter().filter(|(flavor, version)| read.approved.covers(*flavor, version)) {
-            let sent = read.statements(Server { flavor: *flavor, version }).unwrap();
+            let sent = (read.statements)(Server { flavor: *flavor, version }).unwrap();
             assert!(sent.iter().all(|sql| signed.contains(sql)), "{} on {version}", read.id);
             covered += 1;
         }

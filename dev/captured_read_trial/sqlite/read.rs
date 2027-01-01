@@ -17,6 +17,7 @@ use culprit_protocol::{
     saved_scan::ScanUse,
 };
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use ts_rs::TS;
 
 const DEFAULTS: &str = "/* culprit */ SELECT m.name,p.name,p.dflt_value FROM main.sqlite_schema m
@@ -66,8 +67,8 @@ impl FileRead for ColumnDefaults {
         sql: &[DEFAULTS],
     };
     type Row = ColumnDefault;
-    // It says where a value comes from that no statement wrote.
-    const READ_BY: ScanUse<FileAnalysis> = ScanUse::EvidenceOnly(EvidenceUse::OtherCaptures);
+    // It explains a wrong value that no statement wrote.
+    const READ_BY: ScanUse<FileAnalysis> = ScanUse::EvidenceOnly(EvidenceUse::Incidents);
 
     fn rows(file: &mut impl FileSession) -> Result<Option<Vec<ColumnDefault>>> {
         file.query(DEFAULTS, &[])?.iter().map(|row| decode(row)).collect::<Result<_>>().map(Some)
@@ -89,13 +90,41 @@ fn decode(row: &[Option<String>]) -> Result<ColumnDefault> {
     Ok(ColumnDefault {
         table: table.clone(),
         column: column.clone(),
-        definition: CatalogExpression::sql_for_grammar(definition, grammar, MAX_CATALOG_EXPRESSION_BYTES),
+        definition: CatalogExpression::sql_for_grammar(&as_value(definition), grammar, MAX_CATALOG_EXPRESSION_BYTES),
     })
+}
+
+/// SQLite takes `DEFAULT word`, `DEFAULT "two words"` and `DEFAULT [two words]` for a text. The grammar takes each for a name,
+/// which everybody may see.
+fn as_value(default: &str) -> Cow<'_, str> {
+    const NO_TEXT: [&str; 6] = ["NULL", "TRUE", "FALSE", "CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP"];
+    let is_word = !default.starts_with(|first: char| first.is_ascii_digit())
+        && default.chars().all(|one| !one.is_ascii() || one.is_ascii_alphanumeric() || "_$".contains(one));
+    let text = match default.as_bytes() {
+        [b'"' | b'`' | b'[', .., _] => &default[1..default.len() - 1],
+        _ if is_word && !NO_TEXT.iter().any(|word| word.eq_ignore_ascii_case(default)) => default,
+        _ => return default.into(),
+    };
+    format!("'{}'", text.replace('\'', "''")).into()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_default_that_sqlite_takes_for_a_text_is_a_value_in_each_form() {
+        let read =
+            |default: &str| decode(&[Some("orders".into()), Some("state".into()), Some(default.into())]).unwrap();
+        for text in ["Lovelace", "\"Lovelace\"", "[Lovelace]", "`Lovelace`"] {
+            let text = read(text);
+            assert_eq!(text, read("'Lovelace'"));
+            assert!(!serde_json::to_string(&text).unwrap().contains("Lovelace"));
+        }
+        for no_text in ["NULL", "TRUE", "FALSE", "CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP"] {
+            assert_ne!(read(no_text), read(&format!("'{no_text}'")));
+        }
+    }
 
     #[test]
     fn a_long_default_leaves_its_column_without_it() {

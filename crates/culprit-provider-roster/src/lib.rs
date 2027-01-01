@@ -8,7 +8,7 @@ mod provider;
 #[path = "../../../tests/support/capture_fixtures/baseline_profile.rs"]
 mod baseline_profile;
 
-#[cfg(all(test, any(feature = "postgres", feature = "sqlite", feature = "yugabyte")))]
+#[cfg(all(test, any(feature = "mysql", feature = "postgres", feature = "sqlite", feature = "yugabyte")))]
 mod played;
 
 #[cfg(all(test, feature = "mysql"))]

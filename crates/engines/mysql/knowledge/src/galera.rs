@@ -4,7 +4,7 @@ use culprit_model::Counter;
 use std::collections::BTreeMap;
 
 use culprit_model::{Error, ErrorCode, Result};
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{CollectionStop, declared_reads::ReadRow};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

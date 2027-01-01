@@ -138,6 +138,9 @@ impl Server {
 }
 
 impl QueryRead for Server {
+    fn connection_generation(&self) -> Option<u64> {
+        None
+    }
     async fn read(&mut self, sql: &str, parameters: Vec<Value>, limit: usize) -> Result<Vec<Rec>> {
         assert_eq!(parameters, [Value::from("shop")], "every query names the schema once");
         assert_eq!(limit, 2);

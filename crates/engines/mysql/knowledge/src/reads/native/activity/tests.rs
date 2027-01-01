@@ -745,13 +745,13 @@ fn joined_lists(sql: &str) -> Vec<(&str, &str, Vec<&str>)> {
 
 /// Everything that Culprit sends to each release: the declared reads, Live and the scan.
 fn every_statement() -> impl Iterator<Item = (Flavor, &'static str, String)> {
-    use crate::reads::capture::recipes::{DECLARED, Server};
+    use crate::reads::{DECLARED, capture::recipes::Server};
     let servers = ["8.4.6", "8.0.46", "5.7.44", "11.8.9-MariaDB", "10.11.15-MariaDB", "10.6.24-MariaDB"];
     servers.into_iter().flat_map(|version| {
         let flavor = Flavor::of_version(version);
         let lists = InnodbLists::of(flavor, version);
         let server = Server { flavor, version };
-        let declared = DECLARED.iter().flat_map(move |read| read.statements(server).unwrap());
+        let declared = DECLARED.iter().flat_map(move |read| (read.statements)(server).unwrap());
         let interactive = [
             crate::activity::live_query(flavor, version, true),
             crate::scan::pressure::oldest_sql(lists, true),

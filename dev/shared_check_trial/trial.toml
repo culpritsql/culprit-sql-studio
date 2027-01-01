@@ -51,7 +51,7 @@ name = "engine-table"
 file = "crates/culprit-core/src/analysis/registry/tests.rs"
 after = "    untrusted-constraint       mssql postgres yugabyte"
 insert = "    trial-often-run            mssql postgres yugabyte mysql sqlite clickhouse"
-pinned = "Core's every_check_runs_on_the_engines_in_the_table"
+pinned = "Core's every_shared_check_runs_on_the_engines_in_the_table"
 
 [[step]]
 name = "message-owner"

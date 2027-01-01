@@ -1,0 +1,30 @@
+# A MySQL and MariaDB read that is only captured, from an empty file to a recipe that Workspace opens. Each step is one hand
+# edit. When a step no longer fits the code, move it. When adding a read needs one more edit, add a step.
+# `read.rs` is a complete example. Its evidence holds SQL, so it also declares what is masked and where the text is.
+# No check needs it, and it says why. A read for a new check also takes the edits of that check.
+what = "a captured MySQL read"
+guards = ["table of reads"]
+builds.compiler = ["cargo", "clippy", "--locked", "-p", "culprit-mysql-knowledge", "--lib", "--no-deps", "--", "-D", "warnings"]
+owner = "crates/engines/mysql/"
+# What exists when the work stops halfway: the engine has the read, but the table doesn't name it.
+halfway = ["read", "module"]
+
+[[step]]
+name = "read"
+file = "crates/engines/mysql/knowledge/src/reads/capture/prepared_statements.rs"
+new = "read.rs"
+
+[[step]]
+name = "module"
+file = "crates/engines/mysql/knowledge/src/reads/capture/mod.rs"
+after = "pub mod paged;"
+insert = "pub mod prepared_statements;"
+
+[[step]]
+name = "table"
+file = "crates/engines/mysql/knowledge/src/reads.rs"
+within = "        $take! {"
+after = "                    => SessionMemory(crate::session_memory::SessionMemoryObservation);"
+insert = """
+                PreparedStatements = crate::reads::capture::prepared_statements::PreparedStatements
+                    => MysqlPreparedStatement(crate::reads::capture::prepared_statements::MysqlPreparedStatement);"""

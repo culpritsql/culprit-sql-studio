@@ -2,19 +2,19 @@
 
 use super::{GroupSessionsRead, InstanceCapture};
 use crate::{
-    capture_dataset::MysqlCaptureDataset, invalid, native_failures::error_log::MysqlErrorLogSnapshot, reads::Flavor,
-    reads::sources, resource_discovery::InstanceRead, session_memory::SessionMemorySnapshot,
-};
-use crate::{
+    capture_dataset::MysqlCaptureDataset,
+    facts::MysqlFact,
     galera::{MariadbGaleraMetadata, MariadbGaleraPoint},
     group_replication::{MysqlGroupReplicationMetadata, MysqlGroupReplicationPoint},
+    invalid,
+    reads::{Flavor, InstanceRead, PointRead, RowsFrame},
     replication_trends::ReplicationCaptureScope,
     thread_pool::{MariadbThreadGroup, sessions},
 };
-use culprit_model::{Result, SharedResourceIdentity, StateSourceCoverage, coverage::SourcePart};
-use culprit_protocol::captured_snapshot::population::SourcePopulation;
+use culprit_model::{Result, StateSourceCoverage};
 use culprit_protocol::{
     CollectionSubject, CollectionTarget, DatasetFields, NativeReadContext, SourcePartition, StateSnapshotDescription,
+    captured_snapshot::population::SourcePopulation,
 };
 
 /// The host supplies only its dataset union. The native read determines the original
@@ -26,43 +26,19 @@ pub struct InstanceHeader<D> {
     pub snapshot: StateSnapshotDescription<DatasetFields<D>>,
 }
 
-impl<D: From<MysqlCaptureDataset> + PartialEq> InstanceHeader<D> {
-    pub fn error_log(
-        subject: &CollectionSubject,
-        native: &MysqlErrorLogSnapshot,
-        process_epoch: String,
-        complete: bool,
-    ) -> Result<Self> {
-        if native.source != sources::NATIVE_FAILURES.name || !native.is_valid() {
-            return Err(invalid());
-        }
-        let member = native.resource.as_ref().ok_or_else(invalid)?;
-        let context = NativeReadContext {
-            // Only a named run of a named server can open an incident.
-            partition: SourcePartition::InstanceLocal { member: Some(member.clone()), epoch: Some(process_epoch) },
-            ..mysql_target(member, &native.observed_from, &native.observed_until)?
-        };
-        let records = u32::try_from(native.observations.len()).map_err(|_| invalid())?;
-        // Nothing but its limit ends this list early.
-        let coverage = StateSourceCoverage::collected(native.source.clone(), records)
-            .with_part((!complete).then_some(SourcePart::FirstRows { of: None }));
-        Self::single_source(subject, InstanceRead::NativeFailures, context, coverage)
-    }
+/// The rows of one read as facts, below their header.
+pub type BoundRows<D, Row, Read, Focus> = (InstanceHeader<D>, Vec<MysqlFact<Row, Read, Focus>>);
 
-    pub fn session_memory(
+impl<D: From<MysqlCaptureDataset> + PartialEq> InstanceHeader<D> {
+    /// The rows of a point read.
+    pub(crate) fn of_rows<R: PointRead, Row, Read, Focus>(
         subject: &CollectionSubject,
-        native: &SessionMemorySnapshot,
-        coverage: StateSourceCoverage,
-    ) -> Result<Self> {
-        if native.source != sources::SESSION_MEMORY.name
-            || !native.is_valid()
-            || coverage.source != native.source
-            || coverage.records as usize != native.observations.len()
-        {
-            return Err(invalid());
-        }
-        let context = mysql_target(&native.resource, &native.observed_from, &native.observed_until)?;
-        Self::single_source(subject, InstanceRead::SessionMemory, context, coverage)
+        frame: RowsFrame<R::Row>,
+    ) -> Result<BoundRows<D, Row, Read, Focus>> {
+        frame.is_whole::<R>().then_some(()).ok_or_else(invalid)?;
+        let RowsFrame { owner, coverage, rows } = frame;
+        let header = Self::single_source(subject, R::NAME, owner.context(), coverage)?;
+        Ok((header, rows.into_iter().map(R::into_fact).collect()))
     }
 
     pub fn galera(
@@ -169,7 +145,7 @@ impl<D: From<MysqlCaptureDataset> + PartialEq> InstanceHeader<D> {
         if !subject.accepts(&target) || !partition.is_qualified_for(&target) {
             return Err(invalid());
         }
-        Ok(Self { target, partition, source: read.capture_source(), snapshot })
+        Ok(Self { target, partition, source: read.capture(), snapshot })
     }
 }
 
@@ -184,31 +160,6 @@ impl InstanceCapture {
             observed_from: self.observed_from,
             observed_until: self.observed_until,
             database_writable: None,
-        }
-    }
-}
-
-fn mysql_target(member: &SharedResourceIdentity, from: &str, until: &str) -> Result<NativeReadContext> {
-    if !crate::instance::identifies(Flavor::Mysql, member) {
-        return Err(invalid());
-    }
-    Ok(NativeReadContext {
-        target: CollectionTarget::Shared(member.clone()),
-        partition: SourcePartition::Target,
-        observed_from: from.into(),
-        observed_until: until.into(),
-        database_writable: None,
-    })
-}
-
-impl InstanceRead {
-    fn capture_source(self) -> &'static str {
-        match self {
-            Self::NativeFailures => "mysql-error-log",
-            Self::SessionMemory => "mysql-session-memory",
-            Self::GroupReplication => crate::group_replication::MYSQL_GROUP_REPLICATION_SOURCE,
-            Self::Galera => crate::galera::MARIADB_GALERA_SOURCE,
-            Self::ThreadPool => crate::thread_pool::MARIADB_THREAD_POOL_GROUPS,
         }
     }
 }

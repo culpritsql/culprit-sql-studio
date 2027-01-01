@@ -1,4 +1,6 @@
 //! Publish the declarations this engine owns. Referenced types have their own writers.
+//!
+//! A row of the table of reads needs no line here. The table exports it with the types that it's made of.
 
 #[ts_rs::writer]
 #[test]
@@ -17,7 +19,8 @@ fn export_engine_declarations() {
     use ts_rs::{Config, TS};
 
     let Some(directory) = std::env::var_os("CULPRIT_MYSQL_KNOWLEDGE_EXPORT_DIR") else { return };
-    let config = Config::from_env().with_out_dir(directory);
+    let config = Config::from_env().with_out_dir(&directory);
+    export_rows_of_reads(&config, directory.as_ref());
     crate::own_reports::MysqlReport::export(&config).unwrap();
     crate::own_reports::MysqlReportKind::export(&config).unwrap();
     crate::catalog::IndexPart::export(&config).unwrap();
@@ -113,4 +116,31 @@ fn export_engine_declarations() {
     InnodbWait::export(&config).unwrap();
     InnodbWaitInterval::export(&config).unwrap();
     InnodbWaitReading::export(&config).unwrap();
+}
+
+/// `dev/generated_bindings.py` reads their names from this file, so they stand in no list there.
+#[ts_rs::writer]
+fn export_rows_of_reads(config: &ts_rs::Config, directory: &std::path::Path) {
+    use culprit_protocol::declared_reads::test_support::contracts::Export;
+    use ts_rs::TypeVisitor;
+
+    let mut export = Export::of(env!("CARGO_CRATE_NAME"), config);
+    macro_rules! visit_rows {
+        (
+            point { $($dataset:ident = $read:ty => $fact:ident($row:ty);)* }
+            common { $($common:ident = $common_read:ty => $common_fact:ident($common_row:ty);)* }
+            server { $($server:ident = $server_read:ty => $server_fact:ident($server_row:ty);)* }
+            own { $($own:ident = $own_read:ty => $($own_fact:ident($own_row:ty)),*;)* }
+            shared { $($shared:ident = $shared_read:ty => $($shared_fact:ident($shared_row:ty)),*;)* }
+            paged { $($paged:ty;)* }
+        ) => {
+            $(export.visit::<$row>();)*
+            $(export.visit::<$common_row>();)*
+            $(export.visit::<$server_row>();)*
+            $($(export.visit::<$own_row>();)*)*
+            $($(export.visit::<$shared_row>();)*)*
+        };
+    }
+    crate::reads::every_read! { visit_rows }
+    export.finish(directory);
 }

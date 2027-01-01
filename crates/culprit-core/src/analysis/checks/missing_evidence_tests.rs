@@ -123,6 +123,7 @@ fn rows_of(source: &str) -> Option<&'static [&'static str]> {
         | "wal_file" => &[],
         _ if source.starts_with("docdb-") || source.starts_with("timescale-") => &[],
         _ if OBSERVATION_SOURCES.iter().any(|(_, name)| *name == source) => &[],
+        _ if fixtures::is_checked_read(source) => &[],
         _ => return None,
     })
 }

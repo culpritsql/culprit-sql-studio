@@ -6,6 +6,7 @@ use {
         mssql_agent_jobs::{MssqlAgentJobsCase, mssql_agent_jobs_evidence},
         mysql_events::{MysqlEventsCase, mysql_events_evidence},
     },
+    culprit_protocol::declared_reads::ReadRow,
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JobExecutionCase {

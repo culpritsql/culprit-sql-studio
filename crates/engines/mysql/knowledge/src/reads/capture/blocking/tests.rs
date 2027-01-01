@@ -1,4 +1,5 @@
 //! Session 1 waits for session 2. Both are read twice, before and after their locks.
+pub(in crate::reads::capture) use super::test_support::{edge, waiter};
 use super::{participants::Frame, *};
 use crate::reads::{
     Flavor,
@@ -14,34 +15,6 @@ use culprit_protocol::{
     SourcePartition,
     activity::{ActivityBlockingStatus, ActivityWaitOwner, MissingReason, PreviousRequest},
 };
-
-pub(in crate::reads::capture) fn waiter() -> Rec {
-    let sql = "SELECT id FROM shop.items WHERE id=42";
-    let blocked = [("state", "Waiting for table metadata lock".into()), ("seconds", 40u64.into())];
-    row_with(1, "Query", true, &blocked).with_fields(&[
-        ("info", Value::Null),
-        ("sql_text", sql.into()),
-        ("sql_text_bytes", (sql.len() as u64).into()),
-    ])
-}
-
-pub(in crate::reads::capture) fn edge() -> Rec {
-    Rec::from_values(vec![
-        ("session", 1u64.into()),
-        ("blocking", 2u64.into()),
-        ("mode", "EXCLUSIVE".into()),
-        ("resource", "TABLE".into()),
-        ("object", "shop.items".into()),
-        ("index_name", Value::Null),
-        ("native_lock_id", Value::Null),
-        ("native_engine", Value::Null),
-        ("requesting_native_thread", 101u64.into()),
-        ("blocking_native_thread", 102u64.into()),
-        ("blocker_mode", "SHARED_WRITE".into()),
-        ("blocker_status", "GRANTED".into()),
-        ("blocker_state", Value::Null),
-    ])
-}
 
 /// One session's request for the table, and the lock or the request of another session in front of it.
 fn in_front(request: (u64, &str), other: (u64, &str), status: &str) -> Rec {
@@ -397,6 +370,9 @@ struct LetsGo {
 }
 
 impl QueryRead for LetsGo {
+    fn connection_generation(&self) -> Option<u64> {
+        None
+    }
     async fn read(&mut self, sql: &str, parameters: Vec<Value>, row_limit: usize) -> Result<Vec<Rec>> {
         let scripted = self.scripted.read(sql, parameters, row_limit).await?;
         if !is_a_row_lock_read(sql) {
