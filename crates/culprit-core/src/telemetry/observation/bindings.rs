@@ -7,7 +7,7 @@ use crate::telemetry::{
 use culprit_check_kit::own_settings::OwnSettings;
 use culprit_model::EngineId;
 use culprit_protocol::{
-    CollectionTarget, NativeReadContext, SourcePartition,
+    CollectionSubject, CollectionTarget, NativeDatasetRules as _, NativeReadContext, SourcePartition,
     source_observation::{AcquisitionPolicy, FollowedRequests},
 };
 
@@ -18,6 +18,9 @@ impl AcquisitionPolicy<NativeSettingsContext> for NativeDataset {
     }
     fn accepts_local_read(dataset: SnapshotDataset, execution: &NativeReadContext) -> bool {
         captures_of(&execution.target.engine()).names_member(dataset, &execution.target, &execution.partition)
+    }
+    fn lists_a_database(&self) -> bool {
+        self.permits_plain_capture() && self.validate_plain_subject(&CollectionSubject::Database).is_ok()
     }
     fn owns_database_replication(engine: &EngineId) -> bool {
         crate::engines::replication::policy(engine).is_some_and(|own| own.known_property.is_some())
@@ -62,7 +65,9 @@ impl culprit_protocol::source_observation::CollectionSource for super::Collectio
 #[cfg(test)]
 mod tests {
     use super::{AcquisitionPolicy, NativeDataset};
+    use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset;
     use culprit_portable_roster::engine_ids;
+    use culprit_postgres_knowledge::reads::PostgresQuestion;
 
     /// The others read their replication by other means, so such a receipt can't be theirs.
     #[test]
@@ -70,6 +75,17 @@ mod tests {
         let owns = NativeDataset::owns_database_replication;
         assert_eq!([engine_ids::POSTGRES, engine_ids::MYSQL].map(|engine| owns(&engine)), [true; 2]);
         assert_eq!([engine_ids::MSSQL, engine_ids::SQLITE].map(|engine| owns(&engine)), [false; 2]);
+    }
+
+    #[test]
+    fn a_question_or_the_state_of_a_server_is_no_list_of_a_database() {
+        let lists = |dataset: MysqlCaptureDataset| NativeDataset::Mysql(dataset).lists_a_database();
+        assert!(lists(MysqlCaptureDataset::SessionMemory));
+        assert!(!lists(MysqlCaptureDataset::ReplicaWriters), "it's asked about one incident");
+        assert!(!lists(MysqlCaptureDataset::ThreadPool), "it's about the server");
+        for question in PostgresQuestion::ALL {
+            assert!(!NativeDataset::Postgres(question.dataset()).lists_a_database(), "{question:?}");
+        }
     }
 
     #[test]
