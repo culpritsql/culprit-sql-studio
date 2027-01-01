@@ -330,7 +330,8 @@ def verify_late_replica(image):
         for _ in range(60):
             replicas = {row["table"]: row for row in db.observe("replicas")}
             tasks = [row for row in db.observe("replication_queue") if row["table"] == "late"]
-            if int(replicas["late"]["queue_size"]) >= 3 and tasks:
+            # The early replica still has its own last part in its queue for a moment.
+            if int(replicas["late"]["queue_size"]) >= 3 and int(replicas["early"]["queue_size"]) == 0 and tasks:
                 break
             time.sleep(0.25)
         assert int(replicas["early"]["queue_size"]) == 0 and tasks and all(row["source_replica"] == "early" and row["replica_name"] == "late" for row in tasks), (replicas, tasks)
