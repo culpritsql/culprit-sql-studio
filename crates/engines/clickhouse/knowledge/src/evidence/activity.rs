@@ -152,6 +152,7 @@ impl Bounds {
 
 pub struct ActivityClocks {
     wall_from: i64,
+    run: Option<String>,
     pub processes: ClickHouseProcessInterval,
     boot: Bounds,
 }
@@ -168,6 +169,7 @@ impl ActivityClocks {
             latest: (wall_from - uptime_from).min(wall_until - uptime_until + SECOND),
         };
         if before.server_uuid != after.server_uuid
+            || before.run().zip(after.run()).is_some_and(|(before, after)| before != after)
             || before.uptime_s > after.uptime_s
             || wall_until < wall_from
             || boot.earliest > boot.latest
@@ -176,6 +178,7 @@ impl ActivityClocks {
         }
         Ok(Self {
             wall_from,
+            run: before.run().map(str::to_owned),
             processes: ClickHouseProcessInterval { before_seconds: before.uptime_s, after_seconds: after.uptime_s },
             boot,
         })
@@ -184,14 +187,18 @@ impl ActivityClocks {
     pub fn server_started_at(&self) -> Option<UtcInstant> {
         UtcInstant::from_millis(self.boot.latest.div_euclid(1000)).ok()
     }
-    pub fn server_witness(&self, original: Option<&str>) -> Option<String> {
-        let witness = if let Some(original) = original {
-            let at = original.parse().ok()?;
-            self.boot.contains_witness(at, self.wall_from).then_some(at)?
-        } else {
-            self.boot.first_witness(SERVER_GRID, self.wall_from)?
-        };
-        Some(witness.to_string())
+
+    /// A name for this run of the server, the same in every capture. Without the server's own name for it, that is a mark
+    /// after its start. Two captures can choose different ones, because neither knows the start exactly.
+    pub fn server_witness(&self) -> Option<String> {
+        let mark = || Some(self.boot.first_witness(SERVER_GRID, self.wall_from)?.to_string());
+        self.run.clone().or_else(mark)
+    }
+
+    /// Whether an earlier capture gave this name to the run that is still going on.
+    pub fn is_still(&self, witness: &str) -> bool {
+        let is_its_mark = |at| self.boot.contains_witness(at, self.wall_from);
+        self.run.as_deref() == Some(witness) || witness.parse().is_ok_and(is_its_mark)
     }
 }
 
@@ -199,18 +206,15 @@ impl ActivityClocks {
 pub fn observed_partition(before: &Identity, after: &Identity) -> Result<culprit_protocol::SourcePartition> {
     Ok(culprit_protocol::SourcePartition::InstanceLocal {
         member: Some(before.node_identity()),
-        epoch: ActivityClocks::read(before, after)?.server_witness(None),
+        epoch: ActivityClocks::read(before, after)?.server_witness(),
     })
 }
 
 /// Check the original witness, rather than issuing another witness for a different lifetime.
 pub fn verifies_partition(identity: &Identity, original: &culprit_protocol::SourcePartition) -> Result<bool> {
     let clocks = ActivityClocks::read(identity, identity)?;
-    let checked = culprit_protocol::SourcePartition::InstanceLocal {
-        member: Some(identity.node_identity()),
-        epoch: original.native_epoch().and_then(|epoch| clocks.server_witness(Some(epoch))),
-    };
-    Ok(&checked == original)
+    let is_the_member = original.member() == Some(&identity.node_identity());
+    Ok(is_the_member && original.native_epoch().is_none_or(|epoch| clocks.is_still(epoch)))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]

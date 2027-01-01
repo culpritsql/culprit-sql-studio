@@ -953,14 +953,22 @@ fn a_new_database_incarnation_invalidates_both_capture_and_final_verification() 
 #[test]
 fn final_activity_verification_cannot_drop_the_observed_node_or_restart_witness() {
     let replacement = Identity { server_uuid: "new-server".into(), ..fixture() };
-    let restart = Identity { uptime_s: 20, ..fixture() };
-    for (final_owner, valid) in [(fixture(), true), (replacement, false), (restart, false)] {
-        assert_eq!(fixture().target("localhost", 8123), final_owner.target("localhost", 8123));
+    let nameless = with_a_nameless_run();
+    let same_uuids = Identity { uptime_s: 20, ..nameless.clone() };
+    let restart = Identity { uptime_s: 20, server_run: Some("another-run".into()), ..fixture() };
+    for (owner, final_owner, valid) in [
+        (fixture(), fixture(), true),
+        (fixture(), replacement, false),
+        (fixture(), restart, false),
+        (nameless.clone(), nameless.clone(), true),
+        (nameless, same_uuids, false),
+    ] {
+        assert_eq!(owner.target("localhost", 8123), final_owner.target("localhost", 8123));
         let script = Script::new([
-            identity_reply(fixture()),
+            identity_reply(owner.clone()),
             processes_reply(&[]),
             policy_reply(&[EVERYBODY]),
-            identity_reply(fixture()),
+            identity_reply(owner),
             identity_reply(final_owner),
         ]);
         let mut reader = poll_reader(script, 1);
@@ -997,7 +1005,7 @@ fn policy_reply(plans: &[&str]) -> ExpectedQuery {
 fn one_request() -> ActivityFocus {
     let clocks = ActivityClocks::read(&fixture(), &fixture()).unwrap();
     let request = process().activity(clocks.processes, UNTIL).unwrap();
-    let epoch = clocks.server_witness(None).unwrap();
+    let epoch = clocks.server_witness().unwrap();
     ActivityFocus {
         target: fixture().target("localhost", 8123).into(),
         partition: SourcePartition::InstanceLocal {
@@ -1087,12 +1095,15 @@ fn a_poll_is_complete_unless_a_row_policy_can_hide_requests_from_the_login() {
     assert!(polled(answered(Err(CollectionStop::SourceChanged.error()))).is_err(), "the collector itself stopped");
 }
 
-/// A server is polled right after its restart too, and that poll is kept.
+/// A server is polled right after its restart too, and that poll is kept. One that names its run is known at once.
 #[test]
 fn a_poll_in_the_first_seconds_of_a_server_is_valid_and_shows_no_end_of_a_request() {
     type Frame = culprit_protocol::activity::ActivityFrame<culprit_protocol::activity::RequestPoint<(), ()>>;
-    for (uptime_s, knows_its_start) in [(5, false), (500, true)] {
-        let server = Identity { uptime_s, observed_at: "2026-01-02 03:04:10.000000".into(), ..fixture() };
+    let nameless = with_a_nameless_run;
+    for (server, uptime_s, knows_its_start) in
+        [(nameless(), 5, false), (nameless(), 500, true), (fixture(), 5, true), (fixture(), 500, true)]
+    {
+        let server = Identity { uptime_s, observed_at: "2026-01-02 03:04:10.000000".into(), ..server };
         let replies =
             [identity_reply(server.clone()), processes_reply(&[]), policy_reply(&[EVERYBODY]), identity_reply(server)];
         let Capture::Activity(poll) = complete(poll_reader(Script::new(replies), 1).observe()).unwrap() else {

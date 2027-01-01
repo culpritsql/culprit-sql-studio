@@ -72,11 +72,17 @@ pub(crate) fn fixture() -> Identity {
         database: "demo".into(),
         database_uuid: "database-incarnation".into(),
         server_uuid: "server-incarnation".into(),
+        server_run: Some("4f0e8f0a-52c1-4f0b-8a63-0f6f3f1f7d21".into()),
         uptime_s: 500,
         version: "24.8.1".into(),
         observed_at: "2026-01-02 03:04:00.000000".into(),
         timezone: "UTC".into(),
     }
+}
+
+/// The login may not read the table whose UUID names the run of the server.
+fn with_a_nameless_run() -> Identity {
+    Identity { server_run: None, ..fixture() }
 }
 
 pub(crate) fn roster() -> Roster {
@@ -365,8 +371,10 @@ const OF_TABLES: [&str; 12] = [
 ];
 
 fn right_to_read(statements: &[&str]) -> String {
-    // The columns of a log are visible to whoever may read that log.
-    let statements = statements.iter().map(|sql| sql.replace("system.columns WHERE database='system'", ""));
+    // The columns and the UUID of a table of the system are visible to whoever may read that table.
+    let of_the_system = ["system.columns WHERE database='system'", "system.tables WHERE database = 'system'"];
+    let without = |sql: &&str| of_the_system.iter().fold(sql.to_string(), |sql, list| sql.replace(list, ""));
+    let statements = statements.iter().map(without);
     let asked = statements.collect::<Vec<_>>().join("\n");
     let words = asked.split(|letter: char| !(letter.is_alphanumeric() || "._".contains(letter)));
     // A column can follow its table.
@@ -580,21 +588,66 @@ fn every_later_look_knows_the_server_by_the_mark_of_the_first_one() {
     let mark = fixture().clock().unwrap().timestamp_micros().div_euclid(30_000_000) * 30_000_000;
     let look = |start: i64, at: i64| {
         let observed_at = parameter(chrono::DateTime::from_timestamp_micros(at).unwrap());
-        let owner = Identity { observed_at, uptime_s: ((at - start) / 1_000_000) as u32, ..fixture() };
+        let owner = Identity { observed_at, uptime_s: ((at - start) / 1_000_000) as u32, ..with_a_nameless_run() };
         ActivityClocks::read(&owner, &owner).unwrap()
     };
     for start in (-35..=5).map(|tenths| mark + tenths * TENTH) {
-        assert!(look(start, start + 33_000_000).server_witness(None).is_some(), "started at {start}: no longer wait");
+        assert!(look(start, start + 33_000_000).server_witness().is_some(), "started at {start}: no longer wait");
         for first in (0..10).map(|tenths| start + 40_000_000 + tenths * TENTH) {
-            let known_by = look(start, first).server_witness(None).unwrap();
+            let known_by = look(start, first).server_witness().unwrap();
             for later in (0..10).map(|tenths| first + tenths * TENTH) {
-                let again = look(start, later).server_witness(Some(&known_by));
-                assert_eq!(again.as_ref(), Some(&known_by), "started at {start}, seen at {first} and {later}");
+                assert!(look(start, later).is_still(&known_by), "started at {start}, seen at {first} and {later}");
             }
             let restarted = look(first + TENTH, first + 90_000_000);
-            assert_eq!(restarted.server_witness(Some(&known_by)), None, "the next run of the server");
+            assert!(!restarted.is_still(&known_by), "the next run of the server");
         }
     }
+}
+
+/// Two polls choose their names for the run without each other. With a mark that only works if they look at the same part of
+/// a second. A server that names its run itself has one name, and the name is there from its first second on.
+#[test]
+fn every_capture_has_the_same_name_for_one_run_of_a_server_and_another_one_for_the_next() {
+    const TENTH: i64 = 100_000;
+    let mark = fixture().clock().unwrap().timestamp_micros().div_euclid(30_000_000) * 30_000_000;
+    let look = |run: Option<&str>, start: i64, at: i64| {
+        let observed_at = parameter(chrono::DateTime::from_timestamp_micros(at).unwrap());
+        let uptime_s = ((at - start) / 1_000_000) as u32;
+        let owner = Identity { observed_at, uptime_s, server_run: run.map(str::to_owned), ..fixture() };
+        ActivityClocks::read(&owner, &owner).unwrap()
+    };
+    let (own, next) = (fixture().server_run, "9b1de0c7-6d0e-4b57-9a35-2f9c1d7e4a10");
+    let names = |run: Option<&str>, start: i64| -> BTreeSet<Option<String>> {
+        let polls = (0..200).map(|tenths| start + 40_000_000 + tenths * 7 * TENTH);
+        polls.map(|at| look(run, start, at).server_witness()).collect()
+    };
+    let mut changing = 0;
+    for start in (-35..=5).map(|tenths| mark + tenths * TENTH) {
+        assert_eq!(names(own.as_deref(), start), [own.clone()].into(), "started at {start}");
+        assert_eq!(look(own.as_deref(), start, start + TENTH).server_witness(), own, "in its first second");
+        changing += usize::from(names(None, start).len() > 1);
+        let restarted = look(Some(next), start + 40 * TENTH, start + 90_000_000);
+        assert!(!restarted.is_still(own.as_deref().unwrap()) && restarted.is_still(next));
+        // The login can get or lose the right to see the table.
+        let marked = look(None, start, start + 40_000_000).server_witness().unwrap();
+        assert!(look(own.as_deref(), start, start + 50_000_000).is_still(&marked));
+    }
+    assert!(changing > 0, "these starts are beside a mark");
+}
+
+/// ClickHouse says so of a database that has no UUID for its tables. No read may fail because of that.
+#[test]
+fn a_server_without_a_name_for_its_run_is_known_by_the_mark() {
+    for nothing in [None, Some("00000000-0000-0000-0000-000000000000".to_owned())] {
+        let owner = Identity { server_run: nothing, ..fixture() };
+        let clocks = ActivityClocks::read(&owner, &owner).unwrap();
+        let marked = clocks.server_witness().unwrap();
+        assert!(marked.parse::<i64>().is_ok() && clocks.is_still(&marked));
+        let named = ActivityClocks::read(&fixture(), &owner).unwrap();
+        assert_eq!(named.server_witness(), fixture().server_run, "one of the two looks says it");
+    }
+    let next = Identity { server_run: Some("9b1de0c7-6d0e-4b57-9a35-2f9c1d7e4a10".into()), ..fixture() };
+    assert!(ActivityClocks::read(&fixture(), &next).is_err(), "it was started again between the two looks");
 }
 
 /// The same for a request. A second can also pass between the two times of one look.

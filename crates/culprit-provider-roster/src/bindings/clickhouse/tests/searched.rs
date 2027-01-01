@@ -18,6 +18,7 @@ fn identity() -> Identity {
         database: "sales".into(),
         database_uuid: "637839ab-45c7-4091-b729-94717b33d2e4".into(),
         server_uuid: "0f0b8d3c-6a7e-4a52-9d0c-2f4f5d2b8a11".into(),
+        server_run: None,
         uptime_s: 500,
         version: "26.8.36.3".into(),
         observed_at: "2026-01-02 03:04:00.000000".into(),

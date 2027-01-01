@@ -107,7 +107,10 @@ impl<S: Session> CaptureReader<S> {
             return Err(CollectionStop::SourceChanged.error());
         }
         let clocks = ActivityClocks::read(before, &after)?;
-        let epoch = clocks.server_witness(focus.map(|asked| asked.epoch.as_deref().unwrap_or_default()));
+        let epoch = match focus {
+            None => clocks.server_witness(),
+            Some(asked) => asked.epoch.clone().filter(|original| clocks.is_still(original)),
+        };
         let partition = partition(before, epoch.clone());
         let context = NativeReadContext {
             target: target.clone().into(),
@@ -161,7 +164,7 @@ impl ActivityFrame {
         }
         let observations = rows.len() as u32;
         // Only a poll that has the requests of every login can show that one of them has ended, and only on a server that
-        // can be told from the one before a restart. In its first half minute nobody can say when it started.
+        // can be told from the one before a restart. One that doesn't name its run can't be in its first half minute.
         let part = if self.capped {
             Some(SourcePart::FirstRows { of: None })
         } else if self.epoch.is_none() {
