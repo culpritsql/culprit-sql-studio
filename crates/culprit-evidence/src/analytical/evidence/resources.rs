@@ -42,12 +42,12 @@ pub enum PublishedResourceContent {
     QueryHistory,
     /// The polls of what runs. Each says on which server the database ran.
     Activity,
-    /// The reads of the files of a server's log.
+    /// The reads of a server's log.
     LoggedFailures,
     /// Those of them that found a failure.
     FoundFailures,
-    /// Those of them that found entries that they couldn't use.
-    UnusableEntries,
+    /// Those of them that left out entries which no later read brings either.
+    MissingEntries,
 }
 impl PublishedResourceContent {
     pub fn observation_kind(self) -> Option<&'static str> {
@@ -56,7 +56,7 @@ impl PublishedResourceContent {
             Self::DerivedDiagnosis | Self::EarlyWarnings => Some("derived-diagnosis"),
             Self::QueryHistory => Some("query-history"),
             Self::Activity => Some("activity"),
-            Self::LoggedFailures | Self::FoundFailures | Self::UnusableEntries => Some("file-feed"),
+            Self::LoggedFailures | Self::FoundFailures | Self::MissingEntries => Some("file-feed"),
         }
     }
     /// A filter on the publication is only a hint. Enforce it again against the
@@ -69,7 +69,7 @@ impl PublishedResourceContent {
             Self::DerivedDiagnosis | Self::EarlyWarnings => source.observation_envelope().diagnosis().is_some(),
             Self::QueryHistory => matches!(source.observation_envelope(), SourceObservationEnvelope::QueryHistory(_)),
             Self::Activity => matches!(source.observation_envelope(), SourceObservationEnvelope::Activity(_)),
-            Self::LoggedFailures | Self::FoundFailures | Self::UnusableEntries => {
+            Self::LoggedFailures | Self::FoundFailures | Self::MissingEntries => {
                 matches!(source.observation_envelope(), SourceObservationEnvelope::StateSnapshot(read)
                 if matches!(read.dataset, DatasetFields::NativeFailures)
                     && self.accepts_log(Some(PublishedLogRead::of_sources(read.records, &read.sources))))
@@ -85,7 +85,7 @@ impl PublishedResourceContent {
     fn accepts_log(self, read: Option<PublishedLogRead>) -> bool {
         match self {
             Self::FoundFailures => read.is_some_and(|read| read.failures > 0),
-            Self::UnusableEntries => read.is_some_and(|read| read.unusable.is_some()),
+            Self::MissingEntries => read.is_some_and(|read| read.missing.is_some()),
             Self::All
             | Self::DerivedDiagnosis
             | Self::EarlyWarnings

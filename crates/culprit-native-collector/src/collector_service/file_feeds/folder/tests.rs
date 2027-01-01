@@ -9,7 +9,7 @@ use culprit_model::coverage::UnreadFiles;
 use std::io::Write;
 
 const NONE: UnreadFiles =
-    UnreadFiles { earlier_run: 0, without_zone: 0, unreadable: 0, lost: false, older_files: false };
+    UnreadFiles { earlier_run: 0, without_zone: 0, unreadable: 0, lost: false, older_files: false, skipped: None };
 
 fn append(fixture: &Fixture, name: &str, text: &str) {
     let path = fixture.path("log").join(name);
@@ -84,7 +84,7 @@ async fn a_file_that_goes_or_is_overwritten_before_its_end_is_said_once() {
     let later = line_at("53300", "2026-11-28 03:00:00.000 UTC");
     fs::write(fixture.path("log").join("a.json"), &later).unwrap();
     let (rows, left_out, end) = read(&fixture, &mut outbox).await;
-    assert_eq!((rows, left_out, end.segment, end.sealed), (0, lost, 0, true));
+    assert_eq!((rows, left_out, end.segment, end.sealed), (0, lost.clone(), 0, true));
     let (rows, left_out, end) = read(&fixture, &mut outbox).await;
     assert_eq!((rows, left_out, end.segment), (1, NONE, 1));
 

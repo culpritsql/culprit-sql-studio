@@ -245,7 +245,7 @@ pub enum WarehouseWindowGap {
 }
 
 /// Entries of a server's log that no read could use.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS, culprit_model::EngineOwners)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct LeftOutEntries {
     pub files: UnreadFiles,

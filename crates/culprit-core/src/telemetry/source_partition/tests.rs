@@ -324,6 +324,7 @@ fn followed_log() -> CollectionDescription {
     let range = FileFeedRange {
         feed_id: digest(b"feed"),
         previous: None,
+        from: None,
         end: FileFeedPosition {
             segment: 0,
             file_id: digest(b"file-id"),
