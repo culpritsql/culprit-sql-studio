@@ -1,9 +1,7 @@
 //! Minimal bounded probe server. No database, destination, credential or filesystem calls on request paths.
 use super::CollectorHealth;
-use culprit_model::Result;
-use culprit_model::error_detail::DeliveryProblem;
-use culprit_model::locate_error;
-use std::{net::SocketAddr, time::Duration};
+use culprit_model::{Error, ErrorCode, Result, error_detail::DeliveryProblem, locate_error, t};
+use std::{io::ErrorKind, net::SocketAddr, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -32,7 +30,9 @@ pub struct HealthServer {
 }
 impl HealthServer {
     pub async fn bind(address: SocketAddr, health: CollectorHealth) -> Result<Self> {
-        Ok(Self { listener: TcpListener::bind(address).await.map_err(|_| locate_error!(failed()))?, health })
+        let listener =
+            TcpListener::bind(address).await.map_err(|cause| locate_error!(cannot_listen(address, &cause)))?;
+        Ok(Self { listener, health })
     }
     /// Nothing that a probe does can end the collector.
     pub async fn run(self, cancellation: &CancellationToken) {
@@ -120,7 +120,15 @@ async fn response(request: &str, health: CollectorHealth) -> Result<(&'static st
         _ => ("404 Not Found", "text/plain", b"not found\n".to_vec()),
     })
 }
-fn failed() -> culprit_model::Error {
+fn cannot_listen(address: SocketAddr, cause: &std::io::Error) -> Error {
+    let address = address.to_string();
+    let message = match cause.kind() {
+        ErrorKind::AddrInUse => t!("collector.health_address_in_use", address = address),
+        _ => t!("collector.health_address_refused", address = address),
+    };
+    Error::new(ErrorCode::InvalidInput, message).with_os_error(cause, None)
+}
+fn failed() -> Error {
     DeliveryProblem::Storage.error()
 }
 
@@ -135,6 +143,20 @@ mod tests {
         let mut bytes = vec![];
         socket.read_to_end(&mut bytes).await.unwrap();
         String::from_utf8(bytes).unwrap()
+    }
+    #[tokio::test]
+    async fn an_address_that_cannot_be_used_is_named_and_nobody_looks_for_the_fault_in_the_store() {
+        let taken = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        // The second one is reserved for examples, so no machine has it.
+        for (address, said) in [
+            (taken.local_addr().unwrap(), "Another program uses"),
+            ("192.0.2.1:9098".parse().unwrap(), "can't listen at"),
+        ] {
+            let Err(error) = HealthServer::bind(address, crate::health::tests::health()).await else {
+                panic!("{address}")
+            };
+            assert!(error.message.contains(&address.to_string()) && error.message.contains(said), "{}", error.message);
+        }
     }
     #[tokio::test]
     async fn liveness_survives_initialization_or_unconfirmed_native_work_and_shutdown_drains_accepted_connections() {
