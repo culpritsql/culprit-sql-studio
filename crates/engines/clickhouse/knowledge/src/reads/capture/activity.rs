@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     evidence::{self, ActivityClocks, CURRENT_REQUEST_WORK, Unnamed},
-    reads::{PROCESS_POLICY_SQL, ProcessRow, recipes::rights},
+    reads::{PROCESS_POLICY_SQL, current_work::ProcessRow, recipes::rights},
 };
 use culprit_model::{
     NativeIdentity, SourceFailure, StatementMaintenance,

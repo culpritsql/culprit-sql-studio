@@ -58,7 +58,8 @@ impl TypeVisitor for Saved<'_> {
         ];
         if holders.contains(&TypeId::of::<T>()) {
             self.texts.insert(name);
-        } else if !self.types.contains_key(&name) {
+        } else if !name.starts_with('[') && !self.types.contains_key(&name) {
+            // A tuple has only its parts, and they are visited by themselves.
             let inline = T::inline(self.config);
             // A string or a number is only its name.
             if inline != name {
@@ -144,6 +145,11 @@ pub fn holds_no_text<T: TS + 'static>() {
 /// The row names each place where it can have a text of the customer. `Request` is the request of a host, whose texts are in
 /// the same places in every host.
 pub fn says_what_it_masks<Row: ReadRow + TS, Request: TS + 'static>() {
+    says_what_it_masks_in::<Row, Request>("");
+}
+
+/// The same for an engine whose saved fact has the row in a field of its own, such as `row/`. Each place begins with it.
+pub fn says_what_it_masks_in<Row: ReadRow + TS, Request: TS + 'static>(field: &str) {
     let any_entry = |part: &str| if part.parse::<usize>().is_ok() { "*".into() } else { part.to_owned() };
     let place = |at: &str| at.split('/').map(any_entry).collect::<Vec<_>>().join("/");
     let places = |at: &'static str| match at.strip_suffix("**") {
@@ -152,7 +158,8 @@ pub fn says_what_it_masks<Row: ReadRow + TS, Request: TS + 'static>() {
     };
     let texts: &Texts<Row> = &Row::TEXTS;
     let declared: BTreeSet<String> = texts.places().into_iter().flat_map(places).collect();
-    assert_eq!(declared, can_hold::<Row>(), "{}: TEXTS has to name each place", type_name::<Row>());
+    let can_hold: BTreeSet<String> = can_hold::<Row>().iter().map(|at| format!("{field}{at}")).collect();
+    assert_eq!(declared, can_hold, "{}: TEXTS has to name each place", type_name::<Row>());
 }
 
 /// The walk finds a text wherever a row can have one.
@@ -180,6 +187,7 @@ fn a_text_is_found_in_a_list_a_map_a_variant_and_a_type_of_its_own() {
         list: Vec<Inner<DefinitionPayload>>,
         map: BTreeMap<String, DefinitionPayload>,
         names: Vec<Inner<String>>,
+        pair: Option<(String, DefinitionPayload)>,
         either: Either,
         #[serde(flatten)]
         beside: Inner<Option<DefinitionPayload>>,
@@ -187,6 +195,6 @@ fn a_text_is_found_in_a_list_a_map_a_variant_and_a_type_of_its_own() {
         message: Box<Message>,
     }
     let found = can_hold::<Row>();
-    let expected = ["either/data", "either/data/sql", "list/*/text", "map/*", "optional", "said", "text"];
+    let expected = ["either/data", "either/data/sql", "list/*/text", "map/*", "optional", "pair/*", "said", "text"];
     assert_eq!(found.iter().map(String::as_str).collect::<Vec<_>>(), expected);
 }

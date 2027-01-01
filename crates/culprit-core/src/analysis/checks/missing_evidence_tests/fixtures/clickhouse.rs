@@ -4,7 +4,7 @@ use culprit_clickhouse_knowledge::{
         ClickHouseDiskSpace, ClickHouseObservation, ClickHousePopulation, ClickHouseQueryFamily,
         ClickHouseQueryResources, ClickhouseFact, SCAN_OBSERVATION_SOURCE,
     },
-    reads::{DeclaredRead, Effort, Identity, Parameters, PartLimits, Reach, Session, Window},
+    reads::{Asked, DeclaredCapture, Effort, Identity, Parameters, Reach, Session, Window, part_limits::PartLimits},
 };
 use culprit_model::{
     Result,
@@ -46,11 +46,12 @@ pub(super) fn with_a_crowded_partition() -> SnapshotDraft {
         timezone: "UTC".into(),
     };
     let window = Window::ending(owner.clock().unwrap(), 60).unwrap();
-    let read = PartLimits::READ;
+    let read = PartLimits::SAVED;
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
     let answers = Answers(PART_LIMITS);
     let mut effort = Effort::of(1);
-    let capture = runtime.block_on(read.capture_health(&answers, &owner, &window, read.row_limit, &mut effort));
+    let asked = Asked::about(&owner, &window, "");
+    let capture = runtime.block_on(read.capture(&answers, &asked, &window, read.read.row_limit, &mut effort));
     let capture = capture.unwrap();
     assert!(capture.part.is_none());
     scan_of(capture.rows)

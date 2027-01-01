@@ -1249,12 +1249,19 @@ PostgreSQL and YugabyteDB say in the same words is in [their family's
 crate](../crates/engines/postgres-family/knowledge/src/declared.rs). `recorded` answers each statement by its text, so the
 recordings also prove on every release that a read sends exactly the statements that its row declares.
 
+[ClickHouse's table](../crates/engines/clickhouse/knowledge/src/reads.rs) is another one. There one recipe sends many reads
+in one capture. So each read also says which captures ask for it, and whether it comes with the others or explains what
+they have found. The version, the limits and the rights of the recipe follow from its reads. A read without an approval is
+declared and tested, and no capture sends it. [Its tests](../crates/engines/clickhouse/knowledge/src/reads/tests/examples.rs)
+play the example rows of each read, and [a live test](../crates/engines/clickhouse/provider/src/native_tests.rs) asks a real
+server for all of them.
+
 A finding can need a read of its own. Then the file of the read holds its check too, and the row implements
 [`CheckedRow`](../crates/culprit-protocol/src/declared_reads/checked.rs): which source it is from, and which subject the
 finding names. In `READ_BY` the read says that a scan takes the row itself, with `CheckedRows::of`. A live scan then asks
 this read, and a saved capture brings the same rows, so the check sees no difference. All such reads of a scan share a
 short time. The coverage names each read that was stopped, and the rest of the scan stays. The source of the read is among
-those of the engine without another line. SQL Server and SQLite have this. The trials add such a finding to
+those of the engine without another line. SQL Server, SQLite, PostgreSQL and YugabyteDB have this. The trials add such a finding to
 [SQL Server](../dev/finding_trial/trial.toml) and to [SQLite](../dev/finding_trial/sqlite/trial.toml) with six edits, all in
 the packages of the engine. [A test of Workspace](../crates/culprit-workspace/tests/checked_reads.rs) requires the same
 findings of a live scan and of a saved capture, for every such read in the tables. The

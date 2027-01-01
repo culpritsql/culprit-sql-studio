@@ -94,20 +94,15 @@ fn assert_prompt_question<'a>(schedules: impl Iterator<Item = &'a str>) {
     );
     assert_eq!(read.iter().filter(|&&id| id == "mysql.blocking").count(), 1, "{read:?}");
 }
-/// Every background source gets one turn. Only the two one-minute polls may repeat.
+/// Every background source gets one turn. Only the two one-minute polls may repeat, also before the last source had its
+/// turn: nobody waits here for the next read, but a busy machine can need a minute for them.
 fn assert_baselines<'a>(schedules: impl Iterator<Item = &'a str>, completion: Completion) {
-    let mut read = schedules.filter(|id| *id != "mysql.blocking");
-    assert_each_read_once(read.by_ref().take(baselines().len()));
-    let mut repeated: Vec<_> = read.collect();
+    let mut without_a_turn = baselines();
+    let mut repeated: Vec<_> = schedules.filter(|&id| id != "mysql.blocking" && !without_a_turn.remove(id)).collect();
+    assert!(without_a_turn.is_empty(), "{without_a_turn:?}");
     repeated.sort_unstable();
-    if completion == Completion::RowLock {
-        assert!(repeated.is_empty(), "{repeated:?}");
-    } else {
-        assert!(
-            matches!(repeated.as_slice(), ["mysql.activity"] | ["mysql.activity", "mysql.deadlock-history"]),
-            "{repeated:?}"
-        );
-    }
+    let polls = matches!(repeated.as_slice(), ["mysql.activity"] | ["mysql.activity", "mysql.deadlock-history"]);
+    assert!(polls || (completion == Completion::RowLock && repeated.is_empty()), "{repeated:?}");
 }
 /// The most queries a scheduled read may send, with its setup.
 fn query_limit(schedule: &str) -> u32 {
@@ -292,7 +287,7 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
     // Settings baseline then pays the same scheduler/cooldown without holding an unrelated native lock for it.
     {
         let mut runner = FleetRunner::new(&backend, inventory, &config.shard, &journal, &mut outbox).unwrap();
-        while events.len() < first_captures() {
+        while baselines().iter().any(|id| !events.iter().any(|event| event.schedule == *id)) {
             Box::pin(step(&mut runner, &fixture.cancellation, &mut events, completion)).await;
         }
     }

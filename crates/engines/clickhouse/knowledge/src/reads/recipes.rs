@@ -1,14 +1,25 @@
 use culprit_model::{Error, ErrorCode, SourceFailure, StateSourceCoverage, coverage::SourcePart, error::DeclaredRight};
+use culprit_protocol::declared_reads::version_of_group;
 use culprit_protocol::recipes::{DeclaredReads, rights_among};
 use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, activity::MOST_SESSIONS};
 
-use super::{Activity, DeclaredRead, NodeStatements, READS, Read, RunningStatements, Use, reach::passed_limit, shown};
+use super::{
+    Activity, DeclaredRead, Read, SAVED_READS, SavedRead,
+    catalog::{Columns, Tables},
+    declaration::{Approval, MEASURED, Turn},
+    node_minutes::NodeMinutes,
+    plan_comparison::PlanComparison,
+    query_log::WorkloadLog,
+    reach::{passed_limit, waited_for_a_table},
+    shown,
+};
+
+use crate::evidence::ClickHousePressureMetric;
 
 pub(super) mod rights;
 
 pub const HISTORY_MINUTES: u32 = 15;
-pub const MAX_ROWS_PER_SOURCE: u32 = 128;
 // Initial, post-read and final same-session verification all consume a query.
 pub const IDENTITY_READS: u32 = 3;
 
@@ -29,95 +40,92 @@ const RECIPES: &[RecipeKind] = &[
     RecipeKind::NodeHealth,
 ];
 
-/// Whether anybody can look up what a recipe costs its server. The collector approves all of them itself.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Cost {
-    /// `measured_cost/` has the numbers, and no statement took longer there than it may.
-    Measured,
-    /// It was approved before anybody asked for that. With the reason. `dev/budgets.py` counts these, and they only get fewer.
-    ApprovedUnmeasured(&'static str),
-}
-
 pub struct Recipe {
     pub kind: RecipeKind,
     pub id: &'static str,
     pub version: u32,
     pub budget: CollectionBudget,
-    pub cost: Cost,
+    /// What its reads cost the server. The collector sends it on its own.
+    pub approval: Approval,
     /// What the login needs. A refusal names it.
     pub rights: &'static [DeclaredRight],
 }
 
 impl Recipe {
-    pub fn reads(&self) -> impl ExactSizeIterator<Item = &'static Read> + use<> {
-        if matches!(self.kind, RecipeKind::Activity | RecipeKind::CurrentRequestWork) {
-            return vec![&Activity::READ].into_iter();
+    pub fn reads(&self) -> Vec<Read> {
+        match self.kind {
+            RecipeKind::Activity | RecipeKind::CurrentRequestWork => vec![Activity::READ],
+            kind => kind.sent().map(|saved| saved.read).collect(),
         }
-        let mut reads: Vec<_> = READS
-            .iter()
-            .filter(|read| match self.kind {
-                RecipeKind::Operational => {
-                    health_order(read).is_some() || matches!(read.usage, Use::QueryFamilies | Use::OperationalTrouble)
-                }
-                RecipeKind::RecordedExecution => read.usage == Use::Recorded,
-                RecipeKind::Activity | RecipeKind::CurrentRequestWork => false,
-                RecipeKind::NodeHealth => {
-                    matches!(read.usage, Use::NodeHealth | Use::OperationalAndNode(_) | Use::NodeTrouble)
-                }
-            })
-            .collect();
-        if self.kind == RecipeKind::Operational {
-            reads.sort_by_key(|read| health_order(read).unwrap_or(u8::MAX));
-        }
-        reads.into_iter()
     }
 
     /// Include identity probes and all conditional queries this bounded recipe can send.
     pub fn templates(&self) -> impl Iterator<Item = &'static str> {
         // One request that a poll has shown is visible, so only the poll asks who isn't.
         let policy = (self.kind == RecipeKind::Activity).then_some(super::PROCESS_POLICY_SQL);
-        let reads = self.reads().flat_map(|read| read.statements.iter().copied());
+        let reads = self.reads();
+        let statements = reads.clone().into_iter().flat_map(|read| read.statements.iter().copied());
         // An old server gets the second of these instead of the first.
-        let hides_rows = self.reads().any(|read| read.source.needs.iter().any(|need| need.every_row.is_some()));
+        let hides_rows = reads.iter().any(|read| read.source.needs.iter().any(|need| need.every_row.is_some()));
         let shown = hides_rows.then_some([shown::CHECK_TABLES_SQL, shown::OWN_GRANTS_SQL]).into_iter().flatten();
-        std::iter::once(super::IDENTITY_SQL).chain(reads).chain(policy).chain(shown)
+        std::iter::once(super::IDENTITY_SQL).chain(statements).chain(policy).chain(shown)
     }
 }
 
-fn health_order(read: &Read) -> Option<u8> {
-    match read.usage {
-        Use::Operational(rank) | Use::OperationalAndNode(rank) => Some(rank),
-        _ => None,
+impl RecipeKind {
+    /// Its reads that save their rows, in the order of the table.
+    pub(super) fn declared(self) -> impl Iterator<Item = &'static SavedRead> + use<> {
+        SAVED_READS.iter().filter(move |saved| saved.asked_for.contains(&self))
+    }
+
+    /// Those that a capture sends. The others wait for their approval.
+    pub(super) fn sent(self) -> impl Iterator<Item = &'static SavedRead> + use<> {
+        self.declared().filter(|saved| saved.approval.servers().is_some())
+    }
+
+    /// Those that don't wait for what the others find.
+    pub(super) fn sent_first(self) -> impl Iterator<Item = &'static SavedRead> + use<> {
+        self.sent().filter(|saved| saved.turn != Turn::Last)
     }
 }
 
-/// Keep the old scan and baseline-health query order, even under a tight budget. The baseline
-/// reserves a separate final query for families, which use the workload decoder.
-pub fn scan_health_reads() -> impl ExactSizeIterator<Item = &'static Read> {
-    let mut reads: Vec<_> = READS.iter().filter_map(|read| health_order(read).map(|rank| (rank, read))).collect();
-    reads.sort_by_key(|(rank, _)| *rank);
-    reads.into_iter().map(|(_, read)| read)
+/// So many rows it has if each of its lists is as long as it may be.
+fn most_rows(kind: RecipeKind) -> u32 {
+    kind.sent().map(|saved| saved.read.row_limit).sum()
+}
+
+/// So many statements it can need: who the server is, each of its reads, and a shorter time for a log that is too long.
+fn most_queries(kind: RecipeKind) -> u32 {
+    IDENTITY_READS + kind.sent().count() as u32 + 1
 }
 
 pub fn recipes() -> impl ExactSizeIterator<Item = Recipe> {
     RECIPES.iter().map(|&kind| {
         let mut budget = CollectionBudget::default();
-        let (id, version, cost, rights) = match kind {
+        let version = match kind {
+            // The same read, alone in both.
+            RecipeKind::Activity | RecipeKind::CurrentRequestWork => 1,
+            group => version_of_group(group.sent().map(|saved| (saved.read.source.name, saved.version))),
+        };
+        // A recipe is known as well as the least known of its reads.
+        let approval = kind
+            .sent()
+            .map(|saved| saved.approval)
+            .find(|approval| !matches!(approval, Approval::Measured(_)))
+            .unwrap_or(MEASURED);
+        let (id, rights) = match kind {
             RecipeKind::Operational => {
-                let health_reads = READS.iter().filter(|read| health_order(read).is_some()).count();
-                budget.max_snapshot_rows = MAX_ROWS_PER_SOURCE * health_reads as u32;
-                let cost = Cost::ApprovedUnmeasured(
-                    "on a large server its list of statements took 0.5 to 0.6 seconds alone and up to 1.5 beside load. \
-                     A poll every five minutes needed 1.1 to 2.4 seconds of processor time there",
-                );
-                ("clickhouse.operational", 8, cost, rights::HEALTH)
+                // Each list may be as long as its own read allows.
+                budget.max_snapshot_rows = most_rows(kind);
+                ("clickhouse.operational", rights::of_the_reads(kind))
             }
             RecipeKind::RecordedExecution => {
                 // With the default of a minute, no collector would find room for this between two polls.
                 budget.total_timeout_ms = 15_000;
-                budget.max_queries = IDENTITY_READS + 5;
-                budget.max_snapshot_rows = 1 + 2 * MAX_ROWS_PER_SOURCE + super::MAX_RETENTION_PARTS;
-                ("clickhouse.recorded-execution", 7, Cost::Measured, rights::RECORDED_EXECUTION)
+                // Nobody asks about old parts and about an earlier execution at once.
+                budget.max_queries = most_queries(kind) - 1;
+                budget.max_snapshot_rows = most_rows(kind) - PlanComparison::READ.row_limit;
+                ("clickhouse.recorded-execution", rights::of_the_reads(kind))
             }
             RecipeKind::Activity => {
                 // Within the limits of a poll that looks for incidents each minute.
@@ -125,7 +133,7 @@ pub fn recipes() -> impl ExactSizeIterator<Item = Recipe> {
                 budget.total_timeout_ms = 5_000;
                 budget.max_queries = IDENTITY_READS + 2;
                 budget.max_snapshot_rows = MOST_SESSIONS;
-                ("clickhouse.activity", 1, Cost::Measured, rights::PROCESSES)
+                ("clickhouse.activity", rights::PROCESSES)
             }
             RecipeKind::CurrentRequestWork => {
                 // The same read as the poll, for one request.
@@ -133,17 +141,16 @@ pub fn recipes() -> impl ExactSizeIterator<Item = Recipe> {
                 budget.total_timeout_ms = 5_000;
                 budget.max_queries = IDENTITY_READS + 1;
                 budget.max_snapshot_rows = 1;
-                ("clickhouse.current-request-work", 1, Cost::Measured, rights::PROCESSES)
+                ("clickhouse.current-request-work", rights::PROCESSES)
             }
             RecipeKind::NodeHealth => {
-                // In a trouble also the statements that ended and those that run. The log can need a second, shorter try.
-                budget.max_queries = IDENTITY_READS + 5;
-                budget.max_snapshot_rows =
-                    HISTORY_MINUTES + 4 + NodeStatements::READ.row_limit + RunningStatements::READ.row_limit;
-                ("clickhouse.node-health", 3, Cost::Measured, rights::NODE_HEALTH)
+                budget.max_queries = most_queries(kind);
+                let minutes = HISTORY_MINUTES + ClickHousePressureMetric::ALL.len() as u32;
+                budget.max_snapshot_rows = most_rows(kind) - NodeMinutes::READ.row_limit + minutes;
+                ("clickhouse.node-health", rights::of_the_reads(kind))
             }
         };
-        Recipe { kind, id, version, budget, cost, rights }
+        Recipe { kind, id, version, budget, approval, rights }
     })
 }
 
@@ -165,7 +172,8 @@ impl Availability {
         if shutdown != SourceShutdown::Quiescent {
             return None;
         }
-        if let Some(limit) = passed_limit(error) {
+        let limit = passed_limit(error).or_else(|| waited_for_a_table(error).then_some(CollectionStop::TimedOut));
+        if let Some(limit) = limit {
             return Some(Self::Skipped(limit));
         }
         if error.detail.is_some() {
@@ -196,9 +204,9 @@ const ARCHIVE: ArchiveSources = ArchiveSources {
     scan: &[],
     independent: &[],
     additional: &[
-        super::source_id::TABLES,
-        super::source_id::COLUMNS,
-        super::source_id::WORKLOAD,
+        Tables::READ.source.name,
+        Columns::READ.source.name,
+        WorkloadLog::READ.source.name,
         super::DISK_TIMINGS.name,
     ],
 };

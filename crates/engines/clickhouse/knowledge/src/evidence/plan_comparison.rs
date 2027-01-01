@@ -1,12 +1,11 @@
 //! A fingerprint of ordered operator types deliberately excludes SQL, literals, object names and runtime values.
 use super::*;
 
-pub use crate::reads::source_id::CLICKHOUSE_PLAN_COMPARISON as CLICKHOUSE_PLAN_COMPARISON_SOURCE;
 pub use culprit_clickhouse_portable::plan::CLICKHOUSE_MAX_PLAN_NODES;
 const TWO_REGRESSION_WINDOWS_US: i64 = 30 * 60 * 1_000_000;
 
 impl ClickHouseRequestIdentity {
-    pub(super) fn precedes_for_plan_comparison(&self, recent: &Self) -> bool {
+    pub(crate) fn precedes_for_plan_comparison(&self, recent: &Self) -> bool {
         self.is_valid()
             && recent.is_valid()
             && self.node == recent.node
@@ -19,26 +18,6 @@ impl ClickHouseRequestIdentity {
 }
 
 pub use culprit_clickhouse_portable::plan::ClickHouseOperatorShape;
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
-pub struct ClickHousePlanComparison {
-    pub family: String,
-    pub earlier: ClickHouseRequestIdentity,
-    pub recent: ClickHouseRequestIdentity,
-    pub earlier_shape: ClickHouseOperatorShape,
-    pub recent_shape: ClickHouseOperatorShape,
-}
-impl ClickHousePlanComparison {
-    pub(super) fn is_valid(&self) -> bool {
-        self.earlier.precedes_for_plan_comparison(&self.recent)
-            && self.family.parse::<u64>().is_ok_and(|value| value.to_string() == self.family)
-            && self.earlier_shape.is_valid()
-            && self.recent_shape.is_valid()
-            && (self.earlier_shape.fingerprint != self.recent_shape.fingerprint
-                || self.earlier_shape == self.recent_shape)
-    }
-}
 
 #[cfg(test)]
 mod tests {

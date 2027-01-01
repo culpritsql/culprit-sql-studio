@@ -507,9 +507,12 @@ fn a_row_of_another_read_is_no_row_that_the_check_looks_at() {
     let other = CheckedRows::of::<Rule<MASKS_NOTHING>>();
     for fact in [rule("first"), Fact::OfAScan] {
         assert!(other.observed(fact.clone()).is_none());
+        assert!(fact.read_row().is_none_or(|row| other.subject(row).is_none()));
         assert!(scanned(other, &[fact]).is_err());
     }
-    assert_ne!(other, CheckedRows::of::<Rule<NONE>>());
+    let own = CheckedRows::of::<Rule<NONE>>();
+    assert_ne!(other, own);
+    assert_eq!(own.subject(rule::<NONE>("first").read_row().unwrap()).as_deref(), Some("rule first"));
 }
 
 #[test]

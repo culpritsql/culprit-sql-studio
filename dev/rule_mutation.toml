@@ -48,3 +48,7 @@ reason = "No SQL Server keeps more than 64 old files, so a list with room for mo
 [[silent]]
 answer = "sqlite.record_definitions"
 reason = "Only a row of a read of SQLite's own can hold a text that has to be declared, and SQLite has no such read yet. The first one must not need more than its three edits. With the read of dev/captured_read_trial/sqlite, culprit-provider-roster's the_rows_of_a_declared_read_keep_their_promises notices it"
+
+[[silent]]
+answer = "sqlite.withdraw_for_sharing"
+reason = "Only a row of a read of SQLite's own can have something to hide in a shared report, and SQLite has no such read yet. With the read of dev/captured_read_trial/sqlite, culprit-provider-roster's the_rows_of_a_declared_read_keep_their_promises notices it"

@@ -8,7 +8,7 @@ use crate::{
     interruptions::{Behavior, Engine, Event, TABLE, interruptions},
 };
 use culprit_clickhouse_knowledge::reads::{
-    CapturedRows, DeclaredRead, Effort, Failures, HISTORY_MINUTES, Identity, Session as _, Window,
+    Asked, CapturedRows, DeclaredCapture, Effort, HISTORY_MINUTES, Identity, Session as _, Window, failures::Failures,
 };
 use culprit_model::{Result, interactive::ExplainMode, limits, statement_end::LeftBehind};
 use culprit_protocol::{
@@ -528,8 +528,8 @@ async fn failures(provider: &ClickHouseProvider, statement_ms: u32, total_ms: u3
         timezone: "UTC".into(),
     };
     let window = Window::ending(owner.clock()?, HISTORY_MINUTES)?;
-    let read = Failures::READ;
-    read.capture_health(&client, &owner, &window, read.row_limit, &mut Effort::of(10)).await
+    let (failures, asked) = (Failures::SAVED, Asked::about(&owner, &window, ""));
+    failures.capture(&client, &asked, &window, failures.read.row_limit, &mut Effort::of(10)).await
 }
 
 /// ClickHouse starts its clock later than Culprit, so its own answer about the limit comes too late. Under load it may

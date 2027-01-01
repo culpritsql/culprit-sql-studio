@@ -124,7 +124,7 @@ class WhatTheScriptPutThere(unittest.TestCase):
         self.assertEqual(clickhouse.asked_at("small", EVERY_READ), EVERY_READ)
 
     def test_every_source_belongs_to_the_product(self):
-        declared = (clickhouse.KNOWLEDGE / "source_id.rs").read_text()
+        declared = "".join(path.read_text() for path in clickhouse.KNOWLEDGE.glob("*.rs"))
         places = {one.source for size in clickhouse.SIZES.values() for reads in clickhouse.planted(size, "quiet").values() for one in reads}
         self.assertEqual({place for place in places if f'"{place}"' not in declared}, {"clickhouse-current-request-work"})
 
@@ -143,7 +143,7 @@ class WhatTheScriptPutThere(unittest.TestCase):
         self.assertIn("REPLACE(toDateTime(at) AS event_time, 'a' AS query_id)", sent[0])
 
     def test_the_large_log_is_almost_as_large_as_culprit_lets_it_be_read(self):
-        limit = re.search(r"sql/sending_stops\.sql\"\)\], log\(([0-9_]+)\)", (clickhouse.KNOWLEDGE / "mod.rs").read_text())
+        limit = re.search(r"\breach: Reach::log\(([0-9_]+)\)", (clickhouse.KNOWLEDGE / "sending_stops.rs").read_text())
         one, sent = server("large"), []
         with patch.object(one, "number", return_value=2400), patch.multiple(one, ask=lambda _: None, forget=lambda: None), patch.object(one, "many", side_effect=lambda texts, **_: sent.extend(texts)):
             clickhouse.fill_a_week(one)
@@ -177,8 +177,8 @@ class Stages(unittest.TestCase):
         self.assertTrue(all(polls == 0 for _, polls, _ in seen[:-3]), "a schedule sends the others")
 
     def test_a_poll_is_not_asked_for_more_rows_than_it_has_room_for(self):
-        declared = (clickhouse.KNOWLEDGE / "recipes.rs").read_text()
-        self.assertIn(f"pub const MAX_ROWS_PER_SOURCE: u32 = {clickhouse.ROOM};", declared)
+        for read in ("query_families", "failures", "replicas"):
+            self.assertIn(f"max_rows: {clickhouse.ROOM},", (clickhouse.KNOWLEDGE / f"{read}.rs").read_text())
         most = max(one.least for size in clickhouse.SIZES.values() for one in clickhouse.planted(size, "quiet")[clickhouse.OPERATIONAL])
         self.assertEqual(most, clickhouse.ROOM)
 

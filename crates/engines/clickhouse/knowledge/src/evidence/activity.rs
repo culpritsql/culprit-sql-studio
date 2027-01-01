@@ -1,6 +1,6 @@
 //! Lifetime proofs and exact request counters for ClickHouse process-list reads.
 use super::*;
-use crate::reads::{Activity, DeclaredRead, Identity, ProcessRow};
+use crate::reads::{Activity, DeclaredRead, Identity, current_work::ProcessRow};
 use culprit_check_kit::request_work::{OwnRequestWork, RequestWorkGuidance};
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, Counter, MaintenanceKind, NativeActivityIdentity, UtcInstant,

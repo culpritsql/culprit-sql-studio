@@ -18,12 +18,13 @@ use culprit_model::{
     outlook::{Goes, LimitReading},
     t,
 };
+use culprit_protocol::declared_reads::CheckedRow;
 
 use crate::{
     ClickhouseCheck,
     evidence::{ClickHouseDiskSpace, ClickHouseObservation},
     part_limit::LoggedStatement,
-    reads::source_id::CLICKHOUSE_DISK_SPACE,
+    reads::{DeclaredRead, disk_space::DiskSpace},
 };
 
 static OWNERS: &[EngineId] = &[culprit_clickhouse_portable::ID];
@@ -36,7 +37,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
         ClickhouseCheck::DiskSpace,
         Category::Maintenance,
         crate::who::DISK,
-        &[Requirement::Additional(&[CLICKHOUSE_DISK_SPACE])],
+        &[Requirement::Additional(&[DiskSpace::READ.source.name])],
         || CheckText { title: t!("provider.clickhouse.disk.check"), description: t!("provider.clickhouse.disk.about") },
     );
     declaration.applicability = Applicability::Engines(OWNERS);
@@ -57,11 +58,6 @@ pub fn bind<'a>(
         disks: Contributed::new(origin.clone(), disks.collect()),
         statements: Contributed::new(origin, statements.collect()),
     }
-}
-
-/// The disk that this row measures, as its finding names it.
-pub(crate) fn measured_disk(point: &ClickHouseObservation) -> Option<String> {
-    if let ClickHouseObservation::DiskSpace(disk) = point { Some(subject_key(disk)) } else { None }
 }
 
 pub struct DiskSpaceDiagnosis<'a> {
@@ -124,14 +120,9 @@ impl Diagnosis for DiskSpaceDiagnosis<'_> {
 
 culprit_check_kit::diagnose!(DiskSpaceDiagnosis<'_>);
 
-/// Two servers behind one address each have a disk of the same name.
-fn subject_key(disk: &ClickHouseDiskSpace) -> String {
-    format!("{}:{}", disk.node, disk.disk)
-}
-
 fn limit_of(disk: &ClickHouseDiskSpace) -> LimitReading {
     LimitReading {
-        limit: CauseSubject::Limit { limit: "disk".into(), of: Some(subject_key(disk)) },
+        limit: CauseSubject::Limit { limit: "disk".into(), of: Some(disk.subject_key()) },
         used: (disk.total_bytes - disk.available_bytes) as f64,
         room: disk.total_bytes as f64,
         // A merge writes its new part before it removes the old ones, so the use goes up and down all day.
@@ -159,7 +150,7 @@ fn metrics(full: &FullDisk) -> Vec<MetricEvidence> {
 
 fn decision(full: FullDisk, writers: Vec<QueryRef>) -> Decision<FullDisk> {
     Decision {
-        subject_key: subject_key(&full.disk),
+        subject_key: full.disk.subject_key(),
         subject: Subject { kind: SubjectKind::Database, name: full.disk.disk.clone() },
         evidence: Evidence { metrics: metrics(&full), queries: writers, ..Default::default() },
         facts: FindingFacts { outlook: full.soon.as_ref().map(|soon| soon.outlook.clone()), ..Default::default() },

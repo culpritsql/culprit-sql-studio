@@ -1,5 +1,5 @@
 //! Holds each approval against what `dev/clickhouse_read_cost.py` measured on a server of the same release.
-use crate::reads::{Cost, Recipe, RecipeKind, recipes};
+use crate::reads::{Approval, Recipe, RecipeKind, recipes};
 use culprit_model::releases::Release;
 use culprit_protocol::measured_cost::{
     Approved, Measured, entries, fault, mistaken_approvals, statements_fingerprint, without_an_origin,
@@ -53,14 +53,15 @@ fn lacks(read: &Recipe, files: &[Measured]) -> Vec<String> {
 #[test]
 fn every_approved_read_is_cheap_enough_or_says_why_nobody_knows_that() {
     let files = files();
-    let (measured, counted): (Vec<_>, Vec<_>) = recipes().partition(|read| read.cost == Cost::Measured);
+    let (measured, counted): (Vec<_>, Vec<_>) =
+        recipes().partition(|read| matches!(read.approval, Approval::Measured(_)));
     let approved: Vec<_> =
         measured.iter().map(|read| Approved { id: read.id, sends: vec![(NEWEST, sends(read))] }).collect();
     assert!(!approved.is_empty());
     assert_eq!(mistaken_approvals(&approved, &files, &[]), [""; 0], "measure with dev/clickhouse_read_cost.py");
     assert_eq!(measured.iter().flat_map(|read| lacks(read, &files)).collect::<Vec<_>>(), [""; 0]);
     for read in counted {
-        assert!(!lacks(&read, &files).is_empty(), "{} has its numbers now, so it's Cost::Measured", read.id);
+        assert!(!lacks(&read, &files).is_empty(), "{} has its numbers now, so it's Approval::Measured", read.id);
     }
 }
 

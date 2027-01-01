@@ -3718,8 +3718,8 @@ CLICKHOUSE_SQL = re.compile(
 
 CLICKHOUSE_READ_POLICY = re.compile(
     r"\b(?:SnapshotBase(?:Fields)?|Coverage|StateSourceCoverage|ClickHouseObservation|IDENTITY_READS"
-    r"|scan_health_reads|query_rows|decode_response|decode_row|QueryFamilies)\b"
-    r"|\.\s*(?:rows|capture_health)\s*(?:\(|::)"
+    r"|SavedRead|SAVED_READS|SAVED|query_rows|decode_response|QueryFamilies)\b"
+    r"|\.\s*rows\s*(?:\(|::)"
 )
 
 

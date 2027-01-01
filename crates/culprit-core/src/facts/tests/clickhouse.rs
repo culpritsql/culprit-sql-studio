@@ -11,9 +11,9 @@ use culprit_clickhouse_knowledge::evidence::{
     ClickHouseInvestigation, ClickHouseNodeMinute, ClickHouseNodePressure, ClickHouseObservation, ClickHousePartEvent,
     ClickHousePartRetention, ClickHouseWorkerPoolMinute, ClickHouseWorkerPoolWindow, ClickhouseFact,
 };
-use culprit_clickhouse_knowledge::evidence::{CLICKHOUSE_PART_RETENTION_SOURCE, CLICKHOUSE_WORKER_POOL_SOURCE};
 use culprit_clickhouse_knowledge::health::original::ClickHouseOriginalCondition;
 use culprit_clickhouse_knowledge::own_conditions::{ClickhouseCondition, ClickhouseConditionFamily};
+use culprit_clickhouse_knowledge::reads::{DeclaredRead, part_retention::PartRetention, worker_pool::WorkerPool};
 use culprit_model::{
     MeasurementScope,
     coverage::StateSourceCoverage,
@@ -115,7 +115,7 @@ fn investigation(failure: &ClickHouseFailure) -> (ClickHouseInvestigation, Colle
         records: 2,
         sources: vec![
             StateSourceCoverage::collected("system.part_log".into(), 1),
-            StateSourceCoverage::collected(CLICKHOUSE_PART_RETENTION_SOURCE.into(), 1),
+            StateSourceCoverage::collected(PartRetention::READ.source.name.into(), 1),
         ],
     };
     let source = CollectionDescription {
@@ -287,7 +287,7 @@ fn node_warnings_require_consecutive_minutes_on_one_running_node_and_cannot_grad
     let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation else {
         unreachable!()
     };
-    header.sources.push(StateSourceCoverage::collected(CLICKHOUSE_WORKER_POOL_SOURCE.into(), 1));
+    header.sources.push(StateSourceCoverage::collected(WorkerPool::READ.source.name.into(), 1));
     header.records += 1;
     for point in warnings.iter().chain([&pool]) {
         assert!(point.is_valid() && capture_holds(point.clone(), &source));

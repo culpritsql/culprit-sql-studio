@@ -5496,9 +5496,9 @@ class SemanticBoundaryTests(InFolder):
             for expression in (
                 "SnapshotBase::assemble(fields, coverage)",
                 "client.rows::<TableRow>(sql, params).await",
-                "read.capture_health(session, owner, window, limit).await",
+                "Merges::SAVED.capture(session, asked, window, limit, effort).await",
                 "decode_response(&raw)",
-                "scan_health_reads()",
+                "SAVED_READS.iter()",
             ):
                 with self.subTest(expression=expression):
                     provider.write_text(f"fn read() {{ let _ = {expression}; }}")

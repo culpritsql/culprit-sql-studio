@@ -3,14 +3,14 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import runpy
 import subprocess
 
 smoke = runpy.run_path(str(Path(__file__).with_name("smoke-clickhouse-source.py")))
 SQL = smoke["SQL"]
-COMMON = ["failures", "active_parts", "merges", "mutations", "replicas", "replication_queue", "distribution_queue", "async_inserts", "workload"]
-OPTIONAL_READS = ["node_minutes", "activity_minutes", "disk_space", "part_minutes", "part_limits", "view_events",
-                  "worker_executions", "distributed_regressions", "execution_pressure"]
+# What a capture of a database always asks for. The reads that explain what the others have found come last, if at all.
+LIST = re.compile(r'include_str!\("sql/(\w+)\.sql"\)[^;]*?\basked_for: &\[RecipeKind::Operational\b[^;]*?\bturn: Turn::(?!Last\b)')
 PRESSURE_MINIMA = {
     "ExternalSortCompressedBytes": 64 << 20,
     "ExternalAggregationCompressedBytes": 64 << 20,
@@ -62,7 +62,8 @@ def catalog(ref):
         if not ref:
             return path.read_text()
         return subprocess.check_output(["git", "show", f"{ref}:{directory}/{name}.sql"], text=True)
-    readers = COMMON + [name for name in OPTIONAL_READS if f"{name}.sql" in names]
+    lists = [name for path in sorted(SQL.parent.glob("*.rs")) for name in LIST.findall(path.read_text())]
+    readers = [name for name in lists if f"{name}.sql" in names]
     return [(name, read(name).replace("system.query_log", "bench.query_log")) for name in readers]
 
 

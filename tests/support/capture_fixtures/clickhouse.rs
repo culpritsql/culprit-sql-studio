@@ -1,10 +1,9 @@
 use culprit_clickhouse_knowledge::evidence::{
-    CLICKHOUSE_OPERATIONAL_SOURCE, CLICKHOUSE_PRESSURE_SOURCE, ClickHouseCountedFailures, ClickHouseExecution,
-    ClickHouseExecutionPressure, ClickHouseFailure, ClickHouseObservation, ClickHousePopulation,
-    ClickHousePressureEvent, ClickHouseQueryFamily, ClickHouseQueryResources, ClickHouseRequestIdentity,
-    ClickHouseViewEvent, ClickhouseFact,
+    CLICKHOUSE_OPERATIONAL_SOURCE, ClickHouseCountedFailures, ClickHouseExecution, ClickHouseExecutionPressure,
+    ClickHouseFailure, ClickHouseObservation, ClickHousePopulation, ClickHousePressureEvent, ClickHouseQueryFamily,
+    ClickHouseQueryResources, ClickHouseRequestIdentity, ClickHouseViewEvent, ClickhouseFact,
 };
-use culprit_clickhouse_knowledge::reads::MAX_ROWS_PER_SOURCE;
+use culprit_clickhouse_knowledge::reads::{DeclaredRead, execution_pressure::ExecutionPressure, failures::Failures};
 use culprit_core::telemetry::*;
 use culprit_model::DatabaseIdentity;
 use culprit_model::{coverage::StateSourceCoverage, plan::DefinitionPayload, time::SourceContinuity};
@@ -101,7 +100,8 @@ pub fn clickhouse_counted_failures(families: &[u64], shown: usize) -> (Collectio
     for &family in families {
         records.extend((1..=shown).map(|nth| failed(family, nth)));
     }
-    assert!(records.len() <= MAX_ROWS_PER_SOURCE as usize, "a server is never asked for so many failures at once");
+    let most = Failures::READ.row_limit as usize;
+    assert!(records.len() <= most, "a server is never asked for so many failures at once");
     let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { unreachable!() };
     header.records = records.len() as u32;
     let coverage = &mut header.sources[0];
@@ -224,7 +224,7 @@ pub fn clickhouse_archive_capture() -> (CollectionDescription, Vec<TelemetryReco
     };
     let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { unreachable!() };
     let count = u32::try_from(ClickHousePressureEvent::ALL.len()).unwrap();
-    header.sources.push(StateSourceCoverage::collected(CLICKHOUSE_PRESSURE_SOURCE.into(), count));
+    header.sources.push(StateSourceCoverage::collected(ExecutionPressure::READ.source.name.into(), count));
     header.records += count;
     for &event in ClickHousePressureEvent::ALL {
         let point = ClickHouseObservation::ExecutionPressure(ClickHouseExecutionPressure {

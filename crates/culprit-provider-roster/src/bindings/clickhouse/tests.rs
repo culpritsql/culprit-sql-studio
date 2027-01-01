@@ -1,10 +1,11 @@
 use culprit_clickhouse_knowledge::own_conditions::{ClickhouseCondition, ClickhouseConditionFamily};
 use culprit_clickhouse_knowledge::{
     evidence::{
-        CLICKHOUSE_PLAN_COMPARISON_SOURCE, ClickHouseIncident, ClickHouseInvestigation, ClickHouseObservation,
-        ClickHousePressureEvent, ClickHouseQueryResources, ClickHouseRequestIdentity, ClickhouseFact,
+        ClickHouseIncident, ClickHouseInvestigation, ClickHouseObservation, ClickHousePressureEvent,
+        ClickHouseQueryResources, ClickHouseRequestIdentity, ClickhouseFact,
     },
     health::original::ClickHouseOriginalCondition,
+    reads::{DeclaredRead, plan_comparison::PlanComparison},
 };
 use culprit_core::telemetry::{EngineCondition, EngineConditionSource};
 use culprit_model::{
@@ -398,7 +399,7 @@ async fn disposable_http_source() {
     let described = reader.describe().await.unwrap();
     // A server whose log has no column for plans refuses the statement, and that's no failure.
     let sources = &described.observation.snapshot().unwrap().sources;
-    let plans = sources.iter().find(|source| source.source == CLICKHOUSE_PLAN_COMPARISON_SOURCE).unwrap();
+    let plans = sources.iter().find(|source| source.source == PlanComparison::READ.source.name).unwrap();
     assert_eq!((plans.state, &plans.error_code), (culprit_model::coverage::SourceState::Partial, &None));
     let CollectionRead::Page { records, .. } =
         reader.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
