@@ -435,7 +435,7 @@ fn a_request_without_a_statement_keeps_the_handle_of_its_text_and_never_as_a_sta
 #[tokio::test]
 async fn a_request_without_a_statement_gets_its_whole_batch_or_the_name_of_its_module() {
     use culprit_protocol::activity::CodeContent;
-    let sql = "SELECT * FROM app.orders WHERE card='4111-1111'; DELETE FROM app.orders";
+    let sql = "SELECT * FROM app.orders WHERE card='4111-1111' AND payer=Canary; DELETE FROM app.orders";
     let read = async |handle: &str, changes: &[(&str, Val)]| {
         let row = replace(&fixture::without_statement(&metadata(42)), &[("sql_handle", Val::Text(handle.into()))]);
         let details = replace(&details(0, sql), changes);
@@ -453,6 +453,7 @@ async fn a_request_without_a_statement_gets_its_whole_batch_or_the_name_of_its_m
             panic!()
         };
         assert!(text.contains("DELETE FROM app.orders") && !text.contains("4111"), "{text}");
+        assert!(text.contains("payer=…"), "the server can still refuse it for a name that it doesn't know: {text}");
     }
     for (changes, reason) in [(&oversized, PayloadUnavailable::Oversized), (&gone, PayloadUnavailable::Missing)] {
         let text = DefinitionPayload::Unavailable { reason };

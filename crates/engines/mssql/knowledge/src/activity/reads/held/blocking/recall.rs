@@ -120,7 +120,10 @@ impl RecordedWork {
     fn answered(&self, answer: StatementText) -> ChainAnswer {
         let StatementText { text, module, code } = answer;
         let text = match text {
-            Ok(text) => DefinitionPayload::sql_with_grammar(&text, &culprit_mssql_portable::GRAMMAR),
+            Ok(text) => match &self.work {
+                Work::Statement(_) => DefinitionPayload::sql_with_grammar(&text, &culprit_mssql_portable::GRAMMAR),
+                Work::Code(_) | Work::LastBatch { .. } => culprit_mssql_portable::refused_batch::batch_payload(&text),
+            },
             Err(reason) => DefinitionPayload::Unavailable { reason },
         };
         let code = match &self.work {

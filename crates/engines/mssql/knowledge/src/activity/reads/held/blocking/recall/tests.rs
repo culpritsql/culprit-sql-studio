@@ -59,9 +59,10 @@ fn about<'a>(answers: &'a [ChainAnswer], session: &str) -> &'a ChainAnswer {
 async fn a_chain_that_is_gone_still_brings_the_texts_of_what_the_poll_saw() {
     let lookup = asking_about(vec![waiter(), owner()]).await;
     let batch = "02".repeat(20);
+    // The server keeps the last batch also if it was refused, as after error 207 for a value without quotes.
     let texts = vec![
         text(0, Some("SELECT * FROM dbo.orders WHERE id=42"), None, None),
-        text(1, Some("UPDATE dbo.orders SET note='private'"), None, Some(&batch)),
+        text(1, Some("UPDATE dbo.orders SET note='private',payer=Canary"), None, Some(&batch)),
     ];
     let mut current = reader(with_answers(replies(vec![], false, false), texts), CollectionBudget::default());
     let read = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
@@ -72,7 +73,7 @@ async fn a_chain_that_is_gone_still_brings_the_texts_of_what_the_poll_saw() {
     let last = about(&read.answers, "55");
     assert!(!last.statement.is_available(), "a whole batch isn't the statement");
     let last = text_of(last.code.as_ref().and_then(RequestCode::batch).unwrap());
-    assert!(last.contains("dbo.orders") && !last.contains("private"), "{last}");
+    assert!(last.contains("dbo.orders SET note='?',payer=…"), "{last}");
     assert_eq!(current.query_count(), 10, "one query more, whatever the number of sessions");
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
 }

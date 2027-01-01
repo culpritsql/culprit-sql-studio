@@ -138,7 +138,7 @@ impl ActivityRecord {
             let content = match (code.content, self.current_sql) {
                 (module @ CodeContent::Module { .. }, _) => module,
                 (_, NativeStatement::Available(text)) => {
-                    CodeContent::Batch { text: DefinitionPayload::sql_with_grammar(&text, self.grammar) }
+                    CodeContent::Batch { text: culprit_mssql_portable::refused_batch::batch_payload(&text) }
                 }
                 (CodeContent::Batch { .. }, NativeStatement::Unavailable(reason)) => {
                     CodeContent::Batch { text: DefinitionPayload::Unavailable { reason } }
