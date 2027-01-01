@@ -269,6 +269,18 @@ class YugabyteDB(unittest.TestCase):
         self.assertIn("slow storage: 6 requests, 5012 ms, 0 requests, 0 ms. An incident opens at 30000 ms", said)
         self.assertNotIn("slow storage:", self.stages("a program", runs[1:])[1])
 
+    def test_a_scan_that_does_not_end_is_killed_and_the_run_goes_on(self):
+        for left, killed in (("0", []), ("71", [("kill", "-9", "71")])):
+            server = yugabyte.Server("an-image", yugabyte.SIZES["cluster"])
+            there = iter([left, "0"])
+            answer = lambda text: "" if "terminate" in text else left if text.startswith("SELECT pid") else next(there)
+            with patch.object(postgres.subprocess, "run"), patch.object(server, "sql", side_effect=answer), patch.object(server, "inside") as inside, \
+                    patch.object(server, "waits", return_value="what it waits for"), patch.object(read_cost.time, "monotonic", side_effect=[0, 61, 61]), \
+                    redirect_stdout(io.StringIO()) as said:
+                yugabyte.long_scan(server).__exit__()
+            self.assertEqual([call.args for call in inside.call_args_list], killed)
+            self.assertEqual("what it waits for" in said.getvalue(), bool(killed))
+
     def test_quick_changes_without_samples_end_the_run_and_none_of_them_waits_for_a_row_or_for_slow_storage(self):
         server = create_autospec(yugabyte.Server, instance=True)
         server.wait_for.side_effect = TimeoutError("samples of five statements")
@@ -338,7 +350,7 @@ class YugabyteDB(unittest.TestCase):
         full = MagicMock(uuid="z", used_and_limit=lambda: [9, 8])
         slow = MagicMock(statements=("41", "42"))
         full.__enter__.return_value, slow.__enter__.return_value = full, slow
-        played = [patch.object(yugabyte, name, MagicMock()) for name in ("Sessions", "WaitsElsewhere", "HangingNode", "KilledProcess")]
+        played = [patch.object(yugabyte, name, MagicMock()) for name in ("Sessions", "LongScan", "WaitsElsewhere", "HangingNode", "KilledProcess")]
         played += [patch.object(yugabyte, name, MagicMock(return_value=one)) for name, one in (("FullNode", full), ("SlowStorage", slow))]
         played += [patch.object(yugabyte.postgres, "Statement", MagicMock()), patch.object(yugabyte.time, "sleep"),
                    patch.object(yugabyte, "workload", return_value=(MagicMock(), MagicMock(), MagicMock()))]

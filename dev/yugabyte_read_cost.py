@@ -420,9 +420,11 @@ class KilledProcess:
                                             for some in (self.large, self.killed))
         if self.busiest == killed:
             raise RuntimeError(f"The server doesn't tell the two sorts apart: {killed}")
+        # A scan that didn't end can be in the list already.
+        listed = "SELECT count(*) FROM yb_terminated_queries WHERE termination_reason LIKE '%SIGKILL%'"
+        before = self.server.sql(listed)
         self.server.inside("kill", "-9", pid, check=True)
-        killed = "SELECT count(*) FROM yb_terminated_queries WHERE termination_reason LIKE '%SIGKILL%'"
-        self.server.wait_for(lambda: self.server.sql(killed) != "0", "the killed process in the list of the node")
+        self.server.wait_for(lambda: self.server.sql(listed) != before, "the killed process in the list of the node")
         return self
 
     def __exit__(self, *_):
@@ -469,8 +471,24 @@ class SlowStorage:
             some.__exit__()
 
 
+class LongScan(Sessions):
+    """One statement that reads for a long time. On 2025.2 a call of such a scan once went on for five minutes after the server was told to end the
+    session, and a session only ends between two calls. Then the system ends its process, so that one scan doesn't cost the whole run."""
+
+    END_WITHIN_SECONDS = 60
+
+    def __exit__(self, *_):
+        try:
+            super().__exit__()
+        except TimeoutError:
+            print(f"a scan goes on {self.END_WITHIN_SECONDS} s after its end, so its process is killed:\n{self.server.waits()}", flush=True)
+            for pid in self.server.sql(f"SELECT pid FROM pg_stat_activity WHERE application_name = '{self.name}'").split():
+                self.server.inside("kill", "-9", pid)
+            self.server.wait_for(lambda: self.connected() == 0, "the end of a killed scan")
+
+
 def long_scan(server, table="app.healthy"):
-    return Sessions(server, f"SELECT sum(id) FROM ({' UNION ALL '.join([f'SELECT id FROM {table}'] * 50)}) rows;", 1)
+    return LongScan(server, f"SELECT sum(id) FROM ({' UNION ALL '.join([f'SELECT id FROM {table}'] * 50)}) rows;", 1)
 
 
 def healthy_work(server):

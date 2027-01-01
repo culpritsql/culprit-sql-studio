@@ -511,12 +511,12 @@ CREATE OR REPLACE PROCEDURE measuring.fill(most bigint) LANGUAGE plpgsql AS $$ D
             raise RuntimeError(f"the script counts its own work as a read: {found} statements and {len(rows)} lines of the log")
         print("no read costs nothing", flush=True)
 
-    def end_sessions(self, name):
+    def end_sessions(self, name, within=None):
         # The end of a session ends its parallel workers too. YugabyteDB starts the whole node's server again if one of them gets a second signal
         # just then, because a thread that may not handle it can receive that.
         # https://github.com/yugabyte/yugabyte-db/blob/2025.2/src/yb/yql/pggate/ybc_pggate.cc
         self.sql(f"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = '{name}' AND leader_pid IS NULL")
-        self.wait_for(lambda: self.sql(f"SELECT count(*) FROM pg_stat_activity WHERE application_name = '{name}'") == "0", "the end of other sessions")
+        self.wait_for(lambda: self.sql(f"SELECT count(*) FROM pg_stat_activity WHERE application_name = '{name}'") == "0", "the end of other sessions", within)
 
     def work(self):
         """How often the steady statement beside the reads ran, and how many milliseconds it took."""
@@ -556,6 +556,8 @@ class Standby(Server):
 class Sessions:
     """Other sessions beside the reads, from a container of their own, so the server's processors are the server's."""
 
+    END_WITHIN_SECONDS = None
+
     def __init__(self, server, script, clients, *options, rate=None):
         self.server, self.name, self.clients = server, f"{server.name}-{secrets.token_hex(3)}", clients
         self.arguments = ["-c", str(clients), "-j", str(min(clients, 4)), "-T", "86400", *(["-R", str(rate)] if rate else []), *options]
@@ -581,7 +583,7 @@ class Sessions:
     def __exit__(self, *_):
         subprocess.run(["docker", "rm", "--force", "--volumes", self.name], check=False, stdout=subprocess.DEVNULL)
         # A session that waits for a lock doesn't notice that its client is gone.
-        self.server.end_sessions(self.name)
+        self.server.end_sessions(self.name, self.END_WITHIN_SECONDS)
 
 
 class Statement:

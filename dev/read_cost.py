@@ -73,8 +73,8 @@ class Container:
         said = subprocess.run(["docker", "port", self.name, str(port)], check=True, capture_output=True, text=True).stdout
         return int(said.split("\n")[0].rpartition(":")[2])
 
-    def wait_for(self, answers, what):
-        until = time.monotonic() + STARTUP_TIMEOUT_SECONDS
+    def wait_for(self, answers, what, within=None):
+        until = time.monotonic() + (within or STARTUP_TIMEOUT_SECONDS)
         while not answers():
             if time.monotonic() > until:
                 raise TimeoutError(f"{what} did not become ready{self.last_look()}")
