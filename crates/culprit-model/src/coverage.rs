@@ -2444,6 +2444,25 @@ mod tests {
     }
 
     #[test]
+    fn a_read_supplies_a_point_only_if_its_coverage_is_valid_and_declares_a_record() {
+        let read = |records, complete| StateSourceCoverage::observed("fixture".into(), records, complete);
+        assert!(read(1, true).admits_row());
+        assert!(read(1, false).admits_row(), "a part has points too");
+
+        let denied = StateSourceCoverage::unavailable("fixture".into(), crate::ErrorCode::PermissionDenied, None);
+        let irrelevant = StateSourceCoverage::not_applicable("fixture".into());
+        for without_a_record in [read(0, true), read(0, false), denied, irrelevant] {
+            assert!(without_a_record.is_valid() && !without_a_record.admits_row(), "{without_a_record:?}");
+        }
+
+        let nameless = StateSourceCoverage { source: String::new(), ..read(1, true) };
+        let contradictory = StateSourceCoverage { complete_scope: false, ..read(1, true) };
+        for invalid in [nameless, contradictory] {
+            assert!(!invalid.is_valid() && !invalid.admits_row(), "{invalid:?}");
+        }
+    }
+
+    #[test]
     fn a_part_is_silent_only_if_it_has_neither_a_stop_nor_an_error_nor_words_for_what_is_missing() {
         let source = |state| StateSourceCoverage { state, ..StateSourceCoverage::observed("errors".into(), 3, false) };
         assert!(source(SourceState::Partial).lacks_rows_without_a_reason());
