@@ -1232,6 +1232,14 @@ engine has stands beside it, in a type of that engine. [SQLite's table](../crate
 is built like this. Its reads have an example file instead of a recording, and
 [the Provider Roster](../crates/culprit-provider-roster/src/bindings/sqlite/played.rs) reads each of them.
 
+[PostgreSQL's table](../crates/engines/postgres/knowledge/src/reads.rs) has four groups. A list that only PostgreSQL has is a
+`ListRead`: one statement, its decoder and the row type. Its dataset, its fact and its source follow from the row in the table,
+as [the trial](../dev/captured_read_trial/postgres/read.rs) shows. A page that every engine has says in its own file how the
+pager gets it. A question is about one incident. The others follow one session or bring several sources at once. What
+PostgreSQL and YugabyteDB say in the same words is in [their family's
+crate](../crates/engines/postgres-family/knowledge/src/declared.rs). `recorded` answers each statement by its text, so the
+recordings also prove on every release that a read sends exactly the statements that its row declares.
+
 A read can also fill a dataset that `every_engine` has, such as the tables. Its row names the dataset instead of adding
 one. A dataset with a row in the table belongs to that read alone, and a recipe of another read for it doesn't compile.
 
@@ -1358,7 +1366,7 @@ probe and confirmed settlement.
 
 | Scan | How reads run |
 |---|---|
-| [PostgreSQL](../crates/engines/postgres/provider/src/collect.rs) | Up to **four groups at once**. Workload uses the primary session after the probe. Catalog, server state and optional memory allocations can each use a separate session. All groups share [one deadline and query allowance](../crates/culprit-pgwire-host/src/read/application.rs). Each session finishes its own work. |
+| [PostgreSQL](../crates/engines/postgres/provider/src/collect.rs) | Up to **four groups at once**. Workload uses the primary session after the probe. Catalog, server state and optional memory allocations can each use a separate session. The [reads whose rows a check looks at as they are](../crates/engines/postgres/provider/src/checked.rs) come after the server state, one after the other and for 10 seconds at most, so they need no session more. All groups share [one deadline and query allowance](../crates/culprit-pgwire-host/src/read/application.rs). Each session finishes its own work. |
 | [MySQL and MariaDB](../crates/engines/mysql/knowledge/src/reads/acquire/collect.rs) | The main workload and metadata reads run **in sequence on one reader**. Tables, columns, indexes, foreign keys, settings and waits therefore do not open parallel source connections. Optional reads follow their own eligibility rules. |
 
 [PostgreSQL Knowledge](../crates/engines/postgres/knowledge/src/reads) defines the statement
