@@ -499,6 +499,56 @@ async fn native_poll_keeps_the_waiting_sessions_of_a_crowded_server_and_says_how
     run("/* culprit */ DROP TABLE public.crowded").await.unwrap();
 }
 
+/// An insert that waits for a transaction with the same key has a lock on every table that its own transaction wrote.
+/// Nothing says which one it waits in, and a wrong name is worse than none.
+#[tokio::test]
+#[ignore = "requires the owned loopback PostgreSQL provider fixture"]
+async fn a_wait_names_the_written_table_only_if_it_can_be_no_other() {
+    let holder = client().await;
+    let run = |sql| holder.batch_execute(sql);
+    run("/* culprit */ CREATE TABLE public.written_before (id int);
+         CREATE TABLE public.with_a_key (id int PRIMARY KEY);
+         CREATE TABLE public.in_parts (id int PRIMARY KEY) PARTITION BY RANGE (id);
+         CREATE TABLE public.in_parts_low PARTITION OF public.in_parts FOR VALUES FROM (0) TO (10)")
+    .await
+    .unwrap();
+    run("BEGIN").await.unwrap();
+    run("/* culprit */ INSERT INTO public.with_a_key VALUES (1); INSERT INTO public.in_parts VALUES (1);
+         SELECT pg_catalog.pg_advisory_xact_lock(4711)")
+    .await
+    .unwrap();
+    let before = "INSERT INTO public.written_before VALUES (1)";
+    let cases = [
+        ("", "INSERT INTO public.with_a_key VALUES (1)", "transactionid", Some("public.with_a_key")),
+        ("", "INSERT INTO public.in_parts VALUES (1)", "transactionid", Some("public.in_parts_low")),
+        (before, "INSERT INTO public.with_a_key VALUES (1)", "transactionid", None),
+        // It wrote a table, but this lock has nothing to do with it.
+        (before, "SELECT pg_catalog.pg_advisory_xact_lock(4711)", "advisory", None),
+    ];
+    let observer = client().await;
+    let (mut waiting, mut expected) = (Vec::new(), Vec::new());
+    for (before, sql, resource, object) in cases {
+        let waiter = client().await;
+        let pid: i32 = waiter.query_one("/* culprit */ SELECT pg_catalog.pg_backend_pid()", &[]).await.unwrap().get(0);
+        expected.push((pid.to_string(), Some(resource), object));
+        let sql = format!("/* culprit */ BEGIN; {before}; {sql}; ROLLBACK");
+        waiting.push(tokio::spawn(async move { waiter.batch_execute(&sql).await }));
+        until_sessions(&observer, WAITS, waiting.len()).await;
+    }
+    let listed = crate::PostgresProvider::new(&spec()).unwrap().lock_waits().await.unwrap();
+    let mut found: Vec<_> = (listed.waits.iter())
+        .map(|lock| (lock.session.clone(), lock.resource.as_deref(), lock.object.as_deref()))
+        .collect();
+    found.sort();
+    expected.sort();
+    assert_eq!(found, expected);
+    run("ROLLBACK").await.unwrap();
+    for waiter in waiting {
+        waiter.await.unwrap().unwrap();
+    }
+    run("/* culprit */ DROP TABLE public.written_before, public.with_a_key, public.in_parts").await.unwrap();
+}
+
 /// `pg_locks` has no order. A read with a row limit could keep 512 of the holder's locks and leave out the one that
 /// another session waits for.
 #[tokio::test]
