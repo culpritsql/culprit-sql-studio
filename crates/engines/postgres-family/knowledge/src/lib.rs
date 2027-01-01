@@ -14,6 +14,7 @@ pub use read_sql::{
     generic_explain_mode, iso_micros, iso_seconds, quote_ident_for, session_text, settings,
 };
 pub mod connection_limit_words;
+pub mod declared;
 pub mod hypopg;
 pub mod index_builds;
 pub mod index_parts;
