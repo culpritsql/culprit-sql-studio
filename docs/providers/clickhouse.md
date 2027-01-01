@@ -66,7 +66,7 @@ GRANT SELECT ON system.query_metric_log TO culprit_reader;
 
 | Capability | ClickHouse source and behavior |
 |---|---|
-| Statement workload | Groups completed initial requests in `system.query_log` by `normalized_query_hash` where the query's native `databases` list names the selected database |
+| Statement workload | Groups completed initial requests in `system.query_log` by `normalized_query_hash` where the query's native `databases` list names the selected database and no other one |
 | Statements that need much of an hour | The scheduled report also says what each query did in every full five minutes. The collector adds that up to [hours](../collector.md#clickhouse) and opens an incident if a query needs much more of one than before |
 | Variation and network waits | The elapsed-time deviation covers the same terminal requests as the total. The network wait measures thread time sending results and is available only when every request recorded its profile. |
 | Distributed queries | Counted once at the initiating node; `read_rows` counts ClickHouse rows read and elapsed duration can include remote shard work |
@@ -80,6 +80,7 @@ GRANT SELECT ON system.query_metric_log TO culprit_reader;
 Live queries `system.processes` for visible foreground initial requests whose current session database matches the connection—displaying native `query_id`, user, elapsed duration, rows read and current SQL text.
 
 - **Database context boundary**: A process's current database reflects session state rather than every cross-database table a running query might read.
+- **Table functions**: A query that loads with `s3()`, `url()` or another table function counts for the database whose tables it uses. One that reads nothing but a table function counts for none. That includes `remote()` and `cluster()` if only other servers answer, because the log then doesn't say whose tables they read.
 - **Wait & progress model**: ClickHouse records query duration and resource/profile counters rather than relational lock-wait chains or an exclusive wait-category breakdown.
 - **Session termination**: Outside `prod` connections, terminating an active request issues `KILL QUERY WHERE query_id = '...' SYNC;`.
 

@@ -16,7 +16,7 @@ FROM system.query_log
 PREWHERE event_date BETWEEN toDate(lower, timezone()) AND toDate(upper, timezone())
     AND event_time >= toDateTime(lower) AND event_time <= toDateTime(upper)
     AND event_time_microseconds >= lower AND event_time_microseconds < upper
-    AND is_initial_query = 1 AND type = 'QueryFinish' AND databases = [currentDatabase()]
+    AND is_initial_query = 1 AND type = 'QueryFinish' AND has(databases, currentDatabase()) AND length(databases) = 1 + has(databases, '_table_function')
     AND (hasAny(used_table_functions, ['remote','remoteSecure','cluster','clusterAllReplicas'])
         OR hasAny(tables, (SELECT groupArray(concat(database, '.', name)) FROM system.tables WHERE database = currentDatabase() AND engine = 'Distributed')))
 WHERE NOT match(query_id, {culprit_id_pattern:String}) AND NOT startsWith(query, '/* culprit */')

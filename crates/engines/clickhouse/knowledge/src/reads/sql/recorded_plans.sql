@@ -11,7 +11,7 @@ PREWHERE event_date BETWEEN toDate({from:DateTime64(6, 'UTC')}, timezone()) AND 
         (({first_id:String}, {first_start:DateTime64(6, 'UTC')}, {first_end:DateTime64(6, 'UTC')}),
          ({second_id:String}, {second_start:DateTime64(6, 'UTC')}, {second_end:DateTime64(6, 'UTC')}))
 WHERE normalized_query_hash = {family:UInt64} AND hostName() = {node:String}
-    AND toString(serverUUID()) = {server:String} AND databases = [currentDatabase()]
+    AND toString(serverUUID()) = {server:String} AND has(databases, currentDatabase()) AND length(databases) = 1 + has(databases, '_table_function')
     AND is_initial_query = 1 AND type = 'QueryFinish' AND exception_code = 0
     AND NOT match(query_id, {culprit_id_pattern:String}) AND NOT startsWith(query, '/* culprit */')
 LIMIT 3

@@ -26,6 +26,8 @@ OTHER_PORTS = [9000, 9004, POSTGRES_PORT]
 IMAGE = "clickhouse/clickhouse-server:26.8"
 # How a text ends that `log_queries_cut_to_length` has cut or left out, as in `query_log.rs`.
 CUT_TEXT = "[(](truncated|removed) [0-9]+ characters[)]$"
+# What the log names as the database of `numbers()`, `s3()` and every other table function.
+OF_FUNCTIONS = "_table_function"
 SQL = Path(__file__).resolve().parents[1] / "crates/engines/clickhouse/knowledge/src/reads/sql"
 
 
@@ -550,7 +552,7 @@ def verify_packed_part_spill(db):
            "SETTINGS min_bytes_for_full_part_storage=1099511627776, min_rows_for_full_part_storage=1000000000, "
            "min_level_for_full_part_storage=100, max_bytes_to_buffer_for_packed_part=131072")
     since = db.utc_now()
-    # Both input and output belong to orders. A numbers() table function would change the logged database roster.
+    # Both input and output belong to orders.
     db.ask("INSERT INTO orders.packed_output SELECT n,k FROM orders.spill_input "
            "WHERE (SELECT sleep(1.2) FROM orders.spill_input LIMIT 1)=0 SETTINGS max_threads=1", database="orders", query_id="packed-part-insert")
     event = "ExternalPackedPartWriterCompressedBytes"
@@ -703,11 +705,14 @@ def verify_table_lock_contention(db):
 
 
 def verify_distributed_regression(db):
+    """A distributed table and a table function both send a query to other servers. The log only says whose tables a function
+    reads if this server is one of them."""
     db.ask("CREATE TABLE orders.distributed_events AS orders.events ENGINE=Distributed('default', 'orders', 'events')")
+    sent = {"orders.distributed_events": 0, "cluster('default', orders.events)": 1}
     def batch(delay):
         with ThreadPoolExecutor() as workers:
-            for run in [workers.submit(db.ask, f"SELECT sleep({delay}), max(n) FROM orders.distributed_events", database="orders",
-                                       prefer_localhost_replica=0) for _ in range(5)]:
+            for run in [workers.submit(db.ask, f"SELECT sleep({delay}), max(n) FROM {table}", database="orders",
+                                       prefer_localhost_replica=here) for table, here in sent.items() for _ in range(5)]:
                 run.result()
     batch(0.01)
     # The boundary between the two windows is now.
@@ -717,9 +722,46 @@ def verify_distributed_regression(db):
     db.write_logs()
     rows = db.observe("distributed_regressions", compared_since=compared_since, since=since, until=upper, min_runs=5, factor=2, delta_ms=1000)
     # They slept for longer, and read as many rows as before.
-    assert any(int(row["earlier_runs"]) == 5 and int(row["recent_runs"]) == 5 and row["earlier_example"][0] != row["example"][0]
-               and int(row["earlier_rows"]) == int(row["recent_rows"]) > 0
-               and int(row["earlier_example"][2]) < int(row["boundary_us"]) <= int(row["example"][2]) for row in rows), rows
+    slower = [row for row in rows if int(row["earlier_runs"]) == 5 and int(row["recent_runs"]) == 5 and row["earlier_example"][0] != row["example"][0]
+              and int(row["earlier_rows"]) == int(row["recent_rows"]) > 0
+              and int(row["earlier_example"][2]) < int(row["boundary_us"]) <= int(row["example"][2])]
+    assert len(slower) == len(sent), (rows, db.requests(compared_since, ["Query"]))
+
+
+def verify_table_functions(db):
+    """Loading through a table function is everyday work. Such a query is one of this database, unless it also touches
+    another one. One that reads nothing but a table function is nobody's, also if that function reads from another server."""
+    db.ask("CREATE TABLE orders.loaded(n UInt64) ENGINE=MergeTree ORDER BY n")
+    since = db.utc_now()
+
+    def loads(value):
+        rows = f"SELECT number + {value} FROM numbers(10)"
+        return {"only-here": f"INSERT INTO orders.loaded {rows}", "also-elsewhere": f"INSERT INTO orders.loaded {rows} WHERE number NOT IN (SELECT n FROM elsewhere.copies)",
+                "nowhere": rows}
+
+    for name, query in loads("throwIf(number = 5)").items():
+        for number in range(5):
+            db.refused(query, query_id=f"fails-{name}-{number}")
+    with ThreadPoolExecutor() as workers:
+        for run in [workers.submit(db.ask, query, query_id=f"slow-{name}") for name, query in loads("sleepEachRow(0.13)").items()]:
+            run.result()
+    # The server that answers a part of it knows whose tables these are, and the one that asks doesn't.
+    db.ask("SELECT count() FROM cluster('default', orders.events) WHERE n IN (SELECT number FROM numbers(10))", query_id="sent-away", prefer_localhost_replica=0)
+    slow = {row["request"]["query_id"] for row in db.pressure_rows(since, {"RealTimeMicroseconds": 1})}
+    until = db.utc_now()
+    logged = db.rows("SELECT query_id, type, is_initial_query, databases, query_duration_ms FROM system.query_log WHERE type != 'QueryStart' AND event_time_microseconds >= {since:DateTime64(6, 'UTC')} "
+                     "AND (initial_query_id LIKE 'fails-%' OR initial_query_id LIKE 'slow-%' OR initial_query_id = 'sent-away') ORDER BY query_id", param_since=since)
+    print(f"With a table function: {json.dumps(logged)}", flush=True)
+    assert slow == {"slow-only-here"} and all(int(row["query_duration_ms"]) >= 1000 for row in logged if row["query_id"].startswith("slow-")), (slow, logged)
+    failed = {row["query_id"].rsplit("-", 1)[0] for row in db.observe("failures", since=since, until=until)}
+    assert failed == {"fails-only-here"}, (failed, logged)
+    families = db.observe("workload", since=since, until=until, text_bytes=4096)
+    loaded = [(row["sample_sql"], int(row["executions"]), int(row["failures"])) for row in families if "loaded" in row["sample_sql"] or "throwIf" in row["sample_sql"]]
+    here = [query for of in ("throwIf(number = 5)", "sleepEachRow(0.13)") for name, query in loads(of).items() if name == "only-here"]
+    assert sorted(loaded) == sorted([(here[0], 5, 5), (here[1], 1, 0)]), (families, logged)
+    timeline = db.observe("timeline", since=since, until=until, width_us=3_600_000_000, families="[]")
+    assert sum(int(row["executions"]) for row in timeline) == 6, (timeline, logged)
+    assert "sent-away" in {row["initial_query_id"] for row in db.observe("worker_executions", since=since, until=until)}, logged
 
 
 def verify_who_was_at_work(db):
@@ -904,9 +946,11 @@ def verify_work_in_parts(db):
     runs = db.rows(
         "SELECT toString(normalized_query_hash) AS family, toUnixTimestamp(event_time) AS second, query_duration_ms AS ms, "
         "ProfileEvents['UserTimeMicroseconds'] + ProfileEvents['SystemTimeMicroseconds'] AS cpu_us, "
-        "empty(ProfileEvents) AND type != 'ExceptionBeforeStart' AS without_profile FROM system.query_log "
+        "empty(ProfileEvents) AND type != 'ExceptionBeforeStart' AS without_profile, databases FROM system.query_log "
         f"WHERE event_time_microseconds >= toDateTime64('{db.since}', 6, 'UTC') AND event_time_microseconds < toDateTime64('{db.until}', 6, 'UTC') "
-        "AND type != 'QueryStart' AND is_initial_query AND databases = ['orders'] AND NOT match(query_id, '^culprit-[0-9a-f]{32}$')")
+        "AND type != 'QueryStart' AND is_initial_query AND NOT match(query_id, '^culprit-[0-9a-f]{32}$')")
+    runs = [run for run in runs if set(run["databases"]) - {OF_FUNCTIONS} == {"orders"}]
+    assert any(OF_FUNCTIONS in run["databases"] for run in runs), runs
     counted, everything = {}, [0] * 10
     for run in runs:
         part, numbers = int(run["second"]) // 300 - first, counted.setdefault(run["family"], [0] * 10)
@@ -959,6 +1003,7 @@ def verify(image, provider_test, question_test, cli):
         for value in (1, 2):
             db.run(f"SELECT sum(n) FROM orders.events WHERE n > {value}", "--log_comment=checkout", *record_plan)
         db.run("SELECT countIf(toString(n) = 'fixture-private-value') FROM orders.events")
+        db.run("SELECT count() FROM orders.events WHERE n IN (SELECT number FROM numbers(3))")
         db.run("/* culprit */ SELECT avg(n) FROM orders.events", "--query_id=probe-self")
         # Some servers drop the leading comment when expanding typed parameters. The reserved
         # native ID must still exclude our read, while a similarly prefixed application ID survives.
@@ -1056,6 +1101,7 @@ def verify(image, provider_test, question_test, cli):
         verify_who_was_at_work(db)
         verify_who_stopped_the_sending(db)
         verify_distributed_regression(db)
+        verify_table_functions(db)
         verify_cpu_slot_contention(db)
         verify_part_cleanup_observation(db)
         verify_packed_part_spill(db)

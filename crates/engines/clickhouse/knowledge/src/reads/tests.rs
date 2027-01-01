@@ -155,8 +155,8 @@ fn inventory_and_recipes_are_derived_from_the_same_reads() {
     assert_eq!(
         recipes.iter().map(|recipe| (recipe.id, recipe.version, recipe.budget.max_snapshot_rows)).collect::<Vec<_>>(),
         [
-            ("clickhouse.operational", 7, 2176),
-            ("clickhouse.recorded-execution", 6, 273),
+            ("clickhouse.operational", 8, 2176),
+            ("clickhouse.recorded-execution", 7, 273),
             ("clickhouse.activity", 1, MOST_SESSIONS),
             ("clickhouse.current-request-work", 1, 1),
             ("clickhouse.node-health", 3, 35),
@@ -176,6 +176,38 @@ fn inventory_and_recipes_are_derived_from_the_same_reads() {
         ]
     );
     assert_eq!(ordered[17..], [source_id::CLICKHOUSE_SENDING_STOPS, source_id::CLICKHOUSE_QUERY_FAMILIES]);
+}
+
+/// The log counts the table functions of a query as a database of their own, and loading from `s3()` is work on this one.
+const ONLY_THIS_DATABASE: &str =
+    "has(databases, currentDatabase()) AND length(databases) = 1 + has(databases, '_table_function')";
+
+#[test]
+fn every_list_of_this_databases_queries_has_those_with_a_table_function() {
+    let sources = |has: fn(&str) -> bool| -> BTreeSet<_> {
+        let such = READS.iter().filter(|read| read.statements.iter().any(|sql| has(sql)));
+        such.map(|read| read.source.name).collect()
+    };
+    let asked_by_name = "system.query_log.execution";
+    let of_every_database = "system.query_log.node-statements";
+    assert_eq!(
+        sources(|sql| sql.contains(ONLY_THIS_DATABASE)),
+        BTreeSet::from([
+            "workload",
+            "system.query_log.timeline",
+            "system.query_log.exceptions",
+            "system.query_log.workers",
+            "system.query_log.distributed-regressions",
+            "system.query_log.execution-pressure",
+            "system.query_log.plan-comparison",
+            "system.query_log.families",
+        ])
+    );
+    // No other statement may go by the databases of a query in its own way.
+    assert_eq!(
+        sources(|sql| sql.replace(ONLY_THIS_DATABASE, "").replace("system.databases", "").contains("databases")),
+        BTreeSet::from([asked_by_name, of_every_database])
+    );
 }
 
 /// ClickHouse makes up a system table as a whole and in memory, once for each time that a statement names it. The queue

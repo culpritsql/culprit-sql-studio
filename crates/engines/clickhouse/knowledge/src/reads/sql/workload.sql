@@ -36,7 +36,7 @@ WITH (
                 AND event_time >= toDateTime({since:DateTime64(6, 'UTC')}) AND event_time <= toDateTime({until:DateTime64(6, 'UTC')})
                 AND event_time_microseconds >= {since:DateTime64(6, 'UTC')} AND event_time_microseconds < {until:DateTime64(6, 'UTC')}
                 AND type IN ('QueryFinish', 'ExceptionWhileProcessing', 'ExceptionBeforeStart') AND is_initial_query = 1
-            WHERE databases = [currentDatabase()] AND NOT match(query_id, {culprit_id_pattern:String})
+            WHERE has(databases, currentDatabase()) AND length(databases) = 1 + has(databases, '_table_function') AND NOT match(query_id, {culprit_id_pattern:String})
             GROUP BY hash)
         ORDER BY least(
             row_number() OVER (ORDER BY elapsed_ms DESC, hash),
