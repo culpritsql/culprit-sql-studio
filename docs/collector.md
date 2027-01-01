@@ -2097,11 +2097,13 @@ share it wait.
   versions took up to 96 ms, and one of the waits of a server up to 5 ms. These two write no log and reserve no query
   memory.
 - Eleven reads of the catalog were measured in the same way, and only the one of all objects is approved. It took up to
-  363 ms of CPU with 10,000 tables, read no page from disk, wrote no log and reserved no query memory. With as many tables,
-  one read of the tables, columns, statistics or indexes took 3.5 to 8.4 seconds, so these four keep counting as using
-  everything until they cost less. So do the reads of the partitions and of the index operations, which stop at their
-  limit on a large database, and those of the missing indexes, foreign keys, check constraints and triggers, because the
-  measured database had none.
+  363 ms of CPU with 10,000 tables, read no page from disk, wrote no log and reserved no query memory. With as many
+  tables, one read of the tables, columns, statistics or indexes took 3.5 to 8.4 seconds, so these four keep counting as
+  using everything until they cost less. So do the reads of the partitions and of the index operations, which stop at
+  their limit on a large database. The reads of the missing indexes, foreign keys, check constraints and triggers were
+  measured on SQL Server 2017, 2019, 2022 and 2025. On a server with room no statement took more than 252 ms. On an
+  overloaded one, a statement of each took more than 900 ms or ran into its limit of 4 seconds. So these four count as
+  using everything too.
 - The two event sessions of an Azure SQL database were measured in sessions of SQL Server 2022 and 2025, which keep their
   events in the same way, and never on Azure SQL Database. One read of `culprit_events` took up to 63 ms of CPU and 220 ms
   in all, and one of `culprit_deadlocks` up to 64 ms and 206 ms. Reading the events wrote no log. The question about the

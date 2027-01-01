@@ -45,7 +45,7 @@ impl DeclaredRecipe for ForeignKeys {
         parts: &[],
         limit: CaptureLimit::List(limits::catalog_list),
         cost: Cost::ApprovedUnmeasured(
-            "measured only on a database without foreign keys, where it has nothing to read",
+            "with room a statement takes up to 252 ms, and on an overloaded server with 2017 they ran into their limit of 4 seconds",
         ),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,

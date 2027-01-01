@@ -48,7 +48,9 @@ impl DeclaredRecipe for Triggers {
         without_rights: WithoutRights::ObjectsHidden,
         parts: &[],
         limit: CaptureLimit::List(limits::catalog_list),
-        cost: Cost::ApprovedUnmeasured("measured only on a database without triggers, where it has nothing to read"),
+        cost: Cost::ApprovedUnmeasured(
+            "with room a statement takes up to 161 ms, and on an overloaded server with 2025 one took 937",
+        ),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,
         builtin_safety: true,

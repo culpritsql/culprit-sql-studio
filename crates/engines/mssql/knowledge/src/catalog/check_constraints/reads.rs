@@ -36,7 +36,7 @@ impl DeclaredRecipe for CheckConstraints {
         parts: &[],
         limit: CaptureLimit::List(limits::catalog_list),
         cost: Cost::ApprovedUnmeasured(
-            "measured only on a database without check constraints, where it has nothing to read",
+            "with room a statement takes up to 166 ms, and on an overloaded server with 2025, 4 of 5 reads had no answer",
         ),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,

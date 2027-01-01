@@ -190,7 +190,7 @@ impl DeclaredRecipe for MissingIndexes {
         parts: &[],
         limit: CaptureLimit::Source(limits::catalog),
         cost: Cost::ApprovedUnmeasured(
-            "measured only on a server without missing indexes, where it has nothing to read",
+            "with room a statement takes up to 130 ms, and on an overloaded server with 2025 one took 926",
         ),
         repeats: Repeats::EverySeconds(300),
         on_standby: OnStandby::Answers,
