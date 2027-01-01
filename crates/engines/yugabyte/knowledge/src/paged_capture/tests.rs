@@ -3,10 +3,10 @@ use crate::reads::{
     lists::{columns::Columns, retained_plans::RetainedPlans, statistics::Statistics},
     statements::{StatementCounters, StatementDefinitions},
 };
-use crate::statements::{counter_member, local_identity};
+use crate::statements::{counter_member, local_identity, node_member};
 use crate::{family::statements::StatementIdentity, plan_capture::decode_retained_plan};
 use culprit_model::{MeasurementScope, NativeQueryIdentity, ResetMarker, UtcInstant};
-use culprit_protocol::{StatementCounterSample, text_query::Row};
+use culprit_protocol::{SourcePartition, StatementCounterSample, text_query::Row};
 const NODE: &str = "0123456789abcdef0123456789abcdef";
 const DATABASE: u32 = 16384;
 const BUDGET: usize = 512;
@@ -74,6 +74,25 @@ fn header(read: PageRead) -> PageHeader {
         version: "2025.2.0.0".into(),
         observed_from: "2026-01-02T03:04:07Z".into(),
         max_sql_bytes: BUDGET,
+    }
+}
+
+/// No other place is accepted for a page of a dataset that only one engine has, so a new list would never be captured.
+#[test]
+fn a_list_that_only_yugabyte_has_names_its_node_in_its_source() {
+    let node = NativeReadContext {
+        target: header(PageRead::of::<RetainedPlans>()).target.into(),
+        partition: SourcePartition::InstanceLocal { member: node_member(NODE), epoch: Some("started".into()) },
+        observed_from: "2026-01-02T03:04:07Z".into(),
+        observed_until: "2026-01-02T03:04:08Z".into(),
+        database_writable: None,
+    };
+    let of_every_engine = PageRead::of::<RetainedPlans>();
+    let own = PageRead { dataset: DatasetFields::Native(YugabyteCaptureDataset::NodeWork), ..of_every_engine };
+    for (read, partition) in [(of_every_engine, &node.partition), (own, &SourcePartition::Target)] {
+        let page = PageHeader { execution: Some(node.clone()), ..header(read) };
+        assert_eq!(page.partition(), partition);
+        assert!(page.source().ends_with(NODE) && page.execution() == Some(&node));
     }
 }
 

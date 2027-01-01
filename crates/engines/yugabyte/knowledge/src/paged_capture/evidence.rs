@@ -33,10 +33,12 @@ impl PageHeader {
         self.execution.as_ref()
     }
 
-    /// The tables are those of the whole database, whichever node listed them.
+    /// The tables are those of the whole database, whichever node listed them. A list that only YugabyteDB has counts as one
+    /// of the database too: its source names the node, and so does each row that belongs to one.
     pub fn partition(&self) -> &SourcePartition {
-        match (self.read.pages.whose(), self.execution()) {
-            (Whose::Node, Some(node)) => &node.partition,
+        match (self.read.dataset, self.read.pages.whose(), self.execution()) {
+            (DatasetFields::Native(_), ..) => &SourcePartition::Target,
+            (_, Whose::Node, Some(node)) => &node.partition,
             _ => &SourcePartition::Target,
         }
     }

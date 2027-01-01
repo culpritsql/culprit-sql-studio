@@ -4,6 +4,8 @@
 what = "a captured YugabyteDB read"
 guards = ["table of reads"]
 builds.compiler = ["cargo", "clippy", "--locked", "-p", "culprit-yugabyte-knowledge", "--lib", "--no-deps", "--", "-D", "warnings"]
+# Opens it as the collector does, on a node of each release that answers with its own recording.
+builds."recorded answers" = ["cargo", "test", "--locked", "-p", "culprit-provider-roster", "--no-default-features", "--features", "yugabyte", "--lib", "played"]
 owner = "crates/engines/yugabyte/"
 # What exists when the work stops halfway: the engine has the read, but the table doesn't name it.
 halfway = ["read", "module"]
