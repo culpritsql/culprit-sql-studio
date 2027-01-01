@@ -124,7 +124,7 @@ pub struct MysqlChannelFailure {
     pub channel: String,
     pub receiver: Option<u32>,
     pub applier: Option<u32>,
-    /// The login of this server that its source refused.
+    /// The login of this server that its source refused. Not there if it was set up without one.
     pub refused_login: Option<String>,
     /// The source had already removed transactions that this server still needs.
     pub source_purged: bool,
@@ -137,11 +137,12 @@ pub fn channel_failure(data: &impl ChannelMeasurements) -> Option<MysqlChannelFa
     let channel = channel_name(data)?;
     let applier = stopped_thread(data, "sql_running", "sql-error-code", "last_sql_errno");
     let receiver = stopped_receiver(data).or_else(|| receiver_that_tries_again(data).filter(|_| applier.is_none()));
+    let login = data.property("source_user").filter(|login| receiver == Some(REFUSED) && valid_key(login));
     (receiver.is_some() || applier.is_some()).then(|| MysqlChannelFailure {
         channel: channel.to_owned(),
         receiver,
         applier,
-        refused_login: data.property("source_user").filter(|_| receiver == Some(REFUSED)).map(str::to_owned),
+        refused_login: login.map(str::to_owned),
         source_purged: MysqlPurgedGtids::from_channel(data).is_some(),
     })
 }
@@ -407,6 +408,7 @@ mod tests {
         identity: NativeIdentity,
         state: &'static str,
         error: u64,
+        login: &'static str,
         marker: Option<&'static str>,
         auto_position: u64,
     }
@@ -423,7 +425,7 @@ mod tests {
                 "channel" => Some(""),
                 "io_running" => Some(self.state),
                 "sql_running" => Some("Yes"),
-                "source_user" => Some("repl"),
+                "source_user" => Some(self.login),
                 MysqlPurgedGtids::PROPERTY => self.marker,
                 _ => None,
             }
@@ -438,7 +440,8 @@ mod tests {
     }
 
     fn stopped_with(error: u64, marker: Option<&'static str>) -> Receiver {
-        Receiver { identity: NativeIdentity::new("\"\""), state: "No", error, marker, auto_position: 1 }
+        let identity = NativeIdentity::new("\"\"");
+        Receiver { identity, state: "No", error, login: "repl", marker, auto_position: 1 }
     }
 
     /// Every channel has a login, so only the error says that it had a part.
@@ -452,6 +455,14 @@ mod tests {
         assert_eq!(failure(2003, None), (2003, None, false));
         assert_eq!(failure(1236, None), (1236, None, false));
         assert_eq!(failure(1236, Some(MysqlPurgedGtids::SOURCE_ERROR)), (1236, None, true));
+    }
+
+    /// Somebody can set up a channel without a login, and the source refuses that too. The incident needs no name.
+    #[test]
+    fn a_refused_channel_without_a_login_is_a_failure_like_any_other() {
+        let failure = channel_failure(&Receiver { login: "", ..stopped_with(1045, None) }).unwrap();
+        assert_eq!((failure.receiver, &failure.refused_login), (Some(1045), &None));
+        assert!(failure.names_an_error());
     }
 
     #[test]

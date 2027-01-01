@@ -10,7 +10,7 @@ import type { ReplicationMemberInterval } from "./ReplicationMemberInterval";
 
 export type MysqlDiagnosticIncident = { "kind": "channel-stopped" } & { channel: string, receiver: number | null, applier: number | null, 
 /**
- * The login of this server that its source refused.
+ * The login of this server that its source refused. Not there if it was set up without one.
  */
 refused_login: string | null, 
 /**
