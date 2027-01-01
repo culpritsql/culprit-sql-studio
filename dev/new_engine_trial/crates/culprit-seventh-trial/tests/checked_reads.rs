@@ -14,4 +14,5 @@ fn every_engine_of_that_test_has_such_a_read() {
     assert!(of_mysql.any(|read| read.declared().checked.is_some()));
     assert!(culprit_postgres_knowledge::reads::checked::checked_reads().next().is_some());
     assert!(culprit_sqlite_knowledge::reads::READS.iter().any(|read| read.checked.is_some()));
+    assert!(culprit_yugabyte_knowledge::reads::READS.iter().any(|read| read.checked.is_some()));
 }
