@@ -459,7 +459,12 @@ const MORE_THAN_A_FLAG: [&str; 2] = ["page_server_read_availability", "variants"
 
 /// Then the whole answer is about the server.
 fn asks_for_nothing_else(sql: &str) -> bool {
-    let mut views = sql.split("FROM ").skip(1).filter(|view| !view.starts_with("(SELECT ")).peekable();
+    // A list of names isn't a view. What the statement joins to it is.
+    fn view(from: &str) -> Option<&str> {
+        if from.starts_with("(VALUES ") { Some(from.split_once("JOIN ")?.1) } else { Some(from) }
+    }
+    let views = sql.split("FROM ").skip(1).filter(|view| !view.starts_with("(SELECT "));
+    let mut views = views.filter_map(view).peekable();
     views.peek().is_some() && views.all(|view| COLUMNS.iter().any(|columns| view.starts_with(columns)))
 }
 

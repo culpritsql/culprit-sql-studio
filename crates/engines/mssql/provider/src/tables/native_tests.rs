@@ -34,7 +34,8 @@ enum ReadMode {
 }
 
 // The scan and the stream each issue one catalog statement. Visibility is established by their caller.
-const TABLE_QUERIES: u32 = 1;
+/// Which columns the server has, and then all tables.
+const TABLE_QUERIES: u32 = 2;
 
 #[tokio::test]
 #[ignore = "requires the full nonce-owned loopback SQL fixture and CULPRIT_MSSQL_SOURCE_TEST_PORT/PASSWORD; no native FTS installation required"]
@@ -191,7 +192,7 @@ async fn stream_tables(
     denied: bool,
 ) -> Result<Vec<(String, MssqlTableFullText)>> {
     // The source SQL/decoder and stream drain owner are shared with the temporal acceptance.
-    let layout = Layout::new(!denied);
+    let layout = Layout::read(reader, !denied).await?;
     let mut retained = Vec::new();
     for (row, table) in stream_table_rows(reader, &layout).await? {
         if !fixture.owns(&table.schema, &table.name) {

@@ -55,7 +55,7 @@ fn local_replies(catalog: DeclaredRead, edition: i64) -> Vec<ReadResult<Vec<Rec>
     replies.extend(local_owner(edition, local_authority(edition, FROM)));
     replies.push(Ok(vec![clock(FROM)]));
     replies.push(Ok(vec![culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row()]));
-    replies.extend(catalog.layout().map(Ok));
+    replies.extend(catalog.layout().into_iter().map(Ok));
     replies.extend(
         (0..catalog.statements())
             .map(|_| Ok(vec![culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row()])),
@@ -72,7 +72,7 @@ fn azure_replies(catalog: DeclaredRead) -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![clock(FROM)]),
         Ok(vec![pressure()]),
     ];
-    replies.extend(catalog.layout().map(Ok));
+    replies.extend(catalog.layout().into_iter().map(Ok));
     replies.extend((0..catalog.statements()).map(|_| Ok(vec![pressure()])));
     replies.extend([Ok(vec![identity()]), Ok(vec![clock(UNTIL)])]);
     replies
@@ -152,8 +152,8 @@ async fn catalog_profiles_bind_the_observed_primary_and_stop_before_work_if_reti
             assert!(reader.next_batch().await.unwrap().complete);
             let query = &reader.io.native.calls.last().unwrap().sql;
             let (stage, properties) = query.split_once("OUTER APPLY sys.dm_db_stats_properties").unwrap();
-            assert!(stage.contains("TOP (@P1)") && stage.contains("JOIN sys.stats"));
-            assert!(properties.contains("live.stats_id=staged.stats_id"));
+            assert!(stage.contains("TOP (@P1)") && stage.contains("JOIN sys.stats st ON st.object_id=k.object_id"));
+            assert!(properties.starts_with("(st.object_id,st.stats_id) sp"), "the properties of the same row");
             assert!(reader.recheck().await.unwrap().unchanged);
         }
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -310,7 +310,8 @@ async fn a_login_without_the_role_on_the_server_gets_every_index_with_its_size_a
     for refuses in [false, true] {
         let mut replies = azure_replies(DeclaredRead::Indexes);
         if refuses {
-            replies[4] = Err(refusal(ErrorCode::PermissionDenied, 300));
+            // The question about the use of the indexes is the last one before the rows.
+            replies[3 + DeclaredRead::Indexes.layout().len()] = Err(refusal(ErrorCode::PermissionDenied, 300));
         }
         let row = DeclaredRead::Indexes.row();
         let batches = listed(vec![batch(row, true)]);
@@ -368,12 +369,19 @@ async fn a_catalog_over_the_row_limit_hands_over_its_rows_and_checks_the_source_
 
 /// A table list that leaves out a table whose row count can't be read.
 struct CountedTables;
+#[async_trait::async_trait]
 impl CatalogRecipe for CountedTables {
     type Layout = <Tables as CatalogRecipe>::Layout;
     type Row = MssqlTableSnapshot;
     const LIST: Option<ObjectsOf> = Tables::LIST;
     fn layouts(budget: &CollectionBudget) -> Vec<Self::Layout> {
         Tables::layouts(budget)
+    }
+    async fn layout<R: culprit_mssql_knowledge::session::SqlServerSession>(
+        reader: &mut R,
+        budget: &CollectionBudget,
+    ) -> culprit_model::Result<Self::Layout> {
+        <Tables as CatalogRecipe>::layout(reader, budget).await
     }
     fn query(layout: &Self::Layout, window: CatalogWindow) -> String {
         Tables::query(layout, window)

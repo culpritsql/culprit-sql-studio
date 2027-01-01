@@ -9,7 +9,7 @@ use crate::catalog::{
         statistics::Statistics, tables::Tables, triggers::Triggers,
     },
 };
-use crate::row::{Val, replace};
+use crate::row::{Val, integer, replace};
 use std::collections::BTreeSet;
 
 const QUICK: StreamTime = StreamTime { statement: Duration::from_millis(20), capture: Duration::from_millis(100) };
@@ -127,37 +127,29 @@ fn a_part_limits_each_view_that_has_rows_about_all_tables() {
     let columns = listed::<Columns>(reads::columns::fixture::row());
     let statistics = listed::<Statistics>(reads::statistics::fixture::row());
     let views: [(Listed, &[&str]); 4] = [
-        (tables(), &["object_id", "t.object_id"]),
-        (indexes(), &["object_id", "i.object_id", "o.object_id", "native_table.object_id", "us.object_id"]),
-        (statistics, &["t.object_id", "st.object_id"]),
+        (tables(), &["o.object_id", "p.object_id", "cp.object_id", "r.object_id"]),
+        (indexes(), &["o.object_id", "p.object_id", "cp.object_id", "us.object_id"]),
+        (statistics, &["o.object_id"]),
         (columns, &["t.object_id", "c.object_id"]),
     ];
-    for (read, views) in views {
-        let assert_window = |between: &str, these: &str, fields: &[&str]| {
-            for field in fields {
-                assert!(between.contains(&format!(" {field} BETWEEN CONVERT(int,@P2)")), "{}: {field}", read.name);
-                assert!(these.contains(&format!(" {field} IN(CONVERT(int,@P2)")), "{}: {field}", read.name);
-            }
-        };
-        match read.statements.as_slice() {
-            [_, between, use_denied, these, other_denied, probe] => {
-                assert_window(between, these, views);
-                assert_window(
-                    use_denied,
-                    other_denied,
-                    &["object_id", "i.object_id", "o.object_id", "native_table.object_id"],
-                );
-                for limited in [use_denied, other_denied] {
-                    assert!(limited.contains("sys.dm_db_partition_stats"));
-                    assert!(!limited.contains("sys.dm_db_index_usage_stats"));
+    for (read, fields) in views {
+        for (kind, compared) in [("between", "BETWEEN CONVERT(int,@P2)"), ("these", "IN(CONVERT(int,@P2)")] {
+            let parts: Vec<_> = read.statements.iter().filter(|sql| sql.contains(&format!(" {compared}"))).collect();
+            assert!(!parts.is_empty(), "{}: {kind}", read.name);
+            for sql in parts {
+                for field in fields {
+                    // A login without the right to the use of an index gets a statement without that view.
+                    let is_asked = *field != "us.object_id" || sql.contains("sys.dm_db_index_usage_stats");
+                    assert_eq!(sql.contains(&format!(" {field} {compared}")), is_asked, "{}: {field}", read.name);
                 }
-                assert!(probe.contains("TOP (1)"));
-                assert!(probe.contains("WHERE database_id=DB_ID()"));
             }
-            [_, between, these] => assert_window(between, these, views),
-            _ => panic!("{}: {}", read.name, read.statements.len()),
         }
     }
+    let indexes = indexes().statements;
+    let without_use = indexes.iter().filter(|sql| !sql.contains("sys.dm_db_index_usage_stats"));
+    assert_eq!(without_use.filter(|sql| sql.contains("sys.dm_db_partition_stats")).count(), 2 * 3, "on each release");
+    let probe = indexes.last().unwrap();
+    assert!(probe.contains("TOP (1)") && probe.contains("WHERE database_id=DB_ID()"));
 }
 
 #[test]
@@ -188,6 +180,52 @@ fn many_tables_come_in_parts_and_what_changed_meanwhile_is_read_again_or_named()
     assert_eq!(list.part(), Some(SourcePart::Tables(ListedTables::Without { gone })));
 }
 
+/// Reads the list of a database with so many tables from a server that needs `each` for the rows of one of them. After each
+/// statement it has a pause as long as that took.
+/// Returns the parts, how many statements there were, when the read had ended and what the list lacks.
+fn read_all(tables: i64, each: Duration) -> (Vec<i64>, u32, Duration, Option<SourcePart>) {
+    let read = &self::tables();
+    let numbers = known_objects(&rows(read, 1..=tables));
+    let mut list = list(read, |_| {});
+    let (mut parts, mut statements, mut now, mut pause) = (vec![], 0, Duration::ZERO, Some(Duration::ZERO));
+    while let Some(rest) = pause {
+        let (kind, asked) = asked(&list);
+        let took = if let ("Between", [_, first, last]) = (kind.as_str(), &asked[..]) {
+            parts.push(last - first + 1);
+            answer(&mut list, &rows(read, *first..=*last));
+            each * (last - first + 1) as u32
+        } else {
+            let (limit, after) = (asked[0] as usize, asked[1]);
+            let behind = numbers.iter().filter(|row| integer(row, "object_id").unwrap() > after).take(limit);
+            answer(&mut list, &behind.cloned().collect::<Vec<_>>());
+            QUICK.statement
+        };
+        statements += 1;
+        now += rest + took;
+        pause = list.complete(StreamTime { statement: took, capture: now });
+    }
+    (parts, statements, now, list.part())
+}
+
+/// The widest rows of more tables take an overloaded server longer than half a second.
+#[test]
+fn however_quick_the_server_is_one_statement_is_about_200_tables() {
+    assert_eq!(read_all(600, Duration::from_micros(100)).0, [50, 200, 200, 150]);
+}
+
+/// The budget of a list is 110 statements and 15 seconds.
+#[test]
+fn ten_thousand_tables_fit_into_the_budget_and_a_slow_server_ends_the_list_in_time() {
+    let (parts, statements, took, part) = read_all(10_000, Duration::from_micros(300));
+    assert_eq!((parts.len(), statements, part), (51, 55, None));
+    assert!(took < Duration::from_secs(11), "{took:?}");
+
+    let (parts, _, took, part) = read_all(10_000, Duration::from_millis(2));
+    let (read, stopped) = (parts.iter().sum::<i64>() as u64, CollectionStop::TimedOut);
+    assert_eq!(part, Some(SourcePart::Tables(ListedTables::First { read, of: 10_000, stopped })));
+    assert!(read > 3_000 && took < Duration::from_secs(15), "{read} in {took:?}");
+}
+
 #[test]
 fn a_cut_list_says_how_far_it_came_in_tables_or_that_most_of_its_rows_are_none() {
     let first =
@@ -201,6 +239,30 @@ fn a_cut_list_says_how_far_it_came_in_tables_or_that_most_of_its_rows_are_none()
         assert_eq!(answer(&mut list, &rows[..4]), 3);
         assert_eq!((list.complete(QUICK), list.part()), (None, part), "{}", read.name);
     }
+}
+
+/// The server sends the boundaries of a table in any order, so nobody knows which ones a cut table has.
+#[test]
+fn a_table_that_was_cut_is_not_among_those_that_were_read() {
+    let read = &listed::<Partitions>(reads::partitions::fixture::row());
+    let boundary = |table, id| {
+        replace(&read.row, &[("object_id", Val::Int(table)), ("fanout", Val::Int(4)), ("boundary_id", Val::Int(id))])
+    };
+    let rows = [(1, 3), (1, 1), (1, 2), (2, 2), (2, 3), (2, 1)].map(|(table, id)| boundary(table, id));
+    let first = |stopped| Some(SourcePart::Tables(ListedTables::First { read: 1, of: 2, stopped }));
+    let mut by_rows = list(read, |budget| budget.max_snapshot_rows = 4);
+    answer(&mut by_rows, &known_objects(&rows));
+    by_rows.complete(QUICK).unwrap();
+    assert_eq!(answer(&mut by_rows, &rows[..5]), 4);
+    assert_eq!((by_rows.complete(QUICK), by_rows.part()), (None, first(CollectionStop::RowLimit)));
+    let mut by_bytes = list(read, |budget| budget.total_bytes = 4 * 2_000);
+    answer(&mut by_bytes, &known_objects(&rows));
+    by_bytes.complete(QUICK).unwrap();
+    let room = 2_000 - crate::capture_room::EXPORT_BYTES;
+    let kept = rows.iter().filter(|row| by_bytes.is_catalog_row(row).unwrap() && by_bytes.keep(room).unwrap()).count();
+    assert_eq!((kept, by_bytes.complete(QUICK), by_bytes.part()), (4, None, first(CollectionStop::ByteLimit)));
+    // A finding about the last partition needs a policy that says how to read the boundaries.
+    assert!(crate::own_policies::ENGINE.policies.partitions.is_none());
 }
 
 /// The file would refuse the page and with it the whole capture.
@@ -228,12 +290,20 @@ fn a_list_ends_in_order_before_the_file_has_no_room_for_a_row_or_a_page() {
     }
 }
 
+/// The tables and the indexes ask which columns there are, and the indexes also whether the server shows their use.
 #[test]
-fn only_indexes_need_a_statement_for_usage_visibility_before_listing_rows() {
-    let without_probe = AUTHORITY_AND_RECHECK + 4 * QUERIES_OF_A_STATEMENT;
-    for (read, queries, first_part_fits) in
-        [(&tables(), without_probe, true), (&indexes(), without_probe, false), (&indexes(), without_probe + 1, true)]
-    {
+fn what_a_read_asks_before_its_rows_counts_as_statements_too() {
+    let only_rows = AUTHORITY_AND_RECHECK + 4 * QUERIES_OF_A_STATEMENT;
+    for (read, before) in [(&objects(), 0), (&tables(), 1), (&indexes(), 2)] {
+        assert_eq!(read.asked, before, "{}", read.name);
+    }
+    for (read, queries, first_part_fits) in [
+        (&objects(), only_rows, true),
+        (&tables(), only_rows, false),
+        (&tables(), only_rows + 1, true),
+        (&indexes(), only_rows + 1, false),
+        (&indexes(), only_rows + 2, true),
+    ] {
         let mut list = list(read, |budget| budget.max_queries = queries);
         let tables = known_objects(&rows(read, 1..=120));
         answer(&mut list, &tables);

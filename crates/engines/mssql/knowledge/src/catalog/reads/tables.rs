@@ -1,8 +1,11 @@
 //! Table metadata and partition accounting share one native relation for scans and streamed capture.
 use super::capture::{CatalogRecipe, ObjectsOf, statements};
+use super::indexes::configuration;
+use super::optional_columns::{OptionalColumn, OptionalColumns};
 use crate::capture_recipes::{CaptureLimit, limits};
 use crate::catalog::EDITIONS;
 use crate::catalog::projection::ProjectedTable;
+use crate::catalog::set_aside;
 use crate::catalog::sql::CatalogWindow;
 use crate::catalog::tables::{MssqlTableSizeSource, MssqlTableSnapshot, MssqlTableStorageConfiguration};
 use crate::dataset::DatabaseAnalysis;
@@ -19,7 +22,7 @@ use crate::{read_sources, rights};
 use culprit_model::{GrammarProfile, MeasurementScope, Result, coverage::UnreadCount};
 use culprit_protocol::{CollectionBudget, RecipePurpose, recipes::RecipeSubject, saved_scan::ScanUse};
 #[cfg(any(test, feature = "native-test-support"))]
-use {super::capture::fixture::recording, crate::reads::Answers};
+use {super::capture::fixture::recording, super::optional_columns::fixture::on_each_release, crate::reads::Answers};
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -30,10 +33,26 @@ pub mod temporal;
 pub const MAX_APPLICATION_TABLES: usize = 10_000;
 pub struct Layout {
     with_partition_statistics: bool,
+    columns: OptionalColumns,
 }
 impl Layout {
-    pub fn new(with_partition_statistics: bool) -> Self {
-        Self { with_partition_statistics }
+    fn columns() -> Vec<OptionalColumn> {
+        [
+            temporal::columns().collect::<Vec<_>>(),
+            full_text::columns().collect(),
+            index_operations::columns().collect(),
+            configuration::columns(false).collect(),
+        ]
+        .concat()
+    }
+    pub async fn read<R: SqlServerSession>(reader: &mut R, with_partition_statistics: bool) -> Result<Self> {
+        let columns = OptionalColumns::read(reader, &Self::columns()).await?;
+        Ok(Self { with_partition_statistics, columns })
+    }
+    /// For a login with every right, on each release that needs a statement of its own.
+    pub fn of_releases(with_partition_statistics: bool) -> Vec<Self> {
+        let releases = OptionalColumns::of_releases(&Self::columns());
+        releases.into_iter().map(|columns| Self { with_partition_statistics, columns }).collect()
     }
 }
 
@@ -42,23 +61,21 @@ pub fn select_sql(layout: &Layout) -> String {
 }
 
 pub(crate) fn window_sql(layout: &Layout, window: CatalogWindow) -> String {
-    full_text::query(window, |columns, join| table_query(layout, window, columns, join))
-}
-
-fn table_query(
-    layout: &Layout,
-    window: CatalogWindow,
-    full_text_columns: &str,
-    full_text_join: &str,
-) -> temporal::QueryParts {
-    let (before_temporal, after_temporal) =
-        crate::catalog::sql::tables(window, layout.with_partition_statistics, full_text_columns, full_text_join);
-    temporal::QueryParts {
-        before_temporal,
-        companion_expression: crate::catalog::reads::indexes::configuration::columns_expression(false, "t"),
-        companion_rows: crate::catalog::reads::indexes::configuration::partitions(false, window),
-        after_temporal,
-    }
+    let columns = &layout.columns;
+    let (full_text, full_text_join) = full_text::projection(columns);
+    let fields = [
+        temporal::projection(columns),
+        configuration::projection(false, "t", columns),
+        index_operations::projection(columns),
+        full_text,
+    ];
+    [
+        set_aside::objects(ObjectsOf::TABLES.types, window),
+        configuration::partitions(false, window, columns),
+        index_operations::rows(window, columns),
+        crate::catalog::sql::tables(window, layout.with_partition_statistics, &fields.join(",\n "), &full_text_join),
+    ]
+    .concat()
 }
 
 pub fn decode(row: &NativeRow, layout: &Layout) -> Result<MssqlTableSnapshot, RowError> {
@@ -95,7 +112,7 @@ pub fn decode(row: &NativeRow, layout: &Layout) -> Result<MssqlTableSnapshot, Ro
         is_heap: optional_boolean(row, "is_heap")?,
         size_source,
     };
-    value.heap_configuration = crate::catalog::reads::indexes::configuration::heap(row, &value)?;
+    value.heap_configuration = configuration::heap(row, &value)?;
     if !value.is_valid() {
         return Err(invalid_data().into());
     }
@@ -107,7 +124,7 @@ pub struct TableRead {
     pub unread_counts: Vec<UnreadCount>,
 }
 pub async fn application<R: SqlServerSession>(reader: &mut R, with_partition_statistics: bool) -> Result<TableRead> {
-    let layout = Layout::new(with_partition_statistics);
+    let layout = Layout::read(reader, with_partition_statistics).await?;
     let rows = super::bounded_rows(reader, &select_sql(&layout), MAX_APPLICATION_TABLES).await?;
     let mut unread_counts = Vec::new();
     let tables = decode_rows(&rows, &mut unread_counts, |row| Ok(project(decode(row, &layout)?)?))?;
@@ -132,7 +149,7 @@ pub struct Tables;
 impl DeclaredRecipe for Tables {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.tables"),
-        version: 11,
+        version: 12,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         editions: EDITIONS,
@@ -140,9 +157,7 @@ impl DeclaredRecipe for Tables {
         without_rights: WithoutRights::ObjectsHidden,
         parts: &[],
         limit: CaptureLimit::List(limits::catalog_list),
-        cost: Cost::ApprovedUnmeasured(
-            "a read of 10,000 tables took 6.1 seconds of processor time, so it has to become cheaper first",
-        ),
+        cost: Cost::ApprovedUnmeasured("its statements are new, and nobody has measured them on every release yet"),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,
         builtin_safety: true,
@@ -154,7 +169,7 @@ impl DeclaredRecipe for Tables {
     };
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<Answers> {
-        vec![recording(fixture::row())]
+        on_each_release(&Layout::columns(), |release| recording(configuration::on(&fixture::row(), release)))
     }
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
@@ -181,12 +196,19 @@ impl ReadRow for MssqlTableSnapshot {
     }
 }
 
+#[async_trait::async_trait]
 impl CatalogRecipe for Tables {
     type Layout = Layout;
     type Row = MssqlTableSnapshot;
     const LIST: Option<ObjectsOf> = Some(ObjectsOf::TABLES);
     fn layouts(_: &CollectionBudget) -> Vec<Layout> {
-        vec![Layout::new(true)]
+        Layout::of_releases(true)
+    }
+    fn layout_sql() -> Vec<String> {
+        vec![OptionalColumns::sql(&Layout::columns())]
+    }
+    async fn layout<R: SqlServerSession>(reader: &mut R, _: &CollectionBudget) -> Result<Layout> {
+        Layout::read(reader, true).await
     }
     fn query(layout: &Layout, window: CatalogWindow) -> String {
         window_sql(layout, window)

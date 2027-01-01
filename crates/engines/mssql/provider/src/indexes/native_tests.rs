@@ -187,7 +187,7 @@ async fn read(
         };
         let before = reader.queries();
         let metadata = if stream {
-            let layout = Layout { state: IndexState::CatalogSize, expression_limit: MAX_CATALOG_EXPRESSION_BYTES };
+            let layout = Layout::read(&mut reader, IndexState::CatalogSize, MAX_CATALOG_EXPRESSION_BYTES).await?;
             reader
                 .begin_stream(
                     &select_sql(&layout),
@@ -235,14 +235,14 @@ async fn read(
                 _ => panic!("one owned current index"),
             }
         };
-        assert_eq!(reader.queries() - before, 1, "optional metadata adds no native source dispatch or fallback");
+        assert_eq!(reader.queries() - before, 2, "which columns the server has, and then all indexes");
         assert_eq!(metadata.is_some(), visibility.unwrap_or(true), "only native visibility can qualify a missing row");
         if let Some(original) = denied {
             let after = denied_visibility(&mut reader, fixture, original).await?;
             assert_eq!(visibility, Some(after), "original denied metadata visibility must remain stable");
             reader.query("REVERT", vec![], 1).await.map_err(ReadError::into_error)?;
         }
-        assert_eq!(reader.queries(), if denied.is_some() { 5 } else { 1 }, "fixture context and visibility probes are separately counted");
+        assert_eq!(reader.queries(), if denied.is_some() { 6 } else { 2 }, "fixture context and visibility probes are separately counted");
         eprintln!("owned columnstore phase complete: {}", serde_json::json!({"stage":stage,"stream":stream,"native_row_visible":metadata.is_some(),"denied_visibility_qualified":visibility.is_some()}));
         Ok::<_, culprit_model::Error>(metadata)
     })

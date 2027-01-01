@@ -82,8 +82,8 @@ async fn read_views(fixture: &mut Fixture<'_>, view: &str, stream: bool) -> Vec<
     ));
     let mut reader = Box::new(ReadSession::application(pool.clone()));
     let result = AssertUnwindSafe(Box::pin(async {
-        let layout = Layout { state: IndexState::CatalogSize, expression_limit: MAX_CATALOG_EXPRESSION_BYTES };
         let indexes = if stream {
+            let layout = Layout::read(&mut *reader, IndexState::CatalogSize, MAX_CATALOG_EXPRESSION_BYTES).await?;
             reader
                 .begin_stream(
                     &select_sql(&layout),
@@ -119,7 +119,7 @@ async fn read_views(fixture: &mut Fixture<'_>, view: &str, stream: bool) -> Vec<
             );
             read.indexed_views.into_iter().filter(|index| index.parent_name == view).collect()
         };
-        assert_eq!(reader.queries(), 1, "the population uses one existing native dispatch");
+        assert_eq!(reader.queries(), 2, "one question about the columns, and one list with the views in it");
         Ok::<_, culprit_model::Error>(indexes)
     }))
     .catch_unwind()

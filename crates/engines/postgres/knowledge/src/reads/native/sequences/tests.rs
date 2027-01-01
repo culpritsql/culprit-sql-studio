@@ -12,6 +12,7 @@ const LIMITS: ListLimits = ListLimits {
     statement: ms(3_000),
     read: ms(15_000),
     statements: 109,
+    part: crate::reads::paged::PART,
     rows: 100_000,
     slow_statement: SlowStatement::EndsTheList,
 };

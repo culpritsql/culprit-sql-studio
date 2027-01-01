@@ -58,7 +58,7 @@ pub struct IndexOperations;
 impl DeclaredRecipe for IndexOperations {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.index-operations"),
-        version: 4,
+        version: 5,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         editions: platform::CATALOG_EDITIONS,

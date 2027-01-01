@@ -31,7 +31,8 @@ type ProjectedRow = ProjectedCatalogRow<ProjectedTable, ProjectedIndex>;
 #[derive(Default)]
 pub struct RetainedCatalog {
     tables: BTreeMap<ObjectId, usize>,
-    options: Vec<(ObjectId, String)>,
+    /// A boundary has its number, because the server gives the boundaries of a table in no order.
+    options: Vec<(ObjectId, Option<u32>, String)>,
 }
 
 impl RetainedCatalog {
@@ -85,7 +86,7 @@ impl RetainedCatalog {
                     return None;
                 }
                 if let Some(option) = trigger.table_storage_option() {
-                    self.options.push(((trigger.parent.database_id, trigger.parent.object_id), option));
+                    self.options.push(((trigger.parent.database_id, trigger.parent.object_id), None, option));
                 }
                 None
             }
@@ -109,14 +110,15 @@ impl RetainedCatalog {
             return None;
         };
         let option = boundary.display_storage_option(Some(text))?;
-        self.options.push(((boundary.table.database_id, boundary.table.object_id), option));
+        self.options.push(((boundary.table.database_id, boundary.table.object_id), boundary.boundary_id, option));
         Some(())
     }
 
-    pub fn table_options(self) -> impl Iterator<Item = Option<(usize, String)>> {
+    pub fn table_options(mut self) -> impl Iterator<Item = Option<(usize, String)>> {
+        self.options.sort_by_key(|(_, boundary, _)| *boundary);
         self.options
             .into_iter()
-            .map(move |(parent, option)| self.tables.get(&parent).map(|&position| (position, option)))
+            .map(move |(parent, _, option)| self.tables.get(&parent).map(|&position| (position, option)))
     }
 
     pub fn record_constraint_coverage<D>(coverage: &mut CatalogCoverage<D>, assessed: bool, constraints_empty: bool) {
@@ -224,6 +226,23 @@ mod tests {
         };
         assert_eq!(filter(CatalogUse::Shown), Some(Some("?".into())));
         assert_eq!(filter(CatalogUse::Judged), None);
+    }
+
+    #[test]
+    fn the_boundaries_of_a_saved_table_are_shown_in_their_order() {
+        use crate::{
+            catalog::reads::partitions::fixture,
+            row::{Val, replace},
+        };
+        let mut reading = RetainedCatalog::default();
+        for id in [2, 3, 1] {
+            let row = replace(&fixture::row(), &[("fanout", Val::Int(4)), ("boundary_id", Val::Int(id))]);
+            let boundary = fixture::decode(&row, 1024).unwrap().definition;
+            reading.tables.insert((boundary.table.database_id, boundary.table.object_id), 0);
+            reading.record(&Fact::MssqlPartitionBoundary(Box::new(boundary)), CatalogUse::Judged).unwrap();
+        }
+        let shown = reading.table_options().map(|option| option.unwrap().1).collect::<Vec<_>>();
+        assert!(shown.iter().zip(["p1", "p2", "p3"]).all(|(option, last)| option.ends_with(last)), "{shown:?}");
     }
 
     /// Keys and checks are two reads. Either of them says something about the constraints of the database.

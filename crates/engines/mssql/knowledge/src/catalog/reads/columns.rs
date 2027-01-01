@@ -49,7 +49,7 @@ pub struct Columns;
 impl DeclaredRecipe for Columns {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.columns"),
-        version: 3,
+        version: 4,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         editions: EDITIONS,
@@ -58,7 +58,7 @@ impl DeclaredRecipe for Columns {
         parts: &[],
         limit: CaptureLimit::List(limits::catalog_list),
         cost: Cost::ApprovedUnmeasured(
-            "a read of 10,000 tables took 3.5 seconds of processor time, so it has to become cheaper first",
+            "on an overloaded server with 2022 and 10,000 tables, one of its statements took 551 ms",
         ),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,

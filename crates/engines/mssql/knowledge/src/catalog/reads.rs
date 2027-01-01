@@ -18,6 +18,7 @@ pub mod index_operations;
 pub mod indexes;
 pub mod missing_indexes;
 pub mod native_counter_fields;
+pub mod optional_columns;
 pub mod table_memory;
 pub mod tables;
 

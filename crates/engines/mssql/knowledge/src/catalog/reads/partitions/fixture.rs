@@ -7,7 +7,6 @@ pub fn decode(row: &NativeRow, maximum_bytes: usize) -> Result<Boundary> {
 }
 
 pub fn row() -> NativeRow {
-    let display = "N'2026-11-10T00:00:00.1234567'";
     NativeRow::of(&[
         ("database_id", Val::Int(5)),
         ("object_id", Val::Int(100)),
@@ -38,7 +37,6 @@ pub fn row() -> NativeRow {
         ("boundary_id", Val::Int(1)),
         ("value_is_null", Val::Int(0)),
         ("native_value_type", Val::Text("datetime2".into())),
-        ("boundary_bytes", Val::Int(display.encode_utf16().count() as i64 * 2)),
-        ("boundary_value", Val::Text(display.into())),
+        ("boundary_value", Val::Text("2026-11-10T00:00:00.1234567".into())),
     ])
 }

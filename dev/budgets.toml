@@ -74,8 +74,10 @@ unscheduled-incidents = 2
 # Approved reads whose cost nobody can look up. The declaration of each one says so with `Cost::ApprovedUnmeasured` or
 # `Approval::WithoutNumbers`, and with the reason. PostgreSQL, MySQL and MariaDB have none. ClickHouse has one: it has
 # numbers, and on a large server it takes longer than it may. YugabyteDB has four: its poll, its statements, its tables and
-# its indexes were measured by hand on one release. A new read is measured before it's approved.
-approvals-without-numbers = 24
+# its indexes were measured by hand on one release. SQL Server has seventeen: a statement takes too long or needs query
+# memory on an overloaded server, or nobody has measured a whole answer on every release. A new read is measured before it's
+# approved.
+approvals-without-numbers = 22
 # The same for the reads that only Azure answers. No server of our own can say what they cost.
 approvals-only-azure-can-measure = 11
 # Incidents and findings for which somebody is responsible and nothing that Culprit reads says who. A report says what is

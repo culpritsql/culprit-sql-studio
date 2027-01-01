@@ -159,8 +159,9 @@ async fn read(
                 tables.tables.into_iter().filter(|table|fixture.owns(&table.row.schema,&table.row.name)).map(|table|(table.row.name,table.native.temporal_configuration.expect("actual same-query scan projection"))).collect::<Vec<_>>()
             },
             ReadMode::Stream=>{
+                let table_layout=Layout::read(&mut reader,!denied).await?;
                 let mut values=Vec::new();
-                for (_,table) in stream_table_rows(&mut reader,&Layout::new(!denied)).await? {
+                for (_,table) in stream_table_rows(&mut reader,&table_layout).await? {
                     if fixture.owns(&table.schema,&table.name){fixture.assert_identity(&table);values.push((table.name,table.temporal_configuration));}
                 }
                 values

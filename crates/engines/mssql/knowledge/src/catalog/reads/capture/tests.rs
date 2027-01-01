@@ -23,7 +23,7 @@ fn indexes_of(authority: Authority, state: IndexState) -> CatalogCapture<Indexes
     capture.observed = Some(ObservedCatalog {
         authority,
         engine: crate::test_support::engine(),
-        layout: indexes::Layout { state, expression_limit: MAX_CATALOG_EXPRESSION_BYTES },
+        layout: indexes::fixture::layout(state),
         statements,
         unread_counts: Vec::new(),
         unread_use: None,

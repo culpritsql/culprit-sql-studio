@@ -7,7 +7,7 @@ use crate::{
 };
 use culprit_model::{Result, SourceState, catalog::MAX_CATALOG_EXPRESSION_BYTES, plan::DefinitionPayload};
 use culprit_mssql_knowledge::catalog::sql::{self, CatalogWindow};
-use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown, collector_fleet::IntervalDiscoveryRequest};
+use culprit_protocol::{CollectionBudget, SourceShutdown, collector_fleet::IntervalDiscoveryRequest};
 use std::sync::Arc;
 
 #[tokio::test]
@@ -62,22 +62,32 @@ fn verify_index_usage_start(acquisition: &MssqlAcquisition) {
     assert!(notes.next().is_none(), "the start was read, not assumed");
 }
 
+/// The batch lists the tables first, and everything after that is about them. So a table that comes meanwhile isn't in the
+/// answer, and one that goes has no row left.
 async fn verify_statistics_catalog_change(pool: &Arc<Pool>) {
     use crate::read::{Parameter, ReadError};
-    // The drift guard compares the selected statistics. A heap with no statistics
-    // would leave that population unchanged.
+    const TABLE: &str = "statistics_catalog_drift";
     let select = crate::statistics::select_sql();
-    let (staged, recheck) = select.split_once("IF EXISTS(").expect("statistics catalog recheck");
-    let sql = format!("{staged}CREATE TABLE dbo.statistics_catalog_drift(id int PRIMARY KEY); IF EXISTS({recheck}");
-    let error = pool
-        .observe(|reader| {
-            Box::pin(async move {
-                reader.query(&sql, vec![Parameter::Integer(10_001)], 10_001).await.map_err(ReadError::into_error)
+    let (listed, rows) = select.split_at(select.rfind("SELECT TOP (@P1)").expect("the rows come last"));
+    for change in
+        [format!("CREATE TABLE dbo.{TABLE}(id int PRIMARY KEY);"), String::new(), format!("DROP TABLE dbo.{TABLE};")]
+    {
+        let sql = format!("{listed}{change}{rows}");
+        let names = pool
+            .observe(|reader| {
+                Box::pin(async move {
+                    let rows = reader.query(&sql, vec![Parameter::Integer(10_001)], 10_001).await;
+                    rows.map_err(ReadError::into_error)?
+                        .iter()
+                        .map(|row| crate::read::text(row, "table_name"))
+                        .collect::<Result<Vec<_>>>()
+                })
             })
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+            .await
+            .unwrap();
+        assert!(names.iter().any(|name| name != TABLE), "the other tables keep their rows");
+        assert_eq!(names.iter().any(|name| name == TABLE), change.is_empty(), "{change}");
+    }
 }
 
 async fn verify_partition_boundaries(pool: &Arc<Pool>) {
@@ -87,10 +97,7 @@ async fn verify_partition_boundaries(pool: &Arc<Pool>) {
             Box::pin(async move {
                 let rows = reader
                     .query(
-                        &partitions::select_sql(
-                            partitions::Selection::AllIndexes(CatalogWindow::All),
-                            MAX_CATALOG_EXPRESSION_BYTES,
-                        ),
+                        &partitions::select_sql(partitions::Selection::AllIndexes(CatalogWindow::All)),
                         vec![Parameter::Integer(101)],
                         101,
                     )
@@ -121,7 +128,7 @@ async fn verify_partition_boundaries(pool: &Arc<Pool>) {
     assert!(date.definition.boundary_on_right);
     assert_eq!(date.definition.native_value_type.as_deref(), Some("datetime2"));
     assert_eq!(date.definition.parameter_type, "datetime2");
-    assert!(date.raw_display_value.as_deref().unwrap().contains("2026-11-10"));
+    assert!(date.raw_display_value.as_deref().unwrap().starts_with("N'2026-11-10"));
     let empty = native.iter().find(|bound| bound.definition.table_name == "partition_empty_fixture").unwrap();
     assert_eq!(empty.definition.fanout, 1);
     assert!(empty.definition.boundary_id.is_none());

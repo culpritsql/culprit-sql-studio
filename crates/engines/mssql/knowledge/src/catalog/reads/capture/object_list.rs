@@ -23,13 +23,17 @@ const AUTHORITY_AND_RECHECK: u32 = 11;
 const QUERIES_OF_A_STATEMENT: u32 = 2;
 pub(crate) const MAX_QUERIES: u32 = AUTHORITY_AND_RECHECK + 110 * QUERIES_OF_A_STATEMENT;
 
+/// So many tables go into one statement. On a calm server the rows of 500 came in 0.05 to 0.3 s, but with more work than its
+/// processors can do SQL Server 2019 needed 0.6 to 1 s for them.
+const PART: usize = 200;
+
 /// Its number, which survives a rename.
 type Object = i32;
 
 /// Which objects a catalog is about, and the column of its rows with the number of the one that a row belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ObjectsOf {
-    pub(super) types: &'static str,
+    pub(in crate::catalog::reads) types: &'static str,
     number: &'static str,
 }
 
@@ -72,6 +76,7 @@ impl ObjectList {
             statement: Duration::from_millis(budget.statement_timeout_ms.into()),
             read: Duration::from_millis(budget.total_timeout_ms.into()),
             statements: budget.max_queries.saturating_sub(setup) / QUERIES_OF_A_STATEMENT,
+            part: PART,
             rows,
             slow_statement: SlowStatement::LosesTheList,
         };

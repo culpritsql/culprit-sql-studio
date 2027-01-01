@@ -877,14 +877,6 @@ const DATABASE_ACCESS_DENIED: u32 = 916;
 pub(crate) fn server_error(code: u32, text: String) -> Error {
     use culprit_model::error::DatabaseFailure as Class;
 
-    if code == 51000 && text == crate::statistics::CATALOG_CHANGED {
-        return culprit_protocol::CollectionStop::SourceChanged.error().with_class(
-            culprit_model::error::FailureClass::Database {
-                kind: Class::Other,
-                code: Some(culprit_model::error::DatabaseCode::Number(code)),
-            },
-        );
-    }
     let (business_code, class, hint) = match code {
         code if is_authentication_denial(code) => {
             let hint = if text.contains("token-identified principal") {

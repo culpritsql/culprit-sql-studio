@@ -212,8 +212,8 @@ async fn another_role_or_database_behind_the_rows_never_completes_a_catalog() {
     }
 }
 
-/// A read that nobody approved counts as using everything. The numbers of the list of all objects are approved: it runs on
-/// one worker and asks for no memory, so it goes on while others wait for these.
+/// A read that nobody approved counts as using everything. The numbers of the list of all objects and of the triggers are
+/// approved: both run on one worker and ask for no memory, so they go on while others wait for these.
 #[tokio::test]
 async fn a_busy_server_gets_no_data_query_from_a_scheduled_catalog() {
     for (read, edition) in catalogs() {
@@ -222,9 +222,9 @@ async fn a_busy_server_gets_no_data_query_from_a_scheduled_catalog() {
         } else {
             (("system_memory_low", Val::Int(1)), ("process_physical_low", Val::Int(1)))
         };
-        for ((column, value), goes_on) in
-            [(hits_every_read, false), (hits_those_that_need_it, read == DeclaredRead::Objects)]
-        {
+        // Azure is short of workers then, and a server of its own of query memory.
+        let needs_neither = matches!(read, DeclaredRead::Objects | DeclaredRead::Triggers);
+        for ((column, value), goes_on) in [(hits_every_read, false), (hits_those_that_need_it, needs_neither)] {
             for step in [Step::Describe, Step::Read] {
                 let mut script = script(read, edition, rows(read, 1));
                 let first = script.replies.iter().position(|reply| {

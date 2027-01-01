@@ -27,7 +27,7 @@ pub struct CheckConstraints;
 impl DeclaredRecipe for CheckConstraints {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.check-constraints"),
-        version: 4,
+        version: 5,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         editions: EDITIONS,
@@ -36,7 +36,8 @@ impl DeclaredRecipe for CheckConstraints {
         parts: &[],
         limit: CaptureLimit::List(limits::catalog_list),
         cost: Cost::ApprovedUnmeasured(
-            "with room a statement takes up to 166 ms, and on an overloaded server with 2025, 4 of 5 reads had no answer",
+            "on an overloaded server with 2025 and 2,000 tables one statement took 557 ms before the check of the load ended the read, \
+             and with 10,000 tables only 3 of 10 reads were whole",
         ),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,

@@ -303,7 +303,10 @@ mod tests {
 
     #[test]
     fn tables_of_two_databases_never_form_one_catalog() {
-        use crate::catalog::reads::tables::{Layout, decode, fixture::row};
+        use crate::catalog::reads::tables::{
+            decode,
+            fixture::{layout, row},
+        };
         use crate::row::{Val, replace};
 
         let table = |database, object| {
@@ -312,7 +315,7 @@ mod tests {
                 ("object_id", Val::Int(object)),
                 ("full_text_object_id", Val::Int(object)),
             ];
-            decode(&replace(&row(), &ids), &Layout::new(true)).unwrap()
+            decode(&replace(&row(), &ids), &layout(true)).unwrap()
         };
         let accepted = |rows: [MssqlTableSnapshot; 2]| {
             let source = culprit_protocol::ObservedSourceId::from(TABLES.id);
@@ -330,11 +333,14 @@ mod tests {
 
     #[test]
     fn a_catalog_has_only_plain_rows_of_its_own_source() {
-        use crate::catalog::reads::tables::{Layout, decode, fixture::row};
+        use crate::catalog::reads::tables::{
+            decode,
+            fixture::{layout, row},
+        };
         use culprit_model::MeasurementScope::{self, Database, Server};
         use culprit_protocol::ObservedSourceId;
 
-        let table = decode(&row(), &Layout::new(true)).unwrap();
+        let table = decode(&row(), &layout(true)).unwrap();
         let index = crate::test_support::indexed_views::view();
         let keys = [table.identity.key().unwrap(), index.key().unwrap()];
         let accepted = |source: &str, scope: MeasurementScope| {

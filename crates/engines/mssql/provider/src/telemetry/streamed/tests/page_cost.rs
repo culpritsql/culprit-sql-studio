@@ -88,11 +88,11 @@ END;"#
         approval: None,
         kept_failures: Default::default(),
     };
-    let tables = crate::tables::Layout::new(true);
-    let indexes = crate::indexes::Layout {
-        state: crate::indexes::IndexState::Use,
-        expression_limit: MAX_CATALOG_EXPRESSION_BYTES,
-    };
+    let mut asking = session();
+    let tables = crate::tables::Layout::read(&mut asking, true).await.unwrap();
+    let used = crate::indexes::IndexState::Use;
+    let indexes = crate::indexes::Layout::read(&mut asking, used, MAX_CATALOG_EXPRESSION_BYTES).await.unwrap();
+    assert_eq!(asking.close().await, SourceShutdown::Quiescent);
     let about = |read, window| match read {
         DeclaredRead::Tables => Tables::query(&tables, window),
         _ => Indexes::query(&indexes, window),

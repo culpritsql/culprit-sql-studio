@@ -2104,14 +2104,20 @@ whose load it is: of one database, of its elastic pool or of the server. Only th
   no answer. A read of the settings took up to 270 ms the first time and 15 ms later. It reserves 5 MiB of query memory,
   on each release from 2017 to 2025, so it waits behind others that need some. A read of what cleans up old row versions
   took up to 96 ms, and one of the waits of a server up to 5 ms. These two write no log and reserve no query memory.
-- Eleven reads of the catalog were measured in the same way, and only the one of all objects is approved. It took up to
-  363 ms of CPU with 10,000 tables, read no page from disk, wrote no log and reserved no query memory. With as many
-  tables, one read of the tables, columns, statistics or indexes took 3.5 to 8.4 seconds, so these four keep counting as
-  using everything until they cost less. So do the reads of the partitions and of the index operations, which stop at
-  their limit on a large database. The reads of the missing indexes, foreign keys, check constraints and triggers were
-  measured on SQL Server 2017, 2019, 2022 and 2025. On a server with room no statement took more than 252 ms. On an
-  overloaded one, a statement of each took more than 900 ms or ran into its limit of 4 seconds. So these four count as
-  using everything too.
+- Eleven reads of the catalog were measured in the same way, and three of them wait only for what they use. The one of all
+  objects took up to 363 ms of CPU with 10,000 tables, read no page from disk, wrote no log and reserved no query memory.
+  The reads of the missing indexes, triggers, check constraints and foreign keys were measured on SQL Server 2017, 2019,
+  2022 and 2025, in parts of 500 tables: on a server with room, beside other work, and on an overloaded one. There the
+  check of the load ends a read, but by then some of its statements have run. So these count too, and the script sent a
+  read once more past the check. No statement of the missing indexes or the triggers failed. With room or beside other
+  work they took up to 178 ms, and on an overloaded server up to 312 ms with 2,000 tables and 395 ms with 10,000. The
+  missing indexes reserve at most 1.1 MB of query memory. The triggers reserve none and write no log. Nobody counted the
+  workers of these two on 2017 with 10,000 tables and on 2019 with 2,000; everywhere else it was one.
+- The other eight keep counting as using everything. On overloaded servers, one statement of the check constraints took
+  557 ms on 2025, one of the columns 551 ms on 2022, and one of the statistics 823 ms on 2022 and 2.1 seconds on 2019. Two
+  of five reads of the foreign keys ran into the limit of 4 seconds on 2017 with 10,000 tables. The read of the index
+  operations stops at its limit from 2,000 tables on. The statements of the tables, indexes and partitions are new, and
+  nobody has measured them on every release yet.
 - The two event sessions of an Azure SQL database were measured in sessions of SQL Server 2022 and 2025, which keep their
   events in the same way, and never on Azure SQL Database. One read of `culprit_events` took up to 63 ms of CPU and 220 ms
   in all, and one of `culprit_deadlocks` up to 64 ms and 206 ms. Reading the events wrote no log. The question about the
@@ -2521,8 +2527,8 @@ PostgreSQL. Three things differ:
 
 - **It begins with little.** SQL Server ends the connection if a statement runs into its second, and the whole list is lost
   with it. So the first statements ask which tables there are, 1,000 at a time, and then for the rows of 50. After a quick
-  answer, the next statement asks for up to four times as many, but for no more than 500 tables. After a statement that took
-  more than half a second, it asks for half as many. Only a database with more than 50,000 tables gets larger parts.
+  answer, the next statement asks for up to four times as many, but for no more than 200 tables. After a statement that took
+  more than half a second, it asks for half as many. Only a database with more than 20,000 tables gets larger parts.
 - **It looks at the load each time.** If the server has become too busy before the next statement, the read gives up and
   tries again later.
 - **Some lists have more than tables.** The lists of indexes and triggers have views too, and the list of objects also has

@@ -20,8 +20,9 @@ use culprit_protocol::{
 };
 #[cfg(any(test, feature = "native-test-support"))]
 use {
-    super::capture::fixture::{recording, with_text},
+    super::capture::fixture::recording,
     crate::reads::{Answers, CUSTOMER_VALUE},
+    crate::row::{Val, replace},
 };
 const MAX_APPLICATION_BOUNDARIES: usize = 20_000;
 pub use crate::catalog::sql::PartitionSelection as Selection;
@@ -32,16 +33,13 @@ pub use crate::catalog::sql::partitions as select_sql;
 pub mod fixture;
 
 pub async fn application(reader: &mut impl SqlServerSession) -> Result<Vec<Boundary>> {
-    let rows = super::bounded_rows(
-        reader,
-        &select_sql(Selection::BaseStorage, MAX_CATALOG_EXPRESSION_BYTES),
-        MAX_APPLICATION_BOUNDARIES,
-    )
-    .await?;
-    let values = rows
+    let rows = super::bounded_rows(reader, &select_sql(Selection::BaseStorage), MAX_APPLICATION_BOUNDARIES).await?;
+    let mut values = rows
         .iter()
         .map(|row| Boundary::decode(row, MAX_CATALOG_EXPRESSION_BYTES, reader.engine().grammar()))
         .collect::<Result<Vec<_>>>()?;
+    // The server would need query memory to sort the rows, and we need none for their numbers.
+    values.sort_by_key(|value| (value.definition.table.object_id, value.definition.boundary_id));
     for value in &values {
         if value.definition.index_id > 1 {
             return Err(invalid_data());
@@ -59,7 +57,7 @@ pub struct Partitions;
 impl DeclaredRecipe for Partitions {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.partitions"),
-        version: 4,
+        version: 5,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         editions: EDITIONS,
@@ -67,9 +65,7 @@ impl DeclaredRecipe for Partitions {
         without_rights: WithoutRights::ObjectsHidden,
         parts: &[],
         limit: CaptureLimit::List(limits::catalog_list),
-        cost: Cost::ApprovedUnmeasured(
-            "with 10,000 partitions it stops at its limit, so the cost of a whole answer isn't known",
-        ),
+        cost: Cost::ApprovedUnmeasured("its statements are new, and nobody has measured them on every release yet"),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,
         builtin_safety: true,
@@ -81,8 +77,7 @@ impl DeclaredRecipe for Partitions {
     };
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<Answers> {
-        let value = format!("N'{CUSTOMER_VALUE}'");
-        vec![recording(with_text(fixture::row(), "boundary_value", "boundary_bytes", &value))]
+        vec![recording(replace(&fixture::row(), &[("boundary_value", Val::Text(CUSTOMER_VALUE.into()))]))]
     }
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
@@ -126,8 +121,8 @@ impl CatalogRecipe for Partitions {
     fn layouts(budget: &CollectionBudget) -> Vec<usize> {
         vec![expression_limit(budget)]
     }
-    fn query(maximum_bytes: &usize, window: CatalogWindow) -> String {
-        select_sql(Selection::AllIndexes(window), *maximum_bytes)
+    fn query(_: &usize, window: CatalogWindow) -> String {
+        select_sql(Selection::AllIndexes(window))
     }
     fn decode(
         row: &NativeRow,

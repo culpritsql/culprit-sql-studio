@@ -1,4 +1,4 @@
-use crate::catalog::reads::indexes::{Layout, NativeIndex, decode_in};
+use crate::catalog::reads::indexes::{IndexState, Layout, NativeIndex, decode_in};
 use crate::row::{NativeRow, Val, replace};
 use culprit_model::Result;
 
@@ -47,4 +47,14 @@ pub fn columnstore_row() -> NativeRow {
             {"index_column_id":2,"column_id":1,"name":"id","key_ordinal":0,"descending":false,"included":true,"column_store_order_ordinal":0,"data_clustering_ordinal":null}
         ]).to_string())),
     ])
+}
+
+/// Of SQL Server 2025, for a login with every right.
+pub fn layout(state: IndexState) -> Layout {
+    Layout::of_releases(state, culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES).pop().unwrap()
+}
+
+/// What that server answers to the question about the columns, which comes before the indexes.
+pub fn columns() -> Vec<NativeRow> {
+    crate::catalog::reads::optional_columns::fixture::rows(&Layout::columns(), 17, 3)
 }

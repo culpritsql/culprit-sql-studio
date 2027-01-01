@@ -36,7 +36,7 @@ pub struct ForeignKeys;
 impl DeclaredRecipe for ForeignKeys {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.foreign-keys"),
-        version: 4,
+        version: 5,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         editions: EDITIONS,
@@ -45,7 +45,8 @@ impl DeclaredRecipe for ForeignKeys {
         parts: &[],
         limit: CaptureLimit::List(limits::catalog_list),
         cost: Cost::ApprovedUnmeasured(
-            "with room a statement takes up to 252 ms, and on an overloaded server with 2017 they ran into their limit of 4 seconds",
+            "in parts of 500 tables, on an overloaded server with 2017 and 10,000 of them, two of five reads ran into their limit of \
+             4 seconds. In parts of 200 nobody has measured it",
         ),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,

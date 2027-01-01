@@ -123,7 +123,7 @@ async fn stopped_as<D: StreamRequest<Header: 'static, Row: 'static>>(
         Ok(vec![clock("2020-01-01T06:02:00Z")]),
         Ok(vec![pressure()]),
     ];
-    replies.extend(catalog.layout().map(Ok));
+    replies.extend(catalog.layout().into_iter().map(Ok));
     replies.extend(pages.iter().map(|_| Ok(vec![pressure()])));
     let (delays, rows): (VecDeque<_>, Vec<_>) = pages.into_iter().unzip();
     let page_sql = Arc::new(Mutex::new(Vec::new()));
@@ -177,8 +177,8 @@ async fn every_catalog_names_the_page_that_ran_out_of_time() {
         let statement = account.statement.as_ref().unwrap();
         assert_eq!(statement.template_id, digest(sent.last().unwrap().as_bytes()), "{read:?}");
         assert_eq!(statement.first_row_ms, None, "the server hadn't begun to answer");
-        // One statement chooses the columns or tests access to the usage counters.
-        let described = if read.layout().is_some() { 500 } else { 400 };
+        // Each statement before the rows takes as long as the others.
+        let described = 400 + 100 * read.layout().len() as u64;
         assert_eq!(times(&account)[0], (ReadStep::Describe, described), "{read:?}");
         // The look at the load, the statement's second and the grace that a stop gets.
         let (step, took) = times(&account)[1];
@@ -204,8 +204,9 @@ async fn a_later_page_is_counted_and_its_limit_told_apart() {
 
 #[tokio::test(start_paused = true)]
 async fn a_capture_without_time_for_another_statement_names_none() {
-    let (account, sent) =
-        stopped(DeclaredRead::Tables, FAST, vec![(FAST, vec![])], |budget| budget.total_timeout_ms = 400).await;
+    let read = DeclaredRead::Tables;
+    let described = 400 + 100 * read.layout().len() as u32;
+    let (account, sent) = stopped(read, FAST, vec![(FAST, vec![])], |budget| budget.total_timeout_ms = described).await;
     assert_eq!((account.step, account.limit), (Some(ReadStep::Page), Some(TimeLimit::Capture)));
     assert_eq!((account.statement, sent.len()), (None, 0));
 }

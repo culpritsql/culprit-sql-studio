@@ -36,7 +36,7 @@ pub(super) fn replies(read: DeclaredRead, edition: i64, before: NativeRow, after
     replies.extend(native_owner(edition, before));
     replies.push(Ok(vec![native::clock(FROM)]));
     replies.push(Ok(vec![instance_pressure()]));
-    replies.extend(read.layout().map(Ok));
+    replies.extend(read.layout().into_iter().map(Ok));
     replies.extend((0..read.statements()).map(|_| Ok(vec![instance_pressure()])));
     replies.extend(native_owner(edition, after));
     replies.push(Ok(vec![native::clock(UNTIL)]));
@@ -86,7 +86,7 @@ async fn completes(read: DeclaredRead, edition: i64, writable: bool) {
     ));
     let statements = read.statements();
     assert_eq!(trace.stream_count(), statements);
-    let layout = u32::from(read.layout().is_some());
+    let layout = read.layout().len() as u32;
     assert!(source.query_count() + SESSION_SETUP_QUERIES <= 11 + layout + 2 * statements);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     assert_eq!(trace.close_count(), 1);
@@ -145,16 +145,16 @@ async fn changed_file_recovery_creation_member_process_role_or_transport_cannot_
             let mut data =
                 replies(DeclaredRead::Tables, edition, authority(edition, true, FROM), authority(edition, true, UNTIL));
             if change == "member" {
-                let Ok(rows) = &data[8] else { panic!() };
-                data[8] = Ok(vec![replace(&rows[0], &[("server_name", Val::Text("different-member".into()))])]);
+                let Ok(rows) = &data[9] else { panic!() };
+                data[9] = Ok(vec![replace(&rows[0], &[("server_name", Val::Text("different-member".into()))])]);
             } else if change == "process" {
-                data[9] = Ok(vec![instance_epoch(101)]);
+                data[10] = Ok(vec![instance_epoch(101)]);
             }
             let script = StreamScript {
                 replies: data,
                 batches: vec![batch(DeclaredRead::Tables.row(), true)],
                 generation: Some(1),
-                change_generation_at: (change == "transport").then_some(10),
+                change_generation_at: (change == "transport").then_some(11),
                 ..Default::default()
             };
             let (mut source, _) = source(DeclaredRead::Tables, script, CollectionBudget::default());
@@ -197,7 +197,7 @@ async fn missing_native_owner_role_or_transport_stops_before_pressure_layout_and
 async fn hidden_initial_metadata_never_becomes_an_empty_catalog_and_lost_final_visibility_stays_partial() {
     for final_visibility in [false, true] {
         let mut data = replies(DeclaredRead::Tables, 8, authority(8, true, FROM), authority(8, true, UNTIL));
-        let position = if final_visibility { 11 } else { 4 };
+        let position = if final_visibility { 12 } else { 4 };
         data[position] = Ok(vec![replace(&native::clock(UNTIL), &[("metadata_visibility", Val::Int(0))])]);
         let script = StreamScript {
             replies: data,

@@ -131,6 +131,19 @@ fn statement_definitions_wait_for_data_reads_and_cpu() {
     assert!(load.waits_for(Cpu));
 }
 
+/// Both were measured with one worker and with pages from the disk. Only the missing indexes also write to the log and ask
+/// for query memory, so they wait for these and the triggers don't.
+#[test]
+fn the_triggers_go_on_without_query_memory_or_log_and_the_missing_indexes_wait_for_both() {
+    let stop_it = |id: &str| {
+        let load = question(id).uses.added();
+        let every = [Cpu, ServerMemory, Workers, DataReads, LogWrites, MemoryGrants];
+        every.into_iter().filter(|resource| load.waits_for(*resource)).collect::<Vec<_>>()
+    };
+    assert_eq!(stop_it("mssql.triggers"), [Cpu, ServerMemory, DataReads]);
+    assert_eq!(stop_it("mssql.missing-indexes"), [Cpu, ServerMemory, DataReads, LogWrites, MemoryGrants]);
+}
+
 /// After a busy processor or an unknown load, a question that doesn't look itself waits until a regular read has found
 /// room. So the standard settings need one that looks for each kind of subject.
 #[test]

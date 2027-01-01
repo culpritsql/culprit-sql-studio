@@ -115,7 +115,7 @@ fn azure_replies(read: DeclaredRead, visible: bool, final_visible: bool) -> Repl
         Ok(vec![metadata_at("2020-01-01T06:02:00Z", visible)]),
         Ok(vec![native::pressure()]),
     ];
-    replies.extend(read.layout().map(Ok));
+    replies.extend(read.layout().into_iter().map(Ok));
     // The load, before each data query.
     replies.extend((0..read.statements()).map(|_| Ok(vec![native::pressure()])));
     replies.extend([Ok(vec![identity()]), Ok(vec![metadata_at("2020-01-01T06:02:01Z", final_visible)])]);
@@ -235,8 +235,8 @@ async fn full_text_catalog_availability_survives_original_stream_sealing_without
         let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
         assert_eq!(completed.observation.snapshot().unwrap().records, 1);
         assert_eq!(trace.stream_count(), 2);
-        assert_eq!(trace.calls().len(), 10);
-        assert_eq!(source.query_count(), 10);
+        assert_eq!(trace.calls().len(), 11, "with the question which columns the server has");
+        assert_eq!(source.query_count(), 11);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
         assert_eq!(trace.close_count(), 1);
     }
@@ -547,13 +547,12 @@ async fn object_metadata_uses_versioned_definitions_and_losing_visibility_keeps_
 async fn an_archived_partition_boundary_has_neither_its_value_nor_a_digest_of_it() {
     let roster = culprit_portable_roster::builtin_roster();
     for typed in [true, false] {
-        let value = "N'804512'";
+        let value = "804512";
         let row = replace(
             &DeclaredRead::Partitions.row(),
             &[
                 ("parameter_type", Val::Text("int".into())),
                 ("native_value_type", if typed { Val::Text("int".into()) } else { Val::Null }),
-                ("boundary_bytes", Val::Int(value.len() as i64 * 2)),
                 ("boundary_value", Val::Text(value.into())),
             ],
         );
@@ -575,7 +574,7 @@ async fn an_archived_partition_boundary_has_neither_its_value_nor_a_digest_of_it
         let encoded = serde_json::to_string(&exported).unwrap();
         assert!(!encoded.contains("804512"));
         // The text, its UTF-16 as the server stores it, and the server's binary conversion of an int.
-        for text in ["804512", value] {
+        for text in [value, "N'804512'"] {
             let utf16: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
             for bytes in [text.as_bytes(), &utf16, &804_512_i32.to_be_bytes()] {
                 assert!(!encoded.to_ascii_lowercase().contains(&culprit_model::plan::digest(bytes)));

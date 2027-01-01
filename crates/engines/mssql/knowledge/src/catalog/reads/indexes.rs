@@ -1,12 +1,14 @@
 //! Catalog indexes retain native column identities and distinguish absent usage rows from unsupported counters.
 use super::capture::{CatalogRecipe, ObjectsOf, expression_limit, statements};
+use super::optional_columns::{OptionalColumn, OptionalColumns};
 use crate::capture_recipes::{CaptureLimit, limits};
 use crate::catalog::EDITIONS;
 use crate::catalog::indexes::{
     MAX_CURRENT_MSSQL_INDEX_ROWS, MAX_MSSQL_INDEX_COLUMNS, MssqlIndexSnapshot, mssql_index_rows_are_consistent,
 };
 use crate::catalog::projection::{MssqlIndexPresentation, ProjectedIndex};
-use crate::catalog::sql::{CatalogWindow, INDEX_USE};
+use crate::catalog::set_aside;
+use crate::catalog::sql::{CatalogWindow, INDEX_USE, IndexFields};
 use crate::dataset::DatabaseAnalysis;
 use crate::reads::{
     Cost, DatasetRead, DeclaredRecipe, Hidden, Lacking, MaskedText, OnStandby, PartWithRights, Process, ReadId,
@@ -30,6 +32,7 @@ use culprit_protocol::{
 #[cfg(any(test, feature = "native-test-support"))]
 use {
     super::capture::fixture::{recording, with_text},
+    super::optional_columns::fixture::on_each_release,
     crate::reads::{Answers, CUSTOMER_VALUE},
 };
 
@@ -42,20 +45,41 @@ pub const APPLICATION_INDEXES: usize = MAX_CURRENT_MSSQL_INDEX_ROWS;
 pub struct Layout {
     pub state: IndexState,
     pub expression_limit: usize,
+    pub columns: OptionalColumns,
+}
+impl Layout {
+    fn columns() -> Vec<OptionalColumn> {
+        columnstore::COLUMNS.into_iter().chain(configuration::columns(true)).collect()
+    }
+    pub async fn read(reader: &mut impl SqlServerSession, state: IndexState, expression_limit: usize) -> Result<Self> {
+        let columns = OptionalColumns::read(reader, &Self::columns()).await?;
+        Ok(Self { state, expression_limit, columns })
+    }
+    /// For a login with every right, on each release that needs a statement of its own.
+    pub fn of_releases(state: IndexState, expression_limit: usize) -> Vec<Self> {
+        let releases = OptionalColumns::of_releases(&Self::columns());
+        releases.into_iter().map(|columns| Self { state, expression_limit, columns }).collect()
+    }
 }
 pub fn select_sql(layout: &Layout) -> String {
     window_sql(layout, CatalogWindow::All)
 }
 
 pub(crate) fn window_sql(layout: &Layout, window: CatalogWindow) -> String {
-    let (before_configuration, before_ordinals, after_ordinals) = crate::catalog::sql::indexes(
-        window,
-        layout.state,
-        layout.expression_limit,
-        MAX_MSSQL_INDEX_COLUMNS,
-        crate::sql_time::utc_local_iso,
-    );
-    columnstore::query(columnstore::QueryParts { before_configuration, before_ordinals, after_ordinals }, window)
+    let columns = &layout.columns;
+    let asked = IndexFields {
+        state: layout.state,
+        expression_limit: layout.expression_limit,
+        maximum_columns: MAX_MSSQL_INDEX_COLUMNS,
+        fields: &[configuration::projection(true, "o", columns), columnstore::projection(columns)].join(",\n "),
+        ordinals: &columnstore::ordinals(columns),
+    };
+    [
+        set_aside::objects(ObjectsOf::TABLES_AND_VIEWS.types, window),
+        configuration::partitions(true, window, columns),
+        crate::catalog::sql::indexes(window, &asked, crate::sql_time::utc_local_iso),
+    ]
+    .concat()
 }
 pub struct NativeIndex {
     pub snapshot: MssqlIndexSnapshot,
@@ -121,6 +145,12 @@ pub fn decode_in(row: &NativeRow, layout: &Layout, grammar: &GrammarProfile) -> 
         reserved_bytes: optional_text_count(row, "reserved_bytes")?,
         usage,
     };
+    // Without a row in either table it came after both, and nobody asked how often it was used.
+    if snapshot.came_after_the_sizes()
+        && matches!(&snapshot.usage, MssqlIndexUsage::Observed(usage) if !usage.row_present)
+    {
+        snapshot.usage = MssqlIndexUsage::NotCollected;
+    }
     snapshot.columnstore = columnstore::configuration(row, &snapshot, columns.columnstore)?;
     snapshot.configuration = Some(configuration::index(row, &snapshot)?);
     if !snapshot.is_valid() {
@@ -155,7 +185,7 @@ pub(crate) async fn shown_state(reader: &mut impl SqlServerSession) -> Result<In
 
 /// Asks for `state` first, and for less if the server refuses that.
 pub async fn application<R: SqlServerSession>(reader: &mut R, state: IndexState) -> Result<IndexRead> {
-    let mut layout = Layout { state, expression_limit: MAX_CATALOG_EXPRESSION_BYTES };
+    let mut layout = Layout::read(reader, state, MAX_CATALOG_EXPRESSION_BYTES).await?;
     let rows = loop {
         let parameters = vec![SqlParameter::Integer((APPLICATION_INDEXES + 1) as i64)];
         let refused = match reader.query(&select_sql(&layout), parameters, APPLICATION_INDEXES + 1).await {
@@ -225,7 +255,7 @@ pub struct Indexes;
 impl DeclaredRecipe for Indexes {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.indexes"),
-        version: 8,
+        version: 9,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         editions: EDITIONS,
@@ -237,9 +267,7 @@ impl DeclaredRecipe for Indexes {
             lacks: &[Lacking::Field("usage")],
         }],
         limit: CaptureLimit::List(limits::catalog_list),
-        cost: Cost::ApprovedUnmeasured(
-            "a read of 10,000 tables took 4.4 seconds of processor time, so it has to become cheaper first",
-        ),
+        cost: Cost::ApprovedUnmeasured("its statements are new, and nobody has measured them on every release yet"),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,
         builtin_safety: true,
@@ -252,7 +280,10 @@ impl DeclaredRecipe for Indexes {
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<Answers> {
         let filter = format!("([owner]=N'{CUSTOMER_VALUE}')");
-        vec![recording(with_text(fixture::row(), "filter_value", "filter_bytes", &filter))]
+        let row = with_text(fixture::row(), "filter_value", "filter_bytes", &filter);
+        on_each_release(&Layout::columns(), |release| {
+            recording(columnstore::on(&configuration::on(&row, release), release))
+        })
     }
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
@@ -291,13 +322,19 @@ impl CatalogRecipe for Indexes {
     const LIST: Option<ObjectsOf> = Some(ObjectsOf::TABLES_AND_VIEWS);
     fn layouts(budget: &CollectionBudget) -> Vec<Layout> {
         let expression_limit = expression_limit(budget);
-        [IndexState::Use, IndexState::Size].map(|state| Layout { state, expression_limit }).into()
+        [IndexState::Use, IndexState::Size]
+            .map(|state| Layout::of_releases(state, expression_limit))
+            .into_iter()
+            .flatten()
+            .collect()
     }
     fn layout_sql() -> Vec<String> {
-        vec![INDEX_USE.to_owned()]
+        vec![OptionalColumns::sql(&Layout::columns()), INDEX_USE.to_owned()]
     }
     async fn layout<R: SqlServerSession>(reader: &mut R, budget: &CollectionBudget) -> Result<Layout> {
-        Ok(Layout { state: shown_state(reader).await?, expression_limit: expression_limit(budget) })
+        // The answer doesn't depend on what the server shows, and that is the last thing to ask before the rows.
+        let layout = Layout::read(reader, IndexState::Use, expression_limit(budget)).await?;
+        Ok(Layout { state: shown_state(reader).await?, ..layout })
     }
     fn query(layout: &Layout, window: CatalogWindow) -> String {
         window_sql(layout, window)
@@ -306,7 +343,7 @@ impl CatalogRecipe for Indexes {
         Ok(decode_in(row, layout, grammar)?.snapshot)
     }
     fn usage_withheld(index: &MssqlIndexSnapshot) -> bool {
-        index.usage == MssqlIndexUsage::NotCollected
+        index.usage == MssqlIndexUsage::NotCollected && !index.came_after_the_sizes()
     }
     fn is_whole(row: &MssqlIndexSnapshot) -> bool {
         row.configuration.as_ref().is_none_or(|configuration| configuration.partitions_complete)

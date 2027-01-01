@@ -98,6 +98,9 @@ impl MssqlPartitionBoundary {
     }
 }
 
+/// The numbers of `varbinary` and `binary` in `sys.types`.
+pub(super) const BINARY_TYPES: [u16; 2] = [165, 173];
+
 pub struct Boundary {
     pub definition: MssqlPartitionBoundary,
     pub raw_display_value: Option<String>,
@@ -113,6 +116,9 @@ impl Boundary {
     pub fn decode(row: &NativeRow, maximum_bytes: usize, grammar: &culprit_model::GrammarProfile) -> Result<Boundary> {
         let narrow = |field| crate::row::code(row, field);
         let boundary_id = crate::row::optional_code(row, "boundary_id")?;
+        let literal = Self::literal(row)?;
+        let bytes = literal.as_deref().map(super::expression::native_bytes);
+        let raw_display_value = literal.filter(|_| bytes <= Some(maximum_bytes as i64));
         let definition = MssqlPartitionBoundary {
             table: MssqlObjectIdentity {
                 database_id: narrow("database_id")?,
@@ -154,10 +160,10 @@ impl Boundary {
             boundary_id,
             value_is_null: optional_boolean(row, "value_is_null")?,
             native_value_type: optional_text(row, "native_value_type")?,
-            display_value: super::expression::decode_using(
-                row,
+            display_value: super::expression::sent(
                 boundary_id.is_some(),
-                "boundary",
+                bytes,
+                raw_display_value.clone(),
                 maximum_bytes,
                 |raw, maximum| CatalogExpression::partition_bound_for_grammar(raw, grammar, maximum),
             )?,
@@ -165,6 +171,16 @@ impl Boundary {
         if !definition.is_valid() {
             return Err(invalid_data());
         }
-        Ok(Boundary { definition, raw_display_value: optional_text(row, "boundary_value")? })
+        Ok(Boundary { definition, raw_display_value })
+    }
+
+    /// The value as SQL Server writes it in a statement. The row has it without quotes.
+    fn literal(row: &NativeRow) -> Result<Option<String>> {
+        let value = optional_text(row, "boundary_value")?;
+        if optional_boolean(row, "value_is_null")? == Some(true) {
+            return if value.is_none() { Ok(Some("NULL".into())) } else { Err(invalid_data()) };
+        }
+        let binary = BINARY_TYPES.contains(&crate::row::code(row, "system_type_id")?);
+        Ok(value.map(|value| if binary { value } else { format!("N'{}'", value.replace('\'', "''")) }))
     }
 }
