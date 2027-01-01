@@ -51,7 +51,7 @@ async fn nothing_that_an_ended_session_left_behind_is_told_about_a_new_one() {
     let left = found(&mut admin, "events_statements_current", &list, is_mysql_8).await;
     assert_eq!(left > 0, is_mysql_8, "{version}: {left} of {NEW}");
     for sql in LAST_STATEMENTS_SQLS {
-        let texts: Vec<(u64, u32, String)> = admin.query(sql).await.unwrap();
+        let texts: Vec<(u64, u32, u64, String)> = admin.query(sql).await.unwrap();
         assert!(!texts.iter().any(|(id, ..)| ids.contains(id)), "{texts:?}");
     }
     let mut reader = ReadSession::new(provider.connector.clone(), CollectionBudget::default(), Scope::Server);

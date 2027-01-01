@@ -7,7 +7,7 @@ pub fn texts_query(threads: usize) -> Result<String> {
     let binds = vec!["?"; crate::activity::chain_size(threads)?].join(",");
     Ok(format!(
         "SELECT e.THREAD_ID AS thread_id,e.EVENT_ID AS event_id,e.TIMER_START AS timer_start,
-        e.MYSQL_ERRNO AS error,{COLUMNS}
+        e.MYSQL_ERRNO AS error,e.LOCK_TIME AS lock_time,{COLUMNS}
         FROM performance_schema.events_statements_current e
         WHERE e.NESTING_EVENT_LEVEL=0 AND e.THREAD_ID IN ({binds}) LIMIT {}",
         threads + 1
