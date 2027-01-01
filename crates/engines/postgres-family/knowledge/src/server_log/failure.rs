@@ -3,12 +3,16 @@
 use super::FailureKind;
 use culprit_model::redact::public;
 use culprit_model::{
-    EngineId, EngineOwners, GrammarProfile, Result, SharedResourceKind,
+    EngineId, EngineOwners, GrammarProfile, MeasurementScope, Result, SharedResourceKind,
     i18n::Message,
     plan::{
         ActivityClient, DefinitionPayload, MAX_NATIVE_FAILURE_OBSERVATIONS, deadlock::Deadlock, failure_position_key,
     },
     time::canonical_time,
+};
+use culprit_protocol::{
+    DefinitionContentKind,
+    declared_reads::{NestedTexts, ReadRow, Shared, Texts},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -189,6 +193,28 @@ impl<Own: OwnDeadlock> LogFailure<Own> {
         if let Some(deadlock) = deadlock {
             deadlock.redact();
         }
+    }
+}
+
+impl<Own: OwnDeadlock + 'static> ReadRow for LogFailure<Own> {
+    const TEXTS: Texts<Self> = Texts::Nested(NestedTexts {
+        at: &["statement"],
+        asked: &[],
+        record: |row, fields| fields.add(DefinitionContentKind::Sql, "statement", &row.statement),
+        mask: |row, _| row.redact(),
+    });
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| match Own::LOGGED_BY {
+        SharedResourceKind::Node => MeasurementScope::Node,
+        _ => MeasurementScope::Server,
+    };
+
+    fn key(&self) -> Result<String> {
+        Self::key(self)
+    }
+
+    fn is_valid(&self) -> bool {
+        Self::is_valid(self)
     }
 }
 

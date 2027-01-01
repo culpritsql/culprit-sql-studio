@@ -1,7 +1,7 @@
 use super::words::{incident_weight, recorded_failure};
 use super::*;
 use culprit_model::{
-    EngineId, GrammarProfile, Result,
+    EngineId, GrammarProfile, MeasurementScope, Result, SharedResourceKind,
     coverage::UnreadFiles,
     error_detail::CollectionStop,
     i18n::Message,
@@ -16,12 +16,14 @@ use culprit_yugabyte_portable::{ID, PRIMARY_PRODUCT, PROFILE};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-/// An engine whose log says nothing about a deadlock beside its code.
+/// An engine whose nodes write a log each, which says nothing about a deadlock beside its code.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = EngineId, fixed = ID)]
-struct NoDeadlock {}
+pub(super) struct NoDeadlock {}
 
 impl OwnDeadlock for NoDeadlock {
+    const LOGGED_BY: SharedResourceKind = SharedResourceKind::Node;
+
     fn product() -> &'static str {
         PRIMARY_PRODUCT.label
     }
@@ -49,7 +51,7 @@ impl OwnDeadlock for NoDeadlock {
 
 type Failure = LogFailure<NoDeadlock>;
 
-fn native(code: &str) -> Value {
+pub(super) fn native(code: &str) -> Value {
     json!({
         "timestamp": "2026-11-13 12:00:01.123 UTC",
         "user": "app-user", "dbname": "app", "pid": 539,
@@ -74,11 +76,13 @@ fn kind_of(record: &LogRecord) -> FailureKind {
     FailureKind::from_sql_state(&record.sql_state)
 }
 
-fn csv_record(value: &Value) -> String {
+pub(super) fn csv_record(value: &Value) -> String {
     csv_record_for(value, StructuredFormat::Csv)
 }
 
+/// The server puts each text in quotes, and nothing else.
 fn csv_record_for(value: &Value, format: StructuredFormat) -> String {
+    const NO_TEXTS: [&str; 6] = ["timestamp", "session_id", "session_start", "vxid", "error_severity", "state_code"];
     format
         .columns()
         .iter()
@@ -88,7 +92,8 @@ fn csv_record_for(value: &Value, format: StructuredFormat) -> String {
                 Some(Value::String(text)) => text.clone(),
                 Some(value) => value.to_string(),
             };
-            if text.contains([',', '"', '\n', '\r']) { format!("\"{}\"", text.replace('"', "\"\"")) } else { text }
+            let is_text = value.get(field).is_some_and(Value::is_string) && !NO_TEXTS.contains(field);
+            if is_text { format!("\"{}\"", text.replace('"', "\"\"")) } else { text }
         })
         .collect::<Vec<_>>()
         .join(",")
@@ -314,7 +319,11 @@ fn both_formats_name_the_host_without_its_port() {
 #[test]
 fn malformed_csv_stops_without_guessing_a_newline_boundary_inside_quoted_sql() {
     let valid = csv_record(&native("53200"));
+    // The next quote ends the value, and then the line goes on as no entry does.
     let input = format!("{valid}\n\"unterminated\n{valid}");
+    let batch = parse(input.as_bytes(), StructuredFormat::Csv, NativeLogLimits::default()).unwrap();
+    assert_eq!((batch.records.len(), batch.stopped), (1, Some(NativeLogProblem::MalformedRecord)));
+    let input = format!("{valid}\n\"unterminated\n{}", valid.replace('"', ""));
     let batch = parse(input.as_bytes(), StructuredFormat::Csv, NativeLogLimits::default()).unwrap();
     assert_eq!(batch.records.len(), 1);
     assert!(!batch.input_complete());
@@ -952,4 +961,22 @@ fn a_shared_failure_names_its_client_and_leaves_out_the_values_and_the_free_text
     for absent in ["message", "detail", "context", "connection_from", "remote_port"] {
         assert!(json.get(absent).is_none(), "{absent} is not an export field");
     }
+}
+
+/// The table of an engine gets these answers from the row itself.
+#[test]
+fn a_row_of_a_read_is_about_who_writes_the_log_and_hides_the_values_of_its_statement() {
+    use culprit_protocol::{DefinitionFields, declared_reads::AnyRow};
+    let mut failure = observation();
+    failure.statement = DefinitionPayload::from_redacted_text("SELECT 'private-token' FROM items".into());
+    let row: &mut dyn AnyRow = &mut failure;
+    assert_eq!(row.scope(), MeasurementScope::Node);
+    assert!(row.is_valid_row());
+    assert_eq!(row.row_key().unwrap(), observation().key().unwrap());
+    let mut fields = DefinitionFields::new("");
+    row.record_texts(&mut fields);
+    let places: Vec<_> = fields.into_references().into_iter().map(|at| at.pointer.to_string()).collect();
+    assert_eq!((places, row.places()), (vec!["/statement".to_owned()], vec!["statement"]));
+    row.mask_texts(PROFILE.grammar());
+    assert!(!serde_json::to_string(&failure).unwrap().contains("private-token"));
 }
