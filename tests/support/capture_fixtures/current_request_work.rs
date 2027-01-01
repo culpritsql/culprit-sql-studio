@@ -5,9 +5,7 @@ use super::{
     TelemetryRecord,
 };
 use crate::capture_fixtures::{Recovery, activity::activity_observation, assert_operational_capture};
-use culprit_clickhouse_knowledge::evidence::{
-    ClickHouseProcessInterval, clickhouse_running_actor, clickhouse_running_statement,
-};
+use culprit_clickhouse_knowledge::evidence::{clickhouse_running_actor, clickhouse_running_statement};
 use culprit_model::Counter;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, NativeActivityIdentity,
@@ -267,7 +265,7 @@ pub fn clickhouse_current_request_work_evidence() -> (CollectionDescription, Vec
             cpu_us: None,
             slept_us: None,
         },
-        interval: ClickHouseProcessInterval { before_seconds: 100, after_seconds: 100 },
+        started_us: 70_000_000,
     };
     let fact = ClickhouseFact::CurrentRequestWork(Box::new(point));
     let key = fact.capture_key(&source.source).unwrap();

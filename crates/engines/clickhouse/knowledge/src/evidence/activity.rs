@@ -74,64 +74,43 @@ pub fn clickhouse_running_statement(actor: &ActivityKey) -> Option<NativeIdentit
     )
 }
 
-/// Whole-second native server uptime samples bracketing the process-list read.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
-pub struct ClickHouseProcessInterval {
-    pub before_seconds: u32,
-    pub after_seconds: u32,
-}
-
-impl ClickHouseProcessInterval {
-    const SECOND: i64 = 1_000_000;
-    const REQUEST_GRID: i64 = 15 * Self::SECOND;
-
-    fn start_bounds(&self, elapsed_us: i64) -> Option<(i64, i64)> {
-        let upper = self.longest();
-        (self.before_seconds <= self.after_seconds && elapsed_us > 0 && elapsed_us <= upper)
-            .then(|| (self.observed_from() - elapsed_us - 1, upper - elapsed_us + 1))
-    }
-    /// No request has run for longer than its server.
-    fn longest(&self) -> i64 {
-        (i64::from(self.after_seconds) + 1) * Self::SECOND
-    }
-    fn observed_from(&self) -> i64 {
-        i64::from(self.before_seconds) * Self::SECOND
-    }
-
-    pub fn original_witness(&self, elapsed_us: i64) -> Option<String> {
-        let (_, latest) = self.start_bounds(elapsed_us)?;
-        let instant = mark_after(latest, Self::REQUEST_GRID)?;
-        (instant > 0 && instant <= self.observed_from()).then(|| instant.to_string())
-    }
-
-    pub fn binding(&self, elapsed_us: i64, original: &str) -> Result<FocusedRequestBinding> {
-        let at: i64 = original
-            .parse()
-            .ok()
-            .filter(|at| *at > 0)
-            .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
-        let (earliest, latest) =
-            self.start_bounds(elapsed_us).ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
-        if latest < at && at <= self.observed_from() {
-            Ok(FocusedRequestBinding::Matched)
-        } else if earliest > at {
-            Ok(FocusedRequestBinding::ParticipantChanged)
-        } else {
-            Err(CollectionStop::SourceUnavailable.error())
-        }
-    }
-}
-
 const SECOND: i64 = 1_000_000;
 const SERVER_GRID: i64 = 30 * SECOND;
+const REQUEST_GRID: i64 = 15 * SECOND;
 /// `uptime()` has whole seconds. So a later look can take the same start for up to one second later than this one did, and
-/// for up to two if a second passes while it looks.
+/// for up to two if a second passes while it looks. The start of a request is exact to a few hundredths of a second.
 const LATER_LOOK: i64 = 2 * SECOND;
 
 /// The mark by which every later look knows the same start again.
 fn mark_after(latest_start: i64, grid: i64) -> Option<i64> {
     latest_start.checked_add(LATER_LOOK)?.div_euclid(grid).checked_add(1)?.checked_mul(grid)
+}
+
+/// The time in which a request has run so far, by the clock of its server.
+///
+/// ClickHouse refuses a second query with the `query_id` of one that still runs. So within one run of the server a
+/// request needs no more than its `query_id`, unless somebody uses that again after it. Only for that case it also has a
+/// mark: a moment at which it ran, so the next one with the same ID didn't.
+#[derive(Clone, Copy)]
+struct Lifetime {
+    from: i64,
+    until: i64,
+}
+
+impl Lifetime {
+    fn new(started_us: i64, elapsed_us: i64) -> Option<Self> {
+        let until = started_us.checked_add(elapsed_us)?;
+        (started_us > 0 && elapsed_us > 0).then_some(Self { from: started_us, until })
+    }
+
+    /// `None` in its first seconds.
+    fn mark(self) -> Option<i64> {
+        mark_after(self.from, REQUEST_GRID).filter(|mark| self.has(*mark))
+    }
+
+    fn has(self, mark: i64) -> bool {
+        self.from < mark && mark <= self.until
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -153,7 +132,6 @@ impl Bounds {
 pub struct ActivityClocks {
     wall_from: i64,
     run: Option<String>,
-    pub processes: ClickHouseProcessInterval,
     boot: Bounds,
 }
 
@@ -176,12 +154,7 @@ impl ActivityClocks {
         {
             return Err(CollectionStop::SourceChanged.error());
         }
-        Ok(Self {
-            wall_from,
-            run: before.run().map(str::to_owned),
-            processes: ClickHouseProcessInterval { before_seconds: before.uptime_s, after_seconds: after.uptime_s },
-            boot,
-        })
+        Ok(Self { wall_from, run: before.run().map(str::to_owned), boot })
     }
     /// The server only says for how many whole seconds it has run. This is the latest start that fits.
     pub fn server_started_at(&self) -> Option<UtcInstant> {
@@ -283,7 +256,8 @@ pub struct CurrentRequestWork {
     pub statement: DefinitionPayload,
     #[ts(inline)]
     pub work: RequestCounters,
-    pub interval: ClickHouseProcessInterval,
+    /// When it began, by the clock of its server.
+    pub started_us: i64,
 }
 
 impl RequestWorkEvidence for CurrentRequestWork {
@@ -306,9 +280,9 @@ impl CurrentRequestWork {
         valid_request_work_fields(&self.observed_at, &self.actor, &self.database, self.scope.into(), &self.statement)
             && CURRENT_REQUEST_WORK.matches_identity(&self.actor, self.scope.into(), &self.statement_identity)
             && self.actor.request.as_ref().is_some_and(|request| {
-                i64::try_from(self.work.elapsed_us.get()).is_ok_and(|elapsed| {
-                    matches!(self.interval.binding(elapsed, &request.generation), Ok(FocusedRequestBinding::Matched))
-                })
+                let ran = i64::try_from(self.work.elapsed_us.get()).ok();
+                let ran = ran.and_then(|elapsed_us| Lifetime::new(self.started_us, elapsed_us));
+                ran.zip(request.generation.parse().ok()).is_some_and(|(ran, mark)| ran.has(mark))
             })
     }
 
@@ -361,8 +335,8 @@ impl CurrentRequestWork {
     }
 
     pub(super) fn redact_statement(&mut self) {
-        let Self { observed_at, actor, database, scope, statement_identity, statement, work, interval } = self;
-        culprit_model::redact::public((observed_at, actor, database, scope, statement_identity, work, interval));
+        let Self { observed_at, actor, database, scope, statement_identity, statement, work, started_us } = self;
+        culprit_model::redact::public((observed_at, actor, database, scope, statement_identity, work, started_us));
         statement.redact_for_grammar(culprit_clickhouse_portable::PROFILE.grammar);
     }
 
@@ -386,7 +360,7 @@ impl CurrentRequestWork {
 /// Why a poll has no name for a request by which a later one could find it again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unnamed {
-    /// It has run for about 20 seconds at most, so no earlier poll had it either.
+    /// It has run for 17 seconds at most, so no earlier poll had it either.
     JustBegun,
     /// It can have run for hours. Its client chose a `query_id` of more than 128 bytes, for example.
     Unusable,
@@ -397,12 +371,7 @@ impl ProcessRow {
         self.node == owner.node && self.database == owner.database
     }
 
-    fn work(
-        &self,
-        actor: ActivityKey,
-        interval: ClickHouseProcessInterval,
-        observed_at: &str,
-    ) -> Option<CurrentRequestWork> {
+    fn work(&self, actor: ActivityKey, observed_at: &str) -> Option<CurrentRequestWork> {
         Some(CurrentRequestWork {
             observed_at: observed_at.into(),
             statement_identity: clickhouse_running_statement(&actor)?,
@@ -420,7 +389,7 @@ impl ProcessRow {
                 cpu_us: self.cpu_us.map(Counter::new),
                 slept_us: self.slept_us.map(Counter::new),
             },
-            interval,
+            started_us: self.started_us,
         })
     }
 
@@ -433,37 +402,38 @@ impl ProcessRow {
         }
     }
 
+    /// `clocks` are those of the capture that has the row. No request has run for longer than its server.
     pub fn activity(
         &self,
-        interval: ClickHouseProcessInterval,
+        clocks: &ActivityClocks,
         observed_at: &str,
     ) -> std::result::Result<CurrentRequestWork, Unnamed> {
-        let Some(witness) = interval.original_witness(self.elapsed_us) else {
-            return Err(if self.elapsed_us <= interval.longest() { Unnamed::JustBegun } else { Unnamed::Unusable });
-        };
-        let actor = clickhouse_running_actor(&self.user, &self.query_id, &witness).ok();
-        actor.and_then(|actor| self.work(actor, interval, observed_at)).ok_or(Unnamed::Unusable)
+        let ran = Lifetime::new(self.started_us, self.elapsed_us).filter(|ran| clocks.boot.earliest <= ran.from);
+        let mark = ran.ok_or(Unnamed::Unusable)?.mark().ok_or(Unnamed::JustBegun)?;
+        let actor = clickhouse_running_actor(&self.user, &self.query_id, &mark.to_string()).ok();
+        actor.and_then(|actor| self.work(actor, observed_at)).ok_or(Unnamed::Unusable)
     }
 
     pub fn focused(
         &self,
         original: &ActivityKey,
-        interval: ClickHouseProcessInterval,
         observed_at: &str,
     ) -> Result<(FocusedRequestBinding, Option<CurrentRequestWork>)> {
-        let request = original.request.as_ref().ok_or_else(|| CollectionStop::InvalidPage.error())?;
+        let invalid = || CollectionStop::InvalidPage.error();
+        let request = original.request.as_ref().ok_or_else(invalid)?;
         if self.user != original.session.id || self.query_id != request.id {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let binding = interval.binding(self.elapsed_us, &request.generation)?;
-        let work = if binding == FocusedRequestBinding::Matched {
-            Some(
-                self.work(original.clone(), interval, observed_at)
-                    .ok_or_else(|| CollectionStop::InvalidPage.error())?,
-            )
-        } else {
-            None
-        };
-        Ok((binding, work))
+        let mark = request.generation.parse().ok().filter(|mark| *mark > 0).ok_or_else(invalid)?;
+        let ran = Lifetime::new(self.started_us, self.elapsed_us).ok_or_else(invalid)?;
+        if mark <= ran.from {
+            return Ok((FocusedRequestBinding::ParticipantChanged, None));
+        }
+        if !ran.has(mark) {
+            // Somebody has set the clock of the server back.
+            return Err(CollectionStop::SourceUnavailable.error());
+        }
+        let work = self.work(original.clone(), observed_at).ok_or_else(invalid)?;
+        Ok((FocusedRequestBinding::Matched, Some(work)))
     }
 }

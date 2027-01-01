@@ -274,8 +274,9 @@ fn running(look: &Look) -> Vec<Value> {
         is_shown.then(|| {
             json!({
                 "node": NODE, "user": USER, "query_id": query.id, "database": look.database(),
-                "elapsed_us": elapsed.num_microseconds(), "read_rows": 1_310_720 * seconds,
-                "read_bytes": 20_971_520 * seconds, "written_rows": 0, "written_bytes": 0, "memory_bytes": 268_435_456,
+                "started_us": (look.at.now - elapsed).timestamp_micros(), "elapsed_us": elapsed.num_microseconds(),
+                "read_rows": 1_310_720 * seconds, "read_bytes": 20_971_520 * seconds, "written_rows": 0,
+                "written_bytes": 0, "memory_bytes": 268_435_456,
                 "cpu_us": 3_900_000 * seconds, "slept_us": null, "maintenance": "",
             })
         })

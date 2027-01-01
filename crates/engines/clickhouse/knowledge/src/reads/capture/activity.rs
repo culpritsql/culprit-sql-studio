@@ -151,7 +151,7 @@ impl ActivityFrame {
     pub fn activity<Session, Lock>(self) -> culprit_protocol::activity::ActivityFrame<RequestPoint<Session, Lock>> {
         let (mut rows, mut unusable) = (Vec::new(), 0);
         for row in &self.rows {
-            match row.activity(self.clocks.processes, &self.context.observed_until) {
+            match row.activity(&self.clocks, &self.context.observed_until) {
                 Ok(work) => {
                     let mut request: RequestPoint<Session, Lock> = work.into_activity_row();
                     request.statement_maintenance =
@@ -201,7 +201,7 @@ impl ActivityFrame {
             return Err(CollectionStop::SourceChanged.error());
         }
         let (binding, sample) = match self.rows.first() {
-            Some(row) => row.focused(actor, self.clocks.processes, &self.context.observed_until)?,
+            Some(row) => row.focused(actor, &self.context.observed_until)?,
             None => (FocusedRequestBinding::ParticipantMissing, None),
         };
         let sample = sample

@@ -198,10 +198,7 @@ impl culprit_protocol::SamplePayload for ClickhouseFact {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::evidence::{
-        ClickHouseProcessInterval, RequestCounters, RequestWorkScope, clickhouse_running_actor,
-        clickhouse_running_statement,
-    };
+    use crate::evidence::{RequestCounters, RequestWorkScope, clickhouse_running_actor, clickhouse_running_statement};
     use crate::reads::{Activity, DeclaredRead};
     use culprit_model::{
         Counter, EngineId,
@@ -228,7 +225,7 @@ pub(crate) mod tests {
                 cpu_us: None,
                 slept_us: None,
             },
-            interval: ClickHouseProcessInterval { before_seconds: 100, after_seconds: 100 },
+            started_us: 70_000_000,
         }
     }
 
@@ -263,7 +260,7 @@ pub(crate) mod tests {
     fn current_request_capture_rejects_a_reused_request_outside_its_proven_lifetime() {
         let mut point = request_work();
         assert!(point.is_valid());
-        point.interval = ClickHouseProcessInterval { before_seconds: 120, after_seconds: 120 };
+        point.started_us = 90_000_000;
         assert!(!point.is_valid());
         let fact = ClickhouseFact::CurrentRequestWork(Box::new(point));
         assert_eq!(

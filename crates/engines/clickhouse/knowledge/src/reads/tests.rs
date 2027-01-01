@@ -650,28 +650,47 @@ fn a_server_without_a_name_for_its_run_is_known_by_the_mark() {
     assert!(ActivityClocks::read(&fixture(), &next).is_err(), "it was started again between the two looks");
 }
 
-/// The same for a request. A second can also pass between the two times of one look.
+/// A request of [`process`] on a server that has run for a long time, as a list shows it that is read at this time. The list
+/// reads how long the request has run up to `late` after its own time.
+fn running(started_us: i64, at: i64, late: i64) -> (ActivityClocks, ProcessRow) {
+    let observed_at = parameter(chrono::DateTime::from_timestamp_micros(at).unwrap());
+    let owner = Identity { observed_at, uptime_s: 86_400, ..fixture() };
+    let elapsed_us = at + late - started_us;
+    (ActivityClocks::read(&owner, &owner).unwrap(), ProcessRow { elapsed_us, started_us: at - elapsed_us, ..process() })
+}
+
+/// So much two polls beside a busy server differed about the start of one request, measured on 23.8 to 26.12.
+const LATE: i64 = 60_000;
+
+/// A poll has nothing of the one before it. So they have to find the same mark without each other, and the follow-up too.
 #[test]
 fn every_later_look_knows_the_request_by_the_mark_of_the_first_one() {
     const TENTH: i64 = 100_000;
-    let look = |at: i64, until: i64| ClickHouseProcessInterval {
-        before_seconds: (at / 1_000_000) as u32,
-        after_seconds: (until / 1_000_000) as u32,
-    };
-    for start in (-35..=5).map(|tenths| 60_000_000 + tenths * TENTH) {
-        for first in (0..10).map(|tenths| start + 40_000_000 + tenths * TENTH) {
-            let known_by = look(first, first).original_witness(first - start).unwrap();
-            for later in (0..10).map(|tenths| first + tenths * TENTH) {
-                for until in [later, later + 9 * TENTH] {
-                    let again = look(later, until).binding(later - start, &known_by).ok();
-                    let said = format!("started at {start}, seen at {first} and from {later} to {until}");
-                    assert_eq!(again, Some(FocusedRequestBinding::Matched), "{said}");
-                }
+    let midnight = fixture().clock().unwrap().timestamp_micros().div_euclid(60_000_000) * 60_000_000;
+    let mut with_two_marks = 0;
+    for start in (0..=300).map(|tenths| midnight + tenths * TENTH) {
+        let mut marks = BTreeSet::new();
+        for (at, late) in (0..40).map(|tenths| (start + 17_000_000 + tenths * 7 * TENTH, LATE * (tenths % 4) / 3)) {
+            let (clocks, row) = running(start, at, late);
+            marks.insert(row.activity(&clocks, UNTIL).expect("no longer wait").actor);
+        }
+        with_two_marks += marks.len() - 1;
+        for original in &marks {
+            for (at, late) in
+                (0..10).flat_map(|tenths| [0, LATE].map(|late| (start + 20_000_000 + tenths * TENTH, late)))
+            {
+                let (binding, work) = running(start, at, late).1.focused(original, UNTIL).unwrap();
+                assert_eq!(binding, FocusedRequestBinding::Matched, "started at {start}, seen at {at}");
+                assert!(work.unwrap().is_valid());
             }
-            let another = look(first + 90_000_000, first + 90_000_000).binding(90_000_000 - TENTH, &known_by);
-            assert_eq!(another.ok(), Some(FocusedRequestBinding::ParticipantChanged), "the next one with its ID");
+            let next = running(start + 17_100_000, start + 90_000_000, 0).1;
+            let (binding, work) = next.focused(original, UNTIL).unwrap();
+            assert_eq!(binding, FocusedRequestBinding::ParticipantChanged, "the next one with its ID");
+            assert!(work.is_none());
         }
     }
+    // Each of them began within a few hundredths of a second of the moment from which a request gets the next mark.
+    assert_eq!(with_two_marks, 2, "of the 301 starts");
 }
 
 /// A request that has run for 45 seconds on the server of [`fixture`].
@@ -683,6 +702,7 @@ fn process() -> ProcessRow {
         database,
         user: "reader".into(),
         query_id: "query".into(),
+        started_us: fixture().clock().unwrap().timestamp_micros() - 45_000_000,
         elapsed_us: 45_000_000,
         read_rows: 0,
         read_bytes: 0,
@@ -694,6 +714,12 @@ fn process() -> ProcessRow {
     }
 }
 
+/// Another one at the same time.
+fn ran_for(elapsed_us: i64) -> ProcessRow {
+    let process = process();
+    ProcessRow { started_us: process.started_us + process.elapsed_us - elapsed_us, elapsed_us, ..process }
+}
+
 #[test]
 fn activity_witness_cannot_bind_a_reused_request_or_restarted_node() {
     let before = fixture();
@@ -701,7 +727,7 @@ fn activity_witness_cannot_bind_a_reused_request_or_restarted_node() {
     let clocks = ActivityClocks::read(&before, &after).unwrap();
     assert_eq!(clocks.server_started_at(), UtcInstant::parse("2026-01-02T02:55:40Z").ok(), "500 seconds before");
     let process = process();
-    let point = process.activity(clocks.processes, UNTIL).unwrap();
+    let point = process.activity(&clocks, UNTIL).unwrap();
     assert!(point.is_valid());
     let old_key = culprit_model::plan::digest(
         &serde_json::to_vec(&(&point.actor, &point.statement_identity, &point.database, "session-database")).unwrap(),
@@ -721,14 +747,16 @@ fn activity_witness_cannot_bind_a_reused_request_or_restarted_node() {
     for (slept_us, pauses) in
         [(None, false), (Some(22_400_000), false), (Some(22_500_000), true), (Some(90_000_000), true)]
     {
-        let point = ProcessRow { slept_us, ..process.clone() }.activity(clocks.processes, UNTIL).unwrap();
+        let point = ProcessRow { slept_us, ..process.clone() }.activity(&clocks, UNTIL).unwrap();
         let row = point.into_activity_row::<(), ()>();
         assert_eq!(row.is_pausing(), pauses, "slept for {slept_us:?} of 45 seconds");
     }
-    let repeated = ProcessRow { elapsed_us: 2_000_000, ..process };
-    let (binding, work) = repeated.focused(&point.actor, clocks.processes, UNTIL).unwrap();
+    let repeated = ran_for(2_000_000);
+    let (binding, work) = repeated.focused(&point.actor, UNTIL).unwrap();
     assert_eq!(binding, FocusedRequestBinding::ParticipantChanged);
     assert!(work.is_none());
+    let set_back = ProcessRow { started_us: process.started_us - 60_000_000, ..process };
+    assert!(set_back.focused(&point.actor, UNTIL).is_err(), "the clock of the server says that it isn't there yet");
     let restarted = Identity { uptime_s: 1, ..after };
     assert!(ActivityClocks::read(&before, &restarted).is_err());
 }

@@ -1004,7 +1004,7 @@ fn policy_reply(plans: &[&str]) -> ExpectedQuery {
 /// A question about the request of [`process`].
 fn one_request() -> ActivityFocus {
     let clocks = ActivityClocks::read(&fixture(), &fixture()).unwrap();
-    let request = process().activity(clocks.processes, UNTIL).unwrap();
+    let request = process().activity(&clocks, UNTIL).unwrap();
     let epoch = clocks.server_witness().unwrap();
     ActivityFocus {
         target: fixture().target("localhost", 8123).into(),
@@ -1123,10 +1123,10 @@ fn a_poll_in_the_first_seconds_of_a_server_is_valid_and_shows_no_end_of_a_reques
 fn a_poll_lacks_a_request_without_a_usable_name_and_not_one_that_has_just_begun() {
     type Frame = culprit_protocol::activity::ActivityFrame<culprit_protocol::activity::RequestPoint<(), ()>>;
     let server = Identity { uptime_s: 7_210, ..fixture() };
-    let young = ProcessRow { elapsed_us: 1_250_000, query_id: "young".into(), ..process() };
-    let long = ProcessRow { elapsed_us: 3_600_000_000, ..process() };
+    let young = ProcessRow { query_id: "young".into(), ..ran_for(1_250_000) };
+    let long = ran_for(3_600_000_000);
     let unusable = ProcessRow { query_id: "q".repeat(129), ..long.clone() };
-    let older_than_the_server = ProcessRow { elapsed_us: 7_300_000_000, query_id: "older".into(), ..process() };
+    let older_than_the_server = ProcessRow { query_id: "older".into(), ..ran_for(7_300_000_000) };
     for (running, shown, lacks) in [
         (vec![young.clone()], 0, 0),
         (vec![long.clone()], 1, 0),

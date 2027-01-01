@@ -20,7 +20,6 @@ fn export_engine_declarations() {
     crate::evidence::CurrentRequestWork::export(&config).unwrap();
     crate::evidence::ClickHouseIncident::export(&config).unwrap();
     crate::evidence::ClickHouseObservation::export(&config).unwrap();
-    crate::evidence::ClickHouseProcessInterval::export(&config).unwrap();
     crate::evidence::ClickhouseFact::export(&config).unwrap();
     crate::health::original::ClickHouseOriginalCondition::export(&config).unwrap();
     crate::own_conditions::ClickhouseCondition::export(&config).unwrap();

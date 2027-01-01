@@ -31,6 +31,9 @@ pub struct ProcessRow {
     pub user: String,
     pub query_id: String,
     pub database: String,
+    /// The server's time now less `elapsed_us`. The two are read a moment apart, so two polls of one request can differ by a
+    /// few hundredths of a second.
+    pub started_us: i64,
     pub elapsed_us: i64,
     pub read_rows: u64,
     pub read_bytes: u64,

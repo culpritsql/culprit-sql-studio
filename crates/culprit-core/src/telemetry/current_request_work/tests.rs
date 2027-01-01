@@ -612,7 +612,7 @@ fn current_work_export_reports_source_admission_shape_and_foreign_points_separat
 
 fn clickhouse_snapshot() -> CurrentRequestWorkSnapshot {
     use culprit_clickhouse_knowledge::evidence::{
-        ClickHouseProcessInterval, ClickhouseFact, CurrentRequestWork, RequestCounters, RequestWorkScope,
+        ClickhouseFact, CurrentRequestWork, RequestCounters, RequestWorkScope,
     };
     use culprit_model::Counter;
 
@@ -636,7 +636,7 @@ fn clickhouse_snapshot() -> CurrentRequestWorkSnapshot {
             cpu_us: None,
             slept_us: None,
         },
-        interval: ClickHouseProcessInterval { before_seconds: 100, after_seconds: 100 },
+        started_us: 70_000_000,
     };
     let fact = ClickhouseFact::CurrentRequestWork(Box::new(point));
     CurrentRequestWorkSnapshot {
