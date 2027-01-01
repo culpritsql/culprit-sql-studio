@@ -21,6 +21,7 @@ use culprit_model::{
     outlook::{Goes, LimitReading},
     t,
 };
+use culprit_protocol::declared_reads::CheckedRow;
 
 use crate::{
     ClickhouseCheck,
@@ -85,7 +86,7 @@ pub struct PartLimitDiagnosis<'a> {
 fn fullest<'a>(partitions: impl Iterator<Item = &'a ClickHousePartLimit>) -> Vec<&'a ClickHousePartLimit> {
     let mut tables = BTreeMap::new();
     for partition in partitions {
-        let most = tables.entry(subject_key(partition)).or_insert(partition);
+        let most = tables.entry(partition.subject_key()).or_insert(partition);
         if partition.active_parts > most.active_parts {
             *most = partition;
         }
@@ -175,14 +176,9 @@ impl Diagnosis for PartLimitDiagnosis<'_> {
 
 culprit_check_kit::diagnose!(PartLimitDiagnosis<'_>);
 
-/// Two servers behind one address each have their own parts of a table.
-fn subject_key(partition: &ClickHousePartLimit) -> String {
-    format!("{}:{}", partition.node, partition.table)
-}
-
 fn limit_of(partition: &ClickHousePartLimit) -> LimitReading {
     LimitReading {
-        limit: CauseSubject::Limit { limit: "parts".into(), of: Some(subject_key(partition)) },
+        limit: CauseSubject::Limit { limit: "parts".into(), of: Some(partition.subject_key()) },
         used: partition.active_parts as f64,
         room: partition.refuses_from as f64,
         // Each insert adds a part, and each merge takes some away.
@@ -219,7 +215,7 @@ fn decision(crowded: CrowdedTable, writers: Vec<QueryRef>) -> Decision<CrowdedTa
     ];
     let table = CatalogObjectRef::Table { schema: partition.database.clone(), table: partition.table.clone() };
     Decision {
-        subject_key: subject_key(partition),
+        subject_key: partition.subject_key(),
         subject: Subject { kind: SubjectKind::Table, name: format!("{}.{}", partition.database, partition.table) },
         evidence: Evidence { metrics, queries: writers, ..Default::default() },
         facts: FindingFacts {

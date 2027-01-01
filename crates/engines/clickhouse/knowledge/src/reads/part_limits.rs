@@ -1,14 +1,14 @@
 //! The partitions with many active parts, and from how many on ClickHouse acts.
 use super::{
-    Reach, RecipeKind,
+    DeclaredRead, Reach, RecipeKind,
     declaration::{
         MEASURED, ReadBy, Recipe, RowTime, Servers, Statement, SystemRead, SystemRow, Turn, label, nothing_else,
         whole_time,
     },
 };
 use crate::ClickhouseCheck;
-use culprit_model::{NativeIdentity, catalog_key, hide_secrets, redact::HiddenValues};
-use culprit_protocol::{declared_reads::Texts, saved_scan::RowUse};
+use culprit_model::{NativeIdentity, Source, catalog_key, hide_secrets, redact::HiddenValues};
+use culprit_protocol::declared_reads::{CheckedRow, CheckedRows, Texts};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -34,7 +34,8 @@ impl SystemRead for PartLimits {
         binds: nothing_else,
     };
     type Sent = ClickHousePartLimit;
-    const READ_BY: ReadBy = ReadBy::Rows(RowUse::Judged(&[ClickhouseCheck::PartLimit.name()]));
+    const READ_BY: ReadBy =
+        ReadBy::TheRowItself(&[ClickhouseCheck::PartLimit.name()], CheckedRows::of::<ClickHousePartLimit>());
     #[cfg(test)]
     const EXAMPLE: &'static str = r#"[
         {"node":"node","database":"demo","observed_us":1767323040000000,"table":"events",
@@ -66,6 +67,15 @@ pub struct ClickHousePartLimit {
     pub refuses_from: u64,
     /// If the average part is larger, ClickHouse allows any number. 0 if the size doesn't matter.
     pub largest_average_bytes: u64,
+}
+
+impl CheckedRow for ClickHousePartLimit {
+    const SOURCE: &'static Source = &PartLimits::READ.source;
+
+    /// Two servers behind one address each have their own parts of a table.
+    fn subject_key(&self) -> String {
+        format!("{}:{}", self.node, self.table)
+    }
 }
 
 impl SystemRow for ClickHousePartLimit {

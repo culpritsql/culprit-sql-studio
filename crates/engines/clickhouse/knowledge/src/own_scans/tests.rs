@@ -1,6 +1,6 @@
 use super::*;
 use crate::reads::disk_space::DiskSpace;
-use crate::test_capture::{Row, failed_insert, family, full_disk, moment, row, saved};
+use crate::test_capture::{Row, crowded_table, failed_insert, family, full_disk, moment, row, saved};
 use culprit_model::{CaptureIdentity, SourceState, coverage::UnreadLog, plan::DefinitionPayload};
 use culprit_protocol::own_rows::test_support::SavedRead;
 use std::convert::Infallible;
@@ -43,6 +43,12 @@ fn a_saved_read_of_the_system_tables_gives_its_statements_and_its_troubles_to_th
     assert_eq!(parts.about, about);
     let observed: Vec<_> = parts.observed.iter().map(|one| (one.source, one.fact.observation().unwrap())).collect();
     assert_eq!(observed, points.into_iter().map(|point| (SCAN_OBSERVATION_SOURCE, point)).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_finding_about_a_disk_or_about_the_parts_of_a_table_leads_to_its_saved_row() {
+    let about = scan(&[full_disk(), crowded_table()].map(row)).unwrap().about;
+    assert_eq!(about, [("node:default".to_owned(), 0), ("node:events".to_owned(), 1)]);
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! One saved read of the system tables shared by scan, finding and incident tests.
 
 use crate::evidence::{
-    CLICKHOUSE_OPERATIONAL_SOURCE, ClickHouseDiskSpace, ClickHouseFailure, ClickHouseObservation,
+    CLICKHOUSE_OPERATIONAL_SOURCE, ClickHouseDiskSpace, ClickHouseFailure, ClickHouseObservation, ClickHousePartLimit,
     ClickHouseQueryFamily, ClickHouseQueryResources, ClickhouseFact,
 };
 use culprit_model::{
@@ -99,6 +99,22 @@ pub(crate) fn full_disk() -> ClickHouseObservation {
         disk: "default".into(),
         available_bytes: 5,
         total_bytes: 100,
+    })
+}
+
+/// A table that is near the number of parts from which on it refuses inserts.
+pub(crate) fn crowded_table() -> ClickHouseObservation {
+    ClickHouseObservation::PartLimit(ClickHousePartLimit {
+        node: "node".into(),
+        database: "demo".into(),
+        observed_us: moment(AT),
+        table: "events".into(),
+        partition_id: "all".into(),
+        active_parts: 2_900,
+        bytes_on_disk: 1 << 30,
+        slows_from: 1_000,
+        refuses_from: 3_000,
+        largest_average_bytes: 1 << 30,
     })
 }
 
