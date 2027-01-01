@@ -83,9 +83,69 @@ pub fn orders_by_a_constant(sql: &str) -> bool {
     })
 }
 
+/// What stands before each limit of a statement that nothing puts in an order: the query up to there, from the parenthesis
+/// in which it begins. Above its limit, the server gives any rows. An order inside an aggregate, a window or another query
+/// says nothing about this one. Only for statements without a text in quotes that has one of these words or a parenthesis.
+pub fn limits_without_an_order(sql: &str) -> Vec<&str> {
+    let bytes = sql.as_bytes();
+    let is_name = |at: usize| bytes.get(at).is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_');
+    let is_word = |at: usize, word: &str| {
+        let end = at + word.len();
+        bytes.get(at..end).is_some_and(|found| found.eq_ignore_ascii_case(word.as_bytes()))
+            && !(at > 0 && is_name(at - 1))
+            && !is_name(end)
+    };
+    let mut found = Vec::new();
+    // Where each query around this place begins, and whether it has an order by now.
+    let mut around = vec![(0, false)];
+    for at in 0..bytes.len() {
+        match bytes[at] {
+            b'(' => around.push((at + 1, false)),
+            b')' if around.len() > 1 => _ = around.pop(),
+            _ => {}
+        }
+        let Some((begin, is_ordered)) = around.last_mut() else { continue };
+        if is_word(at, "ORDER") {
+            *is_ordered = true;
+        } else if is_word(at, "LIMIT") && !*is_ordered {
+            found.push(sql[*begin..at].trim());
+        } else if is_word(at, "UNION") {
+            *is_ordered = false;
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
-    use super::orders_by_a_constant;
+    use super::{limits_without_an_order, orders_by_a_constant};
+
+    #[test]
+    fn a_limit_needs_an_order_of_its_own_query() {
+        for (sql, unordered) in [
+            ("SELECT id FROM t ORDER BY id LIMIT 5", &[][..]),
+            ("SELECT id FROM t\n order by id\n limit 5", &[]),
+            ("SELECT id,reorder,limits FROM t", &[]),
+            ("SELECT id FROM t LIMIT 5", &["SELECT id FROM t"]),
+            ("SELECT id,reorder FROM t LIMIT 5", &["SELECT id,reorder FROM t"]),
+            // The order of a window, of an aggregate and of another query isn't the one of the rows.
+            ("SELECT count(*) OVER (ORDER BY id) FROM t LIMIT 5", &["SELECT count(*) OVER (ORDER BY id) FROM t"]),
+            ("SELECT array_agg(id ORDER BY id) FROM t LIMIT 5", &["SELECT array_agg(id ORDER BY id) FROM t"]),
+            (
+                "SELECT * FROM (SELECT id FROM t ORDER BY id) s LIMIT 5",
+                &["SELECT * FROM (SELECT id FROM t ORDER BY id) s"],
+            ),
+            (
+                "(SELECT 1 FROM t ORDER BY 1) UNION ALL SELECT 2 FROM t LIMIT 5",
+                &["(SELECT 1 FROM t ORDER BY 1) UNION ALL SELECT 2 FROM t"],
+            ),
+            // And the one outside comes too late.
+            ("SELECT * FROM (SELECT id FROM t LIMIT 5) s ORDER BY id LIMIT 3", &["SELECT id FROM t"]),
+            ("SELECT (SELECT a FROM t LIMIT 1),(SELECT b FROM t LIMIT 1)", &["SELECT a FROM t", "SELECT b FROM t"]),
+        ] {
+            assert_eq!(limits_without_an_order(sql), unordered, "{sql}");
+        }
+    }
 
     #[test]
     fn an_order_by_a_constant_is_found_wherever_it_stands() {
