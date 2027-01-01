@@ -3,6 +3,7 @@ pub mod check_constraints;
 pub mod columns;
 pub mod foreign_keys;
 pub mod indexes;
+pub mod local_tablets;
 pub mod objects;
 pub mod partitions;
 pub mod retained_plans;

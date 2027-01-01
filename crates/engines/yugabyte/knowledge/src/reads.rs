@@ -98,6 +98,8 @@ macro_rules! every_read {
             }
             // The datasets that only YugabyteDB has. Then the fact that holds one row: `Dataset = path::Read => Fact(path::Row);`
             own {
+                LocalTablets = crate::reads::lists::local_tablets::LocalTablets
+                    => LocalTablet(crate::reads::lists::local_tablets::YsqlLocalTablet);
             }
             // The same, but only an incident gets it, with a question that names what it is about.
             asked {
