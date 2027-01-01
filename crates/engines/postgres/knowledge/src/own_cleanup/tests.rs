@@ -7,7 +7,7 @@ use culprit_protocol::text_query::Row;
 
 type Fact = PostgresFact<(), (), (), (), (), ()>;
 
-fn slot(name: &str, distance: &str) -> RetentionObservation {
+pub(crate) fn slot(name: &str, distance: &str) -> RetentionObservation {
     let values = serde_json::json!({
         "native_id": name, "name": name, "native_scope": "server", "observed_at": "2026-11-13T08:00:00Z",
         "active": false, "data_xmin": "1234", "data_xmin_age": distance,
@@ -45,7 +45,7 @@ fn holders_say_together_how_far_cleanup_can_go() {
         })
         .collect();
     let holders = [slot("far", "900"), slot("near", "10")].map(|slot| Fact::Retention(Box::new(slot)));
-    let coverage = Fact::RetentionCoverage(coverage);
+    let coverage = Fact::RetentionCoverage(Box::new(coverage));
     let explain = |rows: &[&Fact]| Fact::explain_cleanup(rows.iter().copied().map(row).collect(), &sources);
     let all = explain(&[&holders[0], &holders[1], &coverage]).unwrap();
     assert!(all.points.is_empty(), "a holder says little without the others");

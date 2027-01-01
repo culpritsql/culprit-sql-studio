@@ -367,7 +367,7 @@ fn names(engine: &EngineId, dataset: &SnapshotDataset) -> (&'static str, &'stati
         ("mssql", SnapshotDataset::RetainedPlans) => (RetainedPlans.name(), RetainedPlans.source()),
         ("mssql", _) => (Definitions.name(), Definitions.source()),
         ("postgres", SnapshotDataset::StatementDefinitions) => {
-            (culprit_postgres_knowledge::paged_capture::POSTGRES_STATEMENT_DEFINITIONS_SOURCE, "pg_stat_statements")
+            (culprit_postgres_knowledge::reads::PageRead::StatementDefinitions.name(), "pg_stat_statements")
         }
         ("mysql", SnapshotDataset::StatementDefinitions) => (MYSQL_DIGEST_CAPTURE, MYSQL_DIGEST_SOURCE),
         // No read of these engines keeps plans, so there is no name to take.

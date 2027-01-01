@@ -2,6 +2,7 @@
 //! answered all of them, under the policy that a collector in Standard uses.
 use super::*;
 use crate::{postgres::captures::bind_postgres_jobs, searched::is_searched_for_incidents};
+use culprit_model::releases::Releases;
 use culprit_postgres_host::native::capture::JobReader;
 use culprit_postgres_knowledge::{
     instance::decode_instance,
@@ -9,7 +10,7 @@ use culprit_postgres_knowledge::{
 };
 use culprit_postgres_provider::{
     native_test_support::job_rows,
-    recipes::{DECLARED_READS, REGISTRATIONS, Releases},
+    reads::{DECLARED_READS, READS},
 };
 use culprit_protocol::RecipePurpose;
 use std::collections::BTreeSet;
@@ -134,9 +135,9 @@ fn io(
     replies: Replies,
     request: &CollectionRequest,
     profile: &culprit_read::NativeProfileGuard,
-) -> Read {
+) -> ScriptedSession {
     let query_limit = Some(request.budget.max_queries.saturating_sub(1) as usize);
-    Read {
+    ScriptedSession {
         original: test_support::Reader { replies, query_limit, ..Default::default() },
         profile: profile.clone(),
         active: Arc::new(AtomicBool::new(true)),
@@ -157,8 +158,8 @@ fn io(
 async fn every_scheduled_list_completes_on_every_release_also_on_one_that_is_newer_than_the_measured_ones() {
     let mut searched = BTreeSet::new();
     for list in LISTS {
-        let read = Route::Snapshot(list).declared();
-        assert_eq!(read.approved, Releases::Every, "{}", read.id);
+        let read = Read::Page(list).declared();
+        assert_eq!(read.approved(), Releases::Every, "{}", read.id);
         let request = scheduled(read.id);
         for major in 14..=20 {
             let profile = builtin_profile(read.id, &request);
@@ -199,14 +200,14 @@ async fn every_scheduled_list_completes_on_every_release_also_on_one_that_is_new
         PageRead::Sequences,
         PageRead::Cleanup,
     ];
-    let with_incidents = with_incidents.map(|list| Route::Snapshot(list).declared().id);
+    let with_incidents = with_incidents.map(|list| Read::Page(list).declared().id);
     assert_eq!(searched, with_incidents.into(), "the lists that show an incident first");
 }
 
 #[tokio::test]
 async fn the_jobs_of_timescale_complete_on_every_release() {
-    let read = Route::Jobs.declared();
-    assert_eq!(read.approved, Releases::Every);
+    let read = Read::Jobs.declared();
+    assert_eq!(read.approved(), Releases::Every);
     let request = scheduled(read.id);
     for major in 14..=20 {
         let mut replies = job_rows::reader().replies;
@@ -216,7 +217,7 @@ async fn the_jobs_of_timescale_complete_on_every_release() {
         let sends = replies.len();
         let profile = builtin_profile(read.id, &request);
         let reader = JobReader::from_fixture(io([].into(), replies, &request, &profile), request.budget.clone());
-        let reader = reader.approved_for(profile, read.approved);
+        let reader = reader.approved_for(profile, read.approved());
         let mut source = culprit_read::FrozenSource::bind(Box::new(reader), bind_postgres_jobs, &request).unwrap();
         let initial = source.describe().await.unwrap_or_else(|error| panic!("{major}: {error:?}"));
         let shown = read_stream(&mut source, TelemetryStream::OperationalSamples).await.unwrap();
@@ -235,10 +236,10 @@ async fn the_jobs_of_timescale_complete_on_every_release() {
 /// A read that somebody approves later needs such a test as well.
 #[test]
 fn every_approved_baseline_has_a_test_that_plays_it_to_its_end() {
-    let approved = REGISTRATIONS.iter().filter(|read| read.is_guarded() && read.purpose == RecipePurpose::Baseline);
+    let approved = READS.iter().filter(|read| read.is_guarded() && read.purpose == RecipePurpose::Baseline);
     let approved: BTreeSet<_> = approved.map(|read| read.id).collect();
-    let here = LISTS.map(|list| Route::Snapshot(list).declared().id);
+    let here = LISTS.map(|list| Read::Page(list).declared().id);
     let elsewhere = ["postgres.activity", "postgres.settings", "postgres.statement-counters"];
-    let played = here.into_iter().chain([Route::Jobs.declared().id]).chain(elsewhere);
+    let played = here.into_iter().chain([Read::Jobs.declared().id]).chain(elsewhere);
     assert_eq!(approved, played.collect());
 }

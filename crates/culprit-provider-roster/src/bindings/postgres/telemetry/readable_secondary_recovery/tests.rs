@@ -85,7 +85,7 @@ async fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) },
-        budget: Route::ReadableSecondaryRecovery.bounded(&CollectionBudget::default()),
+        budget: Read::ReadableSecondaryRecovery.bounded(&CollectionBudget::default()),
     }
 }
 fn scripted(request: &CollectionRequest, startup: bool) -> Scripted {
@@ -220,7 +220,7 @@ async fn caller_eight_cannot_replace_the_reserved_setup_with_missing_final_nativ
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::QueryLimit);
     assert_eq!(source.query_count(), 7);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    let caps = Route::ReadableSecondaryRecovery.bounded(&CollectionBudget::upper_limits());
+    let caps = Read::ReadableSecondaryRecovery.bounded(&CollectionBudget::upper_limits());
     assert_eq!(
         (caps.max_queries, caps.max_snapshot_rows, caps.statement_timeout_ms, caps.total_timeout_ms),
         (9, 1, 1000, 5000)

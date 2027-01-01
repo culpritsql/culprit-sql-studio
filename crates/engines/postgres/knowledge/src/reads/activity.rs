@@ -5,29 +5,41 @@ pub(super) use blockers::MAX_BLOCKERS;
 pub use blockers::Polled;
 
 use super::{
+    asked_server,
+    declaration::{DeclaredRecipe, Fills, OwnRead, TELEMETRY, check_release},
     native::{
         local_context::{self, Context},
         metadata,
     },
-    recipes::{Releases, TELEMETRY, check_release},
 };
 use crate::{
-    backend_activity::DATED_LOCK_WAITS,
+    backend_activity::{DATED_LOCK_WAITS, poll_blockers_sql, poll_sql},
     family::{
         activity_point::{BackendPoint, acquire},
+        declared::Recipe,
         rights::ALL_STATS,
+        statement_texts,
     },
+    own_scans::DatabaseAnalysis,
+    prepared_transactions,
     transaction_metadata::native_wait_class,
 };
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::{family::scripted::Answers, fixtures::sessions};
 use culprit_model::{
     ActivityScopeBasis, Error, ErrorCode, MeasurementScope, Result, SourceFailure, StateSourceCoverage, UtcInstant,
     coverage::{SourcePart, WhyPartial},
+    derived_diagnosis::EvidenceUse,
+    releases::Releases,
     t,
 };
 use culprit_protocol::text_query::{QueryRead, ReadBinding};
 use culprit_protocol::{
-    CollectionBudget, CollectionStop,
+    CollectionBudget, CollectionStop, RecipePurpose,
     activity::{ActivityBlockingStatus, ActivityFrame, ActivityPopulation, ActivitySnapshotDescription, MOST_SESSIONS},
+    declared_reads::{Approval, OnStandby, ReadId, Repeats},
+    recipes::RecipeSubject,
+    saved_scan::ScanUse,
 };
 
 pub const SOURCE: &str = "pg_stat_activity";
@@ -38,8 +50,51 @@ const POPULATION: &str = "client backend";
 /// the SQL of new statements. One more names the prepared transactions, and only if one of them blocks somebody.
 /// Orders and counts take 1 to 3 ms more with 680 sessions. If somebody waits for a lock, the poll also goes once through
 /// the server's locks: 11 to 13 ms with 5 waiting sessions and 40,000 locks, and never more than the family's limit.
-pub(super) const LIMIT: CollectionBudget =
+const LIMIT: CollectionBudget =
     CollectionBudget { max_snapshot_rows: MOST_SESSIONS, page_rows: MOST_SESSIONS, max_queries: 8, ..TELEMETRY };
+
+/// The poll of the sessions.
+pub struct Activity;
+
+impl DeclaredRecipe for Activity {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("postgres.activity"),
+        version: 10,
+        purpose: RecipePurpose::Baseline,
+        subjects: &[RecipeSubject::Database],
+        repeats: Repeats::AsForEveryEngine,
+        approval: Approval::Measured(Releases::Every),
+        on_standby: OnStandby::Answers,
+        sources: &[SOURCE],
+        limit: LIMIT,
+        rights: ALL_STATS,
+    };
+    const READ_BY: ScanUse<DatabaseAnalysis> = ScanUse::EvidenceOnly(EvidenceUse::Incidents);
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recorded(version: u32, _: bool) -> Answers {
+        sessions::poll(version)
+    }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "wait": { "native_type": "Lock: virtualxid", "owners": [{ "id": "43" }], "resources": null } })
+    }
+}
+
+impl OwnRead for Activity {
+    const FILLS: Fills = Fills::Activity;
+    fn statements(limit: &CollectionBudget, version: &u32) -> Result<Vec<String>> {
+        let mut statements = asked_server::context(*version)?;
+        statements.extend([
+            poll_sql(*version, limit.max_snapshot_rows as usize + 1),
+            poll_blockers_sql(*version, MAX_BLOCKERS),
+            prepared_transactions::holders_sql(),
+        ]);
+        if statement_texts::sessions_name_statements(*version) {
+            statements.push(statement_texts::sql());
+        }
+        Ok(statements)
+    }
+}
 
 /// Polls the sessions and checks at the end that it was the same server all the time. `Polled::with_last_question` comes
 /// after it: if that question takes too long, it costs the connection, and the poll no longer needs one.
@@ -65,7 +120,7 @@ pub async fn capture<R: QueryRead>(
         profile.bind_native(&owner.read_context()?, reader.connection_generation())?;
     }
     let limit = budget.max_snapshot_rows as usize;
-    let sql = crate::backend_activity::poll_sql(before.version, limit + 1);
+    let sql = poll_sql(before.version, limit + 1);
     let database_oid = before.database_oid_string();
     let read =
         acquire(&database_oid, culprit_postgres_portable::PROFILE.grammar(), limit, |cap| reader.query(&sql, cap))

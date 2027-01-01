@@ -9,12 +9,12 @@ use culprit_pgwire::{
     scripted_server::{Reply, Server},
 };
 use culprit_pgwire_host::scripted_rows::{Fields, all_differences, one, rows_of};
-use culprit_postgres_host::native::recipes::Route;
+use culprit_postgres_host::native::reads::Read;
+use culprit_postgres_knowledge::reads::PostgresQuestion;
 use culprit_postgres_knowledge::{
     replication_errors::PostgresSubscriptionConflict, source_question::PostgresPrerequisite,
     subscription_writers::StoppedSubscription, transaction_metadata::TransactionMetadataWait,
 };
-use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_postgres_provider::native_test_support::{inspection::held_connector, troubles::troubles};
 use culprit_protocol::{ActivityWaitClass, CollectionBudget, CollectionSubject, connection::ConnectionSpec};
 use culprit_read::scripted_trouble::{Moment, Trouble};
@@ -108,7 +108,7 @@ fn about_the_longest_request(poll: &owned_fixture::Captured) -> CollectionReques
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::focused_blocking(fixtures::focus_from(poll.source(), longest)),
-        budget: Route::Blocking.bounded(&CollectionBudget::default()),
+        budget: Read::Blocking.bounded(&CollectionBudget::default()),
     }
 }
 
@@ -133,7 +133,7 @@ fn about_the_first_wait(poll: &owned_fixture::Captured) -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) },
-        budget: Route::TransactionMetadata.bounded(&CollectionBudget::default()),
+        budget: Read::TransactionMetadata.bounded(&CollectionBudget::default()),
     }
 }
 

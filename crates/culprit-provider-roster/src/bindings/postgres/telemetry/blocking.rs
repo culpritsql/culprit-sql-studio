@@ -24,7 +24,7 @@ pub(crate) fn profile_source(
     request: &CollectionRequest,
     admission: &SourceProfileAdmission,
 ) -> Result<Box<TelemetrySource>> {
-    if Route::Blocking.bounded(&request.budget) != request.budget {
+    if Read::Blocking.bounded(&request.budget) != request.budget {
         return Err(invalid());
     }
     open(driver, request, Some(ReadProfile::bind(request, admission)?))
@@ -37,7 +37,7 @@ fn open(
     request.validate()?;
     request.subject.require_database()?;
     let mut request = request.clone();
-    request.budget = Route::Blocking.bounded(&request.budget);
+    request.budget = Read::Blocking.bounded(&request.budget);
     let (guard, approved) = ReadProfile::into_reader(profile);
     let reader = driver.read_focused(selected(&request)?, request.budget.clone(), guard, approved);
     Ok(Box::new(FrozenSource::bind(Box::new(reader), bind_postgres_blocking, &request)?))

@@ -14,7 +14,7 @@ use culprit_model::{
     time::{SourceContinuity, canonical_time},
 };
 use culprit_portable_roster::engine_ids;
-use culprit_postgres_portable::capture::PostgresQuestion;
+use culprit_postgres_knowledge::reads::PostgresQuestion;
 use culprit_protocol::{
     ActivityCondition, CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticCaptureRef,
     DiagnosticEvidenceRef, OutboxCaptureState, SourcePartition, SourceReadHeader, SourceShutdown,

@@ -5,68 +5,112 @@ pub mod scan;
 use crate::timescale::jobs::evidence::{
     TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE,
 };
-use crate::{
-    secondary_recovery::{self, PostgresRecoveryEndpoint},
-    transaction_metadata::{self, POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresTransactionMetadata},
-};
 use culprit_check_kit::incident_limit::{Extent, FailureWeight};
 use culprit_check_kit::sections::failures::RecordedFailure;
 use culprit_model::MeasurementScope;
-use culprit_protocol::StateSnapshotDescription;
-use culprit_protocol::maintenance_progress::MaintenanceProgressSnapshot;
-use culprit_protocol::secondary_recovery::SecondaryRecoveryPoint;
+use culprit_protocol::{
+    DefinitionFields, StateSnapshotDescription,
+    activity::{ActivityLock, ActivityRequestFocus, RequestPoint},
+    declared_reads::RowsOfReads,
+    maintenance_progress::MaintenanceProgressSnapshot,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
+    backend_activity::HostSession,
     maintenance::FreezeAge,
     maintenance_progress::PostgresMaintenanceProgressObservation,
     native_failures::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot},
+    reads::{InTable, Read, every_read},
     request_work::copy::PostgresCopyWorkObservation,
-    retention::{RetentionCoverage, RetentionObservation, RetentionSnapshot},
+    retention::{RetentionCoverage, RetentionSnapshot},
+    secondary_recovery::{RecoveryConflicts, RecoveryReplay},
     settings::cohort::PostgresSettingsRead,
     source_question::PostgresQuestion,
-    subscription_writers::{SUBSCRIPTION_WRITERS_SOURCE, SubscriptionWriters},
-    timescale::jobs::evidence::{
-        SchedulerRow, TimescaleContinuousAggregate, TimescaleJobRun, TimescaleJobState, TimescaleJobsMetadata,
-        TimescaleJobsSnapshot,
-    },
+    subscription_writers::SubscriptionWriters,
+    timescale::jobs::evidence::{SchedulerRow, TimescaleJobsMetadata, TimescaleJobsSnapshot},
 };
 
-/// Closed catalog of PostgreSQL and TimescaleDB facts across live scans, captures, and warehouse storage.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub enum PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay> {
-    SourceQuestion(PostgresQuestion),
-    ReadableSecondaryRecoveryScope,
-    SettingsRead(Box<PostgresSettingsRead>),
-    MultixactFreezeAge(FreezeAge),
-    TimescaleJobs {
-        snapshot: Box<TimescaleJobsSnapshot<Row>>,
-        read_complete: bool,
-    },
-    LogFailures(Box<PostgresLogFailuresSnapshot>),
-    MaintenanceProgressRead(Box<MaintenanceProgressSnapshot<Focus, Row>>),
-    PostgresTransactionMetadata(Box<PostgresTransactionMetadata<Actor>>),
-    SubscriptionWriters(Box<SubscriptionWriters>),
-    PostgresLog(Box<PostgresLogFailureObservation>),
-    TimescaleJobState(Box<TimescaleJobState>),
-    TimescaleJobRun(Box<TimescaleJobRun>),
-    TimescaleContinuousAggregate(Box<TimescaleContinuousAggregate>),
-    /// Everything that a scan saw holding its cleanup back, and how far each read could see.
-    RetentionRead(Box<RetentionSnapshot>),
-    Retention(Box<RetentionObservation>),
-    RetentionCoverage(RetentionCoverage),
-    ReadableSecondaryRecovery(Box<SecondaryRecoveryPoint<Original, PostgresRecoveryEndpoint<Conflicts, Replay>>>),
-    CurrentRequestWork(Box<PostgresCopyWorkObservation>),
-    MaintenanceProgress(Box<PostgresMaintenanceProgressObservation>),
-    BlockingMaintenanceProgress(Box<PostgresMaintenanceProgressObservation>),
-    TimescaleJobsScope {
-        metadata: Box<TimescaleJobsMetadata>,
-    },
+macro_rules! declare_facts {
+    (
+        lists { $($list:ident = $list_read:ty => $list_fact:ident($list_row:ty);)* }
+        pages { $($page:ident = $page_read:ty $(=> $($page_fact:ident($page_row:ty)),+)?;)* }
+        questions { $($(#[$doc:meta])* $question:ident = $question_read:ty => $question_fact:ident($question_row:ty);)* }
+        own { $($own:ident = $own_read:ty $(=> $($own_fact:ident($own_row:ty)),+)?;)* }
+    ) => {
+        declare_facts! {
+            $($list_fact($list_row) of $list_read,)*
+            $($($($page_fact($page_row) of $page_read,)+)?)*
+            $($question_fact($question_row) of $question_read,)*
+            $($($($own_fact($own_row) of $own_read,)+)?)*
+        }
+    };
+    ($($fact:ident($row:ty) of $read:ty,)*) => {
+        /// Closed catalog of PostgreSQL and TimescaleDB facts across live scans, captures, and warehouse storage.
+        #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+        #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+        #[derive(culprit_model::EngineOwners)]
+        #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+        // `ts-rs` can't look into the types that come from the table.
+        #[ts(bound = "Row: TS, Focus: TS, Actor: TS, Original: TS, Conflicts: TS, Replay: TS")]
+        pub enum PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay> {
+            SourceQuestion(PostgresQuestion),
+            ReadableSecondaryRecoveryScope,
+            SettingsRead(Box<PostgresSettingsRead>),
+            MultixactFreezeAge(FreezeAge),
+            TimescaleJobs {
+                snapshot: Box<TimescaleJobsSnapshot<Row>>,
+                read_complete: bool,
+            },
+            LogFailures(Box<PostgresLogFailuresSnapshot>),
+            MaintenanceProgressRead(Box<MaintenanceProgressSnapshot<Focus, Row>>),
+            PostgresLog(Box<PostgresLogFailureObservation>),
+            /// Everything that a scan saw holding its cleanup back, and how far each read could see.
+            RetentionRead(Box<RetentionSnapshot>),
+            BlockingMaintenanceProgress(Box<PostgresMaintenanceProgressObservation>),
+            TimescaleJobsScope {
+                metadata: Box<TimescaleJobsMetadata>,
+            },
+
+            // The rows of the table's reads.
+            $($fact(Box<$row>),)*
+        }
+
+        impl<Row, Focus, Actor, Original, Conflicts, Replay>
+            PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay>
+        {
+            /// The read of the table whose rows these are. `None` for what a scan makes, what a read was asked and what the
+            /// server's log says.
+            pub(crate) fn read(&self) -> Option<Read> {
+                match self {
+                    $(Self::$fact(_) => Some(<$read as InTable>::READ),)*
+                    _ => None,
+                }
+            }
+        }
+
+        culprit_protocol::rows_of_reads! {
+            impl[
+                Row, Focus, N: HostSession, L: ActivityLock, Conflicts: RecoveryConflicts + 'static,
+                Replay: RecoveryReplay + 'static
+            ]
+            FactOf<Row, Focus, N, L, Conflicts, Replay> { $($fact of $read),* }
+        }
+
+        /// The facts of the table, for a `match` that also names every other fact. So a new one of those doesn't compile
+        /// without a rule.
+        macro_rules! facts_of_reads {
+            () => { $(Self::$fact(_))|* };
+        }
+        pub(crate) use facts_of_reads;
+    };
 }
+every_read! { declare_facts }
+
+/// The facts with the requests of a host in them.
+pub type FactOf<Row, Focus, N, L, Conflicts, Replay> =
+    PostgresFact<Row, Focus, RequestPoint<N, L>, ActivityRequestFocus<RequestPoint<N, L>>, Conflicts, Replay>;
 
 #[derive(Serialize)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
@@ -112,42 +156,6 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
 
     pub fn retention(&self) -> Option<&RetentionSnapshot> {
         if let Self::RetentionRead(read) = self { Some(read) } else { None }
-    }
-
-    pub fn record_definitions<'a>(&'a self, fields: &mut culprit_protocol::DefinitionFields<'a, '_>)
-    where
-        Actor: culprit_protocol::StatementPayload,
-        Original: culprit_protocol::StatementPayload,
-    {
-        use culprit_protocol::DefinitionContentKind::Sql;
-        match self {
-            Self::PostgresTransactionMetadata(value) => {
-                for (index, cache) in value.caches.iter().enumerate() {
-                    fields.add_request(format_args!("caches/{index}/actor"), &cache.actor);
-                }
-            }
-            Self::SubscriptionWriters(value) => value.record_definitions(fields),
-            Self::PostgresLog(value) => fields.add(Sql, "statement", &value.statement),
-            Self::ReadableSecondaryRecovery(value) => fields.add_request("focus/original", &*value.focus),
-            Self::CurrentRequestWork(value) => fields.add(Sql, "statement", &value.statement),
-            // Rows without a statement.
-            Self::Retention(_)
-            | Self::RetentionCoverage(_)
-            | Self::TimescaleJobState(_)
-            | Self::TimescaleJobRun(_)
-            | Self::TimescaleContinuousAggregate(_)
-            | Self::MaintenanceProgress(_)
-            | Self::BlockingMaintenanceProgress(_) => {}
-            // Whole reads belong to a scan. The archive takes their rows one by one.
-            Self::SettingsRead(_)
-            | Self::MultixactFreezeAge(_)
-            | Self::TimescaleJobs { .. }
-            | Self::LogFailures(_)
-            | Self::RetentionRead(_)
-            | Self::MaintenanceProgressRead(_) => {}
-            // What a read was asked.
-            Self::SourceQuestion(_) | Self::ReadableSecondaryRecoveryScope | Self::TimescaleJobsScope { .. } => {}
-        }
     }
 
     pub(crate) fn published_snapshot<'a, D: Serialize>(
@@ -225,76 +233,84 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
     }
 }
 
-impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay>
-where
-    Row: SchedulerRow,
-    Actor: transaction_metadata::TransactionActor,
-    Original: culprit_protocol::secondary_recovery::RecoveryFocus,
-    Conflicts: secondary_recovery::RecoveryConflicts,
-    Replay: secondary_recovery::RecoveryReplay,
+impl<
+    Row,
+    Focus,
+    N: HostSession,
+    L: ActivityLock,
+    Conflicts: RecoveryConflicts + 'static,
+    Replay: RecoveryReplay + 'static,
+> FactOf<Row, Focus, N, L, Conflicts, Replay>
 {
-    pub fn recovery_window(&self) -> Option<culprit_protocol::secondary_recovery::RecoveryWindow<'_, Original>> {
+    pub fn recovery_window(
+        &self,
+    ) -> Option<culprit_protocol::secondary_recovery::RecoveryWindow<'_, ActivityRequestFocus<RequestPoint<N, L>>>>
+    {
+        let Self::ReadableSecondaryRecovery(point) = self else { return None };
+        point.verified_window()
+    }
+
+    pub fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>) {
+        if let Some(row) = self.read_row() {
+            return row.record_texts(fields);
+        }
         match self {
-            Self::ReadableSecondaryRecovery(point) => point.verified_window(),
-            _ => None,
+            facts_of_reads!() => {}
+            Self::PostgresLog(value) => {
+                fields.add(culprit_protocol::DefinitionContentKind::Sql, "statement", &value.statement);
+            }
+            // A row without a statement.
+            Self::BlockingMaintenanceProgress(_) => {}
+            // Whole reads belong to a scan. The archive takes their rows one by one.
+            Self::SettingsRead(_)
+            | Self::MultixactFreezeAge(_)
+            | Self::TimescaleJobs { .. }
+            | Self::LogFailures(_)
+            | Self::RetentionRead(_)
+            | Self::MaintenanceProgressRead(_) => {}
+            // What a read was asked.
+            Self::SourceQuestion(_) | Self::ReadableSecondaryRecoveryScope | Self::TimescaleJobsScope { .. } => {}
         }
     }
 }
 
-impl<Row, Focus, Actor, Original, Conflicts, Replay> culprit_protocol::SamplePayload
-    for PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay>
-where
-    Row: SchedulerRow,
-    Actor: transaction_metadata::TransactionActor,
-    Original: culprit_protocol::secondary_recovery::RecoveryFocus,
-    Conflicts: secondary_recovery::RecoveryConflicts,
-    Replay: secondary_recovery::RecoveryReplay,
+impl<
+    Row,
+    Focus,
+    N: HostSession,
+    L: ActivityLock,
+    Conflicts: RecoveryConflicts + 'static,
+    Replay: RecoveryReplay + 'static,
+> culprit_protocol::SamplePayload for FactOf<Row, Focus, N, L, Conflicts, Replay>
 {
     fn sample_scope(&self) -> MeasurementScope {
-        match self {
-            Self::PostgresLog(_) => MeasurementScope::Server,
-            Self::Retention(holder) => holder.scope,
+        match (self, self.read_row()) {
+            (_, Some(row)) => row.scope(),
+            (Self::PostgresLog(_), None) => MeasurementScope::Server,
             _ => MeasurementScope::Database,
         }
     }
 
     fn valid_sample_from(&self, source: &str) -> bool {
-        match self {
-            Self::PostgresTransactionMetadata(obs) => source == POSTGRES_TRANSACTION_METADATA_SOURCE && obs.is_valid(),
-            Self::SubscriptionWriters(writers) => source == SUBSCRIPTION_WRITERS_SOURCE && writers.is_valid(),
-            Self::PostgresLog(obs) => obs.is_valid(),
-            Self::TimescaleJobState(point) => source == TIMESCALE_JOBS_SOURCE && point.is_valid(),
-            Self::TimescaleJobRun(point) => source == TIMESCALE_JOB_RUNS_SOURCE && point.is_valid(),
-            Self::TimescaleContinuousAggregate(point) => {
-                source == TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE && point.is_valid()
-            }
-            Self::Retention(retainer) => retainer.source == source && retainer.is_valid(),
-            Self::RetentionCoverage(coverage) => source == RetentionCoverage::SOURCE && coverage.is_valid(),
-            Self::ReadableSecondaryRecovery(point) => {
-                source == culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE && point.is_valid()
-            }
-            Self::CurrentRequestWork(point) => point.is_valid(),
-            Self::MaintenanceProgress(point) => point.is_valid(),
-            _ => false,
-        }
+        let is_own = match self {
+            Self::PostgresLog(failure) => return failure.is_valid(),
+            // One read brings these rows from several sources, and each row is of one of them.
+            Self::Retention(holder) => holder.source == source,
+            Self::RetentionCoverage(_) => source == RetentionCoverage::SOURCE,
+            Self::TimescaleJobState(_) => source == TIMESCALE_JOBS_SOURCE,
+            Self::TimescaleJobRun(_) => source == TIMESCALE_JOB_RUNS_SOURCE,
+            Self::TimescaleContinuousAggregate(_) => source == TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
+            Self::MaintenanceProgress(point) => point.work.matches_source(source),
+            _ => true,
+        };
+        is_own && self.is_read_from(source)
     }
 
     fn matches_sample_key(&self, key: &str) -> bool {
-        let expected = match self {
-            Self::PostgresTransactionMetadata(obs) => obs.key(),
-            Self::SubscriptionWriters(writers) => writers.key(),
-            Self::PostgresLog(obs) => obs.key(),
-            Self::TimescaleJobState(point) => point.key(),
-            Self::TimescaleJobRun(point) => point.key(),
-            Self::TimescaleContinuousAggregate(point) => point.key(),
-            Self::Retention(retainer) => retainer.key(),
-            Self::RetentionCoverage(coverage) => coverage.key(),
-            Self::ReadableSecondaryRecovery(point) => point.key(),
-            Self::CurrentRequestWork(point) => point.key(),
-            Self::MaintenanceProgress(point) => point.key(),
-            _ => return false,
-        };
-        expected.is_ok_and(|expected| expected == key)
+        match self {
+            Self::PostgresLog(failure) => failure.key().is_ok_and(|own| own == key),
+            _ => self.is_read_as(key),
+        }
     }
 
     fn is_named_by_its_read(&self) -> bool {
@@ -312,6 +328,39 @@ mod tests {
     use family_knowledge::maintenance_command::MaintenanceCommand;
 
     type TestFact = PostgresFact<(), (), (), (), (), ()>;
+
+    /// One read brings rows of several sources. Under the name of another one a row would count in the wrong list.
+    #[tokio::test]
+    async fn a_row_of_a_read_with_several_sources_belongs_to_one_of_them() {
+        use crate::timescale::jobs::{acquisition::JobValue, test_support};
+        use crate::transaction_metadata::test_support::request::Fact;
+        use culprit_protocol::SamplePayload;
+        let mut jobs = test_support::captured().await;
+        test_support::add_aggregate(&mut jobs);
+        let slot = crate::own_cleanup::tests::slot("orders", "42");
+        let coverage = crate::retention::read::coverage(false);
+        let mut rows = vec![
+            (slot.source.clone(), Fact::Retention(Box::new(slot))),
+            (RetentionCoverage::SOURCE.to_owned(), Fact::RetentionCoverage(Box::new(coverage))),
+        ];
+        rows.extend(jobs.observations.into_iter().map(|row| {
+            let (source, row) = match row.into_parts().1 {
+                JobValue::State(row) => (TIMESCALE_JOBS_SOURCE, Fact::TimescaleJobState(row)),
+                JobValue::Run(row) => (TIMESCALE_JOB_RUNS_SOURCE, Fact::TimescaleJobRun(row)),
+                JobValue::Aggregate(row) => {
+                    (TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, Fact::TimescaleContinuousAggregate(row))
+                }
+            };
+            (source.to_owned(), row)
+        }));
+        let sources: std::collections::BTreeSet<_> = rows.iter().map(|(source, _)| source).collect();
+        assert_eq!(sources.len(), 5, "{sources:?}");
+        for (own, row) in &rows {
+            for source in &sources {
+                assert_eq!(row.valid_sample_from(source), *source == own, "a row of {own} as one of {source}");
+            }
+        }
+    }
 
     fn maintenance_observation(
         command: MaintenanceCommand,

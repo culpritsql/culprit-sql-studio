@@ -61,7 +61,7 @@ fn frame(holders: Vec<RetentionObservation>, primary: bool) -> (CollectionDescri
         RetentionCoverage::SOURCE,
         coverage.key().unwrap(),
         culprit_core::facts::EngineFact::Postgres(culprit_postgres_knowledge::facts::PostgresFact::RetentionCoverage(
-            coverage,
+            Box::new(coverage),
         )),
     ))];
     let mut sources = vec![StateSourceCoverage::collected(RetentionCoverage::SOURCE.into(), 1)];

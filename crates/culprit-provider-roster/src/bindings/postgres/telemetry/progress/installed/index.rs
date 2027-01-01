@@ -85,7 +85,7 @@ async fn wait_explanation_uses_the_unchanged_generation_guarded_read_and_no_extr
         9,
         "42",
         Some(&original_focus()),
-        &Route::MaintenanceProgress.bounded(&CollectionBudget::default()),
+        &Read::MaintenanceProgress.bounded(&CollectionBudget::default()),
     )
     .await
     .unwrap();

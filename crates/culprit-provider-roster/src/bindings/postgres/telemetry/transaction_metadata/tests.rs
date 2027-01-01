@@ -12,13 +12,13 @@ use culprit_model::{
 };
 use culprit_pgwire_host::QueryRead;
 use culprit_portable_roster::engine_ids;
+use culprit_postgres_knowledge::reads::PostgresDataset;
+use culprit_postgres_knowledge::reads::PostgresQuestion;
 use culprit_postgres_knowledge::{
     retention::RetentionCoverage,
     source_question::PostgresPrerequisite,
     transaction_metadata::{TransactionMetadataWait, continuation::TransactionMetadataContinuation},
 };
-use culprit_postgres_portable::capture::PostgresDataset;
-use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_postgres_provider::native_test_support::cache_rows::cache_row_at;
 use culprit_postgres_provider::native_test_support::inspection::{
     self as native_activity, Context, transaction::observe_point,
@@ -165,7 +165,7 @@ async fn request() -> CollectionRequest {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) },
-        budget: Route::TransactionMetadata.bounded(&CollectionBudget::default()),
+        budget: Read::TransactionMetadata.bounded(&CollectionBudget::default()),
     };
     request.validate().unwrap();
     request
@@ -329,13 +329,13 @@ fn source_budget_intersects_every_existing_caller_ceiling_without_baseline_or_co
         total_timeout_ms: 200,
         ..Default::default()
     };
-    let bounded = Route::TransactionMetadata.bounded(&requested);
+    let bounded = Read::TransactionMetadata.bounded(&requested);
     assert_eq!(bounded.max_queries, 3);
     assert_eq!(bounded.max_snapshot_rows, 1);
     assert_eq!(bounded.page_rows, 1);
     assert_eq!(bounded.statement_timeout_ms, 20);
     assert_eq!(bounded.total_timeout_ms, 200);
-    let upper = Route::TransactionMetadata.bounded(&CollectionBudget::upper_limits());
+    let upper = Read::TransactionMetadata.bounded(&CollectionBudget::upper_limits());
     assert_eq!(upper.max_queries, 12);
     assert_eq!(upper.max_snapshot_rows, 32);
     assert_eq!(upper.statement_timeout_ms, 1000);
@@ -460,7 +460,7 @@ async fn continuation_request() -> CollectionRequest {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) },
-        budget: Route::TransactionMetadata.bounded(&CollectionBudget::default()),
+        budget: Read::TransactionMetadata.bounded(&CollectionBudget::default()),
     };
     request.validate().unwrap();
     request

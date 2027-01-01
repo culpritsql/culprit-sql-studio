@@ -15,12 +15,12 @@ use culprit_model::{
     t,
 };
 use culprit_postgres_knowledge::diagnostic_signal::PostgresDiagnosticSignal;
+use culprit_postgres_knowledge::reads::PostgresQuestion;
 use culprit_postgres_knowledge::source_question::PostgresAnswer;
 use culprit_postgres_knowledge::{
     retention::{CleanupHorizon, RetentionHorizon, RetentionObservation, RetentionTransactionContext},
     transaction_metadata::{PostgresTransactionMetadata, TransactionMetadataWait, report},
 };
-use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::{ActivityBlockingStatus, DiagnosticLifecycle, collector_fleet::ActivityPolicy};
 async fn scenario(case: Case, sequence: u64) -> (EvidenceCapture, EvidenceCapture, DiagnosticEpisode) {
     let (basis, result, episode, _) = scenario_with_slru(case, sequence, None).await;

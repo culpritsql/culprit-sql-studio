@@ -20,10 +20,10 @@ mod jobs;
 mod memory;
 use culprit_postgres_knowledge::plan_capture as native_plan;
 use culprit_postgres_knowledge::probe;
+pub use culprit_postgres_knowledge::reads;
 #[cfg(any(test, feature = "native-test-support"))]
 use culprit_postgres_knowledge::reads::catalog;
 use culprit_postgres_knowledge::reads::pressure;
-pub use culprit_postgres_knowledge::reads::recipes;
 use culprit_postgres_knowledge::reads::{native, recorded};
 pub use native_plan::PostgresPlan;
 mod progress;

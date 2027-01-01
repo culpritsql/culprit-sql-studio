@@ -269,7 +269,7 @@ fn postgres_question_tags_round_trip_and_claim_their_native_owner() {
                 "kind": "source-question", "data": "transaction-metadata"
             }}),
             crate::telemetry::SourceReadQuestion::Postgres(
-                culprit_postgres_portable::capture::PostgresQuestion::TransactionMetadata,
+                culprit_postgres_knowledge::reads::PostgresQuestion::TransactionMetadata,
             ),
         ),
         (

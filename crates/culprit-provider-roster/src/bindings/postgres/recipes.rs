@@ -6,63 +6,50 @@ use super::telemetry::{
     subscription_writers, transaction_metadata,
 };
 use crate::SourceProfileAdmission;
-use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::*;
 use culprit_model::error::{Error, ErrorCode, Result};
 use culprit_model::identity::SharedResourceIdentity;
 use culprit_portable_roster::engine_ids;
 use culprit_postgres_host::native::{
     PostgresProvider,
-    capture::PageRead as Recipe,
-    recipes::{REGISTRATIONS, Registration, Route},
+    reads::{Fills, PageRead, Read},
 };
-use culprit_postgres_portable::capture::PostgresDataset;
 use culprit_protocol::{CollectionSubject, RecipePurpose};
 
-fn collection(route: Route) -> TelemetryCollection {
-    match route {
-        Route::Jobs => TelemetryCollection::Snapshot(SnapshotDataset::Jobs),
-        Route::Activity | Route::Blocking => TelemetryCollection::Activity,
-        Route::MaintenanceProgress => TelemetryCollection::Snapshot(SnapshotDataset::MaintenanceProgress),
-        Route::CurrentRequestWork => TelemetryCollection::Snapshot(SnapshotDataset::CurrentRequestWork),
-        Route::TransactionMetadata => TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Postgres(
-            PostgresDataset::TransactionMetadata,
-        ))),
-        Route::SubscriptionWriters => TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Postgres(
-            PostgresDataset::SubscriptionWriters,
-        ))),
-        Route::ReadableSecondaryRecovery => TelemetryCollection::Snapshot(SnapshotDataset::ReadableSecondaryRecovery),
-        Route::Snapshot(recipe) => TelemetryCollection::Snapshot(recipe.dataset()),
+fn collection(read: Read) -> TelemetryCollection {
+    match read.fills() {
+        Fills::Activity => TelemetryCollection::Activity,
+        Fills::Dataset(dataset) => TelemetryCollection::Snapshot(dataset.map_native(NativeDataset::Postgres)),
     }
 }
-fn selector(route: Route) -> RecipeSelector {
-    match route {
-        Route::MaintenanceProgress => RecipeSelector::Focused(FocusedRecipeKind::MaintenanceProgress),
-        Route::CurrentRequestWork => RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
-        Route::Blocking => RecipeSelector::Focused(FocusedRecipeKind::Blocking),
-        _ => RecipeSelector::Collection(collection(route)),
+pub(super) fn selector(read: Read) -> RecipeSelector {
+    match read {
+        Read::MaintenanceProgress => RecipeSelector::Focused(FocusedRecipeKind::MaintenanceProgress),
+        Read::CurrentRequestWork => RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
+        Read::Blocking => RecipeSelector::Focused(FocusedRecipeKind::Blocking),
+        _ => RecipeSelector::Collection(collection(read)),
     }
 }
 fn open_profile(
-    route: Route,
+    read: Read,
     driver: &PostgresProvider,
     request: &CollectionRequest,
     profile: &SourceProfileAdmission,
 ) -> Result<Box<TelemetrySource>> {
-    match route {
-        Route::Activity => activity::profile_source(driver, request, profile),
-        Route::Jobs | Route::Snapshot(_) => {
-            if route.bounded(&request.budget) != request.budget {
+    match read {
+        Read::Activity => activity::profile_source(driver, request, profile),
+        Read::Jobs | Read::Page(_) => {
+            if read.bounded(&request.budget) != request.budget {
                 return Err(invalid());
             }
             let guard = Some(ReadProfile::bind(request, profile)?);
-            match route {
-                Route::Snapshot(recipe) => {
+            match read {
+                Read::Page(page) => {
                     // Only this one is about the whole server.
-                    if recipe != Recipe::InstanceOperational {
+                    if page != PageRead::InstanceOperational {
                         request.subject.require_database()?;
                     }
-                    snapshot_source_with_profile(driver, request, recipe, guard)
+                    snapshot_source_with_profile(driver, request, page, guard)
                 }
                 _ => job_source(driver, request, guard),
             }
@@ -70,66 +57,68 @@ fn open_profile(
         _ => Err(unsupported()),
     }
 }
-fn open_route(route: Route, driver: &PostgresProvider, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
-    match route {
-        Route::Jobs => job_source(driver, request, None),
-        Route::Activity => activity::source(driver, request),
-        Route::TransactionMetadata => transaction_metadata::source(driver, request),
-        Route::SubscriptionWriters => subscription_writers::source(driver, request),
-        Route::ReadableSecondaryRecovery => readable_secondary_recovery::source(driver, request),
-        Route::Blocking => blocking::source(driver, request),
-        Route::MaintenanceProgress | Route::CurrentRequestWork => progress::source(driver, request),
-        Route::Snapshot(recipe) => snapshot_source(driver, request, recipe),
+fn open_read(read: Read, driver: &PostgresProvider, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
+    match read {
+        Read::Jobs => job_source(driver, request, None),
+        Read::Activity => activity::source(driver, request),
+        Read::TransactionMetadata => transaction_metadata::source(driver, request),
+        Read::SubscriptionWriters => subscription_writers::source(driver, request),
+        Read::ReadableSecondaryRecovery => readable_secondary_recovery::source(driver, request),
+        Read::Blocking => blocking::source(driver, request),
+        Read::MaintenanceProgress | Read::CurrentRequestWork => progress::source(driver, request),
+        Read::Page(page) => snapshot_source(driver, request, page),
     }
 }
 
 pub(super) fn snapshot_source(
     driver: &PostgresProvider,
     request: &CollectionRequest,
-    recipe: Recipe,
+    page: PageRead,
 ) -> Result<Box<TelemetrySource>> {
-    snapshot_source_with_profile(driver, request, recipe, None)
+    snapshot_source_with_profile(driver, request, page, None)
 }
 pub(super) fn snapshot_source_with_profile(
     driver: &PostgresProvider,
     request: &CollectionRequest,
-    recipe: Recipe,
+    page: PageRead,
     profile: Option<ReadProfile>,
 ) -> Result<Box<TelemetrySource>> {
     let (guard, approved) = ReadProfile::into_reader(profile);
-    let reader = driver.read_pages(recipe, request.subject.clone(), request.budget.clone(), guard, approved?);
+    let reader = driver.read_pages(page, request.subject.clone(), request.budget.clone(), guard, approved?);
     Ok(Box::new(bound_source(reader, request)?))
 }
 
-fn bind_descriptor(registration: &Registration) -> RecipeDescriptor {
-    let selector = selector(registration.route);
+fn bind_descriptor(read: Read) -> RecipeDescriptor {
+    let declared = read.declared();
     RecipeDescriptor {
-        id: registration.id.into(),
-        version: registration.version,
+        id: declared.id.into(),
+        version: declared.version,
         late_by_seconds: 0,
-        purpose: registration.purpose,
-        selector: selector.clone(),
-        subjects: vec![registration.subject],
-        budget: registration.limit.clone(),
-        admission: RecipeAdmission::builtin(builtin_safety::policy(registration, selector)),
+        purpose: declared.purpose,
+        selector: selector(read),
+        subjects: declared.subjects.to_vec(),
+        budget: declared.limit.clone(),
+        admission: RecipeAdmission::builtin(builtin_safety::policy(read, selector(read))),
         keeps_seconds: None,
         uses: None,
     }
 }
-fn accepts(registration: &Registration, request: &CollectionRequest) -> bool {
-    selector(registration.route).matches(request) && registration.subject.accepts(&request.subject)
+fn is_about(read: Read, subject: &CollectionSubject) -> bool {
+    read.declared().subjects.iter().any(|known| known.accepts(subject))
 }
-fn bounded_request(registration: &Registration, request: &CollectionRequest) -> CollectionRequest {
-    let mut request = request.clone();
-    request.budget = registration.route.bounded(&request.budget);
-    request
+fn accepts(read: Read, request: &CollectionRequest) -> bool {
+    selector(read).matches(request) && is_about(read, &request.subject)
+}
+fn bounded_request(read: Read, request: &CollectionRequest) -> CollectionRequest {
+    request.within(&read.declared().limit)
 }
 
-fn guarded_baseline(registration: &Registration) -> bool {
-    registration.purpose.serves(RecipePurpose::Baseline) && registration.is_guarded()
+fn guarded_baseline(request: &CollectionRequest) -> Option<Read> {
+    let is_one = |read: &Read| read.declared().purpose.serves(RecipePurpose::Baseline) && read.declared().is_guarded();
+    Read::ALL.iter().copied().find(|read| is_one(read) && accepts(*read, request))
 }
 pub(crate) fn is_guarded_baseline(request: &CollectionRequest) -> bool {
-    REGISTRATIONS.iter().any(|registration| guarded_baseline(registration) && accepts(registration, request))
+    guarded_baseline(request).is_some()
 }
 pub(crate) fn profile_source(
     driver: &PostgresProvider,
@@ -137,15 +126,11 @@ pub(crate) fn profile_source(
     profile: &SourceProfileAdmission,
 ) -> Result<Box<TelemetrySource>> {
     request.validate()?;
-    let registration = REGISTRATIONS
-        .iter()
-        .find(|registration| guarded_baseline(registration) && accepts(registration, request))
-        .ok_or_else(unsupported)?;
-    open_profile(registration.route, driver, request, profile)
+    open_profile(guarded_baseline(request).ok_or_else(unsupported)?, driver, request, profile)
 }
 
 pub(crate) fn declarations() -> Vec<RecipeDescriptor> {
-    REGISTRATIONS.iter().map(bind_descriptor).collect()
+    Read::ALL.iter().copied().map(bind_descriptor).collect()
 }
 
 pub(super) fn collections_for(resource: &SharedResourceIdentity) -> Vec<TelemetryCollection> {
@@ -153,11 +138,7 @@ pub(super) fn collections_for(resource: &SharedResourceIdentity) -> Vec<Telemetr
         return Vec::new();
     }
     let subject = CollectionSubject::Shared { resource: resource.clone() };
-    REGISTRATIONS
-        .iter()
-        .filter(|registration| registration.subject.accepts(&subject))
-        .map(|registration| collection(registration.route))
-        .collect()
+    Read::ALL.iter().copied().filter(|read| is_about(*read, &subject)).map(collection).collect()
 }
 
 pub(crate) fn open(driver: &PostgresProvider, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
@@ -165,11 +146,10 @@ pub(crate) fn open(driver: &PostgresProvider, request: &CollectionRequest) -> Re
     if matches!(&request.subject, CollectionSubject::Shared { resource } if resource.engine != engine_ids::POSTGRES) {
         return Err(unsupported());
     }
-    let registration =
-        REGISTRATIONS.iter().find(|registration| accepts(registration, request)).ok_or_else(unsupported)?;
-    let bounded = bounded_request(registration, request);
+    let read = Read::ALL.iter().copied().find(|read| accepts(*read, request)).ok_or_else(unsupported)?;
+    let bounded = bounded_request(read, request);
     bounded.budget.validate()?;
-    open_route(registration.route, driver, &bounded)
+    open_read(read, driver, &bounded)
 }
 
 fn unsupported() -> Error {
@@ -177,4 +157,4 @@ fn unsupported() -> Error {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

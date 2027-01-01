@@ -29,7 +29,7 @@ from read_cost import Planted
 
 IMAGE = "postgres:18.6"
 PACKAGE = "culprit-postgres-knowledge"
-RECORDS = read_cost.ROOT / "crates/engines/postgres/knowledge/src/reads/recipes/measured_cost"
+RECORDS = read_cost.ROOT / "crates/engines/postgres/knowledge/src/reads/measured_cost"
 READER, DATABASE = "culprit_reader", "measured"
 LOG = "/tmp/measured-log"
 # A plan can be longer than the longest field that Python expects.

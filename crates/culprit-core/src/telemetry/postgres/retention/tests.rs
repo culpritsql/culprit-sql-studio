@@ -163,7 +163,7 @@ fn empty_sources_preserve_database_qualification_without_claiming_shared_catalog
         RetentionCoverage::SOURCE,
         empty.coverage.key().unwrap(),
         crate::facts::EngineFact::Postgres(culprit_postgres_knowledge::facts::PostgresFact::RetentionCoverage(
-            empty.coverage.clone(),
+            Box::new(empty.coverage.clone()),
         )),
     );
     assert!(metadata.is_valid());
@@ -174,7 +174,7 @@ fn empty_sources_preserve_database_qualification_without_claiming_shared_catalog
     else {
         panic!()
     };
-    assert_eq!(coverage, empty.coverage);
+    assert_eq!(*coverage, empty.coverage);
     empty.coverage.qualified_horizons.clear();
     assert!(!empty.is_horizon_complete(CleanupHorizon::Data));
     assert!(!empty.is_horizon_complete(CleanupHorizon::Catalog));

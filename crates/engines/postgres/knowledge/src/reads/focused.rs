@@ -3,13 +3,13 @@ use super::native::{
     activity::blocking::capture as blocking, readable_secondary_recovery::acquire as recovery, subscription_writers,
     transaction_metadata as transaction,
 };
-use super::recipes::Releases;
 use crate::{
     backend_activity::BlockingRead,
     secondary_recovery::RecoveryRead,
     subscription_writers::{StoppedSubscription, SubscriptionWritersRead},
     transaction_metadata::TransactionRead,
 };
+use culprit_model::releases::Releases;
 use culprit_model::{ActivityKey, GrammarProfile, NativeIdentity, Result};
 use culprit_protocol::{
     CollectionBudget, LocalResourceReadScope, NativeReadContext,

@@ -13,7 +13,7 @@ pub(crate) fn profile_source(
     request: &CollectionRequest,
     admission: &SourceProfileAdmission,
 ) -> Result<Box<TelemetrySource>> {
-    if Route::SubscriptionWriters.bounded(&request.budget) != request.budget {
+    if Read::SubscriptionWriters.bounded(&request.budget) != request.budget {
         return Err(invalid());
     }
     open(driver, request, Some(ReadProfile::bind(request, admission)?))
@@ -26,7 +26,7 @@ fn open(
 ) -> Result<Box<TelemetrySource>> {
     let asked = selected(request)?;
     let mut request = request.clone();
-    request.budget = Route::SubscriptionWriters.bounded(&request.budget);
+    request.budget = Read::SubscriptionWriters.bounded(&request.budget);
     let (guard, approved) = ReadProfile::into_reader(profile);
     let reader = driver.read_focused(asked, request.budget.clone(), guard.clone(), approved);
     let frozen = FrozenSource::bind(Box::new(reader), bind_postgres_subscription_writers, &request)?;

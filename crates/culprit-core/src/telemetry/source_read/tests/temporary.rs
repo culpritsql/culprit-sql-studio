@@ -313,7 +313,7 @@ fn local_scope_uses_original_native_generation_without_inventing_global_history_
 #[test]
 fn local_receipts_cannot_answer_a_question_owned_by_another_engine() {
     use culprit_mysql_knowledge::source_question::MysqlQuestion;
-    use culprit_postgres_portable::capture::PostgresQuestion;
+    use culprit_postgres_knowledge::reads::PostgresQuestion;
 
     let original = fixture(true);
     let context = original.source.snapshot_read_context().unwrap();

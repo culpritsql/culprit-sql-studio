@@ -11,11 +11,11 @@ use crate::telemetry::SourceReadAnswer;
 use crate::telemetry::transaction_metadata::tests::{cache, slru};
 use culprit_model::identity::BlockingRequestState;
 use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_postgres_knowledge::reads::PostgresQuestion;
 use culprit_postgres_knowledge::source_question::{PostgresAnswer, PostgresPrerequisite};
 use culprit_postgres_knowledge::transaction_metadata::{
     MAX_TRANSACTION_METADATA_OBSERVATIONS, TransactionMetadataAnswer, TransactionMetadataWait,
 };
-use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::source_read::ReadQuestion;
 mod continuation;
 mod fixture;

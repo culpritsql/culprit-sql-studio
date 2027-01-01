@@ -152,6 +152,3 @@ mod tests {
         assert_eq!(PROFILE.connection_option("culpritaggregatefreshness"), Some(TIMESCALE_FRESHNESS_OPTION));
     }
 }
-
-#[cfg(not(target_arch = "wasm32"))]
-pub mod capture;

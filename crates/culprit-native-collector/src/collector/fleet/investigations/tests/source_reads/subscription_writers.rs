@@ -8,13 +8,13 @@ use culprit_model::{
     plan::{ActivityClient, digest},
 };
 use culprit_portable_roster::engine_ids::POSTGRES;
+use culprit_postgres_knowledge::reads::{PostgresDataset, PostgresQuestion};
 use culprit_postgres_knowledge::{
     facts::PostgresFact,
     replication_errors::{PostgresReplicationError, PostgresSubscriptionConflict},
     source_question::PostgresAnswer,
     subscription_writers::{SUBSCRIPTION_WRITERS_SOURCE, SharedTables, SubscriptionWriters, WritingSession},
 };
-use culprit_postgres_portable::capture::{PostgresDataset, PostgresQuestion};
 
 const QUESTION: SourceReadQuestion = SourceReadQuestion::Postgres(PostgresQuestion::SubscriptionWriters);
 const ASKED: [&str; 2] = ["2020-01-01T12:05:02Z", "2020-01-01T12:05:03Z"];

@@ -35,7 +35,7 @@ use culprit_native_collector::collector::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
     capture::SourceFactory,
 };
-use culprit_postgres_portable::capture::PostgresQuestion;
+use culprit_postgres_knowledge::reads::PostgresQuestion;
 use culprit_postgres_provider::native_test_support::{
     self as owned, MULTIXACT_ROWS, TXMETA_OVERFLOW_APP, TXMETA_RETAINER_APP, TransactionMetadataInterventionFixture,
 };

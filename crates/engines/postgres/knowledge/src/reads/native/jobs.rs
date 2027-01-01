@@ -2,8 +2,9 @@
 #[cfg(test)]
 use super::Row;
 use super::{QueryRead, invalid, local_context, metadata};
-use crate::family::session::refused_only_this_statement;
-use crate::reads::recipes::{Releases, TELEMETRY, check_release};
+use crate::family::{declared::Recipe, session::refused_only_this_statement};
+use crate::own_scans::DatabaseAnalysis;
+use crate::reads::declaration::{DeclaredRecipe, Fills, OwnRead, TELEMETRY, check_release};
 #[cfg(test)]
 use crate::timescale::jobs::evidence::{
     SchedulerRow, TimescaleJobPoint, TimescaleJobProcedure, TimescaleJobProcedureOrigin, TimescaleJobState,
@@ -19,13 +20,23 @@ use crate::timescale::jobs::{
         TimescaleJobViewState, TimescaleMaterializationObjective,
     },
 };
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::{family::scripted::Answers, fixtures::job_rows};
 use culprit_model::{
     Error, Result, StateSourceCoverage,
     coverage::{HiddenRows, SourcePart},
+    derived_diagnosis::EvidenceUse,
     error::{DeclaredRight, Held},
+    releases::Releases,
 };
 use culprit_protocol::{
-    CollectionBudget, CollectionStop, NativeRow, activity::MissingReason, list_parts::places_of_each, slow_source,
+    CollectionBudget, CollectionStop, DatasetFields, NativeRow, RecipePurpose,
+    activity::MissingReason,
+    declared_reads::{Approval, OnStandby, ReadId, Repeats},
+    list_parts::places_of_each,
+    recipes::RecipeSubject,
+    saved_scan::ScanUse,
+    slow_source,
     text_query::ReadBinding,
 };
 use std::time::Duration;
@@ -37,11 +48,10 @@ use crate::timescale::jobs::evidence::decode;
 mod discovery;
 mod sql;
 use discovery::Discovery;
-pub(in crate::reads) use sql::statements;
 
 // Ten native statements suffice normally. Reserve the eleventh for public configuration if
 // privileges on the optional materialization tables change after discovery.
-pub(in crate::reads) const LIMIT: CollectionBudget = CollectionBudget {
+const LIMIT: CollectionBudget = CollectionBudget {
     max_snapshot_rows: MAX_TIMESCALE_JOB_OBSERVATIONS as u32,
     page_rows: 64,
     page_bytes: 512 * 1024,
@@ -52,9 +62,45 @@ pub(in crate::reads) const LIMIT: CollectionBudget = CollectionBudget {
 };
 
 /// Every login has it until somebody takes it away.
-pub(in crate::reads) const RIGHTS: &[DeclaredRight] = &[DeclaredRight::everywhere(
+pub(crate) const RIGHTS: &[DeclaredRight] = &[DeclaredRight::everywhere(
     "SELECT ON timescaledb_information.jobs + job_stats + job_history + job_errors + continuous_aggregates",
 )];
+
+/// The jobs of TimescaleDB, their runs and the continuous aggregates that they refresh.
+pub struct TimescaleJobs;
+
+impl DeclaredRecipe for TimescaleJobs {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("postgres.timescale-jobs"),
+        version: 6,
+        purpose: RecipePurpose::Baseline,
+        subjects: &[RecipeSubject::Database],
+        // The standard period of five minutes finds a failed job soon, and the most that the read took is 0.3% of one core
+        // then.
+        repeats: Repeats::AsForEveryEngine,
+        approval: Approval::Measured(Releases::Every),
+        on_standby: OnStandby::Answers,
+        sources: &[TIMESCALE_JOBS_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE],
+        limit: LIMIT,
+        rights: RIGHTS,
+    };
+    const READ_BY: ScanUse<DatabaseAnalysis> = ScanUse::EvidenceOnly(EvidenceUse::Report);
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recorded(_: u32, _: bool) -> Answers {
+        job_rows::recorded()
+    }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "procedure": { "name": "refresh_owned" } })
+    }
+}
+
+impl OwnRead for TimescaleJobs {
+    const FILLS: Fills = Fills::Dataset(DatasetFields::Jobs);
+    fn statements(_: &CollectionBudget, version: &u32) -> Result<Vec<String>> {
+        sql::statements(*version)
+    }
+}
 
 pub async fn capture_with_objectives<R: QueryRead>(
     reader: &mut R,

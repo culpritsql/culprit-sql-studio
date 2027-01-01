@@ -99,9 +99,6 @@ NATIVE_PLAN = {
         QueryTermination TerminationHistory TerminationReason
     """.split()),
     "clickhouse": frozenset({"ClickHouseOperatorShape.ts", "ClickHousePlanFacts.ts"}),
-    "postgres": frozenset(name + ".ts" for name in """
-        PostgresDataset PostgresQuestion
-    """.split()),
 }
 MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     AnsweredStatementKind
@@ -378,9 +375,8 @@ WRITERS = {
     "mysql": ("culprit-mysql-portable", ("export_bindings_",)),
     "yugabyte": ("culprit-yugabyte-portable", ("export_bindings_",)),
     "clickhouse": ("culprit-clickhouse-portable", ("export_bindings_",)),
-    "postgres": ("culprit-postgres-portable", ("export_bindings_",)),
     "postgres-family-knowledge": ("culprit-postgres-family-knowledge", ("bindings::export_engine_declarations",)),
-    "postgres-knowledge": ("culprit-postgres-knowledge", ("bindings::export_engine_declarations",)),
+    "postgres-knowledge": ("culprit-postgres-knowledge", ("bindings::export_engine_declarations", "reads::tests::")),
     "yugabyte-knowledge": ("culprit-yugabyte-knowledge", ("bindings::export_engine_declarations",)),
     "clickhouse-knowledge": ("culprit-clickhouse-knowledge", ("bindings::export_engine_declarations",)),
     "mssql-knowledge": ("culprit-mssql", ("bindings::export_engine_declarations", "reads::tests::texts::")),
@@ -425,26 +421,19 @@ def binding_owners():
             BackendSample LogFailure MaintenanceCommand
         """.split()),
         "postgres-knowledge": frozenset(name + ".ts" for name in """
-            HypertableChunk HypertableStorage PostgresCleanupPin PostgresFact
-            PostgresErrorInterval PostgresErrorReading
-            PostgresRecoveryEndpoint PostgresRecoveryProcess
-            PostgresRecoveryRelationEdge PostgresRelationLockMode PostgresRelationLockTag PostgresLockPoint PostgresLockBlocker
+            HypertableChunk HypertableStorage PostgresCleanupPin PostgresFact PostgresDataset PostgresQuestion
+            PostgresErrorInterval PostgresErrorReading PostgresLockPoint PostgresLockBlocker
             PostgresSettingsAcquisition PostgresSettingsAcquisitionGap PostgresSettingsAdviceLimit
             PostgresSettingsContext PostgresSettingsFormat PostgresSettingsRead
-            PostgresSubtransactionCache PostgresTransactionMetadata
             TimescaleHistoryIdentity TimescaleErrorIdentity TimescaleExecutionDiagnostics TimescaleRefreshJob TimescaleRunIdentity TimescaleRunDiagnostics
             TransactionMetadataAnswer TransactionMetadataReport
-            PostgresSlotLoss PostgresDiagnosticIncident PostgresIncidentFamily PostgresOriginalCondition PostgresDiagnosticSignal TransactionMetadataWait PostgresSlruChange PostgresSlruChangeGap PostgresSlruCounterChange PostgresSlruCounters PostgresSlruKind
+            PostgresSlotLoss PostgresDiagnosticIncident PostgresIncidentFamily PostgresOriginalCondition PostgresDiagnosticSignal TransactionMetadataWait PostgresSlruChange PostgresSlruChangeGap PostgresSlruCounterChange
             PostgresPrerequisite PostgresAnswer TransactionMetadataContinuation
-            StoppedSubscription SharedTables WritingSession OtherSubscription SubscriptionWriters SubscriptionWritersAnswer
-            FreezeAge PostgresAnalyzeProgress PostgresClusterProgress PostgresCopyCommand
-            PostgresCopyIo PostgresCopyProgress PostgresIndexBuildProgress PostgresIndexBuildWait
-            PostgresIndexWaitPhase PostgresLogDeadlock PostgresLogDeadlockProcess
-            PostgresLogDeadlockResource
-            PostgresReplicationGauge PostgresMaintenanceProgressObservation PostgresMaintenanceWork PostgresRecoveryConflictKind PostgresReplicationError PostgresSubscriptionConflict
-            PostgresVacuumProgress RecoveryConflictChange RecoveryConflictDeltaGap RetentionCoverage
-            RetentionHorizon RetentionObservation RetentionQueryContext RetentionQueryRelationship
-            RetentionSnapshot RetentionSourceCoverage RetentionTransactionContext
+            SubscriptionWritersAnswer
+            FreezeAge PostgresIndexBuildWait PostgresIndexWaitPhase
+            PostgresLogDeadlock PostgresLogDeadlockProcess PostgresLogDeadlockResource
+            PostgresReplicationGauge PostgresRecoveryConflictKind PostgresReplicationError
+            RecoveryConflictChange RecoveryConflictDeltaGap
         """.split()),
         "yugabyte-knowledge": frozenset(name + ".ts" for name in """
             DocdbIndex DocdbTable DocdbStatementMetrics StatementRetryCounts YsqlIndexBuildProgress YsqlMaintenanceProgressObservation

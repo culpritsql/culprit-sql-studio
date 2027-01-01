@@ -2,9 +2,10 @@
 use crate::{
     diagnostic_incident::PostgresDiagnosticIncident,
     diagnostic_signal::PostgresDiagnosticSignal,
-    reads::recipes::{REGISTRATIONS, RELEASES, Registration, version_of},
+    family::declared::{count_unasked, unasked},
+    reads::{PRODUCT, READS},
 };
-use culprit_protocol::recipes::{Asks, CaseReads, First, Opener, Questions, SentByRead, SharedTrigger};
+use culprit_protocol::recipes::{Asks, CaseReads, First, Opener, Questions, SharedTrigger};
 
 pub(crate) const OPERATIONAL: &[Opener] =
     &[Opener::Read("postgres.operational", First::Sorted("CASE WHEN native_source='pg_stat_subscription_stats' THEN"))];
@@ -46,34 +47,6 @@ pub const QUESTIONS: Questions = Questions {
         },
     },
     own: &[PostgresDiagnosticSignal::CASES, PostgresDiagnosticIncident::CASES],
-    unasked: &[
-        (
-            "Nobody has measured what it costs on a busy server. An operator can approve and schedule it.",
-            &["postgres.statement-definitions"],
-        ),
-        (
-            "Maintenance opens no case by its duration alone, and the poll already shows whom it blocks.",
-            &["postgres.maintenance-progress"],
-        ),
-        (
-            "Only a scan compares the schema.",
-            &[
-                "postgres.columns",
-                "postgres.foreign-keys",
-                "postgres.check-constraints",
-                "postgres.objects",
-                "postgres.triggers",
-                "postgres.partitions",
-                "postgres.statistics",
-            ],
-        ),
-    ],
-    sent: || {
-        let sent = |read: &Registration| {
-            // Two reads need more than PostgreSQL 14 has. They say so instead of sending anything to it.
-            let releases = RELEASES.iter().filter_map(|release| read.statements(version_of(release)).ok());
-            SentByRead { id: read.id, statements: releases.flatten().collect() }
-        };
-        Ok(REGISTRATIONS.iter().map(sent).collect())
-    },
+    unasked: &unasked::<_, { count_unasked(READS) }>(READS),
+    sent: || Ok(PRODUCT.sent(READS)),
 };

@@ -39,7 +39,7 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> OwnCleanup
         for row in rows {
             match row.own {
                 Self::Retention(holder) => holders.push(&**holder),
-                Self::RetentionCoverage(read) if coverage.is_none() => coverage = Some(read),
+                Self::RetentionCoverage(read) if coverage.is_none() => coverage = Some(&**read),
                 _ => return Err(locate_error!(invalid_cleanup())),
             }
         }
@@ -106,4 +106,4 @@ where
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

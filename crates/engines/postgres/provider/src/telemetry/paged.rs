@@ -1,13 +1,12 @@
 //! Keep one PostgreSQL session, deadline and generation from the opening probe through shutdown.
 use super::snapshot_io::SnapshotIo;
-use culprit_model::Result;
+use culprit_model::{Result, releases::Releases};
 use culprit_pgwire_host::ReadSession;
 use culprit_postgres_knowledge::{
-    paged_capture::{PageHeader, PageRead as Recipe, PageRow},
+    paged_capture::{PageHeader, PageRow},
     reads::{
-        native,
+        PageRead, native,
         paged::{EarlierStatements, PageObservation, PageRequest, PageStatement},
-        recipes::Releases,
     },
     settings::cohort::PostgresSettingsContext,
 };
@@ -46,7 +45,7 @@ enum Stream {
 impl PostgresSnapshotReader {
     pub(crate) fn new(
         connector: culprit_pgwire_host::Connector,
-        recipe: Recipe,
+        read: PageRead,
         subject: CollectionSubject,
         budget: CollectionBudget,
         profile: Option<NativeProfileGuard>,
@@ -63,7 +62,7 @@ impl PostgresSnapshotReader {
             owner: connector.owner(),
             host: connector.host,
             port: connector.port,
-            recipe,
+            read,
             subject,
             budget,
             approved,
@@ -89,7 +88,7 @@ impl<R> PostgresSnapshotReader<R> {
 impl<R> PostgresSnapshotReader<R> {
     pub fn from_fixture(
         io: R,
-        recipe: Recipe,
+        read: PageRead,
         subject: CollectionSubject,
         budget: CollectionBudget,
         profile: Option<NativeProfileGuard>,
@@ -98,7 +97,7 @@ impl<R> PostgresSnapshotReader<R> {
             owner: crate::DRIVER.owner(),
             host: "fixture.invalid".into(),
             port: 5432,
-            recipe,
+            read,
             subject,
             budget,
             approved: None,
@@ -119,9 +118,9 @@ impl<R> PostgresSnapshotReader<R> {
     pub fn fixture_io_mut(&mut self) -> &mut R {
         &mut self.io
     }
-    pub fn select_fixture(&mut self, recipe: Recipe, profile: Option<NativeProfileGuard>) {
+    pub fn select_fixture(&mut self, read: PageRead, profile: Option<NativeProfileGuard>) {
         let Some(Stream::Pending(request)) = &mut self.stream else { panic!("an unopened fixture is required") };
-        request.recipe = recipe;
+        request.read = read;
         self.profile = profile;
     }
 }

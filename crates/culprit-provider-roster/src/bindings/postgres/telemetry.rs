@@ -1,20 +1,20 @@
 //! Bind the selected PostgreSQL capture to a host request.
 
 use culprit_core::telemetry::SnapshotInput;
-use culprit_postgres_portable::capture::PostgresQuestion;
+use culprit_postgres_knowledge::reads::PostgresQuestion;
 
 use super::recipes;
 use crate::SourceProfileAdmission;
 use crate::postgres::captures::PostgresPageBinding;
 use culprit_core::telemetry::*;
 use culprit_model::error::{Error, ErrorCode, Result};
-use culprit_model::{error_detail::CollectionStop, identity::SharedResourceKind};
+use culprit_model::{error_detail::CollectionStop, identity::SharedResourceKind, releases::Releases};
 use culprit_read::{NativeProfileGuard, SnapshotSource};
 
 use culprit_postgres_host::native::{
     PostgresProvider,
     capture::{FocusedProgress, PostgresSnapshotReader, SnapshotIo},
-    recipes::{Releases, Route},
+    reads::Read,
 };
 pub(super) mod activity;
 pub(super) mod blocking;
@@ -116,7 +116,7 @@ pub(super) fn job_source(
         return Err(invalid());
     }
     let mut request = request.clone();
-    request.budget = Route::Jobs.bounded(&request.budget);
+    request.budget = Read::Jobs.bounded(&request.budget);
     let (guard, approved) = ReadProfile::into_reader(profile);
     let reader = driver.read_jobs(request.budget.clone(), guard, approved?);
     Ok(Box::new(FrozenSource::bind(Box::new(reader), bind_postgres_jobs, &request)?))
@@ -141,7 +141,7 @@ use culprit_pgwire_host::{NativeRead, ReadSession};
 use culprit_postgres_provider::native_test_support::inspection::metadata::Metadata;
 #[cfg(test)]
 use culprit_postgres_provider::{
-    capture::{PageRead as Recipe, ProgressReader},
+    capture::ProgressReader,
     native_test_support::inspection::{self, metadata},
 };
 #[cfg(test)]

@@ -1,31 +1,41 @@
 //! A focused original request selects exactly one bounded closure on its held PostgreSQL session.
-use crate::backend_activity::{BLOCKING_SOURCE as SOURCE, BlockingRead};
-use crate::family::{rights::ALL_STATS, session::parts::Parts};
+use crate::backend_activity::{self, BLOCKING_SOURCE as SOURCE, BlockingRead};
+use crate::family::{self, declared::Recipe, rights::ALL_STATS, session::parts::Parts};
+use crate::own_scans::DatabaseAnalysis;
 use crate::reads::native::{
     self, activity as native_activity,
     local_context::{self, Context},
     metadata::{self, Metadata},
 };
 use crate::reads::{
+    asked_server::{ACTOR_PID, Selected},
+    declaration::{DeclaredRecipe, Fills, OwnRead, TELEMETRY, check_release},
     progress,
-    recipes::{Releases, TELEMETRY, check_release},
 };
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::{family::scripted::Answers, fixtures::sessions};
+use crate::{maintenance_progress, prepared_transactions, relation_locks};
 use culprit_model::{
     Error, ErrorCode, GrammarProfile, MeasurementScope, Result, SourceFailure, StateSourceCoverage, UtcInstant,
     coverage::WhyPartial,
+    derived_diagnosis::EvidenceUse,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
+    releases::Releases,
     time::canonical_time,
 };
 use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
 use culprit_protocol::text_query::QueryRead;
 use culprit_protocol::text_query::ReadBinding;
 use culprit_protocol::{
-    CollectionBudget, CollectionStop, MAX_BLOCKING_LOOKUPS, NativeReadContext, SourcePartition,
+    CollectionBudget, CollectionStop, MAX_BLOCKING_LOOKUPS, NativeReadContext, RecipePurpose, SourcePartition,
     activity::{
         ActivityBlockingStatus, ActivityFrame, ActivityPopulation, ActivitySnapshotDescription, AnswerPart,
         BlockingClosureDescription, BlockingClosureStatus, MAX_BLOCKING_DEPTH,
     },
+    declared_reads::{Approval, OnStandby, ReadId, Repeats},
+    recipes::RecipeSubject,
     request_work::{FocusedRequestOutcome, RequestOrigin},
+    saved_scan::ScanUse,
 };
 use std::collections::BTreeSet;
 
@@ -252,7 +262,7 @@ fn visible_actor(frame: &native_activity::ActivityFrame) -> Result<Option<&crate
 /// The session's own setup, two database and member bounds, two actor reads, eight paired closure reads, the
 /// locks, the selected SQL and the progress of maintenance. One more names the prepared transactions, and only if a chain
 /// ends with one.
-pub(in crate::reads) const LIMIT: CollectionBudget = CollectionBudget {
+const LIMIT: CollectionBudget = CollectionBudget {
     max_queries: 27,
     max_snapshot_rows: MAX_BLOCKING_PARTICIPANTS,
     page_rows: MAX_BLOCKING_PARTICIPANTS,
@@ -261,6 +271,53 @@ pub(in crate::reads) const LIMIT: CollectionBudget = CollectionBudget {
     ..TELEMETRY
 };
 
-pub(crate) fn detail_budget(budget: &CollectionBudget) -> usize {
+fn detail_budget(budget: &CollectionBudget) -> usize {
     (budget.total_bytes as usize / 8).min(MAX_BLOCKING_SQL_BYTES)
+}
+
+/// Who is in the way of one request, and who is in their way.
+pub struct Blocking;
+
+impl DeclaredRecipe for Blocking {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("postgres.blocking"),
+        version: 9,
+        purpose: RecipePurpose::Investigation,
+        subjects: &[RecipeSubject::Database],
+        repeats: Repeats::WhenAsked,
+        approval: Approval::Measured(Releases::Every),
+        on_standby: OnStandby::Answers,
+        sources: &[SOURCE],
+        limit: LIMIT,
+        rights: ALL_STATS,
+    };
+    const READ_BY: ScanUse<DatabaseAnalysis> = ScanUse::EvidenceOnly(EvidenceUse::Incidents);
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recorded(version: u32, _: bool) -> Answers {
+        sessions::blocking(version)
+    }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "resource": "virtualxid", "session": "42", "mode": "ShareLock" })
+    }
+}
+
+impl OwnRead for Blocking {
+    const FILLS: Fills = Fills::Activity;
+    fn statements(limit: &CollectionBudget, version: &u32) -> Result<Vec<String>> {
+        let Selected { mut statements, database, actor } = Selected::on(*version)?;
+        statements.extend([
+            backend_activity::blocking_edges_sql(),
+            backend_activity::blocking_owner_context_sql(*version, &[ACTOR_PID].into()),
+            prepared_transactions::holders_sql(),
+        ]);
+        if *version >= native_activity::blocking::MIN_LOCK_VERSION {
+            statements.push(relation_locks::focused_locks_sql());
+        }
+        statements.extend([
+            family::activity::detail_query(detail_budget(limit).min(limit.max_sql_bytes as usize)),
+            maintenance_progress::index_progress_sql(&database, &actor)?.sql,
+        ]);
+        Ok(statements)
+    }
 }

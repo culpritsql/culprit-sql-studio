@@ -1,13 +1,15 @@
 //! Which rows a saved capture of PostgreSQL may hold.
 
 use crate::{
-    facts::PostgresFact, retention::cleanup::holder_database, source_question::PostgresQuestion,
+    facts::{PostgresFact, facts_of_reads},
+    reads::{PageRead, PostgresDataset, PostgresQuestion, Read},
+    retention::cleanup::holder_database,
     transaction_metadata::TransactionActor,
 };
 use culprit_model::Result;
-use culprit_postgres_portable::capture::PostgresDataset;
-use culprit_protocol::own_rows::{
-    CatalogEntry, FactOwner, MemberReads, OwnRows, RowFits, RowSource, RowView, RowsOf, StoredRow,
+use culprit_protocol::{
+    CollectionTarget, DatasetFields, SourcePartition,
+    own_rows::{CatalogEntry, FactOwner, MemberReads, OwnRows, RowFits, RowSource, RowView, RowsOf, StoredRow},
 };
 
 impl<Observed, Focus, Actor, Original, Conflicts, Replay> FactOwner
@@ -16,6 +18,21 @@ impl<Observed, Focus, Actor, Original, Conflicts, Replay> FactOwner
     type Dataset = PostgresDataset;
     type Question = PostgresQuestion;
     const MEMBER_READS: Option<MemberReads<PostgresDataset>> = None;
+}
+
+/// Whether a capture of this dataset can hold a row of this read.
+fn is_brought_by(
+    read: Option<Read>,
+    target: &CollectionTarget,
+    partition: &SourcePartition,
+    dataset: &DatasetFields<PostgresDataset>,
+) -> bool {
+    match read {
+        Some(Read::Page(PageRead::Cleanup)) => holder_database(target, partition, dataset).is_some(),
+        Some(Read::Page(page)) => page.dataset() == *dataset,
+        // The row of a question or of a read with a capture of its own has rules elsewhere.
+        _ => false,
+    }
 }
 
 impl<Observed, Focus, Actor, Original, Conflicts, Replay, Source, Row> OwnRows<Source, Row>
@@ -48,17 +65,8 @@ where
             | Self::LogFailures(_)
             | Self::RetentionRead(_)
             | Self::MaintenanceProgressRead(_)
-            | Self::PostgresTransactionMetadata(_)
-            | Self::SubscriptionWriters(_)
             | Self::PostgresLog(_)
-            | Self::TimescaleJobState(_)
-            | Self::TimescaleJobRun(_)
-            | Self::TimescaleContinuousAggregate(_)
-            | Self::Retention(_)
-            | Self::RetentionCoverage(_)
-            | Self::ReadableSecondaryRecovery(_)
-            | Self::CurrentRequestWork(_)
-            | Self::MaintenanceProgress(_)
+            | facts_of_reads!()
             | Self::BlockingMaintenanceProgress(_) => return Ok(false),
         };
         let point = row.own.filter(|_| row.row.is_valid()).and_then(Self::as_scheduler_point);
@@ -80,10 +88,7 @@ where
                 let is_whole = answer.single.is_some();
                 (is_whole && *target == answer.execution.target && writers.matches_read(answer.execution)).into()
             }
-            RowsOf::Dataset(dataset) => row.judge_own(|own| {
-                matches!(own, Self::Retention(_) | Self::RetentionCoverage(_))
-                    && holder_database(target, partition, &dataset).is_some()
-            }),
+            RowsOf::Dataset(dataset) => row.judge_own(|own| is_brought_by(own.read(), target, partition, &dataset)),
         })
     }
 

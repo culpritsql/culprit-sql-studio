@@ -13,7 +13,7 @@ use std::future::Future;
 /// Native inputs used by the projection and by this host. Test drivers stay with the provider.
 pub mod native {
     pub use culprit_postgres_provider::{
-        PostgresPlan, PostgresProvider, capture, component_version, recipes, safety, sources,
+        PostgresPlan, PostgresProvider, capture, component_version, reads, safety, sources,
     };
 }
 
@@ -38,7 +38,7 @@ impl EngineProvider for PostgresHost {
     type ScanBudget = ();
 
     const ID: EngineId = culprit_postgres_knowledge::ID;
-    const READS: DeclaredReads = native::recipes::DECLARED_READS;
+    const READS: DeclaredReads = native::reads::DECLARED_READS;
 
     fn collector_version() -> ComponentVersion {
         native::component_version()

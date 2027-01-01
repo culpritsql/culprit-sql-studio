@@ -176,7 +176,7 @@ fn loose_rows_of_the_collector_stay_out_of_a_shared_scan() {
     let observation = Observation::engine_sample(
         RetentionCoverage::SOURCE,
         coverage.key().unwrap(),
-        PostgresFact::RetentionCoverage(coverage).into(),
+        PostgresFact::RetentionCoverage(Box::new(coverage)).into(),
     );
     assert!(observation.is_valid());
     snapshot.observations.push(observation);

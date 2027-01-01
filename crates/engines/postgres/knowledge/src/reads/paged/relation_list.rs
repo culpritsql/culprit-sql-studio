@@ -9,7 +9,7 @@ use culprit_protocol::{
 use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Kind {
+pub enum Kind {
     Tables,
     Indexes,
 }

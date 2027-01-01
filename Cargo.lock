@@ -1676,8 +1676,6 @@ version = "0.7.4"
 dependencies = [
  "culprit-model",
  "culprit-postgres-family-portable",
- "culprit-typescript",
- "serde",
  "serde_json",
 ]
 

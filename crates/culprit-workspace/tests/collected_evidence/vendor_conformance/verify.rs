@@ -1122,16 +1122,9 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
                 .iter()
                 .map(|r| r.id.clone())
                 .collect();
-        for required_recipe in [
-            "postgres.activity",
-            "postgres.statement-counters",
-            "postgres.operational",
-            "postgres.instance-operational",
-            "postgres.replication",
-            "postgres.settings",
-        ] {
-            assert!(pg_recipes.contains(required_recipe), "missing PG recipe {required_recipe}");
-        }
+        let declared: BTreeSet<String> =
+            culprit_postgres_knowledge::reads::READS.iter().map(|read| read.id.to_owned()).collect();
+        assert_eq!(pg_recipes, declared, "a host offers every read of the table and no other");
     }
     assert!(
         !culprit_portable_roster::builtin_roster()

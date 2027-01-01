@@ -1477,13 +1477,6 @@ A database that only calls itself MySQL, such as TiDB, Vitess, OceanBase or Matr
 
 | Read | PostgreSQL 14 | PostgreSQL 15 | PostgreSQL 16 | PostgreSQL 17 | PostgreSQL 18 | PostgreSQL 19 |
 |---|---|---|---|---|---|---|
-| `postgres.readable-secondary-recovery` | no | yes | yes | yes | yes | yes |
-| `postgres.transaction-metadata` | no | no | yes | yes | yes | yes |
-| `postgres.subscription-writers` | no | no | no | no | yes | yes |
-| `postgres.timescale-jobs` | yes | yes | yes | yes | yes | yes |
-| `postgres.activity` | yes | yes | yes | yes | yes | yes |
-| `postgres.current-request-work` | yes | yes | yes | yes | yes | yes |
-| `postgres.blocking` | yes | yes | yes | yes | yes | yes |
 | `postgres.statement-counters` | yes | yes | yes | yes | yes | yes |
 | `postgres.operational` | yes | yes | yes | yes | yes | yes |
 | `postgres.instance-operational` | yes | yes | yes | yes | yes | yes |
@@ -1493,6 +1486,13 @@ A database that only calls itself MySQL, such as TiDB, Vitess, OceanBase or Matr
 | `postgres.replication` | yes | yes | yes | yes | yes | yes |
 | `postgres.sequences` | yes | yes | yes | yes | yes | yes |
 | `postgres.cleanup` | yes | yes | yes | yes | yes | yes |
+| `postgres.transaction-metadata` | no | no | yes | yes | yes | yes |
+| `postgres.subscription-writers` | no | no | no | no | yes | yes |
+| `postgres.activity` | yes | yes | yes | yes | yes | yes |
+| `postgres.blocking` | yes | yes | yes | yes | yes | yes |
+| `postgres.timescale-jobs` | yes | yes | yes | yes | yes | yes |
+| `postgres.current-request-work` | yes | yes | yes | yes | yes | yes |
+| `postgres.readable-secondary-recovery` | no | yes | yes | yes | yes | yes |
 
 Four reads leave out releases. `postgres.readable-secondary-recovery` needs the setting
 `stats_fetch_consistency` from PostgreSQL 15. `postgres.transaction-metadata` needs `pg_stat_get_backend_subxact` from

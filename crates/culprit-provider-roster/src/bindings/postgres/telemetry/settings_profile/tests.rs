@@ -27,7 +27,7 @@ const INITIAL_MEMBER: &str = "2026-11-15T10:00:00.010Z";
 const FINAL_METADATA: &str = "2026-11-15T10:00:00.020Z";
 const UNTIL: &str = "2026-11-15T10:00:00.030Z";
 const START: &str = "2026-11-14T00:00:00Z";
-struct Read {
+struct ScriptedSession {
     original: test_support::Reader,
     profile: culprit_read::NativeProfileGuard,
     active: Arc<AtomicBool>,
@@ -43,7 +43,7 @@ struct Read {
     hold_batch: bool,
 }
 #[async_trait::async_trait]
-impl QueryRead for Read {
+impl QueryRead for ScriptedSession {
     fn connection_generation(&self) -> Option<u64> {
         Some(self.generation)
     }
@@ -78,14 +78,14 @@ impl QueryRead for Read {
         result
     }
 }
-impl culprit_protocol::text_query::MeteredQuery for Read {
+impl culprit_protocol::text_query::MeteredQuery for ScriptedSession {
     fn queries(&self) -> u32 {
         self.original.queries() + u32::from(self.setup_charged)
     }
 }
 
 #[async_trait::async_trait]
-impl NativeRead for Read {
+impl NativeRead for ScriptedSession {
     fn metrics(&self) -> Option<culprit_protocol::read_metrics::ClientReadMetrics> {
         None
     }
@@ -97,7 +97,7 @@ impl NativeRead for Read {
     }
 }
 #[async_trait::async_trait]
-impl SnapshotIo for Read {
+impl SnapshotIo for ScriptedSession {
     fn elapsed(&self) -> std::time::Duration {
         std::time::Duration::ZERO
     }
@@ -152,7 +152,7 @@ fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
-        budget: Route::Snapshot(PageRead::Settings).bounded(&CollectionBudget { page_rows: 1, ..Default::default() }),
+        budget: Read::Page(PageRead::Settings).bounded(&CollectionBudget { page_rows: 1, ..Default::default() }),
     }
 }
 fn settings() -> Vec<Row> {
@@ -194,14 +194,17 @@ async fn expected(writable: bool) -> NativeReadContext {
     let metadata = metadata::read(&mut original, "fixture.invalid", 5432).await.unwrap();
     inspection::Context::observe(&mut original, &metadata).await.unwrap().unwrap().read_context().unwrap()
 }
-async fn reader(request: &CollectionRequest, writable: bool) -> (PostgresSnapshotReader<Read>, Arc<AtomicBool>) {
+async fn reader(
+    request: &CollectionRequest,
+    writable: bool,
+) -> (PostgresSnapshotReader<ScriptedSession>, Arc<AtomicBool>) {
     reader_for(request, writable, expected(writable).await)
 }
 fn reader_for(
     request: &CollectionRequest,
     writable: bool,
     expected: NativeReadContext,
-) -> (PostgresSnapshotReader<Read>, Arc<AtomicBool>) {
+) -> (PostgresSnapshotReader<ScriptedSession>, Arc<AtomicBool>) {
     let active = Arc::new(AtomicBool::new(true));
     let flag = active.clone();
     let admission = baseline_profile_expectation(request, &expected, move || flag.load(Ordering::Acquire));
@@ -213,7 +216,7 @@ fn reader_for(
     };
     (
         PostgresSnapshotReader::from_fixture(
-            Read {
+            ScriptedSession {
                 original,
                 profile: profile.clone(),
                 active: active.clone(),
@@ -227,7 +230,7 @@ fn reader_for(
                 late_failure: false,
                 hold_batch: false,
             },
-            Recipe::Settings,
+            PageRead::Settings,
             request.subject.clone(),
             request.budget.clone(),
             Some(profile),
@@ -506,7 +509,7 @@ async fn an_actual_retired_profile_refuses_before_authentication_or_the_owned_se
 #[test]
 fn declared_caps_preserve_every_stricter_caller_dimension_and_never_approve_native_cost() {
     let upper = CollectionBudget::upper_limits();
-    let bounded = Route::Snapshot(PageRead::Settings).bounded(&upper);
+    let bounded = Read::Page(PageRead::Settings).bounded(&upper);
     assert_eq!(bounded.max_queries, 6);
     assert_eq!(bounded.max_snapshot_rows, inspection::settings::capture_rows());
     for budget in [
@@ -522,7 +525,7 @@ fn declared_caps_preserve_every_stricter_caller_dimension_and_never_approve_nati
         },
     ] {
         budget.validate().unwrap();
-        let actual = Route::Snapshot(PageRead::Settings).bounded(&budget);
+        let actual = Read::Page(PageRead::Settings).bounded(&budget);
         actual.validate().unwrap();
         assert_eq!(actual, actual.intersection(&budget));
     }

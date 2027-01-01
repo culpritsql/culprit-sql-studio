@@ -171,7 +171,7 @@ async fn original_with_identity(outbox: &mut Outbox, lock_wait: bool, member: Re
         CollectionRequest {
             subject: CollectionSubject::Database,
             selection: CollectionSelection::plain_activity(),
-            budget: Route::Activity.bounded(&CollectionBudget::default()),
+            budget: Read::Activity.bounded(&CollectionBudget::default()),
         },
     )
     .await
@@ -232,7 +232,7 @@ async fn maintenance(outbox: &mut Outbox, focus: &ActivityRequestFocus) -> Captu
                 SnapshotDataset::MaintenanceProgress,
                 focus.clone(),
             ),
-            budget: Route::MaintenanceProgress.bounded(&CollectionBudget::default()),
+            budget: Read::MaintenanceProgress.bounded(&CollectionBudget::default()),
         },
     )
     .await

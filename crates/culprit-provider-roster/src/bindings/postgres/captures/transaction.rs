@@ -2,7 +2,7 @@
 
 use culprit_postgres_knowledge::transaction_metadata::POSTGRES_TRANSACTION_METADATA_SOURCE;
 
-use culprit_postgres_portable::capture::PostgresQuestion;
+use culprit_postgres_knowledge::reads::PostgresQuestion;
 
 use culprit_core::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;

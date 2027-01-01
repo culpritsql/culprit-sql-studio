@@ -1,8 +1,11 @@
 use super::*;
-use crate::subscription_writers::tests::{answer as answer_about, asked, orders};
 use crate::transaction_metadata::{
     TransactionMetadataWait,
     test_support::{observed_answer, waiting_key},
+};
+use crate::{
+    fixtures::writer_rows::{asked, orders},
+    subscription_writers::tests::answer as answer_about,
 };
 
 #[test]

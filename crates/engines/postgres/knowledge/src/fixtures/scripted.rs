@@ -4,9 +4,24 @@ use std::collections::{BTreeMap, VecDeque};
 pub const BACKEND: &str = "2026-11-15T08:00:00.000001Z";
 pub const REQUEST: &str = "2026-11-15T09:00:00.000002Z";
 pub const AT: &str = "2026-11-15T10:00:00.000003Z";
+/// When somebody last set the counters back.
+pub const COUNTED_SINCE: &str = "2026-11-14T01:00:00Z";
 
 pub fn row(fields: &[(&str, Option<&str>)]) -> Row {
     Row::from_fields(fields.iter().map(|(key, value)| ((*key).into(), value.map(str::to_owned))))
+}
+/// These rows as one answer. A server sends every column with each row, and NULL where the row says nothing.
+pub fn one_answer(rows: &[Row]) -> Vec<Row> {
+    let mut columns: Vec<&str> = vec![];
+    for (name, _) in rows.iter().flat_map(Row::fields) {
+        if !columns.contains(&name) {
+            columns.push(name);
+        }
+    }
+    let value = |row: &Row, column: &str| row.value(column).flatten().map(str::to_owned);
+    rows.iter()
+        .map(|row| Row::from_fields(columns.iter().map(|column| ((*column).to_owned(), value(row, column)))))
+        .collect()
 }
 pub fn metadata_with(standby: &str, started: &str) -> Row {
     metadata_on_version(180_000, standby, started)

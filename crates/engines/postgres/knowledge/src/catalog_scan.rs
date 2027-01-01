@@ -127,11 +127,14 @@ fn counted_kinds(version_num: u32) -> &'static str {
     if version_num >= 140_000 { "'r', 'm', 'p'" } else { "'r', 'm'" }
 }
 
+/// How the read of the numbers begins.
+pub(crate) const TABLE_NUMBERS: &str = "SELECT k.oid::text AS table_oid FROM ";
+
 /// Which tables there are, in the order of their numbers. The indexes of a partitioned table are listed on every version.
 pub fn table_numbers_query(version_num: u32, for_indexes: bool, rows: usize) -> String {
     let kinds = if for_indexes { "'r', 'm', 'p'" } else { counted_kinds(version_num) };
     let tables = Relations::tables(kinds, LASTING).all;
-    format!("SELECT k.oid::text AS table_oid FROM {tables} ORDER BY k.oid LIMIT {rows}")
+    format!("{TABLE_NUMBERS}{tables} ORDER BY k.oid LIMIT {rows}")
 }
 
 /// Looks up `details` for one `listed.oid` after the other. The list comes first: with a limit at the end of the

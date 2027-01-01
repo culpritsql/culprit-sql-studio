@@ -3,11 +3,11 @@ use super::*;
 #[tokio::test]
 async fn only_the_index_inventory_includes_partitioned_tables_before_version_14() {
     for version in [130_000, 140_000] {
-        for recipe in [Recipe::Tables, Recipe::Indexes] {
+        for which in [PageRead::Tables, PageRead::Indexes] {
             let mut reader = Reader::default();
-            let request = PageRequest { budget: CATALOG_LIMIT, ..request(recipe) };
+            let request = PageRequest { budget: CATALOG, ..request(which) };
             let (_, names, mut page) = request.describe(&mut reader, metadata(version), None).await.unwrap();
-            let expects_partitions = version >= 140_000 || recipe == Recipe::Indexes;
+            let expects_partitions = version >= 140_000 || which == PageRead::Indexes;
             assert_eq!(names.sql.contains("'p'"), expects_partitions);
             let one = Tables::numbered(1);
             assert!(page.decode(&one.answer(&names, 1), true).unwrap().is_empty());
@@ -25,7 +25,7 @@ async fn approved_definition_rows_must_have_been_seen_during_this_read() {
     let acquisition = native::local_context::Context::observe(&mut reader, &meta).await.unwrap();
     assert!(acquisition.is_some());
     let mut page = PageObservation {
-        request: request(Recipe::Definitions),
+        request: request(PageRead::StatementDefinitions),
         metadata: meta,
         instance: None,
         memory_access: native::memory::Access::Unsupported,
@@ -72,7 +72,7 @@ async fn reread(
     let request = PageRequest {
         subject: CollectionSubject::Shared { resource },
         budget: CollectionBudget { max_snapshot_rows: 1, ..CollectionBudget::default() },
-        ..request(Recipe::InstanceOperational)
+        ..request(PageRead::InstanceOperational)
     };
     let (_, _, mut page) = request.describe(&mut reader, meta.clone(), None).await.unwrap();
     page.rows_read = rows;

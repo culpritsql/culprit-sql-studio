@@ -470,7 +470,7 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
     };
     let restored = RetentionSnapshot {
         holders: vec![],
-        coverage: qualification.clone(),
+        coverage: qualification.as_ref().clone(),
         sources: completion
             .sources
             .iter()

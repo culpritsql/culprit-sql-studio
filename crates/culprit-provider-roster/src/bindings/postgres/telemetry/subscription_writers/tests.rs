@@ -43,7 +43,7 @@ fn server(started: &str, at: [&str; 2]) -> NativeReadContext {
     }
 }
 
-fn counted() -> TelemetryRecord {
+fn counted(subscription: &str) -> TelemetryRecord {
     let scope = MeasurementScope::Database;
     let mut total =
         NativeCounterSample::gauge("apply_error_count", 7, CounterUnit::Count, scope, SOURCE, "apply_error_count");
@@ -53,7 +53,7 @@ fn counted() -> TelemetryRecord {
         identity: NativeIdentity::new(SOURCE)
             .qualified("dbid", "16384")
             .qualified("postmaster_started_at", STARTED)
-            .qualified("subid", "42"),
+            .qualified("subid", subscription),
         scope,
         properties: Default::default(),
         counters: vec![total],
@@ -64,7 +64,17 @@ fn counted() -> TelemetryRecord {
 }
 
 pub(crate) fn question() -> CollectionRequest {
-    let context = server(STARTED, OPENED);
+    let subscription = StoppedSubscription {
+        id: "42".into(),
+        name: "orders_sub".into(),
+        conflicts: vec![PostgresSubscriptionConflict::InsertExists],
+        counted_at: OPENED[0].into(),
+    };
+    question_about(subscription, server(STARTED, OPENED))
+}
+
+/// This server showed the conflicts that it had counted for this subscription.
+pub(crate) fn question_about(subscription: StoppedSubscription, context: NativeReadContext) -> CollectionRequest {
     let source = CollectionDescription {
         target: context.target.clone(),
         partition: SourcePartition::Target,
@@ -73,8 +83,8 @@ pub(crate) fn question() -> CollectionRequest {
         observation: SourceObservation::snapshot_acquisition(
             StateSnapshotDescription {
                 dataset: SnapshotDataset::Operational,
-                observed_from: OPENED[0].into(),
-                observed_until: OPENED[1].into(),
+                observed_from: context.observed_from.clone(),
+                observed_until: context.observed_until.clone(),
                 records: 1,
                 sources: vec![StateSourceCoverage::collected(SOURCE.into(), 1)],
             },
@@ -92,14 +102,8 @@ pub(crate) fn question() -> CollectionRequest {
     };
     let roster = culprit_portable_roster::builtin_roster();
     let engine = roster.require(&context.target.engine()).unwrap();
-    let exported = ExportedRecord::new_in(&source, &capture, counted(), engine).unwrap();
+    let exported = ExportedRecord::new_in(&source, &capture, counted(&subscription.id), engine).unwrap();
     let basis = DiagnosticEvidenceRef::from_export(&source, &digest(b"stopped subscription"), &exported, 0).unwrap();
-    let subscription = StoppedSubscription {
-        id: "42".into(),
-        name: "orders_sub".into(),
-        conflicts: vec![PostgresSubscriptionConflict::InsertExists],
-        counted_at: OPENED[0].into(),
-    };
     let focus = SourceReadFocus {
         basis: Box::new(basis),
         target: context.target.clone(),

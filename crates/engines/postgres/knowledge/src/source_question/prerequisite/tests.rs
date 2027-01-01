@@ -176,7 +176,7 @@ fn a_continuation_starts_only_from_the_row_of_its_own_request() {
 
 #[test]
 fn only_the_error_counters_of_a_database_lead_to_the_question_about_a_subscription() {
-    let subscription = Box::new(crate::subscription_writers::tests::orders());
+    let subscription = Box::new(crate::fixtures::writer_rows::orders());
     let proof = Proof::ObservedStoppedSubscription { subscription };
     let own = observed_answer().basis_context.target;
     let source = PostgresReplicationError::Apply.native_source().into();

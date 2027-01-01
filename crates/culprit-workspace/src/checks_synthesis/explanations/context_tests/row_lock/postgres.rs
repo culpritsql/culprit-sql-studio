@@ -3,7 +3,7 @@
 use super::*;
 use culprit_postgres_knowledge::{
     fixtures::scripted::{Reader, lock_point_at, member_at, metadata_at, row, statement_of},
-    reads::recipes::Route,
+    reads::Read,
 };
 use culprit_postgres_provider::native_test_support::inspection::{blocking, capture_activity};
 use culprit_protocol::{CollectionStop, text_query::Row};
@@ -77,7 +77,7 @@ async fn poll(which: Result<Vec<Row>>) -> FrozenObservation {
     ]);
     let mut reader = scripted([&server(POLLED)[..], &[waiter(POLLED)], &server(POLLED), &[vec![in_front]]].concat());
     reader.replies.push_back(which);
-    let budget = Route::Activity.bounded(&CollectionBudget::default());
+    let budget = Read::Activity.bounded(&CollectionBudget::default());
     let request = of_the_database(CollectionSelection::plain_activity(), budget);
     let polled = capture_activity(&mut reader, "fixture.invalid", 5432, &request.budget, None, None).await.unwrap();
     let frame = polled.with_last_question(&mut reader, None).await;
@@ -94,7 +94,7 @@ async fn ask(which: Result<Vec<Row>>, focus: ActivityRequestFocus) -> FrozenObse
     // Nobody asks a session that didn't answer in time for the text of a statement.
     let text = which.is_ok().then(|| Ok(vec![text]));
     reader.replies.extend([which].into_iter().chain(text));
-    let budget = Route::Blocking.bounded(&CollectionBudget::default());
+    let budget = Read::Blocking.bounded(&CollectionBudget::default());
     let request = of_the_database(CollectionSelection::focused_blocking(focus.clone()), budget);
     let native = focus.original.session_context.as_deref().and_then(|context| context.native.as_deref());
     let Some(SessionNativeContext::Postgres(waiter)) = native else { panic!("a session of PostgreSQL") };

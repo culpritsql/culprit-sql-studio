@@ -26,7 +26,7 @@ fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
-        budget: Route::Snapshot(PageRead::Settings).bounded(&CollectionBudget { page_rows: 2, ..Default::default() }),
+        budget: Read::Page(PageRead::Settings).bounded(&CollectionBudget { page_rows: 2, ..Default::default() }),
     }
 }
 #[tokio::test]

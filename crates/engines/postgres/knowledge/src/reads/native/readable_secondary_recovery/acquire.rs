@@ -5,16 +5,43 @@ use crate::reads::native::{
     local_context::{self, Context, SameConnection},
     metadata::{self, Metadata},
 };
-use crate::reads::recipes::{Releases, Route, TELEMETRY, check_release};
-use crate::secondary_recovery::RecoveryRead;
+use crate::reads::{
+    asked_server::Selected,
+    declaration::{DeclaredRecipe, Fills, OwnRead, SINCE_15, TELEMETRY, check_release},
+};
+#[cfg(any(test, feature = "native-test-support"))]
+use crate::{
+    family::scripted::Answers,
+    fixtures::{
+        replication_rows::native_row,
+        scripted::{AT, COUNTED_SINCE},
+        sessions,
+    },
+};
+use crate::{
+    family::{declared::Recipe, rights::ALL_STATS},
+    own_scans::DatabaseAnalysis,
+    replication::ReplayPauseAccess,
+    secondary_recovery::{self, RecoveryRead},
+};
 use culprit_model::{
     Error, ErrorCode, Result,
+    derived_diagnosis::EvidenceUse,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
+    releases::Releases,
     time::canonical_time,
 };
 use culprit_protocol::text_query::QueryRead;
 use culprit_protocol::text_query::ReadBinding;
-use culprit_protocol::{CollectionBudget, CollectionStop, LocalResourceReadScope, request_work::RequestOrigin};
+use culprit_protocol::{
+    CollectionBudget, CollectionStop, DatasetFields, LocalResourceReadScope, READABLE_SECONDARY_RECOVERY_SOURCE,
+    RecipePurpose,
+    declared_reads::{Approval, OnStandby, ReadId, Repeats},
+    recipes::RecipeSubject,
+    request_work::RequestOrigin,
+    saved_scan::ScanUse,
+};
+
 async fn actor<R: QueryRead>(
     reader: &mut R,
     meta: &Metadata,
@@ -65,7 +92,7 @@ pub async fn capture<R: QueryRead>(
     let opening = reader.connection_generation();
     let meta = Box::new(Box::pin(metadata::activity(reader, host, port)).await?);
     check_release(approved?, meta.version)?;
-    check_release(Some(Route::ReadableSecondaryRecovery.declared().approved), meta.version)?;
+    check_release(Some(SINCE_15), meta.version)?;
     if !meta.standby {
         return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
     }
@@ -131,7 +158,7 @@ pub async fn capture<R: QueryRead>(
 }
 
 /// The session's own setup, two database and member bounds, two actor reads and both recovery endpoints.
-pub(in crate::reads) const LIMIT: CollectionBudget = CollectionBudget {
+const LIMIT: CollectionBudget = CollectionBudget {
     max_queries: 9,
     max_snapshot_rows: 1,
     page_rows: 1,
@@ -139,3 +166,58 @@ pub(in crate::reads) const LIMIT: CollectionBudget = CollectionBudget {
     page_bytes: 64 * 1024,
     ..TELEMETRY
 };
+
+/// What the recovery of a standby did to one of its requests.
+pub struct SecondaryRecovery;
+
+impl DeclaredRecipe for SecondaryRecovery {
+    const RECIPE: Recipe<Self> = Recipe {
+        id: ReadId::new("postgres.readable-secondary-recovery"),
+        version: 2,
+        purpose: RecipePurpose::Investigation,
+        subjects: &[RecipeSubject::Database],
+        repeats: Repeats::WhenAsked,
+        approval: Approval::Measured(SINCE_15),
+        on_standby: OnStandby::Answers,
+        sources: &[READABLE_SECONDARY_RECOVERY_SOURCE],
+        limit: LIMIT,
+        rights: ALL_STATS,
+    };
+    const READ_BY: ScanUse<DatabaseAnalysis> = ScanUse::EvidenceOnly(EvidenceUse::Incidents);
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn recorded(version: u32, _: bool) -> Answers {
+        let conflicts = serde_json::json!({
+            "datid": "16384", "datname": "shop", "confl_lock": 1, "stats_reset": COUNTED_SINCE, "observed_at": AT,
+            "postmaster_started_at": "2026-11-14T00:00:00Z", "stats_fetch_consistency": "cache",
+        });
+        let recovery = serde_json::json!({
+            "kind": "standby", "name": "this server", "server_version_num": version.to_string(),
+            "read_database_oid": "16384", "read_standby": true, "observed_at": AT, "full_visibility": true,
+            "receive_lsn": "0/2000", "replay_lsn": "0/1000", "behind": "4096", "receiver": "streaming",
+            "streaming_configured": true, "delay_s": "0",
+        });
+        let points = [
+            native_row("pg_stat_database_conflicts", "16384", conflicts),
+            native_row("pg_recovery", "local", recovery),
+        ];
+        Answers::default().to(["pg_recovery_process"], points).or(sessions::selected(version))
+    }
+    #[cfg(any(test, feature = "native-test-support"))]
+    fn saves() -> serde_json::Value {
+        serde_json::json!({ "after": { "replay": { "measurements": { "properties": { "name": "this server" } } } } })
+    }
+}
+
+impl OwnRead for SecondaryRecovery {
+    const FILLS: Fills = Fills::Dataset(DatasetFields::ReadableSecondaryRecovery);
+    fn statements(_: &CollectionBudget, version: &u32) -> Result<Vec<String>> {
+        let Selected { mut statements, database, actor } = Selected::on(*version)?;
+        for pause in ReplayPauseAccess::ALL {
+            let (sql, _) = secondary_recovery::recovery_query(*version, true, &database, pause, &actor)?;
+            if !statements.contains(&sql) {
+                statements.push(sql);
+            }
+        }
+        Ok(statements)
+    }
+}

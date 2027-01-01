@@ -50,7 +50,7 @@ use culprit_model::{
 use culprit_mssql::dataset::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mysql_knowledge::{facts::MysqlFact, source_question::MysqlQuestion};
-use culprit_postgres_portable::capture::PostgresQuestion;
+use culprit_postgres_knowledge::reads::PostgresQuestion;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosisRefusal, DiagnosticEvidenceRef,
     EventHistoryDescription, OutboxLimits, SourcePartition, SourceShutdown, SourceWorkState,

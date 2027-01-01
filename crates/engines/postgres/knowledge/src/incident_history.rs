@@ -1,7 +1,7 @@
 //! Capture authority and presentation for retained PostgreSQL incidents.
 use culprit_model::{i18n::Message, message};
 
-use crate::paged_capture::PageRead;
+use crate::reads::PageRead;
 use culprit_model::{MeasurementScope, SharedResourceKind};
 use culprit_protocol::{CollectionTarget, SourcePartition, own_incidents::IncidentFamily};
 

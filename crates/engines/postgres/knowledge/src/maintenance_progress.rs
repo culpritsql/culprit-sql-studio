@@ -304,8 +304,11 @@ fn explain_work(work: &PostgresMaintenanceWork) -> (ReportText, Vec<Metric>) {
 
 use crate::facts::PostgresFact;
 use crate::family::maintenance_progress::{ProgressPoint, ProgressWait, QualifiedProgress};
-use culprit_model::{ActivityKey, Error, GrammarProfile, NativeIdentity, Result, locate_error, own_facts::ShareOwn};
+use culprit_model::{
+    ActivityKey, Error, GrammarProfile, MeasurementScope, NativeIdentity, Result, locate_error, own_facts::ShareOwn,
+};
 use culprit_protocol::{
+    declared_reads::{ReadRow, Shared, Texts},
     maintenance_progress::{OwnProgress, ProgressSources},
     reports::maintenance_progress_report::MaintenanceProgressEntry,
 };
@@ -323,6 +326,18 @@ pub struct PostgresMaintenanceProgressObservation {
     pub command: MaintenanceCommand,
     pub phase: String,
     pub work: PostgresMaintenanceWork,
+}
+
+impl ReadRow for PostgresMaintenanceProgressObservation {
+    const TEXTS: Texts<Self> = Texts::None;
+    const SHARED: Shared = Shared::Never;
+    const SCOPE: fn(&Self) -> MeasurementScope = |_| MeasurementScope::Database;
+    fn key(&self) -> Result<String> {
+        Self::key(self)
+    }
+    fn is_valid(&self) -> bool {
+        Self::is_valid(self)
+    }
 }
 
 impl PostgresMaintenanceProgressObservation {
@@ -398,7 +413,7 @@ impl PostgresMaintenanceProgressObservation {
 
 const SOURCES: &ProgressSources = &ProgressSources {
     route: crate::request_work::acquisition::MAINTENANCE_SOURCE,
-    views: &[INDEX_PROGRESS_SOURCE, VACUUM_PROGRESS_SOURCE, ANALYZE_PROGRESS_SOURCE, CLUSTER_PROGRESS_SOURCE],
+    views: PROGRESS_VIEWS,
     empty: crate::request_work::acquisition::MAINTENANCE_SOURCE,
 };
 
@@ -429,6 +444,9 @@ pub const INDEX_PROGRESS_SOURCE: &str = "pg_stat_progress_create_index";
 pub const VACUUM_PROGRESS_SOURCE: &str = "pg_stat_progress_vacuum";
 pub const ANALYZE_PROGRESS_SOURCE: &str = "pg_stat_progress_analyze";
 pub const CLUSTER_PROGRESS_SOURCE: &str = "pg_stat_progress_cluster";
+/// A command reports to one of them.
+pub const PROGRESS_VIEWS: &[&str] =
+    &[INDEX_PROGRESS_SOURCE, VACUUM_PROGRESS_SOURCE, ANALYZE_PROGRESS_SOURCE, CLUSTER_PROGRESS_SOURCE];
 
 pub fn live_current_sql_projection(max_sql_bytes: u32) -> String {
     format!(",CASE WHEN pg_catalog.octet_length(a.query)<={max_sql_bytes} THEN a.query END AS current_sql")

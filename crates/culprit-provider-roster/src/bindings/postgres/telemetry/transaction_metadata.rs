@@ -8,8 +8,8 @@ use culprit_model::{ActivityKey, error::Result, identity::NativeIdentity};
 use culprit_postgres_host::native::capture::TransactionRequest;
 #[cfg(test)]
 use culprit_postgres_host::native::capture::{FocusedReader, ReadEndpoint};
+use culprit_postgres_knowledge::reads::PostgresQuestion;
 use culprit_postgres_knowledge::source_question::PostgresPrerequisite;
-use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_read::{FrozenSource, bind_profiled_source};
 
 pub(crate) fn source(driver: &PostgresProvider, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
@@ -20,7 +20,7 @@ pub(crate) fn profile_source(
     request: &CollectionRequest,
     admission: &SourceProfileAdmission,
 ) -> Result<Box<TelemetrySource>> {
-    if Route::TransactionMetadata.bounded(&request.budget) != request.budget {
+    if Read::TransactionMetadata.bounded(&request.budget) != request.budget {
         return Err(invalid());
     }
     open(driver, request, Some(ReadProfile::bind(request, admission)?))
@@ -33,7 +33,7 @@ fn open(
     request.validate()?;
     request.subject.require_database()?;
     let mut request = request.clone();
-    request.budget = Route::TransactionMetadata.bounded(&request.budget);
+    request.budget = Read::TransactionMetadata.bounded(&request.budget);
     let (guard, approved) = ReadProfile::into_reader(profile);
     let reader = driver.read_focused(selected(&request)?, request.budget.clone(), guard.clone(), approved);
     let frozen = FrozenSource::bind(Box::new(reader), bind_postgres_transaction, &request)?;

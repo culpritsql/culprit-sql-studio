@@ -183,7 +183,7 @@ pub fn replication_evidence(case: ReplicationCase) -> (CollectionDescription, Ve
             SourcePartition::Target
         },
         source: match engine.as_str() {
-            "postgres" => culprit_postgres_knowledge::paged_capture::POSTGRES_REPLICATION_SOURCE,
+            "postgres" => culprit_postgres_knowledge::reads::PageRead::Replication.name(),
             "mysql" => culprit_mysql_knowledge::replication_trends::CHANNEL_CAPTURE,
             _ => culprit_mssql::replication::MSSQL_REPLICATION_STATE_SOURCE,
         }

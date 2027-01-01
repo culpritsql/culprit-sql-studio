@@ -5,11 +5,11 @@ use culprit_core::{
     telemetry::*,
 };
 use culprit_model::error::Result;
+use culprit_postgres_knowledge::reads::PostgresQuestion;
 use culprit_postgres_knowledge::{
     facts::PostgresFact,
     subscription_writers::{SUBSCRIPTION_WRITERS_SOURCE, SubscriptionWritersRead},
 };
-use culprit_postgres_portable::capture::PostgresQuestion;
 
 pub(crate) const SUBSCRIPTION_WRITERS: SourceReadQuestion =
     SourceReadQuestion::Postgres(PostgresQuestion::SubscriptionWriters);

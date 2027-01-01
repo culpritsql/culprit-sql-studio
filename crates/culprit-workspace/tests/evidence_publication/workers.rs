@@ -111,9 +111,7 @@ fn recovery_points_preserve_the_original_wire_order_and_require_two_settled_endp
             ObservationBody::Engine(EngineFact::Postgres(PostgresFact::ReadableSecondaryRecovery(point))) => {
                 verify(point)
             }
-            ObservationBody::Engine(EngineFact::Mssql(MssqlFact::ReadableSecondaryRecovery(point))) => {
-                verify(point)
-            }
+            ObservationBody::Engine(EngineFact::Mssql(MssqlFact::ReadableSecondaryRecovery(point))) => verify(point),
             _ => panic!("readable secondary recovery point"),
         }
     }

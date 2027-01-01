@@ -17,7 +17,7 @@ pub(crate) fn profile_source(
     request: &CollectionRequest,
     admission: &SourceProfileAdmission,
 ) -> Result<Box<TelemetrySource>> {
-    if Route::ReadableSecondaryRecovery.bounded(&request.budget) != request.budget {
+    if Read::ReadableSecondaryRecovery.bounded(&request.budget) != request.budget {
         return Err(invalid());
     }
     open(driver, request, Some(ReadProfile::bind(request, admission)?))
@@ -53,7 +53,7 @@ fn open(
     profile: Option<ReadProfile>,
 ) -> Result<Box<TelemetrySource>> {
     let mut request = request.clone();
-    request.budget = Route::ReadableSecondaryRecovery.bounded(&request.budget);
+    request.budget = Read::ReadableSecondaryRecovery.bounded(&request.budget);
     request.budget.validate()?;
     let (guard, approved) = ReadProfile::into_reader(profile);
     let reader = driver.read_focused(selected(&request)?, request.budget.clone(), guard, approved);

@@ -4,11 +4,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::facts::rows::{FactIn, OwnRow};
 use chrono::DateTime;
 use culprit_model::{
-    Counter, Error, NativeIdentity, ObservationBounds, Result, SourceState, StateSourceCoverage, plan::digest,
-    time::canonical_time, valid_digest,
+    Counter, Error, MeasurementScope, NativeIdentity, ObservationBounds, Result, SourceState, StateSourceCoverage,
+    plan::digest, time::canonical_time, valid_digest,
 };
 use culprit_postgres_portable::ID;
-use culprit_protocol::{CollectionStop, SourcePartition, own_rows::StoredRow};
+use culprit_protocol::{
+    CollectionStop, SourcePartition,
+    declared_reads::{ReadRow, Shared, Texts},
+    own_rows::StoredRow,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

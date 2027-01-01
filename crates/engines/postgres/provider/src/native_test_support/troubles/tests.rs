@@ -1,8 +1,5 @@
 use super::*;
-use crate::{
-    PostgresProvider,
-    recipes::{REGISTRATIONS, Registration, Route},
-};
+use crate::{PostgresProvider, reads::Read};
 use culprit_model::Result;
 use culprit_protocol::{RecipePurpose, SnapshotScope, SourceShutdown, connection::ConnectionSpec};
 use culprit_read::{
@@ -34,15 +31,17 @@ async fn the_driver_gets_an_answer_to_every_read_that_a_schedule_can_have() {
         });
         let provider = provider.unwrap();
         // A read that a plan doesn't have is only asked where it shows the trouble.
-        let is_asked = |read: &&Registration| {
-            read.subject.accepts(&trouble.subject)
-                && (read.purpose == RecipePurpose::Baseline || read.id == trouble.shown_by)
+        let is_asked = |read: &&Read| {
+            let declared = read.declared();
+            declared.subjects.iter().any(|subject| subject.accepts(&trouble.subject))
+                && (declared.purpose == RecipePurpose::Baseline || declared.id == trouble.shown_by)
         };
-        for declared in REGISTRATIONS.iter().filter(is_asked) {
-            let leaves_out = LEAVES_OUT.contains(&(trouble.kind, declared.id));
-            match read(&provider, declared, &trouble.subject).await {
+        for &asked in Read::ALL.iter().filter(is_asked) {
+            let id = asked.declared().id;
+            let leaves_out = LEAVES_OUT.contains(&(trouble.kind, id));
+            match read(&provider, asked, &trouble.subject).await {
                 Ok(is_whole) if is_whole != leaves_out => {}
-                other => wrong.push(format!("{} asks {}: {other:?}", trouble.kind, declared.id)),
+                other => wrong.push(format!("{} asks {id}: {other:?}", trouble.kind)),
             }
         }
         wrong.extend(running.unknown.all().into_iter().map(|sql| format!("{}: no answer to {sql}", trouble.kind)));
@@ -51,13 +50,13 @@ async fn the_driver_gets_an_answer_to_every_read_that_a_schedule_can_have() {
 }
 
 /// Whether it has everything, and its session ended.
-async fn read(provider: &PostgresProvider, declared: &Registration, subject: &CollectionSubject) -> Result<bool> {
-    let budget = declared.limit.clone();
-    match declared.route {
-        Route::Activity => observed(provider.read_activity(budget, None, None)).await,
-        Route::Jobs => observed(provider.read_jobs(budget, None, None)).await,
-        Route::Snapshot(pages) => whole(provider.read_pages(pages, subject.clone(), budget, None, None)).await,
-        _ => panic!("no schedule has {}", declared.id),
+async fn read(provider: &PostgresProvider, asked: Read, subject: &CollectionSubject) -> Result<bool> {
+    let budget = asked.declared().limit.clone();
+    match asked {
+        Read::Activity => observed(provider.read_activity(budget, None, None)).await,
+        Read::Jobs => observed(provider.read_jobs(budget, None, None)).await,
+        Read::Page(pages) => whole(provider.read_pages(pages, subject.clone(), budget, None, None)).await,
+        _ => panic!("no schedule has {}", asked.declared().id),
     }
 }
 
