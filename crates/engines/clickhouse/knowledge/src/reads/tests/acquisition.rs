@@ -1321,6 +1321,30 @@ fn a_report_says_what_a_query_did_in_each_full_part_of_its_time() {
     assert!(read(shorter).is_err(), "a number is missing");
 }
 
+/// A query with a table function names an address and often a login or a key. The archive has none of them, however the query
+/// writes its texts.
+#[test]
+fn the_saved_text_of_a_load_has_no_address_login_or_key() {
+    let owner = fixture();
+    let window = Window::ending(owner.clock().unwrap(), HISTORY_MINUTES).unwrap();
+    for function in [
+        "s3('https://canary.example/a.csv?sig=canary','CANARY1','canary2','CSV')",
+        "s3(stored, secret_access_key = 'canary', url = 'https://canary/a')",
+        "url($$https://app:canary@host/a$$, CSV)",
+        "url($k$https://app:canary@host/a$k$, CSV)",
+        "remote('10.9.8.7:9000', shop.orders, 'canary', 'can\\'ary')",
+        "mysql('10.9.8.7:3306', 'shop', 'orders', 'canary', x'63616e617279')",
+    ] {
+        let sample_sql = format!("INSERT INTO orders SELECT * FROM {function}");
+        let family = FamilyRow { sample_sql, ..family() }.archive(&owner, &window).unwrap();
+        let saved = serde_json::to_string(&family).unwrap();
+        assert!(saved.contains("INSERT INTO orders SELECT * FROM"), "nobody recognizes the query: {saved}");
+        for hidden in ["canary", "CANARY", "10.9.8.7", "63616e617279", "ary'"] {
+            assert!(!saved.contains(hidden), "{hidden}: {saved}");
+        }
+    }
+}
+
 /// A slow server would let every further read wait for its whole time limit.
 #[test]
 fn after_a_read_that_took_too_long_the_next_ones_ask_for_the_shorter_time_at_once() {
