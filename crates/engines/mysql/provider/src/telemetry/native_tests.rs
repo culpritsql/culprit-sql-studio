@@ -41,6 +41,7 @@ mod leading_texts;
 mod left_behind;
 mod live_plan;
 mod lock_events;
+mod long_queues;
 mod own_sessions;
 mod same_name;
 mod second_look;
