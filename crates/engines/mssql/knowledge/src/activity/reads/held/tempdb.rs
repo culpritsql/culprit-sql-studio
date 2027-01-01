@@ -29,7 +29,7 @@ use culprit_model::{
     ActivityKey, ObservationBounds, Result, SourceFailure,
     coverage::{UnfitRows, UnreadCount},
 };
-use culprit_protocol::activity::fitting_parts;
+use culprit_protocol::activity::{fitting_parts, possible_rows};
 use culprit_protocol::{ActivityDetailStatus, CollectionStop, LocalResourceReadScope, SourcePartition};
 use std::collections::BTreeMap;
 
@@ -130,7 +130,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         }
         let others: Vec<_> = native.iter().filter(|row| !listed.has(row)).take(limit - listed.tasks.len()).collect();
         listed.add(others, |row| self.decode_task(row, &context))?;
-        let ListedTasks { tasks: mut observations, requests, unread_counts, unfit_rows } = listed;
+        let ListedTasks { tasks: mut observations, requests, unread_counts, mut unfit_rows } = listed;
         // An empty part of the tasks can't mean that none of them uses tempdb. A regular read keeps it as such a part and
         // comes again at its usual time. Whoever asked for the tasks has no answer.
         let is_regular = matches!(profile, TaskSpaceProfile::Collection);
@@ -150,6 +150,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let details = self.enrich(&mut frame, &selected, self.options.budget.max_sql_bytes.min(16 * 1024)).await?;
         let after = self.task_space_checks(&frame, &indices).await?;
         attach_requests(&mut observations, frame, &before.rows, &after.rows)?;
+        // What the checks and the text say can contradict one task, and the others still count.
+        let observations = possible_rows(observations, TaskSpaceObservation::is_valid, &mut unfit_rows)?;
         let (final_context, _) = self.task_space_context(Some(&initial)).await?;
         if !initial.same_database(&final_context)
             || ObservationBounds::new(&context.at, &final_context.activity.at).is_none()
@@ -297,7 +299,7 @@ impl ListedTasks {
         decode: impl FnMut(&NativeRow) -> Result<Option<ListedTask>, RowError>,
     ) -> Result<()> {
         let tasks: Vec<_> = decode_rows(rows, &mut self.unread_counts, decode)?.into_iter().flatten().collect();
-        let part = |(task, _): &ListedTask| task.task.is_valid().then(|| task.task.clone());
+        let part = |(task, _): &ListedTask| task.is_valid().then(|| task.task.clone());
         let mut tasks = fitting_parts(
             tasks,
             part,
@@ -396,9 +398,6 @@ fn decode(row: &NativeRow, context: &ActivityContext) -> Result<Option<ListedTas
         statement_identity: None,
         plan_identity: None,
     };
-    if !observation.is_valid() {
-        return Err(invalid_data().into());
-    }
     Ok(Some((observation, request)))
 }
 

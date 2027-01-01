@@ -322,6 +322,26 @@ async fn a_task_that_is_listed_twice_costs_only_itself() {
     assert_eq!(captured.unfit_rows, [UnfitRows { why: UnfitRow::ListedTwice, rows: 2 }]);
 }
 
+/// One of these tasks has a database that can't be, and the request of another was checked at a time that went backwards.
+#[tokio::test]
+async fn a_task_that_contradicts_itself_costs_only_itself_before_and_after_the_checks() {
+    let of_session = |session: i64| {
+        let own = [("session_id", Val::Int(session)), ("task_session_id", Val::Int(session))];
+        replace(&task(0), &own)
+    };
+    let nowhere = replace(&task(1), &[("task_database_id", Val::Int(0))]);
+    let checks = [participant(0, &of_session(42)), participant(1, &of_session(43))];
+    let mut answers = replies(vec![of_session(42), nowhere, of_session(43)]);
+    answers[2] = Ok(checks.to_vec());
+    answers[3] = Ok(vec![details(0, "SELECT 1"), details(1, "SELECT 2")]);
+    let backwards = replace(&checks[1], &[("observed_at", Val::Text("2020-01-01T05:59:59Z".into()))]);
+    answers[4] = Ok(vec![checks[0].clone(), backwards]);
+    let captured = reader(answers).capture_task_space().await.unwrap();
+    let left = captured.snapshot.observations.iter().map(|row| row.task.session_id.as_str());
+    assert_eq!(left.collect::<Vec<_>>(), ["42"]);
+    assert_eq!(captured.unfit_rows, [UnfitRows { why: UnfitRow::Impossible, rows: 2 }]);
+}
+
 #[tokio::test]
 async fn duplicate_task_tuples_and_changed_source_are_rejected() {
     assert!(reader(replies(vec![task(0), task(0)])).capture_task_space().await.is_err());

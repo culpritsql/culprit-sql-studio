@@ -95,6 +95,26 @@ pub fn fitting_parts<T, Row: ActivityFrameEntry, Part: Ord>(
     Ok(rows)
 }
 
+/// The last look at a list, after its other questions were answered too: only the rows that still contradict nothing stay.
+pub fn possible_rows<T>(
+    mut rows: Vec<T>,
+    is_possible: impl Fn(&T) -> bool,
+    unfit: &mut Vec<UnfitRows>,
+) -> Result<Vec<T>> {
+    let came = !rows.is_empty();
+    rows.retain(|row| {
+        let is_possible = is_possible(row);
+        if !is_possible {
+            UnfitRows::record(unfit, UnfitRow::Impossible);
+        }
+        is_possible
+    });
+    if came && rows.is_empty() {
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+    }
+    Ok(rows)
+}
+
 /// Who has each session number now.
 fn latest_sessions<'a, Row: ActivityFrameEntry + 'a>(
     rows: impl Iterator<Item = &'a Row>,
@@ -187,6 +207,18 @@ mod tests {
         let refused = of_tasks(vec![working(1, "monday"), working(1, "monday")]).0.unwrap_err();
         assert_eq!(CollectionStop::from_error(&refused), CollectionStop::InvalidPage);
         assert!(of_tasks(Vec::new()).0.unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_row_that_turns_out_to_be_impossible_costs_only_itself() {
+        let of = |rows: Vec<u32>| {
+            let mut unfit = Vec::new();
+            (possible_rows(rows, |row| *row < 9, &mut unfit).ok(), unfit)
+        };
+        let one = |rows| vec![UnfitRows { why: UnfitRow::Impossible, rows }];
+        assert_eq!(of(vec![1, 9, 2, 10]), (Some(vec![1, 2]), one(2)));
+        assert_eq!(of(vec![9]), (None, one(1)));
+        assert_eq!(of(Vec::new()), (Some(Vec::new()), Vec::new()));
     }
 
     #[test]
