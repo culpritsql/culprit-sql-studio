@@ -1133,14 +1133,20 @@ class Stages:
         print(f"  {name}: {sum(len(events[key]) for key in events)} events of {len(events)} runs, processors {busy['cpu_percent']} percent busy", flush=True)
         return events
 
-    def remember(self, events):
-        for (read, _), own in (events or {}).items():
-            self.sent[read] = [as_sent(event["text"]) for event in own if event["event"] == "rpc_completed"]
+    def remember(self, name, events):
+        """What a whole read sent in this stage, for a later stage that sends it once more. If its check of the load ended a read, it sent
+        only the first statements, and these say nothing about the others. So if no read was whole, an earlier stage counts."""
+        for (read, round), own in (events or {}).items():
+            if not why_not(self.found[read][name]["answers"][round]):
+                self.sent[read] = [as_sent(event["text"]) for event in own if event["event"] == "rpc_completed"]
 
     def refused(self, name):
         """The reads that their own check of the load stopped in this stage, and that can be sent again."""
-        return {read: True for read, stages in self.found.items()
-                if read in self.sent and any(map(was_refused, stages.get(name, {"answers": []})["answers"]))}
+        stopped = [read for read, stages in self.found.items() if any(map(was_refused, stages.get(name, {"answers": []})["answers"]))]
+        for read in stopped:
+            if read not in self.sent:
+                print(f"  {name}: {read}: no read was whole before, so nobody knows what a whole one costs here", flush=True)
+        return {read: True for read in stopped if read in self.sent}
 
 
 def measure(server, harness, program, size, reads, rounds, measured_rights, keep, polled="database"):
@@ -1152,11 +1158,11 @@ def measure(server, harness, program, size, reads, rounds, measured_rights, keep
         server.sql("""IF OBJECT_ID(N'other_1.dbo.hot') IS NULL
 BEGIN CREATE TABLE other_1.dbo.hot(id int PRIMARY KEY, changes int NOT NULL); INSERT other_1.dbo.hot SELECT id, changes FROM app.hot; END;""", database="measured")
     with Load(server, program, [("measured idle", size["sessions"], "idle", "SELECT 1")]):
-        stages.run("quiet", ordinary, rounds)
+        stages.remember("quiet", stages.run("quiet", ordinary, rounds))
         if measured_rights:
             stages.run("rights_quiet", ordinary, 1, login="reader")
         with Load(server, program, light(size)):
-            stages.remember(stages.run("beside", ordinary, rounds))
+            stages.remember("beside", stages.run("beside", ordinary, rounds))
         # Only one read lists the locks of such a chain. The others never have these sessions beside them.
         chains = {read: True for read in reads if read == "mssql.blocking"}
         if chains:
@@ -1216,7 +1222,7 @@ INSERT tempdb.dbo.measured_pace VALUES('00:00:00.999');""", database="measured")
                 with Watch(server, SHORT) as watch:
                     events = stages.run(state, chosen, rounds, read_back=state == "calm")
                     if state == "calm":
-                        stages.remember(events)
+                        stages.remember(state, events)
                     stages.run(f"{state}_past_the_check", stages.refused(state), rounds, past_the_check=True, read_back=False)
                     if state == "query_memory_full":
                         stages.run(state, about_memory, rounds, read_back=False)

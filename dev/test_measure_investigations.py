@@ -418,6 +418,23 @@ class Crowds(unittest.TestCase):
         self.assertEqual(self.missed(read, unsupported, refused), [wanted])
         self.assertFalse(costs.isnt_there({"busy": {"answers": [{"not_asked": "no request waits"}]}}), "nobody asked it")
 
+    def test_only_a_whole_read_is_sent_again_past_its_check(self):
+        sent = lambda *texts: [{"event": "rpc_completed", "text": text} for text in texts]
+        cut = {"error": {"detail": {"collection-stopped": "pressure"}, "pressure": {"metric": "runnable_tasks", "value": 6}}}
+        stages = costs.Stages(None, None, None)
+        stages.found = {read: {"quiet": {"answers": [{"rows": 1}, {"rows": 1}]}, "beside": {"answers": [{"rows": 1}, cut]},
+                               "busy": {"answers": [cut, cut]}} for read in ("list", "point")}
+        stages.found["point"]["beside"] = {"answers": [cut, cut]}
+        stages.found["never"] = {name: {"answers": [cut, cut]} for name in ("quiet", "beside", "busy")}
+        for name, whole in (("quiet", "calm"), ("beside", "beside")):
+            stages.remember(name, {(read, round): sent(f"{whole} {round}", "the rest") if round == 0 else sent(f"{whole} {round}")
+                                   for read in stages.found for round in (0, 1)})
+        # The last whole read counts, also if it's from the stage before.
+        self.assertEqual(stages.sent, {"list": ["beside 0", "the rest"], "point": ["calm 1"]})
+        with redirect_stdout(io.StringIO()) as said:
+            self.assertEqual(stages.refused("busy"), {"list": True, "point": True})
+        self.assertIn("never: no read was whole before", said.getvalue())
+
     def test_a_running_plan_counts_its_rows_by_itself_since_sql_server_2019(self):
         read, tasks = "mssql.current-execution-profile", {"tasks": 4}
         self.assertEqual(self.missed(read, tasks, server="14.0.3500.1"), [])
