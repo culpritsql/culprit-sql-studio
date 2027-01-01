@@ -183,7 +183,15 @@ mod tests {
         let [earlier, recent] = [request_at(1_767_322_800_000_000), request()];
         let rows = example::<PlanComparison>();
         let compare = |rows: &[TerminalPlanRow]| compare_terminal_plans(rows, "42", &earlier, &recent, 4096).unwrap();
-        assert!(is_valid(&compare(&rows).unwrap()));
+        let compared = compare(&rows).unwrap();
+        assert!(is_valid(&compared));
         assert!(compare(&rows[..1]).is_none());
+
+        // The name of a plan says all about its shape.
+        let same = ClickHousePlanComparison { recent_shape: compared.earlier_shape.clone(), ..compared };
+        assert!(is_valid(&same));
+        let sorts = same.recent_shape.sorts + 1;
+        let recent_shape = ClickHouseOperatorShape { sorts, ..same.recent_shape.clone() };
+        assert!(!is_valid(&ClickHousePlanComparison { recent_shape, ..same }));
     }
 }

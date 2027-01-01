@@ -108,7 +108,7 @@ impl SystemRow for ClickHouseWorkerExecution {
 mod tests {
     use super::*;
     use crate::reads::declaration::is_valid;
-    use crate::reads::tests::example;
+    use crate::reads::tests::{example, request};
 
     #[test]
     fn a_part_of_the_work_names_the_query_that_it_belongs_to() {
@@ -116,5 +116,20 @@ mod tests {
         assert!(is_valid(&part));
         assert!(!is_valid(&ClickHouseWorkerExecution { initial_query_id: String::new(), ..part.clone() }));
         assert!(!is_valid(&ClickHouseWorkerExecution { ended_us: part.started_us - 1, ..part }));
+    }
+
+    #[test]
+    fn work_belongs_to_the_one_execution_that_started_it() {
+        let [part, _] = example::<WorkerExecutions>().try_into().unwrap();
+        let request = request();
+        assert!(part.belongs_to(&request));
+        let others = [
+            ClickHouseRequestIdentity { database: "other".into(), ..request.clone() },
+            ClickHouseRequestIdentity { query_id: "query-2".into(), ..request.clone() },
+            ClickHouseRequestIdentity { started_us: request.started_us - 1, ..request },
+        ];
+        for other in others {
+            assert!(!part.belongs_to(&other), "{other:?}");
+        }
     }
 }

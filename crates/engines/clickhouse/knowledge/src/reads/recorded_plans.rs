@@ -170,3 +170,53 @@ async fn optional_rows<T: serde::de::DeserializeOwned>(
         Err(error) => Err(error),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::evidence::ClickHouseObservation;
+    use crate::reads::execution::tests::finished_run;
+    use crate::reads::tests::{example, request, request_at};
+    use crate::test_capture::failed_insert;
+
+    fn run(focus: ClickHouseRequestIdentity) -> ClickHouseExecution {
+        let ClickHouseObservation::Failure(failure) = failed_insert() else { unreachable!() };
+        ClickHouseExecution { focus, ..finished_run(&failure) }
+    }
+
+    #[test]
+    fn a_plan_of_an_execution_that_nobody_asked_for_is_refused() {
+        let [earlier, recent] = [request_at(1_767_322_800_000_000), request()];
+        let runs = [run(earlier.clone()), run(recent.clone())];
+        let is_taken = |rows: &[TerminalPlanRow]| {
+            let compared = compare_terminal_plans(rows, "42", &earlier, &recent, 4096).is_ok();
+            assert_eq!(compared, select_terminal_plan(rows, &runs.each_ref()).is_ok());
+            compared
+        };
+        let rows = example::<PlanComparison>();
+        assert!(is_taken(&rows) && is_taken(&rows[..1]) && is_taken(&[]));
+        let wrong: [fn(&mut TerminalPlanRow); 3] =
+            [|row| row.query_id = "query-2".into(), |row| row.started_us -= 1, |row| row.ended_us += 1];
+        for spoil in wrong {
+            let mut row = rows[1].clone();
+            spoil(&mut row);
+            assert!(!is_taken(&[row.clone()]), "{row:?}");
+            assert!(!is_taken(&[rows[0].clone(), rows[1].clone(), row]));
+        }
+    }
+
+    /// ClickHouse then sends the length of the plan without the plan.
+    #[test]
+    fn a_plan_of_more_than_a_quarter_of_a_megabyte_is_left_out() {
+        let run = run(request());
+        let [_, row] = example::<PlanComparison>().try_into().unwrap();
+        let plan = |bytes: usize| {
+            let spaces = " ".repeat(bytes - row.payload.len());
+            let payload = if bytes > 262_144 { String::new() } else { row.payload.clone() + &spaces };
+            let row = TerminalPlanRow { plan_bytes: bytes as u64, payload, ..row.clone() };
+            select_terminal_plan(&[row], &[&run]).unwrap()
+        };
+        assert!(plan(262_144).is_some());
+        assert!(plan(262_145).is_none());
+    }
+}

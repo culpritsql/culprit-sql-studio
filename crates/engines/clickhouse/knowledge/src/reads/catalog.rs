@@ -159,3 +159,41 @@ pub(super) async fn read(
         .and_then(|rows| rows.into_iter().map(|row| row.info(owner)).collect());
     (table_rows, bounded(coverage, &columns.source, column_rows, columns.row_limit as usize))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reads::tests::fixture;
+
+    #[test]
+    fn a_table_and_a_column_belong_to_the_database_that_was_asked() {
+        let owner = fixture();
+        let others =
+            [Identity { node: "other".into(), ..fixture() }, Identity { database: "other".into(), ..fixture() }];
+        let table = |has_primary_key| TableRow {
+            node: owner.node.clone(),
+            database: owner.database.clone(),
+            name: "events".into(),
+            engine: "MergeTree".into(),
+            total_rows: Some(1),
+            total_bytes: Some(8),
+            has_primary_key,
+        };
+        let column = |data_type: &str| ColumnRow {
+            node: owner.node.clone(),
+            database: owner.database.clone(),
+            table: "events".into(),
+            name: "amount".into(),
+            data_type: data_type.into(),
+            position: 1,
+            default_kind: String::new(),
+        };
+        for other in &others {
+            assert!(table(1).stat(other).is_err() && column("String").info(other).is_err());
+        }
+        assert_eq!([0, 1].map(|has| table(has).stat(&owner).unwrap().has_primary_key), [false, true]);
+        let nullable = ["String", "Nullable(String)", "LowCardinality(Nullable(String))", "Array(Nullable(String))"]
+            .map(|data_type| column(data_type).info(&owner).unwrap().nullable);
+        assert_eq!(nullable, [false, true, true, false]);
+    }
+}

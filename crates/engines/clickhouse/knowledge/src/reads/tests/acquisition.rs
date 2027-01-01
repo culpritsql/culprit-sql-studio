@@ -575,7 +575,7 @@ fn only_a_node_in_trouble_is_asked_who_was_at_work() {
     let budget = recipes().find(|recipe| recipe.kind == RecipeKind::NodeHealth).unwrap().budget;
     let (quiet, sent) = node_capture(Sent::on(VERSIONS[1]), &budget);
     assert!(sent.is_empty());
-    assert_eq!(quiet.sources.len(), 2);
+    assert_eq!(quiet.sources.len(), RecipeKind::NodeHealth.sent_first().count());
     let busy = || Sent { has_busy_workers: true, ..Sent::on(VERSIONS[1]) };
     let of_work = [NodeStatements::READ.source.name, RunningStatements::READ.source.name];
     let (read, sent) = node_capture(busy(), &budget);
@@ -600,7 +600,8 @@ fn only_a_node_in_trouble_is_asked_who_was_at_work() {
     let said = crate::health::original::unread_work(trouble.unwrap(), &[], &read.sources);
     let said: Vec<_> = said.iter().map(culprit_model::i18n::Message::render).collect();
     assert!(said.len() == 1 && said[0].starts_with("The log was too busy to name statements"), "{said:?}");
-    let (read, sent) = node_capture(busy(), &CollectionBudget { max_queries: IDENTITY_READS + 2, ..budget.clone() });
+    let max_queries = IDENTITY_READS + RecipeKind::NodeHealth.sent_first().count() as u32;
+    let (read, sent) = node_capture(busy(), &CollectionBudget { max_queries, ..budget.clone() });
     assert!(sent.is_empty());
     assert_eq!(stopped(&read), [(0, Some(CollectionStop::QueryLimit)); 2]);
     let (read, sent) = node_capture(busy(), &CollectionBudget { max_snapshot_rows: 1, ..budget });
@@ -761,7 +762,7 @@ fn every_read_of_a_recipe_has_a_statement_and_so_has_a_second_try() {
 }
 
 #[test]
-fn a_followup_that_reads_only_logs_does_not_spend_a_query_on_table_visibility() {
+fn a_followup_asks_about_table_visibility_only_if_one_of_its_reads_goes_by_it() {
     let focus = ClickHouseInvestigation { table: None, ..recorded_insert() };
     let selection = CaptureSelection::Operational(Some(Box::new(focus)));
     let budget = recipes().find(|recipe| recipe.kind == RecipeKind::RecordedExecution).unwrap().budget;
@@ -771,7 +772,9 @@ fn a_followup_that_reads_only_logs_does_not_spend_a_query_on_table_visibility() 
     assert!(complete(reader.verify()).unwrap());
     let sent = session.statements.lock().unwrap();
     assert!(sent.contains(RecordedExecution::READ.statements[0]));
-    assert!(!sent.contains(shown::CHECK_TABLES_SQL));
+    let hides_rows = |saved: &SavedRead| saved.read.source.needs.iter().any(|need| need.every_row.is_some());
+    let asked = RecipeKind::RecordedExecution.declared().filter(|saved| sent.contains(saved.read.sent()));
+    assert_eq!(sent.contains(shown::CHECK_TABLES_SQL), asked.into_iter().any(hides_rows));
 }
 
 /// What the question about a query that got slower brings home, if the server answers the statement for its two plans so.
@@ -824,7 +827,17 @@ fn a_missing_column_counts_as_a_failure_while_the_statement_may_still_run() {
     assert_eq!(error.diagnostic().unwrap().native_code(), Some(refused));
 }
 
-/// The two lists of a node need one statement each.
+#[test]
+fn a_node_short_of_processor_time_says_so_before_its_minutes() {
+    let last = fixture().clock().unwrap().timestamp();
+    let minutes = (1..=5).map(|back| serde_json::to_value(node_minute(last - back * 60, Some(0.95))).unwrap());
+    let answers = vec![(NodeMinutes::READ.statements[0], Ok(minutes.collect()))];
+    let (read, _) = node_capture(Sent { answers, ..Sent::on(VERSIONS[1]) }, &CollectionBudget::default());
+    let incidents: Vec<_> = read.records.iter().map(|row| row.observation().unwrap().incident()).collect();
+    assert_eq!(incidents, [vec![Some(ClickHouseIncident::SustainedCpu)], vec![None; 5]].concat());
+}
+
+/// Each list of a node needs one statement.
 #[test]
 fn a_node_with_room_for_one_question_says_that_the_other_one_was_not_asked() {
     let read = |max_queries| {
@@ -835,10 +848,13 @@ fn a_node_with_room_for_one_question_says_that_the_other_one_was_not_asked() {
         assert!(complete(reader.verify()).unwrap(), "the last look at the server has its statement");
         read.sources.into_iter().map(|source| (source.source, source.stopped)).collect::<Vec<_>>()
     };
-    let [minutes, pool] = [NodeMinutes::READ, WorkerPool::READ].map(|read| read.source.name.to_owned());
-    let not_asked = Some(CollectionStop::QueryLimit);
-    assert_eq!(read(IDENTITY_READS + 1), [(minutes.clone(), None), (pool.clone(), not_asked)]);
-    assert_eq!(read(IDENTITY_READS + 2), [(minutes, None), (pool, None)]);
+    let lists: Vec<_> = RecipeKind::NodeHealth.sent_first().map(|saved| saved.read.source.name.to_owned()).collect();
+    assert!(lists.len() > 1);
+    for room in 1..=lists.len() {
+        let stopped = |nth| (nth >= room).then_some(CollectionStop::QueryLimit);
+        let expected: Vec<_> = lists.iter().enumerate().map(|(nth, list)| (list.clone(), stopped(nth))).collect();
+        assert_eq!(read(IDENTITY_READS + room as u32), expected);
+    }
 }
 
 /// The execution itself always has its row. A capture for one row has none for what explains it.
@@ -873,16 +889,26 @@ fn smallest_capture_budget() -> CollectionBudget {
 
 #[test]
 fn the_final_verification_must_fit_before_a_session_is_opened() {
-    let budget = CollectionBudget { max_queries: IDENTITY_READS, ..smallest_capture_budget() };
-    let result = CaptureReader::<Script>::new(
-        || panic!("a rejected capture opened a session"),
-        "localhost".into(),
-        8123,
-        CaptureSelection::Operational(None),
-        &budget,
-    );
-    let error = result.err().expect("insufficient allowance");
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::QueryLimit);
+    let about = |table| Some(Box::new(ClickHouseInvestigation { table, ..recorded_insert() }));
+    // A capture about a table also asks whether the login sees it.
+    for (focus, needed) in [
+        (None, IDENTITY_READS + 1),
+        (about(None), IDENTITY_READS + 1),
+        (about(Some("events".into())), IDENTITY_READS + 2),
+    ] {
+        let opened = |max_queries| {
+            let (mut opened, selection) = (false, CaptureSelection::Operational(focus.clone()));
+            let open = || {
+                opened = true;
+                Ok(Script::new([]))
+            };
+            let budget = CollectionBudget { max_queries, ..smallest_capture_budget() };
+            let reader = CaptureReader::new(open, "localhost".into(), 8123, selection, &budget);
+            (opened, reader.err().map(|error| CollectionStop::from_error(&error)))
+        };
+        assert_eq!(opened(needed - 1), (false, Some(CollectionStop::QueryLimit)));
+        assert_eq!(opened(needed), (true, None));
+    }
 }
 
 fn baseline_queries(after: Identity) -> [ExpectedQuery; 3] {

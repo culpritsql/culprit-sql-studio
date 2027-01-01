@@ -498,3 +498,21 @@ where
     let rows = rows.into_iter().map(Into::into).collect();
     Ok(CapturedRows { kinds, ..CapturedRows::new(rows, part.map(SourcePart::Because)) })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reads::disk_space::DiskSpace;
+
+    /// A read that breaks this doesn't compile, because its table asks it there.
+    #[test]
+    fn a_scan_asks_each_read_whose_rows_a_check_looks_at() {
+        let fits = |asked_for, turn| {
+            let recipe = Recipe { asked_for, turn, ..DiskSpace::RECIPE };
+            std::panic::catch_unwind(|| DiskSpace::READ_BY.checked(&recipe)).is_ok()
+        };
+        assert!(fits(&[RecipeKind::NodeHealth, RecipeKind::Operational], Turn::InOrder));
+        assert!(!fits(&[RecipeKind::NodeHealth], Turn::InOrder));
+        assert!(!fits(&[RecipeKind::Operational], Turn::Last));
+    }
+}

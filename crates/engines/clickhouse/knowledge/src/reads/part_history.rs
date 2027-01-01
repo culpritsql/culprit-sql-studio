@@ -172,4 +172,11 @@ mod tests {
         }
         assert_eq!(again, shared);
     }
+
+    #[test]
+    fn an_event_without_a_time_is_no_row_of_the_log() {
+        let [event, _] = serde_json::from_str::<[ClickHousePartEvent; 2]>(PartHistory::EXAMPLE).unwrap();
+        assert!(event.is_valid());
+        assert!(!ClickHousePartEvent { occurred_us: 0, ..event }.is_valid());
+    }
 }

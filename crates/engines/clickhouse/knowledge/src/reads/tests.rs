@@ -223,16 +223,19 @@ fn inventory_and_recipes_are_derived_from_the_same_reads() {
     assert_eq!(poll, [IDENTITY_SQL, Activity::READ.statements[0], PROCESS_POLICY_SQL]);
     assert_eq!(question, [IDENTITY_SQL, Activity::READ.statements[0]]);
     assert_ne!(Activity::READ.statements[0], LiveProcesses::READ.statements[0]);
-    // Each list may be as long as its line in the table says.
-    let whole = recipes[0].reads().iter().map(|read| read.row_limit).sum();
+    // Each list may be as long as its line in the table says. Nobody asks about old parts and about an earlier execution at
+    // once, and a node has a quarter of an hour of minutes with up to three troubles.
+    let whole = |at: usize| recipes[at].reads().iter().map(|read| read.row_limit).sum::<u32>();
+    let followup = whole(1) - PlanComparison::READ.row_limit;
+    let node = whole(4) - NodeMinutes::READ.row_limit + 15 + 3;
     assert_eq!(
         recipes.iter().map(|recipe| (recipe.id, recipe.budget.max_snapshot_rows)).collect::<Vec<_>>(),
         [
-            ("clickhouse.operational", whole),
-            ("clickhouse.recorded-execution", 273),
+            ("clickhouse.operational", whole(0)),
+            ("clickhouse.recorded-execution", followup),
             ("clickhouse.activity", MOST_SESSIONS),
             ("clickhouse.current-request-work", 1),
-            ("clickhouse.node-health", 35),
+            ("clickhouse.node-health", node),
         ]
     );
     // Each version comes from the reads, so no two groups share one. The other two recipes send the same single read.
@@ -240,23 +243,38 @@ fn inventory_and_recipes_are_derived_from_the_same_reads() {
     assert_eq!(versions[..3].iter().collect::<BTreeSet<_>>().len(), 3);
     assert_eq!(versions[3..], [1, 1]);
     let ordered: Vec<_> = recipes[0].reads().iter().map(|read| read.source.name).collect();
-    let of_an_incident = [SendingStops::READ.source.name, QueryFamilies::READ.source.name];
-    assert_eq!(ordered, [asked_by_a_scan(), of_an_incident.to_vec()].concat());
-    assert_eq!(
-        &ordered[..5],
-        [
-            "system.asynchronous_metric_log",
-            "system.metric_log",
-            "system.disks",
-            "system.part_log.minutes",
-            "system.query_log.exceptions",
-        ]
-    );
+    // A scan reads the same in the same order, and also what still waits for its approval. Two reads only explain an incident.
+    let of_a_scan = asked_by_a_scan();
+    let in_both = |one: &[&'static str], other: &[&str]| -> Vec<_> {
+        one.iter().copied().filter(|name| other.contains(name)).collect()
+    };
+    assert_eq!(in_both(&ordered, &of_a_scan), in_both(&of_a_scan, &ordered));
+    for read in [SendingStops::READ, QueryFamilies::READ] {
+        let name = read.source.name;
+        assert!(ordered.contains(&name) && !of_a_scan.contains(&name), "{name}");
+    }
+    // A capture that may not send all of them loses the last ones.
+    let early = [
+        "system.asynchronous_metric_log",
+        "system.metric_log",
+        "system.disks",
+        "system.part_log.minutes",
+        "system.query_log.exceptions",
+        "system.parts",
+    ];
+    assert_eq!(in_both(&ordered, &early), early);
 }
 
 /// The log counts the table functions of a query as a database of their own, and loading from `s3()` is work on this one.
 const ONLY_THIS_DATABASE: &str =
     "has(databases, currentDatabase()) AND length(databases) = 1 + has(databases, '_table_function')";
+
+/// The system tables that a statement reads, as often as it names them.
+fn tables_of(sql: &str) -> impl Iterator<Item = &str> {
+    sql.split("FROM system.")
+        .skip(1)
+        .map(|rest| rest.split(|end: char| end != '_' && !end.is_alphanumeric()).next().unwrap())
+}
 
 #[test]
 fn every_list_of_this_databases_queries_has_those_with_a_table_function() {
@@ -266,18 +284,11 @@ fn every_list_of_this_databases_queries_has_those_with_a_table_function() {
     };
     let asked_by_name = "system.query_log.execution";
     let of_every_database = "system.query_log.node-statements";
+    // It names its table in its own text, and the log has no database for it.
+    let by_its_text = "system.query_log.sending-stops";
     assert_eq!(
-        sources(|sql| sql.contains(ONLY_THIS_DATABASE)),
-        BTreeSet::from([
-            "workload",
-            "system.query_log.timeline",
-            "system.query_log.exceptions",
-            "system.query_log.workers",
-            "system.query_log.distributed-regressions",
-            "system.query_log.execution-pressure",
-            "system.query_log.plan-comparison",
-            "system.query_log.families",
-        ])
+        sources(|sql| tables_of(sql).any(|table| table == "query_log") && !sql.contains(ONLY_THIS_DATABASE)),
+        BTreeSet::from([asked_by_name, of_every_database, by_its_text])
     );
     // No other statement may go by the databases of a query in its own way.
     assert_eq!(
@@ -292,9 +303,8 @@ fn every_list_of_this_databases_queries_has_those_with_a_table_function() {
 fn a_read_of_a_state_names_each_table_once() {
     let of_a_state = whole_table().into_iter().filter(|read| read.reach == Reach::STATE);
     for sql in of_a_state.flat_map(|read| read.statements) {
-        let tables = sql.split("FROM system.").skip(1).map(|rest| rest.split_whitespace().next().unwrap());
         let mut once = BTreeSet::new();
-        assert!(tables.into_iter().all(|table| once.insert(table)), "{sql}");
+        assert!(tables_of(sql).all(|table| once.insert(table)), "{sql}");
     }
 }
 
@@ -325,13 +335,14 @@ fn a_scan_reads_every_source_that_the_health_check_needs() {
 fn scan_opt_ins_do_not_switch_to_background_reads() {
     // The host accounts for each optional request when the engine declares no satisfying read.
     assert_eq!(SCAN_SOURCES.optional, culprit_protocol::scan_sources::OptionalSources::NONE);
-    let recipes: Vec<_> = recipes().collect();
-    let node: Vec<_> = recipes[4].reads().iter().map(|read| read.source.name).collect();
-    let of_a_trouble = ["system.query_log.node-statements", "system.processes.node-statements"];
-    assert_eq!(
-        node,
-        [&["system.asynchronous_metric_log", "system.metric_log.global-worker-queue"][..], &of_a_trouble].concat()
-    );
+    let named = |reads: &mut dyn Iterator<Item = &'static SavedRead>| -> BTreeSet<_> {
+        reads.map(|saved| saved.read.source.name).collect()
+    };
+    let first = named(&mut RecipeKind::NodeHealth.sent_first());
+    assert!(first.is_superset(&["system.asynchronous_metric_log", "system.metric_log.global-worker-queue"].into()));
+    // Whether the node is in trouble decides about these.
+    let of_a_trouble = ["system.query_log.node-statements", "system.processes.node-statements"].into();
+    assert!(named(&mut RecipeKind::NodeHealth.sent()).is_superset(&of_a_trouble) && first.is_disjoint(&of_a_trouble));
     assert_eq!(RecordedExecution::SAVED.asked_for, [RecipeKind::RecordedExecution]);
 }
 
@@ -802,6 +813,10 @@ fn a_measured_zero_minute_is_present_without_proving_pressure() {
     let pressure = ClickHouseNodePressure::latest(&minutes(Some(0.95)), last, 500);
     assert_eq!(pressure.len(), 1);
     assert_eq!(pressure[0].incident(), Some(ClickHouseIncident::SustainedCpu));
+    let ClickHouseObservation::NodePressure(row) = &pressure[0] else { panic!("the pressure of a node") };
+    assert!(row.is_valid());
+    assert!(!ClickHouseNodePressure { first_minute: row.first_minute + 1, ..row.clone() }.is_valid());
+    assert!(!ClickHouseNodePressure { values: [0.0; 5], ..row.clone() }.is_valid());
     // The node verdict may be shown on a shared-node panel, but never grades this database.
     assert!(health::check::select_cases(None::<&culprit_model::workload::Workload>, &[&pressure[0]]).is_empty());
     assert!(ClickHouseNodePressure::latest(&minutes(Some(0.95))[1..], last, 500).is_empty());

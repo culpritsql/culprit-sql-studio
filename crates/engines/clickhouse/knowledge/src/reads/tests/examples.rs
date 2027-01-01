@@ -4,7 +4,14 @@ use super::{
     acquisition::{Sent, VERSIONS, complete},
     *,
 };
-use crate::reads::declaration::{ScanRead, SentRow};
+use crate::reads::{
+    async_inserts::AsyncInserts,
+    declaration::{ScanRead, SentRow},
+    part_history::PartHistory,
+    part_retention::PartRetention,
+    query_metrics::QueryMetrics,
+    validation::Description,
+};
 use culprit_model::redact::HiddenValues;
 use culprit_protocol::{
     DefinitionFields,
@@ -91,6 +98,28 @@ fn add_unapproved(captured: &mut OperationalCapture, scope: &ReadScope, session:
     }
 }
 
+/// What a store says about the whole capture, and its rows, each with its source and its key.
+fn described(
+    scope: ReadScope,
+    capture: OperationalCapture,
+) -> (Description, Vec<(&'static str, String, ClickhouseFact)>) {
+    let OperationalCapture { target, partition, source, observed_from, observed_until, records, sources } = capture;
+    let description = CollectionDescriptionFields {
+        source: SourceId::parse(source).unwrap(),
+        observation: ObservationFrame::Snapshot {
+            observed_from: UtcInstant::parse(&observed_from).unwrap(),
+            observed_until: UtcInstant::parse(&observed_until).unwrap(),
+            records: records.len() as u32,
+            sources,
+        },
+        continuity: SourceContinuity::Unverified,
+        target,
+        partition,
+        scope,
+    };
+    (description, records.into_iter().map(CapturedFact::into_parts).collect())
+}
+
 /// The row as an export and every report have it.
 fn shared(fact: &ClickhouseFact) -> Option<ClickhouseFact> {
     let mut fact = fact.clone();
@@ -102,24 +131,11 @@ fn shared(fact: &ClickhouseFact) -> Option<ClickhouseFact> {
 fn the_rows_of_a_declared_read_keep_their_promises() {
     let (mut played, mut wrong, mut decisions) = (Vec::new(), Vec::new(), Decisions::default());
     for (scope, capture) in captures() {
-        let OperationalCapture { target, partition, source, observed_from, observed_until, records, sources } = capture;
-        let description = CollectionDescriptionFields {
-            source: SourceId::parse(source).unwrap(),
-            observation: ObservationFrame::Snapshot {
-                observed_from: UtcInstant::parse(&observed_from).unwrap(),
-                observed_until: UtcInstant::parse(&observed_until).unwrap(),
-                records: records.len() as u32,
-                sources,
-            },
-            continuity: SourceContinuity::Unverified,
-            target,
-            partition,
-            scope,
-        };
+        let (description, records) = described(scope, capture);
         let ObservationFrame::Snapshot { sources, .. } = &description.observation else { unreachable!() };
         let lost = sources.iter().filter(|source| source.state != SourceState::Collected);
         wrong.extend(lost.map(|source| format!("the example isn't all that its capture has: {source:?}")));
-        let of_the_capture = records.into_iter().map(CapturedFact::into_parts).map(|(source, key, fact)| {
+        let of_the_capture = records.into_iter().map(|(source, key, fact)| {
             let is_kept = operational_row_matches(&description, fact.observation().unwrap(), source, &key);
             (source, key, fact, is_kept)
         });
@@ -156,6 +172,60 @@ fn the_rows_of_a_declared_read_keep_their_promises() {
     }
     wrong.extend(decisions.broken(examples().iter().map(|example| example.saved.read.source.name)));
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Each of these values leaves the rest of the row as it was. So every part of the check has to look for itself.
+#[test]
+fn a_row_with_one_wrong_value_belongs_to_no_capture() {
+    use serde_json::json;
+    let wrong = [
+        (AsyncInserts::READ, "/status", json!("")),
+        (DistributedRegressions::READ, "/earlier_example/2", json!(1_767_322_140_000_000i64)),
+        (DistributionQueue::READ, "/is_blocked", json!(2)),
+        (DistributionQueue::READ, "/queue_id", json!("0A1B")),
+        (DistributionQueue::READ, "/queue_id", json!("no".repeat(32))),
+        (PartHistory::READ, "/event", json!("")),
+        (PartHistory::READ, "/table", json!("orders")),
+        (PartRetention::READ, "/table", json!("orders")),
+        (PartRetention::READ, "/observed_us", json!(1_767_323_100_000_000i64)),
+        (PlanComparison::READ, "/earlier/query_id", json!("query-2")),
+        (QueryMetrics::READ, "/peak_memory_usage", json!(1)),
+        (RecordedExecution::READ, "/profile", json!({ "ACounterOfNobody": 1 })),
+        (Replicas::READ, "/is_session_expired", json!(2)),
+        (WorkerPool::READ, "/minutes/0/minute", json!(1_767_322_680)),
+        (WorkerPool::READ, "/minutes/4/intervals", json!(0)),
+    ];
+    let captures: Vec<_> = captures().into_iter().map(|(scope, capture)| described(scope, capture)).collect();
+    let fits = |capture: &Description, row: &Value| {
+        operational_point_fits(capture, &serde_json::from_value(row.clone()).unwrap())
+    };
+    for (read, place, value) in wrong {
+        let mut tried = 0;
+        for (capture, records) in &captures {
+            for (_, _, fact) in records.iter().filter(|(source, ..)| *source == read.source.name) {
+                let mut row = serde_json::to_value(fact.observation().unwrap()).unwrap();
+                assert!(fits(capture, &row), "{row}");
+                let Some(at) = row.pointer_mut(&format!("/observation{place}")) else { continue };
+                *at = value.clone();
+                assert!(!fits(capture, &row), "{row}");
+                tried += 1;
+            }
+        }
+        assert!(tried > 0, "{} has no example with {place}", read.source.name);
+    }
+}
+
+/// Some rows say nothing of their own about the capture that they come from.
+#[test]
+fn a_capture_has_no_row_of_a_read_that_it_never_sends() {
+    let captures: Vec<_> = captures().into_iter().map(|(scope, capture)| described(scope, capture)).collect();
+    for (capture, _) in &captures {
+        for (source, _, fact) in captures.iter().flat_map(|(_, records)| records) {
+            let sent = validation::reads_of(&capture.scope).any(|saved| saved.read.source.name == *source);
+            let fits = operational_point_fits(capture, fact.observation().unwrap());
+            assert!(sent || !fits, "{:?} {fact:?}", capture.scope);
+        }
+    }
 }
 
 /// Somebody can have written a password into any name.

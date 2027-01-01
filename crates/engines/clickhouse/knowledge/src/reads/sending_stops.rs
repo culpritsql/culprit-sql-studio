@@ -6,6 +6,7 @@ use super::{
         Answer, Asked, HEALTH, MEASURED, Question, ReadBy, Recipe, RowTime, SentRow, Servers, Statement, SystemRead,
         SystemRow, Turn, is_valid,
     },
+    distribution_queue::DistributionQueue,
     invalid_response,
     logged::{logged_client, text_without_values},
 };
@@ -29,7 +30,8 @@ use ts_rs::TS;
 
 /// ClickHouse forgets a stop when it restarts. Few keep their log of queries for longer than this.
 const LOOKS_BACK: TimeDelta = TimeDelta::days(7);
-const MOST: u32 = 128;
+/// One for each table that the list of queues can have.
+const MOST: u32 = DistributionQueue::RECIPE.statement.max_rows;
 
 pub struct SendingStops;
 
