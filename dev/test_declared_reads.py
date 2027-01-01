@@ -91,6 +91,12 @@ class DeclaredReadTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "found no trait with a RECIPE"):
             guard.outside_the_table(self.root)
 
+    def test_an_engine_can_have_a_trait_of_its_own_for_the_reads_of_a_scan(self):
+        self.write("reads/declaration.rs", DECLARATION + "pub trait ScanRead {\n    const RECIPE: Statement;\n}\n")
+        self.write("columns.rs", "impl ScanRead for Columns {}\nimpl DatasetRead for Keys {}\n")
+        lost = [f"{read}: {KNOWLEDGE}/reads.rs has no row for it" for read in ("Columns", "Keys")]
+        self.assertEqual(guard.outside_the_table(self.root), lost)
+
     def test_a_table_that_the_guard_cannot_read_fails(self):
         self.write("reads.rs", "every_read! { a new form }\n")
         with self.assertRaisesRegex(ValueError, "found no read in the table"):

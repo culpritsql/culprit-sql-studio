@@ -20,7 +20,7 @@ ENGINES = Path("crates/engines")
 TABLES = "*/knowledge/src/reads/declaration.rs"
 # `Dataset = form read => Fact(row)`, or the same without a form, a dataset or a fact.
 ROW = re.compile(r"^\s*(?:\w+\s*=\s*(?:\w+ )?)?crate::[\w:]+::(\w+)\s*(?:=>|;)", re.MULTILINE)
-# The trait with the recipe of a read. Each engine has its own.
+# A trait with the recipe of a read. Each engine has its own, and a second one if a scan alone has some reads.
 RECIPE = re.compile(r"\bpub trait (\w+)[^{]*\{[^}]*\bconst RECIPE\b")
 # What a read and its rows say about themselves on every engine. The types beside them are in the folder of each table.
 SHARED = [Path("crates/culprit-protocol/src") / name for name in ("declared_reads.rs", "declared_reads/rows.rs")]
@@ -50,9 +50,9 @@ def outside_the_table(root):
     problems = []
     for knowledge in tables(root):
         listed, declaration = reads(root, knowledge), knowledge / "reads/declaration.rs"
-        if not (trait := RECIPE.search(code_of(root / declaration))):
+        if not (traits := RECIPE.findall(code_of(root / declaration))):
             raise ValueError(f"{declaration}: found no trait with a RECIPE")
-        declares = re.compile(rf"\bimpl {trait[1]} for (\w+)")
+        declares = re.compile(rf"\bimpl (?:{'|'.join(traits)}) for (\w+)")
         for path in sorted((root / knowledge).rglob("*.rs")):
             declared = (read[1] for read in declares.finditer(code_of(path)))
             problems += [f"{read}: {knowledge}/reads.rs has no row for it" for read in declared if read not in listed]
