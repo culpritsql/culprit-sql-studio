@@ -1,7 +1,7 @@
 //! A file reader advances only with its validated original, including during crash recovery.
 
 use super::{CaptureLease, Files, Outbox, Reservation, repository};
-use crate::collector::blocking_state::BlockingState;
+use crate::collector::blocking_state::WeakBlockingState;
 use culprit_collector_host::outbox::records::file_feeds;
 use culprit_core::telemetry::*;
 use culprit_model::Result;
@@ -52,9 +52,11 @@ impl Outbox {
     }
 }
 
-/// Lends a source that reads through a connection the positions of this outbox, for the one capture that it fills.
+/// Lends a source that reads through a connection the positions of this outbox, for the one capture that it fills. A
+/// provider stays open after its capture and may still have them. That must not keep the files of a closed outbox, because
+/// nobody else could open it then.
 struct CapturePositions {
-    files: BlockingState<Files>,
+    files: WeakBlockingState<Files>,
     observation_id: String,
 }
 
@@ -64,7 +66,8 @@ impl LogPositions for CapturePositions {
         if !valid_digest(feed_id) {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
-        self.files
+        let files = self.files.upgrade().ok_or_else(|| locate_error!(CollectionStop::SourceNotReady.error()))?;
+        files
             .run(|| {
                 let (feed, capture) = (feed_id.to_owned(), self.observation_id.clone());
                 move |files| files.journal.with_tx(|tx| file_feeds::go_on(tx, &feed, &capture))
@@ -77,7 +80,7 @@ impl CaptureLease<'_> {
     /// How far the logs were read that the source of this capture may find.
     pub fn log_positions(&self) -> std::sync::Arc<dyn LogPositions> {
         let observation_id = self.identity().observation_id.clone();
-        std::sync::Arc::new(CapturePositions { files: self.outbox.files.clone(), observation_id })
+        std::sync::Arc::new(CapturePositions { files: self.outbox.files.downgrade(), observation_id })
     }
 }
 

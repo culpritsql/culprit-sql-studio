@@ -1,7 +1,7 @@
 //! A stateful blocking operation keeps its ownership until its worker ends, even when its caller is retired.
 use culprit_model::locate_error;
 use culprit_model::{Error, Result};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use tokio::sync::{Mutex, OwnedMutexGuard};
 pub struct BlockingState<S> {
     state: Arc<Mutex<S>>,
@@ -16,6 +16,10 @@ impl<S: Send + 'static> BlockingState<S> {
     pub fn new(state: S, worker_failure: fn() -> Error) -> Self {
         Self { state: Arc::new(Mutex::new(state)), worker_failure }
     }
+    /// For somebody who may still have it when the state has to be gone.
+    pub fn downgrade(&self) -> WeakBlockingState<S> {
+        WeakBlockingState { state: Arc::downgrade(&self.state), worker_failure: self.worker_failure }
+    }
     pub async fn acquire(&self) -> BlockingAccess<S> {
         BlockingAccess { state: self.state.clone().lock_owned().await, worker_failure: self.worker_failure }
     }
@@ -27,6 +31,17 @@ impl<S: Send + 'static> BlockingState<S> {
     {
         let access = self.acquire().await;
         access.run(prepare()).await
+    }
+}
+
+/// Gives the state as long as its owners keep it, and doesn't keep it itself.
+pub struct WeakBlockingState<S> {
+    state: Weak<Mutex<S>>,
+    worker_failure: fn() -> Error,
+}
+impl<S> WeakBlockingState<S> {
+    pub fn upgrade(&self) -> Option<BlockingState<S>> {
+        Some(BlockingState { state: self.state.upgrade()?, worker_failure: self.worker_failure })
     }
 }
 
