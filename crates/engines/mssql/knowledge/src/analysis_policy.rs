@@ -4,7 +4,7 @@ use culprit_check_kit::SharedCheck;
 use culprit_check_kit::engine_policy::{
     EngineAnalysisPolicy, ForeignKeyWords, PlanAnalysisPolicy, StatisticsMaintenance,
 };
-use culprit_check_kit::evidence::requirements::{EvidencePolicy, NeededBy, RoomForRequests};
+use culprit_check_kit::evidence::requirements::{EvidencePolicy, NeededBy, OwnAnswer, PostureMeasure, RoomForRequests};
 use culprit_mssql_portable as portable;
 
 use crate::read_sources::{catalog, query_store};
@@ -106,5 +106,8 @@ pub const EVIDENCE_POLICY: EvidencePolicy = EvidencePolicy {
     }),
     per_node_index_usage_source: None,
     counts_cancelled_runs: true,
-    plan_cache_source: Some(crate::read_sources::query_store::PLAN_CACHE_USE.id),
+    own_answers: &[
+        (OwnAnswer::PlanCache, crate::read_sources::query_store::PLAN_CACHE_USE.id),
+        (OwnAnswer::Posture(PostureMeasure::BackupRetention), crate::backup_history::SOURCE),
+    ],
 };

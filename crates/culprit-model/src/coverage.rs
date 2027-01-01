@@ -924,6 +924,8 @@ pub enum SourcePart {
         of: u64,
         by: ChosenBy,
     },
+    /// The newest rows, and the newest one of each kind. The source has more, and nobody counted them.
+    NewestOfEachKind,
     /// The first rows up to a limit of bytes. The next one had no room any more.
     FirstBytes,
     /// A list of tables, or of what belongs to them, that was read in several parts.
@@ -1025,6 +1027,9 @@ pub enum ChosenBy {
     /// The read looked only at those that used the most of their numbers since the server last reset its statistics. One
     /// that is nearly full can be missing if it was hardly used since then.
     MostUsed,
+    /// The newest rows, and the newest one of each kind, however many of another kind are newer. So a kind without a row
+    /// here has none at all.
+    NewestOfEachKind,
 }
 
 /// How many rows are there without a value that the server has, and why. Each of these rows shows the value as unknown.
@@ -1268,6 +1273,7 @@ impl SourcePart {
             | Self::FailureKinds(_)
             | Self::FirstRows { .. }
             | Self::Chosen { .. }
+            | Self::NewestOfEachKind
             | Self::FirstBytes
             | Self::WithoutUnopened { .. }
             | Self::WithoutUnmatched { .. }
@@ -2032,6 +2038,11 @@ impl StateSourceCoverage {
                 (self.all_rows, self.chosen_by) = (Some(of), Some(by));
                 (None, None)
             }
+            Some(SourcePart::NewestOfEachKind) => {
+                self.stopped = Some(CollectionStop::RowLimit);
+                self.chosen_by = Some(ChosenBy::NewestOfEachKind);
+                (None, None)
+            }
             Some(SourcePart::FirstBytes) => {
                 self.stopped = Some(CollectionStop::ByteLimit);
                 (None, None)
@@ -2160,7 +2171,7 @@ impl StateSourceCoverage {
 
     /// What a source that ended at a limit of rows or bytes says about the rows that it lacks, unless it knows more about
     /// them.
-    fn first_rows_message(&self) -> Option<crate::i18n::Message> {
+    pub fn first_rows_message(&self) -> Option<crate::i18n::Message> {
         if self.costliest.is_some()
             || self.failure_kinds.is_some()
             || self.unread_log.is_some()
@@ -2175,7 +2186,9 @@ impl StateSourceCoverage {
             (CollectionStop::RowLimit | CollectionStop::ByteLimit, Some(all)) => {
                 let all = all as usize;
                 match self.chosen_by {
-                    None => crate::message!("collection.more_rows_of", rows = rows, all = all, source = source),
+                    None | Some(ChosenBy::NewestOfEachKind) => {
+                        crate::message!("collection.more_rows_of", rows = rows, all = all, source = source)
+                    }
                     Some(ChosenBy::ClosestToEnd) => {
                         crate::message!(
                             "collection.more_rows_of.closest_to_end",
@@ -2189,9 +2202,12 @@ impl StateSourceCoverage {
                     }
                 }
             }
-            (CollectionStop::RowLimit | CollectionStop::ByteLimit, None) => {
-                crate::message!("collection.more_rows", rows = rows, source = source)
-            }
+            (CollectionStop::RowLimit | CollectionStop::ByteLimit, None) => match self.chosen_by {
+                Some(ChosenBy::NewestOfEachKind) => {
+                    crate::message!("collection.more_rows.newest_of_each_kind", rows = rows, source = source)
+                }
+                _ => crate::message!("collection.more_rows", rows = rows, source = source),
+            },
             _ => return None,
         })
     }
@@ -2358,7 +2374,13 @@ impl StateSourceCoverage {
             && (!(self.unknown_rest || self.why_partial.is_some()) || self.state == SourceState::Partial)
             && self.read_by.as_ref().is_none_or(|read| self.state == SourceState::Unavailable && !read.is_empty())
             && self.all_rows.is_none_or(|all| self.state == SourceState::Partial && all > self.records.into())
-            && (self.chosen_by.is_none() || self.all_rows.is_some())
+            && match self.chosen_by {
+                None => true,
+                Some(ChosenBy::ClosestToEnd | ChosenBy::MostUsed) => self.all_rows.is_some(),
+                Some(ChosenBy::NewestOfEachKind) => {
+                    self.all_rows.is_none() && self.stopped == Some(CollectionStop::RowLimit)
+                }
+            }
             && self.tables.as_ref().is_none_or(|tables| {
                 tables.is_valid() && (self.state == SourceState::Partial || !tables.gone().is_empty())
             })
@@ -2661,11 +2683,14 @@ mod tests {
         let used = "Culprit read 500 of the 1,200 rows of tables, those that used the most of their numbers since the server last \
             reset its statistics. One read looks at no more. A row that is nearly full but was hardly used since then can be \
             missing.";
+        let newest =
+            "Culprit read 500 rows of tables: the newest ones, and the newest one of every kind. There are more.";
         for (rows, words, part, stop) in [
             (500, many, SourcePart::FirstRows { of: None }, CollectionStop::RowLimit),
             (500, of, SourcePart::FirstRows { of: Some(1_200) }, CollectionStop::RowLimit),
             (500, closest, SourcePart::Chosen { of: 1_200, by: ChosenBy::ClosestToEnd }, CollectionStop::RowLimit),
             (500, used, SourcePart::Chosen { of: 1_200, by: ChosenBy::MostUsed }, CollectionStop::RowLimit),
+            (500, newest, SourcePart::NewestOfEachKind, CollectionStop::RowLimit),
             (0, none, SourcePart::FirstRows { of: None }, CollectionStop::RowLimit),
             (0, none, SourcePart::FirstRows { of: Some(1_200) }, CollectionStop::RowLimit),
             (500, many, SourcePart::FirstBytes, CollectionStop::ByteLimit),
@@ -2690,6 +2715,11 @@ mod tests {
             let part = Some(SourcePart::FirstRows { of: Some(all) });
             assert!(!StateSourceCoverage::observed("tables".into(), 500, true).with_part(part).is_valid(), "{all}");
         }
+        let newest = Some(SourcePart::NewestOfEachKind);
+        let newest = StateSourceCoverage::observed("tables".into(), 500, true).with_part(newest);
+        let counted = StateSourceCoverage { all_rows: Some(1_200), ..newest.clone() };
+        let in_time = StateSourceCoverage { stopped: Some(CollectionStop::TimedOut), ..newest };
+        assert!(!counted.is_valid() && !in_time.is_valid(), "only a read that got its rows knows which ones they are");
         let whole = StateSourceCoverage::collected("tables".into(), 500);
         assert!(!StateSourceCoverage { all_rows: Some(1_200), ..whole }.is_valid());
     }

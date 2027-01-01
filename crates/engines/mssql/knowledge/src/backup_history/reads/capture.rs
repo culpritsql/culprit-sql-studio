@@ -5,8 +5,9 @@ use crate::reads::Answers;
 use crate::{
     activity::reads::IdentityDetail,
     backup_history::{
-        BackupHistoryCoverage, BackupHistoryFrame, BackupRow, BackupWitness, MAX_ROWS, MssqlBackupHistoryObservation,
-        MssqlBackupHistoryProfile, SOURCE, history_sql, metadata_sql,
+        BackupHistoryCoverage, BackupHistoryFrame, BackupWitness, MAX_ROWS, MssqlBackupHistoryObservation,
+        MssqlBackupHistoryProfile, SOURCE, history_sql, metadata_sql, newest_first, newest_of_each_kind_sql,
+        reads::Listed,
     },
     capture_recipes::{CaptureLimit, Reader, Selects},
     dataset::{DatabaseAnalysis, MssqlDataset, PlainSubject, SAMPLES, Unscoped, UnscopedRead},
@@ -21,18 +22,15 @@ use crate::{
     safety::{Admission, DeclaredSql, Owner, snapshot::under_load},
     session::{FrozenRequest, Opening, ReadError, SqlServerSession, source_failure, stops_remaining_reads},
 };
-use culprit_model::{
-    MeasurementScope, ObservationBounds, Result, StateSourceCoverage,
-    coverage::{SourcePart, WhyPartial},
-};
+use culprit_model::{MeasurementScope, ObservationBounds, Result, StateSourceCoverage, coverage::WhyPartial};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, DatasetFields, NativeReadContext, RecipePurpose, recipes::RecipeSubject,
     saved_scan::ScanUse,
 };
 
 // Boxed/MI: first observed-platform1 +shared authority3, metadata before/after/final3,
-// admission1 +history1 +final shared authority3. Azure uses its existing logical/physical owner instead.
-const MAX_READER_QUERIES: u32 = 12;
+// admission1 +history1 +newest of each kind1 +final shared authority3. Azure uses its existing logical/physical owner instead.
+const MAX_READER_QUERIES: u32 = 13;
 const MAX_PAGE_BYTES: u32 = 256 * 1024;
 const MAX_FRAME_BYTES: u32 = 512 * 1024;
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
@@ -62,7 +60,7 @@ impl Capture {
         metadata: &Metadata,
         witness: &BackupWitness,
         limit: u32,
-    ) -> Result<Vec<BackupRow>> {
+    ) -> Result<Listed> {
         witness.require_layout()?;
         let admission = if authority.profile() == MssqlBackupHistoryProfile::AzureSqlDatabase {
             crate::resources::reads::admission::admit_resources(io).await
@@ -81,7 +79,7 @@ pub struct BackupHistory;
 impl DeclaredRecipe for BackupHistory {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.backup-history"),
-        version: 3,
+        version: 4,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: CATALOG_EDITIONS,
@@ -101,12 +99,7 @@ impl DeclaredRecipe for BackupHistory {
     };
     #[cfg(any(test, feature = "native-test-support"))]
     fn recordings() -> Vec<Answers> {
-        use crate::backup_history::fixture::{azure_row, metadata_row, msdb_row};
-        vec![vec![
-            (&["layout_available"], vec![metadata_row(5, crate::plan_cache::reads::cache_entry_memory::fixture::AT)]),
-            (&["sys.dm_database_backups"], vec![azure_row()]),
-            (&["msdb.dbo.backupset"], vec![msdb_row()]),
-        ]]
+        crate::backup_history::fixture::recordings()
     }
     #[cfg(any(test, feature = "native-test-support"))]
     fn saves() -> serde_json::Value {
@@ -153,7 +146,11 @@ fn statements() -> Vec<String> {
     let profiles = [MssqlBackupHistoryProfile::AzureSqlDatabase, MssqlBackupHistoryProfile::SqlServerMsdb];
     let owners = [IdentityDetail::Endpoint, IdentityDetail::AzureDatabase];
     let mut statements = owners.map(|owner| local_source::query(owner, Detail::Authority)).to_vec();
-    statements.extend(profiles.into_iter().flat_map(|profile| [metadata_sql(profile), history_sql(profile)]));
+    statements.extend(
+        profiles
+            .into_iter()
+            .flat_map(|profile| [metadata_sql(profile), history_sql(profile), newest_of_each_kind_sql(profile)]),
+    );
     under_load(statements)
 }
 
@@ -194,19 +191,18 @@ impl crate::session::FrozenDeclaration for Capture {
             return Err(CollectionStop::SourceUnavailable.error());
         }
         let (records, coverage) = match points {
-            Ok(points) => {
-                // Validate the complete returned roster, including lookahead, before retaining a bounded prefix.
-                let retained = completed.retained_prefix(&points, limit)?.len();
-                let overflow = points.len() > retained;
-                let records = points
+            Ok(Listed { mut backups, left_out, part }) => {
+                completed.retained_prefix(&backups, limit)?;
+                completed.retained_prefix(&left_out, limit)?;
+                backups.sort_by(|a, b| newest_first(&a.record, &b.record));
+                let records = backups
                     .into_iter()
-                    .take(retained)
                     .enumerate()
                     .map(|(position, point)| completed.into_original(point, &before.scope, position as u32 + 1))
                     .collect::<Result<Vec<_>>>()?;
                 let coverage =
                     StateSourceCoverage::partial(SOURCE.into(), records.len() as u32, WhyPartial::KeptHistory)
-                        .with_part(overflow.then_some(SourcePart::FirstRows { of: None }));
+                        .with_part(part);
                 (records, coverage)
             }
             Err(error) => (Vec::new(), source_failure(SOURCE.into(), error, crate::rights::BACKUP_HISTORY.named)?),

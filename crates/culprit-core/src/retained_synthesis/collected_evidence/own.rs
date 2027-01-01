@@ -391,8 +391,8 @@ pub fn supplied(
         SavedSource::DeadlockHistory => names.push(sources::DEADLOCKS),
         SavedSource::ResourceHistory | SavedSource::Activity => {}
     }
-    let plan_cache = crate::own_policies(&engine.id()).evidence.plan_cache_source;
-    (Captured::new(kind, names.into_iter().map(SourceId::from_static), plan_cache), delivered)
+    let policy = crate::own_policies(&engine.id()).evidence;
+    (Captured::new(kind, names.into_iter().map(SourceId::from_static), &policy), delivered)
 }
 
 /// A check that needs what a catalog would have shown says why only a part of it was read.

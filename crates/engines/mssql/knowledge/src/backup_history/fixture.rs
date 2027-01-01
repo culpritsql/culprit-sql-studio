@@ -1,4 +1,6 @@
 use crate::instance::fixture::{epoch, metadata as platform_row};
+use crate::plan_cache::reads::cache_entry_memory;
+use crate::reads::Answers;
 use crate::row::replace;
 use crate::row::{NativeRow, Val};
 use crate::session::scripted::FakeRead;
@@ -120,6 +122,53 @@ pub fn azure_row() -> NativeRow {
         ("backup_type", Val::Text("I".into())),
         ("in_retention", Val::Int(0)),
     ])
+}
+
+pub fn msdb_backup(set: i64, kind: &str) -> NativeRow {
+    let uuid = Val::Text(format!("20000000-0000-0000-0000-{set:012}"));
+    let (set, kind) = (Val::Int(set), Val::Text(kind.into()));
+    replace(&msdb_row(), &[("backup_set_id", set), ("backup_set_uuid", uuid), ("backup_type", kind)])
+}
+
+pub fn azure_backup(number: u32, kind: &str) -> NativeRow {
+    let file = Val::Text(format!("20000000-0000-0000-0000-{number:012}"));
+    replace(&azure_row(), &[("backup_file_id", file), ("backup_type", Val::Text(kind.into()))])
+}
+
+/// What the statement for the newest backup of each kind brings: a row for every kind. If there is none of a kind, the row has
+/// no backup in it.
+pub fn newest_of_each_kind(mut found: Vec<NativeRow>, kinds: usize, saw_all: bool) -> Vec<NativeRow> {
+    let none = ["backup_set_id", "backup_set_uuid", "backup_file_id"].map(|key| (key, Val::Null));
+    let nothing = replace(&found[0], &none);
+    found.resize(kinds, nothing);
+    found.into_iter().map(|row| row.with("saw_all", Val::Int(saw_all.into()))).collect()
+}
+
+/// A server whose history has room in the list, and one that had so many log backups since the last full one that the list ends
+/// before it.
+///
+/// Nobody has recorded a long history of Azure SQL Database. Its columns are those that Microsoft documents for
+/// `sys.dm_database_backups`, and the statement itself makes `saw_all`.
+pub fn recordings() -> Vec<Answers> {
+    let layout = vec![metadata_row(5, cache_entry_memory::fixture::AT)];
+    let of_azure = (1..=65).map(|number| azure_backup(number, "L")).collect();
+    let older_of_azure = vec![azure_backup(900, "D"), azure_backup(1, "L")];
+    let of_msdb = (936..=1_000).rev().map(|set| msdb_backup(set, "L")).collect();
+    let older_of_msdb = vec![msdb_backup(40, "D"), msdb_backup(943, "L")];
+    vec![
+        vec![
+            (&["layout_available"], layout.clone()),
+            (&["sys.dm_database_backups"], vec![azure_row()]),
+            (&["msdb.dbo.backupset"], vec![msdb_row()]),
+        ],
+        vec![
+            (&["layout_available"], layout),
+            (&["sys.dm_database_backups", "AS saw_all"], newest_of_each_kind(older_of_azure, 3, true)),
+            (&["sys.dm_database_backups"], of_azure),
+            (&["msdb.dbo.backupset", "AS saw_all"], newest_of_each_kind(older_of_msdb, 7, true)),
+            (&["msdb.dbo.backupset"], of_msdb),
+        ],
+    ]
 }
 
 #[derive(Default)]

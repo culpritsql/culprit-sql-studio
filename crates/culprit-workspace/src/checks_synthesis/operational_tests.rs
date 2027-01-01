@@ -24,8 +24,8 @@ use culprit_core::evidence::ObjectRecoveryReader;
 use culprit_model::plan::digest;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, FileKind, MeasurementScope, Severity,
-    check_evidence::CheckStatus,
-    coverage::{SourceState, StateSourceCoverage},
+    check_evidence::{CheckAssessment, CheckStatus},
+    coverage::{SourcePart, SourceState, StateSourceCoverage},
     derived_diagnosis::{
         DerivedAttributionStatus, DerivedClaimKind, DerivedDisplayContext, DerivedGuidance, DerivedOutputCoverage,
         DerivedParticipantRole,
@@ -1403,6 +1403,56 @@ fn retained_backup_age_links_only_the_latest_eligible_full_backup() {
         assert_eq!(stale.inputs, [original.reference(position).unwrap()]);
         records.reverse();
     }
+}
+
+/// What one read has of a database with a log backup every five minutes until noon: the last full backup, if there is
+/// one, and the newest log backups. `part` says what the list promises about the rows that it lacks.
+fn backups_beside_their_logs(full: Option<&str>, part: SourcePart) -> culprit_core::Report {
+    const ROWS: u32 = 64;
+    let (_, mut source, sample) = azure_backup_input(ROWS);
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
+    let coverage = StateSourceCoverage::observed(MSSQL_BACKUP_HISTORY_SOURCE.into(), ROWS, false);
+    snapshot.sources = vec![coverage.with_part(Some(part))];
+    let logs = ROWS - u32::from(full.is_some());
+    let log = |place: u32| {
+        let minutes = 12 * 60 - 5 * place;
+        (MssqlBackupType::Log, format!("2026-03-25T{:02}:{:02}:00.0000000", minutes / 60, minutes % 60))
+    };
+    let kept = (0..logs).map(log).chain(full.map(|time| (MssqlBackupType::Database, time.to_owned())));
+    let records = kept.zip(1..).map(|((kind, finished), position)| {
+        let mut sample = sample.clone();
+        sample.position = position;
+        let MssqlBackupRecord::AzureSqlDatabase(record) = &mut sample.record else { unreachable!() };
+        record.backup_type = kind;
+        record.backup_file_id = format!("20000000-0000-0000-0000-{position:012}");
+        record.started_without_offset = finished.clone();
+        record.finished_without_offset = finished;
+        backup_history_row(sample)
+    });
+    let retained = RetainedCaptureBuffer::new(source, "backups-beside-their-logs", records.collect());
+    retained_projection_report(&retained.projection()).unwrap()
+}
+
+/// A log backup every five minutes fills a list of 64 backups in a few hours, so the last full one has a place of its own.
+#[test]
+fn log_backups_hide_neither_a_full_backup_that_is_too_old_nor_one_from_yesterday() {
+    let newest = || SourcePart::NewestOfEachKind;
+    let judged = |full, part| {
+        let report = backups_beside_their_logs(full, part);
+        let assessment = CheckAssessment::unique(&report.assessments, "backup-retention-short").cloned();
+        let found = report.findings.iter().find(|finding| finding.check == "backup-retention-short");
+        (assessment.expect("the capture is for this check"), found.map(|finding| finding.severity))
+    };
+    let (yesterday, found) = judged(Some("2026-03-24T12:00:00.0000000"), newest());
+    assert_eq!((yesterday.status, yesterday.reason.is_none(), found), (CheckStatus::Assessed, true, None));
+    let (old, found) = judged(Some("2026-03-17T12:00:00.0000000"), newest());
+    assert_eq!((old.status, found), (CheckStatus::Findings, Some(Severity::Medium)));
+
+    // A list that promises nothing says itself that it was cut. Nobody may read that the backups weren't looked up.
+    let (cut, found) = judged(None, SourcePart::FirstRows { of: None });
+    assert_eq!((cut.status, found), (CheckStatus::Unavailable, None));
+    let words = "Only the first 64 rows of database backup history were read. There are more.";
+    assert_eq!(cut.reason.as_ref().map(culprit_model::LocalizedText::text), Some(words));
 }
 
 fn overdue_properties(database: &str) -> DatabasePropertiesObservation {

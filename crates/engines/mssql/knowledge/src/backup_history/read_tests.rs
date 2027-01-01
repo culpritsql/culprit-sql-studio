@@ -1,12 +1,16 @@
-use super::fixture::{DATABASE, PHYSICAL, authority_replies, azure_row, metadata_row, msdb_row, reader};
+use super::fixture::{
+    DATABASE, PHYSICAL, authority_replies, azure_backup, azure_row, metadata_row, msdb_backup, msdb_row,
+    newest_of_each_kind, reader,
+};
 use crate::backup_history as contract;
-use crate::backup_history::reads::{Authority, metadata, read};
+use crate::backup_history::reads::{Authority, Listed, metadata, read};
 use crate::backup_history::{
     MssqlBackupHistoryObservation, MssqlBackupHistoryProfile, MssqlBackupRecord, MssqlBackupType,
 };
-use crate::row::{Val, replace};
+use crate::row::{NativeRow, Val, replace};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
+use culprit_model::coverage::SourcePart;
 use culprit_model::{Error, ErrorCode, UtcInstant};
 use culprit_protocol::CollectionStop;
 
@@ -24,7 +28,8 @@ async fn one_native_decoder_preserves_all_azure_fields_and_exact_msdb_numeric_un
             Ok(vec![if edition == 5 { azure_row() } else { msdb_row() }]),
         ]);
         let metadata = metadata(&mut io, &authority).await.unwrap();
-        let points = read(&mut io, &authority, &metadata, 64).await.unwrap();
+        let Listed { backups: points, left_out, part } = read(&mut io, &authority, &metadata, 64).await.unwrap();
+        assert_eq!((io.queries(), left_out.len(), part), (2, 0, None), "a whole list needs no second statement");
         assert_eq!(io.inner.calls[1].limit, 65);
         assert!(matches!(io.inner.calls[1].parameters[0], SqlParameter::Integer(65)));
         let witness = metadata.witness(&authority, authority.at(), "2020-01-01T06:00:01Z").unwrap();
@@ -176,7 +181,7 @@ async fn retained_backup_point_requires_the_completed_native_layout_and_clock() 
     let authority = held(3).await;
     let mut io = reader(vec![Ok(vec![metadata_row(3, "2020-01-01T06:00:00Z")]), Ok(vec![msdb_row()])]);
     let metadata = metadata(&mut io, &authority).await.unwrap();
-    let mut rows = read(&mut io, &authority, &metadata, 64).await.unwrap();
+    let mut rows = read(&mut io, &authority, &metadata, 64).await.unwrap().backups;
     let row = rows.pop().unwrap();
     let witness = metadata.witness(&authority, authority.at(), "2020-01-01T06:00:01Z").unwrap();
     let point = witness.into_original(row.clone(), &metadata.scope, 1).unwrap();
@@ -196,4 +201,75 @@ async fn retained_backup_point_requires_the_completed_native_layout_and_clock() 
     late.observed_at = UtcInstant::parse("2020-01-01T06:00:02Z").unwrap();
     let err = witness.into_original(late, &metadata.scope, 1).unwrap_err();
     assert_eq!(CollectionStop::from_error(&err), CollectionStop::SourceChanged);
+}
+
+fn older_ones(found: &[(i64, &str)], saw_all: bool) -> Vec<NativeRow> {
+    newest_of_each_kind(found.iter().map(|(set, kind)| msdb_backup(*set, kind)).collect(), 7, saw_all)
+}
+
+/// With a log backup every five minutes the newest 64 backups reach back a few hours. The last full one is days old.
+#[tokio::test]
+async fn a_list_that_is_cut_still_has_the_newest_usable_backup_of_each_kind() {
+    let authority = held(3).await;
+    let all = Some(SourcePart::NewestOfEachKind);
+    let first = Some(SourcePart::FirstRows { of: None });
+    let refused = || Err(ReadError::Source(Error::new(ErrorCode::NotFound, "refused")));
+    let logs = || (936..=1_000).rev().map(|set| msdb_backup(set, "L")).collect::<Vec<_>>();
+    for (older, listed, part, left_out) in [
+        (Ok(older_ones(&[(40, "D"), (300, "I"), (943, "L")], true)), vec![943, 300, 40], all.clone(), 8),
+        (Ok(older_ones(&[(943, "L")], true)), vec![943], all, 8),
+        (Ok(older_ones(&[(943, "L")], false)), vec![943], first.clone(), 8),
+        (refused(), (937..=943).rev().collect(), first, 1),
+    ] {
+        let mut io = reader(vec![Ok(vec![metadata_row(3, "2020-01-01T06:00:00Z")]), Ok(logs()), older]);
+        let metadata = metadata(&mut io, &authority).await.unwrap();
+        let found = read(&mut io, &authority, &metadata, 64).await.unwrap();
+        let mut sets: Vec<_> = found
+            .backups
+            .iter()
+            .map(|backup| match &backup.record {
+                MssqlBackupRecord::Msdb(backup) => backup.backup_set_id,
+                MssqlBackupRecord::AzureSqlDatabase(_) => unreachable!(),
+            })
+            .collect();
+        sets.sort_unstable_by(|a, b| b.cmp(a));
+        assert_eq!(sets, (944..=1_000).rev().chain(listed).collect::<Vec<u32>>());
+        assert_eq!((found.part, found.left_out.len()), (part, left_out));
+        let asked = &io.inner.calls[2];
+        assert_eq!(asked.limit, 7);
+        assert!(matches!(asked.parameters[0], SqlParameter::Integer(10_000)));
+        assert!(matches!(asked.parameters[3], SqlParameter::Integer(944)), "the oldest one that stays in the list");
+    }
+    // No time is left for anything else, and the whole read says so.
+    let late = Err(ReadError::Source(CollectionStop::TimedOut.error()));
+    let mut io = reader(vec![Ok(vec![metadata_row(3, "2020-01-01T06:00:00Z")]), Ok(logs()), late]);
+    let metadata = metadata(&mut io, &authority).await.unwrap();
+    assert!(read(&mut io, &authority, &metadata, 64).await.is_err());
+}
+
+/// The backups of Azure SQL Database have no number, so a kind can bring one that is in the list already.
+#[tokio::test]
+async fn a_backup_of_azure_that_comes_twice_is_listed_once() {
+    let authority = held(5).await;
+    let logs = (1..=65).map(|number| azure_backup(number, "L")).collect();
+    let older = newest_of_each_kind(vec![azure_backup(900, "D"), azure_backup(1, "L")], 3, true);
+    let mut io = reader(vec![Ok(vec![metadata_row(5, "2020-01-01T06:00:00Z")]), Ok(logs), Ok(older)]);
+    let metadata = metadata(&mut io, &authority).await.unwrap();
+    let found = read(&mut io, &authority, &metadata, 64).await.unwrap();
+    assert_eq!((found.backups.len(), found.part), (58, Some(SourcePart::NewestOfEachKind)));
+    assert_eq!(io.inner.calls[2].parameters.len(), 1);
+}
+
+/// An overloaded server gives a statement no memory to sort in, and this one would wait for it until it's stopped.
+#[test]
+fn the_newest_backup_of_each_kind_is_found_without_a_sort_of_the_whole_history() {
+    for profile in [MssqlBackupHistoryProfile::SqlServerMsdb, MssqlBackupHistoryProfile::ManagedInstanceMsdb] {
+        let sql = contract::newest_of_each_kind_sql(profile);
+        assert!(["ROW_NUMBER", "GROUP BY", "DISTINCT", " OVER"].iter().all(|word| !sql.contains(word)));
+        assert_eq!(sql.matches("ORDER BY").count(), 1);
+        assert!(sql.contains("ORDER BY b.backup_set_id DESC"), "the order of the table itself");
+        assert!(sql.contains("SELECT TOP(@P1)"), "it looks at a limited number of backups");
+        assert_eq!(sql.matches("MAX(CASE WHEN older.type=").count(), 7);
+        assert!(sql.contains("ISNULL(b.is_damaged,0)=0"));
+    }
 }

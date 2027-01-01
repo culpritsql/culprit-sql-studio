@@ -127,7 +127,9 @@ fn limitations(scope: &MssqlBackupHistoryScope, coverage: &StateSourceCoverage, 
     if !read_complete || coverage.stopped == Some(CollectionStop::RowLimit) {
         words.push(t!("view.backup_history.limit.partial"));
     }
-    if let Some(stopped) = coverage.stopped {
+    if let Some(cut) = coverage.first_rows_message() {
+        words.push(cut.render());
+    } else if let Some(stopped) = coverage.stopped {
         words.push(stopped.error().message);
     }
     if coverage.error_code == Some(ErrorCode::PermissionDenied) {
