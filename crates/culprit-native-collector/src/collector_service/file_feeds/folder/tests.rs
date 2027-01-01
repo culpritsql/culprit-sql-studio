@@ -5,7 +5,7 @@ use super::super::{
 use super::*;
 use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::SourceObservation;
-use culprit_model::coverage::UnreadFiles;
+use culprit_model::{coverage::UnreadFiles, error_detail::CollectionStop};
 use std::io::Write;
 
 const NONE: UnreadFiles =
