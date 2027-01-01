@@ -380,6 +380,15 @@ async fn a_read_that_repeats_may_send_no_more_statements_than_it_needs() {
 }
 
 #[test]
+fn each_collection_has_the_one_read_that_fills_it() {
+    for read in READS {
+        assert_eq!(Read::that_fills(read.collection).unwrap().declared.id, read.declared.id);
+    }
+    // They come from the log file of the server.
+    assert!(Read::that_fills(Collection::Dataset(DatasetFields::NativeFailures)).is_none());
+}
+
+#[test]
 fn a_probe_knows_what_the_samples_of_this_server_say_about_a_request() {
     let known = |requests: &'static str, sessions: &'static str| {
         let server = probe(&[("ash_request_ids", Some(requests)), ("ash_sessions", Some(sessions))]);

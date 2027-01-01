@@ -14,8 +14,9 @@ use culprit_model::{
     CaptureIdentity, CaptureRevision, DatabaseIdentity, EngineId, SourceState, UtcInstant, plan::digest,
 };
 use culprit_protocol::{
-    CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, REPRESENTATION_VERSION,
-    SourcePartition, TelemetryStream, batch_id,
+    CollectionTarget, DatasetFields, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
+    REPRESENTATION_VERSION, SourcePartition, TelemetryStream, batch_id,
+    own_datasets::{OwnDatasets, ReadHeader},
     own_rows::{Answered, OwnRows, RowFits, RowView, RowsOf},
     source_read::SnapshotReceipts,
 };
@@ -183,4 +184,16 @@ fn a_capture_holds_only_the_answer_of_the_node_that_it_read() {
     let mut elsewhere = execution;
     elsewhere.target = DatabaseIdentity::server(crate::ID, "another", "db.example.test", 5433, None).into();
     assert!(!holds(&elsewhere, one, import()), "the capture is of another database");
+}
+
+#[test]
+fn an_answer_is_no_row_of_a_capture_that_names_no_question() {
+    let capture = source(vec![]);
+    let own = Fact::NodeWork(Box::new(import()));
+    let rows = RowsOf::Dataset(DatasetFields::Native(YugabyteCaptureDataset::NodeWork));
+    assert_eq!(Fact::row_fits(&capture, rows, RowView { own: Some(&own), row: &() }).unwrap(), RowFits::No);
+    for (is_bare, fits) in [(true, Some(false)), (false, None)] {
+        let read = ReadHeader::<YugabyteCaptureDataset> { snapshot: None, is_bare };
+        assert_eq!(Fact::place_fits(YugabyteCaptureDataset::NodeWork, &capture, read), fits, "{is_bare}");
+    }
 }

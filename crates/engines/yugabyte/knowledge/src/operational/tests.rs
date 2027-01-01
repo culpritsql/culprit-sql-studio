@@ -48,6 +48,14 @@ fn read(rows: &[NativeCounterSet]) -> std::result::Result<ActiveSamples, Unsampl
 }
 
 #[test]
+fn the_read_declares_the_source_of_each_of_its_parts() {
+    assert_eq!(
+        OperationalRead::SOURCES.to_vec(),
+        OperationalRead::ALL.iter().map(|read| read.source()).collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn the_samples_of_sessions_become_an_estimate_for_each_query() {
     let rows = [
         event("YSQL", "TableRead", Some("42"), 30.0, 60.0),
