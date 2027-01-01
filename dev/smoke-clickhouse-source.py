@@ -109,18 +109,22 @@ class Server:
 def server(image, http, *, cpus="2", settings_xml=""):
     ports = [f"-p=127.0.0.1::{port}" for port in [8123, *OTHER_PORTS]]
     network = ports if http else ["--network", "none"]
+    # Newer images let nobody in from outside without a password, unless the users are our own. The port is only open to this machine.
     container = subprocess.check_output(
-        ["docker", "create", "-e", "CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1", *network, "--memory", "2g", "--cpus", cpus, image], text=True,
+        ["docker", "create", "-e", "CLICKHOUSE_SKIP_USER_SETUP=1", *network, "--memory", "2g", "--cpus", cpus, image], text=True,
     ).strip()
     try:
         # Older releases grant implicit system-table access unless this server policy is enabled.
-        with tempfile.NamedTemporaryFile("w", suffix=".xml") as settings:
-            settings.write("<clickhouse><access_control_improvements>"
-                           "<select_from_system_db_requires_grant>true</select_from_system_db_requires_grant>"
-                           f"</access_control_improvements>{settings_xml}</clickhouse>")
-            settings.flush()
-            os.chmod(settings.name, 0o644)
-            subprocess.run(["docker", "cp", settings.name, container + ":/etc/clickhouse-server/config.d/source-access.xml"], check=True)
+        for place, settings in {
+            "config.d/source-access.xml": "<access_control_improvements><select_from_system_db_requires_grant>true</select_from_system_db_requires_grant>"
+                                          f"</access_control_improvements>{settings_xml}",
+            "users.d/default-access.xml": "<users><default><access_management>1</access_management></default></users>",
+        }.items():
+            with tempfile.NamedTemporaryFile("w", suffix=".xml") as file:
+                file.write(f"<clickhouse>{settings}</clickhouse>")
+                file.flush()
+                os.chmod(file.name, 0o644)
+                subprocess.run(["docker", "cp", file.name, f"{container}:/etc/clickhouse-server/{place}"], check=True)
         subprocess.run(["docker", "start", container], check=True, stdout=subprocess.DEVNULL)
         db = Server(container, published_port(container) if http else None)
         for _ in range(60):
@@ -785,7 +789,9 @@ def verify_who_was_at_work(db):
         db.ask(f"GRANT {right} TO {user}")
     # Each block of one row takes a tenth of a second.
     count = "SELECT sum(sleepEachRow(0.1)) FROM orders.slow_rows WHERE n < 25 SETTINGS max_threads=1"
-    at_work = lambda source, since: {row["by_user"]: row for row in db.observe(source, since=since, until=db.utc_now(), row_limit=8, text_bytes=4096)}
+    # For each user the statement that did the most. 26.12 runs a small INSERT ... SELECT as an asynchronous one: it only hands over
+    # its rows, and a second statement of the same user, the flush, makes the parts.
+    at_work = lambda source, since: {row["by_user"]: row for row in reversed(db.observe(source, since=since, until=db.utc_now(), row_limit=8, text_bytes=4096))}
     since = db.utc_now()
     for value in range(5):
         db.ask(f"INSERT INTO orders.small_batches SELECT {value} FROM numbers(1)", user="night_import", password=password, database="default")
