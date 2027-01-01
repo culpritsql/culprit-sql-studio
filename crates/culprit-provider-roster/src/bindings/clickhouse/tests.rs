@@ -16,7 +16,7 @@ use culprit_model::{
 use culprit_portable_roster::{AnyNativePlan, BuiltinPlan as Plan};
 use culprit_protocol::{CollectionSubject, SourceShutdown, TelemetryStream, connection::ConnectionSpec};
 use culprit_protocol::{own_rows::Lends, recipes::recipe_catalog_is_valid};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, env};
 
 use super::*;
 use crate::ScanSource;
@@ -26,6 +26,7 @@ use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_model::{Capability, SharedResourceIdentity, SharedResourceKind, WorkloadKind};
 use culprit_portable_roster::engine_ids;
 
+mod running;
 mod saved_texts;
 mod searched;
 
@@ -134,12 +135,8 @@ fn every_declared_recipe_opens_its_own_read_without_native_work() {
     }
 }
 
-#[tokio::test]
-#[ignore = "dev/smoke-clickhouse-source.py supplies a disposable HTTP endpoint"]
-async fn disposable_http_source() {
-    let roster = culprit_portable_roster::builtin_roster();
-    use std::env;
-    let spec = ConnectionSpec {
+fn disposable_server() -> ConnectionSpec {
+    ConnectionSpec {
         engine: Some(engine_ids::CLICKHOUSE),
         host: "127.0.0.1".into(),
         port: Some(env::var("CULPRIT_TEST_CLICKHOUSE_PORT").unwrap().parse().unwrap()),
@@ -149,7 +146,14 @@ async fn disposable_http_source() {
         auth: culprit_model::AuthKind::PASSWORD,
         options: [("sslmode".into(), "disable".into())].into(),
         ..Default::default()
-    };
+    }
+}
+
+#[tokio::test]
+#[ignore = "dev/smoke-clickhouse-source.py supplies a disposable HTTP endpoint"]
+async fn disposable_http_source() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let spec = disposable_server();
     // Losing workload visibility still leaves independently authorized catalog evidence.
     let restricted_spec = ConnectionSpec { user: Some("catalog_reader".into()), ..spec.copy_with_credentials() };
     let restricted = open(&restricted_spec).unwrap();

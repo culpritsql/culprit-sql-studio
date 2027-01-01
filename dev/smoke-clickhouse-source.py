@@ -6,6 +6,7 @@ import os
 from datetime import datetime, timezone, timedelta
 import subprocess
 import tempfile
+import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -231,6 +232,32 @@ def running_query(db, password, age_seconds):
     finally:
         db.reply(f"KILL QUERY WHERE query_id='{query_id}' SYNC")
         client.communicate(timeout=15)
+
+
+@contextmanager
+def short_requests(db, clients=20):
+    """A busy server always runs requests that have just begun. A poll has to answer beside them."""
+    ended = threading.Event()
+
+    def go_on():
+        while not ended.is_set():
+            db.ask("SELECT sleep(0.5)", database="orders")
+
+    with ThreadPoolExecutor(clients) as workers:
+        running = [workers.submit(go_on) for _ in range(clients)]
+        try:
+            yield
+        finally:
+            ended.set()
+    for client in running:
+        client.result()
+
+
+def verify_poll_of_a_busy_server(db, provider_test, env, password):
+    """The long request runs for so long that a poll can find it again."""
+    with running_query(db, password, 20), short_requests(db):
+        subprocess.run([provider_test, "--ignored", "--exact", "bindings::clickhouse::tests::running::a_poll_has_a_long_request_beside_those_that_have_just_begun",
+                        "--nocapture"], env=env, check=True)
 
 
 def verify_live_followup(db, password, run, workspace):
@@ -1014,6 +1041,7 @@ def verify(image, provider_test, question_test, cli):
                 verify_cli(cli,port,password,db)
             if provider_test:
                 subprocess.run([provider_test, "--ignored", "--exact", "bindings::clickhouse::tests::disposable_http_source", "--nocapture"], env=env, check=True)
+                verify_poll_of_a_busy_server(db, provider_test, env, password)
                 db.ask(f"CREATE USER other_reader IDENTIFIED BY '{password}'")
                 # It's asked whether its own read has ended.
                 db.ask("GRANT SELECT ON system.* TO other_reader")
