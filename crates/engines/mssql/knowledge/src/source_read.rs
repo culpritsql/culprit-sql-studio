@@ -307,6 +307,46 @@ mod tests {
         }
     }
 
+    /// The collector asks only what the incident's kind declares, and the incident then says that there is no such read.
+    #[test]
+    fn what_a_trouble_asks_is_declared_for_its_kind() {
+        use crate::capture_recipes::{CaptureRead, DECLARED, Selects};
+        use culprit_protocol::{NativeRecordIdentity, QueryIdGeneration::InTarget, recipes::SharedTrigger};
+        let session = NativeActivityIdentity { id: "42".into(), generation: "2020-01-01T07:00:00.1533333".into() };
+        let key = ActivityKey { session, request: None, transaction: None };
+        let observation = crate::test_support::page_waits::reference(NativeRecordIdentity::Activity(key.clone()), 0);
+        let query = culprit_model::NativeQueryIdentity { query_id: "7".into(), qualifiers: Default::default() };
+        let statement = culprit_model::NativeIdentity::new("statement");
+        let of_an_hour =
+            |trigger| (trigger, FollowupCause::StatementHour { trigger, query: &query, query_ids: InTarget });
+        let causes = [
+            (SharedTrigger::LockWait, FollowupCause::LockWait(&key)),
+            (SharedTrigger::ClientWait, FollowupCause::ClientOutput { key: &key, statement: Some(&statement) }),
+            (SharedTrigger::LongRequest, FollowupCause::UnseenWork(&key)),
+            (SharedTrigger::LongRequest, FollowupCause::CurrentWork(&observation)),
+            of_an_hour(SharedTrigger::HeavyStatement),
+            of_an_hour(SharedTrigger::FailingStatement),
+        ];
+        let mut asked = Vec::new();
+        for (trigger, cause) in causes {
+            let CauseQuestions::Asks(questions) = questions_about(&cause) else { continue };
+            for question in questions {
+                // A question without a read of its own takes the one of its dataset.
+                let with = |selects| DECLARED.iter().find(|read: &&CaptureRead| read.selects == selects);
+                let read = with(Selects::Question(*question))
+                    .or_else(|| with(Selects::Dataset(definition(*question).dataset)))
+                    .unwrap_or_else(|| panic!("nothing answers {question:?}"));
+                assert!(
+                    QUESTIONS.of(Trigger::Shared(trigger)).includes(read.id),
+                    "{trigger:?} doesn't declare {}",
+                    read.id
+                );
+                asked.push(*question);
+            }
+        }
+        assert_eq!(asked.len(), 5, "{asked:?}");
+    }
+
     #[test]
     fn empty_worker_coverage_still_requires_the_registered_worker_queue() {
         let (context, _) = fixture::local();

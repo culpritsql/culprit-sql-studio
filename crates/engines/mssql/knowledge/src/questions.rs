@@ -41,7 +41,7 @@ pub const QUESTIONS: Questions = Questions {
             CaseReads { opened_by: POLLS, asks: Asks::Reads(&["mssql.blocking", "mssql.blocking-statements"]) }
         }
         // The waiting tasks come first, because each of them waits only for a moment. The plan needs the answer about the
-        // request's work.
+        // request's work. If the request ended before anybody looked, its plan can still be in the cache.
         SharedTrigger::LongRequest => CaseReads {
             opened_by: POLLS,
             asks: Asks::Reads(&[
@@ -50,6 +50,7 @@ pub const QUESTIONS: Questions = Questions {
                 "mssql.readable-secondary-recovery",
                 "mssql.retained-plans",
                 "mssql.current-execution-profile",
+                "mssql.statement-definitions",
             ]),
         },
         SharedTrigger::ClientWait => {
