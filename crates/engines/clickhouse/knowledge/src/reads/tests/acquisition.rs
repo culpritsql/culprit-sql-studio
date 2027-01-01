@@ -657,7 +657,7 @@ fn final_activity_verification_cannot_drop_the_observed_node_or_restart_witness(
         assert_eq!(fixture().target("localhost", 8123), final_owner.target("localhost", 8123));
         let script = Script::new([
             identity_reply(fixture()),
-            processes_reply(),
+            processes_reply(&[]),
             policy_reply(&[EVERYBODY]),
             identity_reply(fixture()),
             identity_reply(final_owner),
@@ -680,10 +680,10 @@ fn poll_reader(script: Script) -> CaptureReader<Script> {
     CaptureReader::new(|| Ok(script), "localhost".into(), 8123, selection, &smallest_poll_budget()).unwrap()
 }
 
-fn processes_reply() -> ExpectedQuery {
+fn processes_reply(running: &[ProcessRow]) -> ExpectedQuery {
     let parameters =
         vec![("focused", "0".into()), ("owner", "".into()), ("request", "".into()), ("row_limit", "2".into())];
-    ExpectedQuery::new(Activity::READ.statements[0], parameters, Vec::<String>::new())
+    ExpectedQuery::new(Activity::READ.statements[0], parameters, running.to_vec())
 }
 
 fn policy_reply(plans: &[&str]) -> ExpectedQuery {
@@ -749,7 +749,7 @@ const ONLY_ITS_OWN: &str = r#"[{"Plan": {"Node Type": "Expression", "Plans": [{"
 fn a_poll_is_complete_unless_a_row_policy_can_hide_requests_from_the_login() {
     type Frame = culprit_protocol::activity::ActivityFrame<culprit_protocol::activity::RequestPoint<(), ()>>;
     let polled = |policy: ExpectedQuery| {
-        let replies = [identity_reply(fixture()), processes_reply(), policy, identity_reply(fixture())];
+        let replies = [identity_reply(fixture()), processes_reply(&[]), policy, identity_reply(fixture())];
         complete(poll_reader(Script::new(replies)).observe())
     };
     let coverage = |policy: ExpectedQuery| {
@@ -792,7 +792,7 @@ fn a_poll_in_the_first_seconds_of_a_server_is_valid_and_shows_no_end_of_a_reques
     for (uptime_s, knows_its_start) in [(5, false), (500, true)] {
         let server = Identity { uptime_s, observed_at: "2026-01-02 03:04:10.000000".into(), ..fixture() };
         let replies =
-            [identity_reply(server.clone()), processes_reply(), policy_reply(&[EVERYBODY]), identity_reply(server)];
+            [identity_reply(server.clone()), processes_reply(&[]), policy_reply(&[EVERYBODY]), identity_reply(server)];
         let Capture::Activity(poll) = complete(poll_reader(Script::new(replies)).observe()).unwrap() else {
             panic!("a poll")
         };
@@ -800,6 +800,28 @@ fn a_poll_in_the_first_seconds_of_a_server_is_valid_and_shows_no_end_of_a_reques
         assert_eq!(frame.snapshot.epoch.is_some(), knows_its_start);
         assert!(frame.snapshot.is_valid(), "{:?}", frame.snapshot);
         assert_eq!(frame.snapshot.can_show_absence(), knows_its_start);
+    }
+}
+
+/// A busy server always runs requests of the last seconds. No poll could find one of them again, so they aren't in the
+/// answer, and it still has every request that it can have.
+#[test]
+fn a_poll_with_a_request_that_has_just_begun_is_valid_and_complete() {
+    type Frame = culprit_protocol::activity::ActivityFrame<culprit_protocol::activity::RequestPoint<(), ()>>;
+    for (elapsed_us, shown) in [(1_250_000, 0), (process().elapsed_us, 1)] {
+        let running = [ProcessRow { elapsed_us, ..process() }];
+        let replies = [
+            identity_reply(fixture()),
+            processes_reply(&running),
+            policy_reply(&[EVERYBODY]),
+            identity_reply(fixture()),
+        ];
+        let Capture::Activity(poll) = complete(poll_reader(Script::new(replies)).observe()).unwrap() else {
+            panic!("a poll")
+        };
+        let frame: Frame = poll.activity();
+        assert_eq!(frame.rows.len(), shown);
+        assert!(frame.snapshot.is_valid() && frame.snapshot.can_show_absence(), "{:?}", frame.snapshot);
     }
 }
 

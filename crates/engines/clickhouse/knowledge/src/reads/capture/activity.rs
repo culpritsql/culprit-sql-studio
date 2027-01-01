@@ -143,6 +143,8 @@ impl ActivityFrame {
         &self.context
     }
 
+    /// The requests that a later poll can find again. One of the last seconds has no such mark yet. A busy server always has
+    /// some of them, and nobody misses them.
     pub fn activity<Session, Lock>(self) -> culprit_protocol::activity::ActivityFrame<RequestPoint<Session, Lock>> {
         let rows: Vec<_> = self
             .rows
@@ -179,7 +181,7 @@ impl ActivityFrame {
             at: self.context.observed_until.clone(),
             scope: culprit_model::MeasurementScope::Node,
             population: ActivityPopulation::InitialQueriesInCurrentDatabase,
-            native_rows: self.rows.len() as u32 + u32::from(self.capped),
+            native_rows: observations + u32::from(self.capped),
             counted: Default::default(),
             observations,
             coverage,
