@@ -233,6 +233,35 @@ async fn an_answer_about_the_log_components_counts_only_if_the_server_was_alread
     assert_eq!(why.labels(), ("unproven-run", "##MS_ServerStateReader##".to_owned()));
 }
 
+/// A login without the right has only its own requests in an answer. It can also get the right, or lose it, while the
+/// answer comes in.
+#[tokio::test]
+async fn an_answer_is_only_about_everybody_if_the_login_had_the_right_from_its_start_to_its_end() {
+    for sees_everybody in [[true, true], [false, true], [true, false], [false, false]] {
+        let server = |at: &str, sees: bool| {
+            let mut said = authority(ENTERPRISE, at);
+            let database = said.pop().unwrap().ok().unwrap();
+            said.push(Ok(vec![replace(&database[0], &[("database_wide", Val::Int(sees.into()))])]));
+            said
+        };
+        let mut answers = vec![Ok(one("edition", Val::Int(ENTERPRISE)))];
+        answers.extend(server(BEFORE, sees_everybody[0]));
+        answers.extend([Ok(calm(ENTERPRISE)), Ok(calm(ENTERPRISE))]);
+        answers.push(Ok(one("actual_state_desc", Val::Text("READ_WRITE".into()))));
+        answers.extend(server(AFTER, sees_everybody[1]));
+        let mut io = FakeRead::new(answers);
+        let (read, budget) = (LogicalRead::QueryCompilation, CollectionBudget::default());
+        let mut capture = LogicalCapture::new(read, &budget, None, HOST.into(), PORT, SnapshotPurpose::Dataset);
+        capture.describe(&mut io).await.unwrap();
+        capture.begin(&mut io).await.unwrap().unwrap();
+        capture.decode(&[compilation_row()]).unwrap();
+        let scope = capture.recheck(&mut io).await.unwrap().scopes.pop().unwrap();
+        let SnapshotScope::Available { failure, .. } = scope else { panic!("the rows were read") };
+        let lacks_a_right = failure.map(|failure| failure.code() == ErrorCode::PermissionDenied);
+        assert_eq!(lacks_a_right, (sees_everybody != [true, true]).then_some(true), "{sees_everybody:?}");
+    }
+}
+
 /// Without the start of the server, nobody knows which run of it an answer is from. The right is what's missing.
 #[tokio::test]
 async fn an_answer_without_the_right_to_see_the_server_names_the_right_and_no_changed_server() {

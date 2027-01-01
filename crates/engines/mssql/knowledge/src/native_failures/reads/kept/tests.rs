@@ -268,6 +268,15 @@ const HISTORIES: [Named; 6] = [
     }),
 ];
 
+/// After a restart, a server can have files with the same names, so a list from before says nothing about them.
+#[test]
+fn a_list_is_kept_for_one_run_of_a_server_only() {
+    let kept = KeptFailures::default();
+    assert_eq!(kept.of("this run").turns, 0);
+    kept.keep("this run", List { turns: 7, ..List::default() });
+    assert_eq!((kept.of("this run").turns, kept.of("the next run").turns), (7, 0));
+}
+
 #[tokio::test]
 async fn a_failure_that_happens_now_is_in_the_answer_after_two_reads_at_most() {
     for (history, write) in HISTORIES {

@@ -625,10 +625,9 @@ impl<'a, R: SqlServerSession> Steps<'a, R> {
     }
 
     pub fn is_over(&self) -> bool {
+        // One answer alone always has room, see `Limits::new`.
         let next_answer = self.bytes.saturating_add(self.limits.answer_bytes as usize);
-        self.limits.steps == 0
-            || self.elapsed() >= READING
-            || self.bytes > 0 && next_answer > self.limits.all_answers_bytes as usize
+        self.limits.steps == 0 || self.elapsed() >= READING || next_answer > self.limits.all_answers_bytes as usize
     }
 
     /// How many events the next step has time for, if the function has to return so many others in front of them. Several

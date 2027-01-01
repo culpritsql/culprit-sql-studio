@@ -189,6 +189,27 @@ fn duplicate_rows_foreign_owners_and_out_of_bound_clocks_are_refused() {
     assert_eq!(SuspectPageRow::from_batch(229, None).unwrap_err().code, ErrorCode::PermissionDenied);
 }
 
+/// The report says how many of the damaged pages were written down before the database had its date, and that date. More
+/// pages than there are, or a date that nobody can read, can only be a fault of the read.
+#[test]
+fn pages_from_before_the_database_are_a_part_of_the_damaged_ones_and_have_a_date() {
+    let row = |pages, since: &str| SuspectPageRow {
+        active_rows: Counter::new(3),
+        last_reported_time_without_offset: Some("2026-10-05T08:00:00.120".into()),
+        before_database: Some(PagesBeforeDatabase {
+            pages: Counter::new(pages),
+            database_since_without_offset: since.into(),
+        }),
+        ..read().rows.remove(0).row
+    };
+    let date = "2026-10-05T09:00:00.120";
+    for (pages, since, is_valid) in
+        [(1, date, true), (3, date, true), (0, date, false), (4, date, false), (3, "yesterday", false)]
+    {
+        assert_eq!(row(pages, since).is_valid(), is_valid, "{pages} since {since}");
+    }
+}
+
 #[test]
 fn the_selected_capture_is_reserved_by_owner_source_recipe_and_stream() {
     let mut key = culprit_protocol::MeaningKey {

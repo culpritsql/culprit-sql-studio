@@ -1,10 +1,11 @@
 use super::fixture::{file_row, sequence_row, space_row};
 use super::*;
 use crate::operations::reads::log;
-use crate::operations::storage::OperationalRows as Facts;
+use crate::operations::storage::{OperationalRows as Facts, OperationalScan, SettledOperation};
 use crate::row::{Val, replace};
 use crate::session::scripted::FakeRead;
-use culprit_model::{Counter, Coverage, FileKind};
+use culprit_model::{Counter, Coverage, DatabaseIdentity, FileKind, SourceState};
+use culprit_protocol::CollectionStop;
 
 #[tokio::test]
 async fn exact_native_integer_quantities_never_pass_through_a_float_and_all_files_keep_separate_meanings() {
@@ -28,7 +29,7 @@ async fn exact_native_integer_quantities_never_pass_through_a_float_and_all_file
     assert_eq!(files[0].native_state, "6");
     assert_eq!(files[0].is_read_only, Some(true));
     assert!(files[0].used_pages.is_none());
-    assert_eq!(io.calls.len(), 1);
+    assert_eq!((io.calls.len(), io.calls[0].parameters.len()), (1, 0));
     assert!(io.calls[0].sql.contains("LEFT JOIN sys.filegroups"));
     assert!(!io.calls[0].sql.contains("physical_name"));
     assert!(!io.calls[0].sql.contains("8192.0"));
@@ -175,6 +176,9 @@ async fn a_list_of_sequences_that_was_cut_says_how_many_there_are() {
     for (all, words) in [(2, None), (4_812, Some("Culprit read 2 of the 4,812 rows"))] {
         let mut io = FakeRead::new(vec![Ok(vec![listed(1, all), listed(2, all)])]);
         let read = read(&mut io, Kind::Sequences, 2).await.unwrap();
+        assert_eq!(io.calls[0].parameters, [SqlParameter::Integer(2)], "the server itself keeps the first ones");
+        assert!(read.require_source(Kind::Sequences.source().name).is_ok());
+        assert!(read.require_source(Kind::Filegroups.source().name).is_err());
         let mut coverage = Coverage::default();
         match read.part() {
             Some(part) => coverage.lacks(Kind::Sequences.source(), 2, part),
@@ -194,6 +198,25 @@ async fn a_list_of_sequences_that_was_cut_says_how_many_there_are() {
     let mut no_room = FakeRead::new(vec![]);
     assert!(read(&mut no_room, Kind::Sequences, 0).await.is_err());
     assert!(no_room.calls.is_empty());
+}
+
+/// Each read of a scan counts on its own, so a sequence near its end is also found if the files couldn't be read.
+#[tokio::test]
+async fn a_scan_keeps_its_sequences_without_the_files() {
+    let source = Kind::Sequences.source();
+    let rows = read(&mut FakeRead::new(vec![Ok(vec![sequence_row()])]), Kind::Sequences, 2).await;
+    let scan = OperationalScan {
+        target: DatabaseIdentity::server(crate::ID, "shop", "sql.internal", 1433, None).into(),
+        context: Err(CollectionStop::SourceUnavailable.error()),
+        read_complete: true,
+        reads: vec![SettledOperation { source, result: rows }],
+        suspect_pages: None,
+        coverage: Coverage::default(),
+    };
+    let found = scan.into_evidence();
+    assert_eq!(found.sequences.iter().map(|sequence| sequence.name.as_str()).collect::<Vec<_>>(), ["dbo.items.id"]);
+    let said = found.coverage.outcomes().into_iter().find(|outcome| outcome.source == source.name).unwrap();
+    assert_eq!((said.state, said.reason), (SourceState::Collected, None));
 }
 
 #[tokio::test]

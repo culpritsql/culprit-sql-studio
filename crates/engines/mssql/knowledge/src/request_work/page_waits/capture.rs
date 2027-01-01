@@ -525,6 +525,23 @@ mod tests {
         assert_eq!(read(false, None), (None, None));
     }
 
+    /// Neither is the whole list of who waits for pages. Of a question about one request nobody can expect that.
+    #[test]
+    fn a_page_read_says_whether_it_was_about_one_request_or_only_one_moment() {
+        let asked = || PageWaitFocusCheck {
+            observed_from: "2026-01-01T00:00:00Z".into(),
+            observed_until: "2026-01-01T00:00:01Z".into(),
+            request: PageWaitRequestState::SameStatement,
+            wait: PageWaitRelation::NoLongerObserved,
+            page: None,
+            texts: None,
+        };
+        for (focus, why) in [(None, WhyPartial::OneMoment), (Some(asked()), WhyPartial::OnlyAsked)] {
+            let read = PagePopulationRead { focus, ..population_read(false, None) };
+            assert_eq!(read.coverage().unwrap().why_partial, Some(why));
+        }
+    }
+
     #[test]
     fn page_population_admission_enforces_subject_selection_and_partition_rules() {
         use culprit_model::{

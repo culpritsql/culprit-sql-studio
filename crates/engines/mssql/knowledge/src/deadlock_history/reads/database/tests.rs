@@ -458,3 +458,39 @@ async fn ring_buffer_xml_failure_keeps_its_category_and_position() {
     assert!(hint.starts_with("mismatched XML tags at line 2, column "), "{hint}");
     assert!(!serde_json::to_string(&error).unwrap().contains("private-event-sample"));
 }
+
+/// A read looks at the ring twice. In between, the session can have begun again or dropped a deadlock, and then the second
+/// look doesn't have what the first one had.
+#[tokio::test]
+async fn a_ring_that_counts_less_or_dropped_something_is_not_the_same_any_more() {
+    let first = ring(&[event(1)], 5, 0);
+    let executions = |row: &NativeRow, count| replace(row, &[("execution_count", Val::Int(count))]);
+    for (second, is_same) in [
+        (first.clone(), true),
+        (ring(&[event(1), event(2)], 6, 0), true),
+        (executions(&first, 4), false),
+        (executions(&ring(&[event(1)], 4, 0), 5), false),
+        (dropped(&first, "dropped_event_count"), false),
+    ] {
+        let replies = [configuration(), first.clone(), second].map(|row| Ok(vec![row]));
+        let mut io = FakeRead::new(replies.into());
+        let mut session = ConfiguredSession::probe(&mut io).await.unwrap().unwrap();
+        let window = (at(FROM), at(UNTIL));
+        assert_eq!(session.ring(&mut io, "db", window).await.unwrap().events.len(), 1);
+        let again = session.ring(&mut io, "db", window).await.map(|_| ());
+        let stopped = again.err().map(|failure| CollectionStop::from_error(&failure.error));
+        assert_eq!(stopped, (!is_same).then_some(CollectionStop::SourceChanged));
+    }
+}
+
+/// The list of the newest deadlocks has none from before the session began. Whoever looks further back has to see that.
+#[tokio::test]
+async fn the_newest_deadlocks_go_back_to_the_beginning_of_the_session() {
+    let began = "2020-01-01T05:00:00.1533333Z";
+    for (from, unread) in [("2020-01-01T04:00:00Z", Some(began)), (began, None), (FROM, None)] {
+        let mut io = FakeRead::new(vec![Ok(vec![configuration()]), Ok(vec![target(&[event(1)])])]);
+        let (newest, _) = read_with_parser(&mut io, "db", (at(from), at(UNTIL))).await.unwrap();
+        assert_eq!(newest.events.len(), 1);
+        assert_eq!(newest.unread, unread.map(|time| UnreadLog::Before { time: utc(at(time)) }), "since {from}");
+    }
+}

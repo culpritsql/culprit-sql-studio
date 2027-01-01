@@ -71,10 +71,10 @@ impl<'a, Source: OriginalDefinitions> DefinitionCapture<'a, Source> {
     }
 
     fn proof_scope(&self, domain: &'static str) -> Result<String> {
-        let (target, partition) = self.source.target_partition();
+        let (_, partition) = self.source.target_partition();
         let partition = self.execution.map_or(partition, |execution| &execution.partition);
         let is_known = partition.is_qualified() || self.execution.is_some_and(NativeReadContext::has_local_owner);
-        if !matches!(partition, SourcePartition::InstanceLocal { .. }) || !partition.is_valid_for(target) || !is_known {
+        if !matches!(partition, SourcePartition::InstanceLocal { .. }) || !is_known {
             return Err(locate_error!(invalid()));
         }
         self.source.scoped_definition(domain, &())
@@ -292,6 +292,28 @@ mod tests {
             let SourcePartition::InstanceLocal { epoch, .. } = &mut unknown.partition else { unreachable!() };
             *epoch = None;
             assert!(!admitted(&unknown, true), "{:?}", unknown.target);
+        }
+    }
+
+    /// A proof stands beside a saved plan, and the next server can have another plan under the same number. So a cache whose
+    /// server didn't name itself proves nothing.
+    #[test]
+    fn only_the_cache_of_a_known_server_proves_whose_plan_it_is() {
+        let known = fixture::local().0;
+        let SourcePartition::InstanceLocal { member, .. } = known.partition.clone() else { unreachable!() };
+        let nameless = SourcePartition::InstanceLocal { member: None, epoch: None };
+        let without_a_start = SourcePartition::InstanceLocal { member, epoch: None };
+        for (partition, answers_a_question, proves) in [
+            (known.partition.clone(), false, true),
+            (known.partition.clone(), true, true),
+            (SourcePartition::Target, false, false),
+            (nameless, false, false),
+            (without_a_start, false, false),
+        ] {
+            let read = NativeReadContext { partition, ..known.clone() };
+            let source = Statements { read, answers_a_question };
+            assert!(require_source(&source, CACHED).is_ok(), "{:?}", source.read.partition);
+            assert_eq!(source_supports_relational_inputs(&source), proves, "{:?}", source.read.partition);
         }
     }
 }

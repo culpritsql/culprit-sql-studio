@@ -121,3 +121,35 @@ impl DatabasePoint for LocalPoint {
         Ok(LocalPointFrame { context, native_database, coverage, sample })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backup_history::fixture::authority_replies;
+    use crate::resources::reads::{history::fixture::instance_pressure_row, performance::database::fixture::recorded};
+    use crate::row::{NativeRow, Val};
+    use crate::session::{FrozenDeclaration, scripted::FakeRead};
+    use culprit_protocol::CollectionSubject;
+
+    /// The report shows the counters that are there. It must not look as if the missing one was 0 or didn't change.
+    #[tokio::test]
+    async fn the_counters_of_a_database_say_if_one_is_missing() {
+        for (counters, has_all) in [(3, true), (2, false)] {
+            let clock = |at: &str| {
+                Ok(vec![NativeRow::of(&[("observed_at", Val::Text(at.into())), ("metadata_visibility", Val::Int(1))])])
+            };
+            let mut answers = authority_replies(3, "2020-01-01T06:00:00Z");
+            answers.extend([
+                clock("2020-01-01T06:00:00Z"),
+                Ok(vec![instance_pressure_row()]),
+                Ok(recorded().into_iter().take(counters).collect()),
+                clock("2020-01-01T06:00:01Z"),
+            ]);
+            let (point, subject) = (LocalPoint::DatabasePerformanceCounters, CollectionSubject::Database);
+            let mut capture = PointCapture::new(point, subject, "fixture.invalid".into(), 1433);
+            let frame = capture.observe(&mut FakeRead::new(answers).with_generation(1)).await.unwrap();
+            let Some(LocalPointSample::DatabasePerformanceCounters(read)) = &frame.sample else { panic!() };
+            assert_eq!((read.sample.counters.len(), frame.coverage.complete_scope), (counters, has_all));
+        }
+    }
+}

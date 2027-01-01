@@ -7,7 +7,7 @@ use crate::session::scripted::FakeRead;
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::{StateSourceCoverage, error::SourceRefusal};
-use culprit_protocol::{CollectionStop, LocalResourceReadScope, SourcePartition, SourceShutdown};
+use culprit_protocol::{CollectionStop, LocalResourceReadScope, SourcePartition, SourceShutdown, source_read::SameAs};
 
 #[tokio::test]
 async fn shared_owner_uses_the_callers_reader_and_keeps_source_scope_separate_from_execution_history() {
@@ -293,6 +293,31 @@ async fn a_read_of_one_database_asks_only_for_the_proof_that_it_needs() {
         assert!(matches!(&refusal, Some(SourceRefusal::HiddenServer { answer }) if answer.missing == "ReplicaID"));
     }
     assert!(place(says(&[("updateability", Val::Null)])).await.is_err(), "nobody knows whether it is the primary");
+}
+
+/// A question that knows when its server was started gets no answer from one that hides it now. The refusal names what would
+/// show it. A question that never knew the start can miss nothing of that, so there it's another server.
+#[tokio::test]
+async fn only_a_question_that_knows_the_start_of_its_server_asks_for_the_right_to_see_it() {
+    let answered = async |start: bool, role: &str| {
+        let says = replace(&row(5), &epoch_fields(start));
+        let says = replace(&says, &[("updateability", Val::Text(role.into()))]);
+        let mut reader = FakeRead::new(vec![Ok(vec![azure_platform()]), Ok(vec![says])]);
+        Context::read(&mut reader, "fixture.invalid", 1433).await.unwrap()
+    };
+    let asked_at = |place: &Context| {
+        LocalResourceReadScope::for_question(SameAs::Request, &place.completed(place).unwrap()).unwrap()
+    };
+    let (shown, hidden) = (answered(true, "READ_WRITE").await, answered(false, "READ_WRITE").await);
+    assert!(shown.require_place(&asked_at(&shown)).is_ok() && hidden.require_place(&asked_at(&hidden)).is_ok());
+    let refusal = |here: &Context, asked: &Context| {
+        here.require_place(&asked_at(asked)).unwrap_err().diagnostic().and_then(|said| said.refusal.clone())
+    };
+    let refused = refusal(&hidden, &shown);
+    let Some(SourceRefusal::MissingRight { rights, .. }) = refused else { panic!("{refused:?}") };
+    assert_eq!(rights, ["##MS_ServerStateReader##"]);
+    let after_a_failover = answered(false, "READ_ONLY").await;
+    assert_eq!(refusal(&after_a_failover, &hidden), None);
 }
 
 /// The samples of a copy are kept beside those of the primary, so somebody has to be able to say whose they are.

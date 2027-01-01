@@ -42,6 +42,10 @@ reason = "The alerts and the stores ask for it, and this package only names it. 
 rule = '''crates/culprit-protocol/src/source_observation/admission.rs `&&` to `||` in `snapshot.is_valid() && range.was_read(&snapshot.sources, snapshot.records)`'''
 reason = "It needs a whole capture, and only Core has one. culprit-core's a_read_of_a_followed_log_ends_after_it_began_and_has_no_more_records_than_bytes notices it"
 
+[[survivor]]
+rule = '''crates/engines/mssql/knowledge/src/event_files/walk.rs `65` to `196` in `const MOST_FILES: usize = 65;`'''
+reason = "No SQL Server keeps more than 64 old files, so a list with room for more is the same list"
+
 # Answers of an engine that no test of Core notices when they stop, each with the reason. `rule_mutation.py --answers` fails
 # over every other one, and over an entry here that a test notices by now.
 

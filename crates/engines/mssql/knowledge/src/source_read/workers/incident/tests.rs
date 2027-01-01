@@ -84,6 +84,10 @@ impl Server {
     }
 
     fn explain(&self) -> IncidentExplanation {
+        self.answer().retained_explanation(&self.0).unwrap()
+    }
+
+    fn answer(&self) -> WorkerStarvationAnswer {
         let point = &self.0;
         assert!(point.is_valid());
         let key = worker_point_key(&point.context, &point.observed_at).unwrap();
@@ -100,7 +104,7 @@ impl Server {
             result_context: point.context.clone(),
             source_state: SourceState::Collected,
         };
-        WorkerStarvationAnswer::from_point(read, &answered, point).unwrap().retained_explanation(point).unwrap()
+        WorkerStarvationAnswer::from_point(read, &answered, point).unwrap()
     }
 }
 
@@ -135,6 +139,15 @@ fn one_lock_owner_is_named_once_however_many_requests_it_holds_up() {
     let waits = incident.participants.edges.iter().map(|edge| edge.waiter.as_str()).collect::<Vec<_>>();
     assert_eq!(waits.len(), 2, "each of the two waits for it");
     assert!(sessions(&incident, Role::Contributor).is_empty(), "whoever waits for a lock is no cause of its own");
+}
+
+/// Everybody in the answer would be looked for on the wrong server.
+#[test]
+fn an_answer_that_names_another_server_than_the_one_that_was_read_is_refused() {
+    let mut answer = Server::new().answer();
+    assert!(answer.is_valid());
+    answer.worker_scope.native = NativeIdentity::new("another");
+    assert!(answer.worker_scope.is_valid() && !answer.is_valid());
 }
 
 /// Whether the answer names this session, with so many of the workers.

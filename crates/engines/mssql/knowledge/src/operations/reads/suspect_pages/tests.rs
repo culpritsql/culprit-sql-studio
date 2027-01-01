@@ -53,6 +53,25 @@ fn active_maximum_stays_native_local_and_does_not_become_acquisition_utc() {
     null = replace(&null, &[("last_native_at", Val::Null)]);
     assert!(decode(&[null]).unwrap().row.last_reported_time_without_offset.is_none());
 }
+/// SQL Server adds no page to a full table, so an empty list says little then.
+#[test]
+fn a_full_table_says_so() {
+    let says = |value| decode(&[replace(&row(0, 3), &[("table_is_full", Val::Int(value))])]).unwrap().row.table_is_full;
+    assert_eq!([0, 1].map(says), [false, true]);
+}
+/// A newer release can have a way to check pages for which this one has no name.
+#[test]
+fn a_way_to_check_pages_is_known_by_its_code_or_by_its_name() {
+    let verify = |code: Option<i64>, name: Option<&str>| {
+        let code = ("page_verify_option", code.map_or(Val::Null, Val::Int));
+        let name = ("page_verify_option_desc", name.map_or(Val::Null, |name| Val::Text(name.into())));
+        page_verify(&replace(&row(0, 3), &[code, name])).unwrap().map(|known| (known.code, known.description))
+    };
+    assert_eq!(verify(Some(2), Some("CHECKSUM")), Some((Some(2), Some("CHECKSUM".into()))));
+    assert_eq!(verify(Some(3), None), Some((Some(3), None)));
+    assert_eq!(verify(None, Some("CHECKSUM")), Some((None, Some("CHECKSUM".into()))));
+    assert_eq!(verify(None, None), None);
+}
 #[test]
 fn damaged_pages_are_named_in_the_order_of_the_server() {
     use crate::suspect_pages::{MAX_PAGES, PageDamage, SuspectPage};

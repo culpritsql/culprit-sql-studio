@@ -54,6 +54,31 @@ async fn identical_events_of_one_buffer_stay_distinct_and_a_filtered_session_is_
     assert_eq!(empty_predicated.why_partial, why, "filtered system_health must never claim complete absence");
 }
 
+/// Without one of the three events, an empty list doesn't show that nothing failed.
+#[tokio::test]
+async fn only_a_session_that_records_all_failures_can_show_that_there_were_none() {
+    let filtered = Some(WhyPartial::FilteredLog);
+    for (field, says, why) in [
+        ("has_event_predicate", 0, None),
+        ("has_event_predicate", 1, filtered),
+        ("has_error_reported", 0, filtered),
+        ("has_attention", 0, filtered),
+        ("has_deadlock_report", 0, filtered),
+    ] {
+        let of = |session: NativeRow| replace(&session, &[(field, Val::Int(says))]);
+        let mut server = FileServer::new("2026-10-11T12:00:01Z");
+        server.begin_file();
+        server.configuration = of(sys_health_config());
+        assert_eq!(read(&mut server, room(10)).await.why_partial, why, "a server, {field}");
+
+        let answers = [vec![azure_database()], vec![of(database_session())], vec![database_ring()]].map(Ok);
+        let mut io = FakeRead::new(answers.into());
+        let database = database_identity::read_azure(&mut io).await.unwrap();
+        let answer = read_database_session(&mut io, &database, "azure.fixture.invalid", 1433, room(10)).await;
+        assert_eq!(answer.unwrap().frame.why_partial, why, "a database, {field}");
+    }
+}
+
 #[tokio::test]
 async fn a_full_answer_keeps_the_newest_failures_and_leaves_out_the_oldest() {
     let mut server = FileServer::new("2026-10-11T12:00:06Z");
@@ -127,6 +152,21 @@ async fn many_failures_with_long_statements_leave_out_the_oldest_and_say_since_w
         assert_eq!(batch.unread, Some(UnreadLog::Before { time: oldest }));
         assert_eq!(batch.why_partial, None, "it has every event since then");
     }
+}
+
+/// However long the statements are, the list of a server never takes more than a megabyte of the collector's memory.
+#[tokio::test]
+async fn the_kept_failures_of_a_server_have_a_megabyte() {
+    let mut server = flooded(200, "SELECT id;", 1_000);
+    let target = SystemHealthEventTarget::read(&mut server).await.unwrap();
+    let mut list = List::default();
+    // One read has no time for all of them.
+    for _ in 0..5 {
+        target.failures(&mut server, room(MAX_EVENT_ROWS), &mut list).await.unwrap();
+    }
+    let kept = list.failures().unwrap();
+    let bytes = serde_json::to_vec(&kept).unwrap().len();
+    assert!((1_000_000..=1_050_000).contains(&bytes), "{} failures have {bytes}", kept.len());
 }
 
 /// The room for 128 events without their texts is already more than a small answer has.
@@ -258,6 +298,37 @@ async fn a_long_statement_in_the_ring_of_a_database_costs_no_failure() {
     let without: Vec<_> = frame.observations.iter().map(|event| event.statement.digest().is_none()).collect();
     assert_eq!(without, [false, true, false]);
     assert!(frame.coverage().fully_observed());
+}
+
+/// A ring with more events than its session may have, one that dropped some, and an event without its number: something can
+/// be missing there, and nobody knows what. Failures without their time are only a gap if there is no room for all of them.
+/// Then nobody can say since when the read has them.
+#[tokio::test]
+async fn whatever_nobody_can_read_of_the_ring_of_a_database_is_a_gap() {
+    let failed = failure(0, "SELECT 1");
+    let one = text(&failed, "event_xml").unwrap();
+    let without_a_number = one.replace("error_number", "number");
+    let without_a_time = one.replace(&format!(" timestamp=\"{}\"", time(&failed)), "");
+    let not_understood = Some(WhyPartial::NotUnderstood);
+    for (events, dropped, most, listed, why) in [
+        (one.repeat(3), 0, 10, 3, None),
+        (one.repeat(3), 0, 2, 2, None),
+        (one.repeat(3), 1, 10, 3, not_understood),
+        (one.repeat(MAX_DATABASE_EVENTS + 1), 0, 300, MAX_DATABASE_EVENTS, not_understood),
+        (one.clone() + &without_a_number, 0, 10, 1, not_understood),
+        (without_a_time.repeat(3), 0, 10, 3, None),
+        (without_a_time.repeat(3), 0, 2, 2, not_understood),
+    ] {
+        let xml = format!("<RingBufferTarget truncated=\"0\" droppedCount=\"{dropped}\">{events}</RingBufferTarget>");
+        let ring = [("target_bytes", Val::Int(xml.len() as i64 * 2)), ("target_xml", Val::Text(xml))];
+        let answers = [azure_database(), database_session(), replace(&database_ring(), &ring)];
+        let mut io = FakeRead::new(answers.map(|row| Ok(vec![row])).into());
+        let database = database_identity::read_azure(&mut io).await.unwrap();
+        let answer = read_database_session(&mut io, &database, "azure.fixture.invalid", 1433, room(most)).await;
+        let frame = answer.unwrap().frame;
+        assert_eq!((frame.observations.len(), frame.why_partial), (listed, why), "{dropped} dropped, {events:.200}");
+        assert_eq!(frame.unread.is_some(), why.is_none() && listed == most, "{events:.200}");
+    }
 }
 
 /// `mssql.system-health-deadlocks` reads the same files and opens the incident, with both sides.
