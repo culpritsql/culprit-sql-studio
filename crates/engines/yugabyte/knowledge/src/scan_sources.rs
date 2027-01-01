@@ -1,7 +1,11 @@
-use crate::{DocdbRead, family::rights, reads::LISTED};
+use crate::{
+    DocdbRead,
+    family::rights,
+    reads::{CHECKED, LISTED},
+};
 use culprit_model::{Capability, Source};
 use culprit_protocol::{
-    declared_reads::{count_outside_archive, outside_archive},
+    declared_reads::{count_outside_archive, count_with_checked, outside_archive, with_checked},
     scan_sources::{ArchiveSources, OptionalSources, ScanSources},
 };
 pub const TABLES: Source = Source {
@@ -70,7 +74,10 @@ pub const SETTINGS: Source = Source {
     needs: rights::OPEN,
 };
 pub const INDEX_USAGE: Source = DocdbRead::IndexUsage.source();
-pub const ALL: &[Source] = &[
+/// Every source that a scan reads: those below, and those of the reads whose rows a check looks at.
+pub const ALL: &[Source] = &with_checked::<{ count_with_checked(SOURCES, CHECKED) }>(SOURCES, CHECKED);
+
+const SOURCES: &[Source] = &[
     TABLES,
     INDEXES,
     SIZES,

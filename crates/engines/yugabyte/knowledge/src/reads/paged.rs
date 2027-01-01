@@ -216,6 +216,8 @@ impl PageCapture {
             return Err(native::invalid());
         }
         approval.ensure_active()?;
+        // A scan has asked other things in the same session before.
+        let noticed = reader.notices();
         let meta = metadata::read(reader, &self.host, self.port).await?;
         approval.admit(reader, &meta)?;
         let pages = self.read.pages;
@@ -234,7 +236,7 @@ impl PageCapture {
             _ => None,
         };
         let notices = reader.notices();
-        if notices != 0 {
+        if notices != noticed {
             return Err(CollectionStop::SourceUnavailable.error());
         }
         let description = PageHeader {
@@ -277,6 +279,15 @@ impl PageCapture {
             }
         };
         Ok(PageQuery { sql, parameter, limit: pages.row_limit(budget) + 1 })
+    }
+
+    /// Every row at once, in a session that has other questions too. A capture has one of its own and gets them in batches.
+    pub async fn rows(&self, reader: &mut impl NoticeRead) -> Result<Vec<Row>> {
+        let PageQuery { sql, parameter, limit } = self.request()?;
+        match parameter {
+            Some(values) => reader.query_array_rows(&sql, values, limit).await,
+            None => reader.query(&sql, limit).await,
+        }
     }
 
     /// The records of these rows. `last` says that no more rows follow.
