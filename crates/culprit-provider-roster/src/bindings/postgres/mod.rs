@@ -142,6 +142,9 @@ impl TelemetryProvider for PostgresBinding {
     fn remember_statements(&self, seen: std::sync::Arc<dyn culprit_protocol::query_definitions::seen::SeenStatements>) {
         self.0.remember_statements(seen);
     }
+    fn follow_logs(&self, logs: Option<std::sync::Arc<dyn culprit_protocol::followed_log::LogPositions>>) {
+        self.0.follow_logs(logs);
+    }
     async fn check_lost_read(
         &self,
         sessions: &culprit_protocol::lost_read::RecordedSessions,

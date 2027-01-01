@@ -45,6 +45,7 @@ pub(crate) mod rows {
     }
 }
 pub mod safety;
+mod server_log;
 mod sessions;
 pub mod sources;
 use culprit_postgres_knowledge::plan_tables as tables;
@@ -92,6 +93,7 @@ pub struct PostgresProvider {
     last_statements: capture::LastStatements,
     /// What the reads before have learned, wherever the host keeps it.
     seen: LastRead<dyn SeenStatements>,
+    followed: server_log::Followed,
 }
 
 impl PostgresProvider {
@@ -122,6 +124,7 @@ impl PostgresProvider {
             environment: spec.environment,
             last_statements: Default::default(),
             seen: Default::default(),
+            followed: Default::default(),
         })
     }
 
