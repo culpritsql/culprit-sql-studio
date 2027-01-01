@@ -172,6 +172,12 @@ def verify_cli(cli, port, password, db):
             verify_archived_plan_pair(db, run, workspace, json.loads(capture)["description"]["target"]["identity"])
 
 
+def captured_facts(capture):
+    """What ClickHouse's rows of a capture say."""
+    rows = [json.loads(line)["record"]["data"] for line in (capture / "operations.ndjson").read_text().splitlines()]
+    return [row["body"]["data"]["fact"]["data"] for row in rows if row["body"]["kind"] == "engine"]
+
+
 def verify_archived_plan_pair(db, run, workspace, target):
     db.ask("CREATE TABLE orders.plan_pair(n UInt64) ENGINE=MergeTree ORDER BY n")
     db.ask("INSERT INTO orders.plan_pair SELECT number FROM numbers(100000)")
@@ -190,10 +196,10 @@ def verify_archived_plan_pair(db, run, workspace, target):
     def followup(recent):
         focus = {"target": target, "table": None, "request": requests[recent], "earlier_request": requests["plan-before"]}
         selection = workspace / "plan-pair.json"
-        selection.write_text(json.dumps({"kind": "click-house-investigation", "focus": focus}))
+        asked = {"engine": "clickhouse", "fact": {"kind": "click-house-investigation-scope", "data": {"focus": focus}}}
+        selection.write_text(json.dumps({"kind": "snapshot", "dataset": "operational", "input": {"kind": "target", "data": asked}}))
         capture = json.loads(run("collect", "once", "source", "--selection", str(selection), "--outbox", str(workspace / "outbox")))
-        original = workspace / "outbox" / "captures" / capture["capture"]["observation_id"] / "operations.ndjson"
-        facts = [json.loads(line)["record"]["data"]["fact"]["data"] for line in original.read_text().splitlines()]
+        facts = captured_facts(workspace / "outbox" / "captures" / capture["capture"]["observation_id"])
         assert any(f["kind"] == "execution" and f["observation"]["focus"] == requests[recent] for f in facts), facts
         return [f["observation"] for f in facts if f["kind"] == "plan-comparison"]
 
@@ -205,27 +211,31 @@ def verify_archived_plan_pair(db, run, workspace, target):
     print("Sealed two native terminal plans with a changed sort and retained the execution with a missing plan.", flush=True)
 
 
-def verify_fleet_pair(run, workspace, collection, expected):
+def verify_fleet_pair(run, workspace, collection, expected, polls=1):
     inventory = workspace / "fleet.json"
-    schedule = {"id": "baseline", "every_seconds": 3600, "jitter_seconds": 0, "collection": collection}
+    schedule = {"id": "baseline", "every_seconds": 3600 if polls == 1 else 60, "jitter_seconds": 0, "collection": collection}
     target = {"id": "orders", "connection": "source", "subject": {"kind": "database"}, "shard": "one",
               "admission_group": "node", "schedules": [schedule]}
     inventory.write_text(json.dumps({"targets": [target]}))
     output = run("collect", "fleet", "--inventory", str(inventory), "--shard", "one",
                  "--state", str(workspace / expected), "--outbox", str(workspace / "outbox"),
-                 "--max-work", "2", timeout=120)
+                 "--max-work", str(polls + 1), timeout=180)
     events = [json.loads(line) for line in output.splitlines()]
-    assert [event["schedule"] for event in events] == ["baseline", expected], events
+    assert [event["schedule"] for event in events] == ["baseline"] * polls + [expected], events
     assert all(event["capture"] and not event["error_code"] for event in events), events
     return workspace / "outbox" / "captures" / events[-1]["capture"]["observation_id"]
 
 
+# Both run for longer than a check looks at them. ClickHouse counts how long a query sleeps, and that is a pause and no work.
+PAUSES = "SELECT sleepEachRow(0.25) FROM numbers(600) SETTINGS max_block_size=1 FORMAT Null"
+WORKS = "SELECT sum(sipHash64(number)) FROM numbers(1000000000000) SETTINGS max_threads=1 FORMAT Null"
+
+
 @contextmanager
-def running_query(db, password, age_seconds, query_id="smoke-running"):
+def running_query(db, password, age_seconds, query_id="smoke-running", statement=PAUSES):
     client = subprocess.Popen(
         ["docker", "exec", db.container, "clickhouse-client", "--user=source_reader", f"--password={password}",
-         "--database=orders", f"--query_id={query_id}", "--query",
-         "SELECT sleepEachRow(0.25) FROM numbers(600) SETTINGS max_block_size=1 FORMAT Null"],
+         "--database=orders", f"--query_id={query_id}", "--query", statement],
         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
     )
     try:
@@ -271,22 +281,21 @@ def verify_poll_of_a_busy_server(db, provider_test, env, password):
 
 def verify_live_followup(db, password, run, workspace):
     selection = workspace / "focus.json"
-    with running_query(db, password, 31) as query_id:
+    with running_query(db, password, 31, statement=WORKS) as query_id:
         activity = {"kind": "activity", "policy": {"running_after_ms": 1000, "blocked_after_ms": 1000}}
-        capture = verify_fleet_pair(run, workspace, activity, "clickhouse.current-request-work")
-        rows = [json.loads(line) for line in (capture / "operations.ndjson").read_text().splitlines()]
-        assert len(rows) == 1
-        point = rows[0]["record"]["data"]["fact"]["data"]
-        assert point["actor"]["request"]["id"] == query_id and int(point["native"]["work"]["read_rows"]) > 0
+        # A request can work in rounds, and one poll can't tell. So only the second one that sees it opens an incident.
+        capture = verify_fleet_pair(run, workspace, activity, "clickhouse.current-request-work", polls=2)
+        point, = captured_facts(capture)
+        assert point["actor"]["request"]["id"] == query_id and int(point["work"]["read_rows"]) > 0
         manifest = json.loads((capture / "manifest.json").read_text())
         selection.write_text(json.dumps(manifest["request"]["selection"]))
 
     def binding():
         result = json.loads(run("collect", "once", "source", "--selection", str(selection), "--outbox", str(workspace / "outbox")))
-        return result["description"]["observation"]["data"]["result"]["binding"]
+        return result["description"]["observation"]["data"]["header"]["data"]["result"]["binding"]
 
     assert binding() == "participant-missing"
-    with running_query(db, password, 0):
+    with running_query(db, password, 0, statement=WORKS):
         assert binding() == "participant-changed"
 
 
