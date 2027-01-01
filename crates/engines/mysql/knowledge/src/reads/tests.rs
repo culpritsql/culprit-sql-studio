@@ -1,18 +1,24 @@
 //! `dev/shared_check_trial.py --of captured_read_trial/mysql` counts the edits of a new read and compiles nothing. So its
 //! read is compiled here.
 use super::*;
-use crate::reads::{
-    session::{Rec, Value},
-    sources::{NAMED, SCAN_SOURCES},
-    testing::{Read, complete, server::Moment},
+use crate::{
+    own_scans::ServerAnalysis,
+    read_request::{checked, never_checked},
+    reads::{
+        session::{Rec, Value},
+        sources::{NAMED, SCAN_SOURCES},
+        testing::{Read, complete, server::Moment},
+    },
 };
+use culprit_model::Source;
 use culprit_protocol::{
     CollectionBudget, CollectionStop, declared_reads::test_support::Decisions, saved_scan::ScanUse,
 };
 
+mod live;
 #[path = "../../../../../../dev/captured_read_trial/mysql/read.rs"]
 mod trial;
-use trial::PreparedStatements;
+use trial::{MysqlPreparedStatement, PreparedStatements};
 
 /// Only a row of the table gives a read its place. This read has none, so it takes another one's.
 impl Listed for PreparedStatements {
@@ -33,6 +39,32 @@ fn the_read_of_the_trial_could_be_merged() {
     let read = const { ReadDeclaration::of_rows::<PreparedStatements>() };
     assert_eq!((read.id, read.repeats.seconds()), ("mysql.prepared-statements", Some(3600)));
     assert!(!matches!(PreparedStatements::READ_BY, ScanUse::AwaitsCheck(_) | ScanUse::NotCollected));
+}
+
+impl CheckedRow for MysqlPreparedStatement {
+    const SOURCE: &'static Source = &Source {
+        name: PreparedStatements::SAVED.source,
+        reads: Source::BY_NAME,
+        delivers: &[],
+        needs: PreparedStatements::RECIPE.rights,
+    };
+    fn subject_key(&self) -> String {
+        self.statement_id.clone()
+    }
+}
+
+/// So a finding about the rows of a read needs no other line in the table.
+#[test]
+fn a_read_says_itself_that_a_check_looks_at_its_rows() {
+    const SOURCES: &[&str] = PreparedStatements::SOURCES;
+    let analysis = ServerAnalysis::TheRowItself(CheckedRows::of::<MysqlPreparedStatement>());
+    let read_by = move || ScanUse::Read(analysis);
+    assert_eq!(checked(read_by(), SOURCES), Some(CheckedRows::of::<MysqlPreparedStatement>()));
+    assert_eq!(checked(PreparedStatements::READ_BY, SOURCES), None);
+    assert_eq!(analysis.supplies().iter().map(|source| source.name).collect::<Vec<_>>(), SOURCES);
+    // Its check would wait for a source that never comes, or for a row that no scan asks for.
+    assert!(std::panic::catch_unwind(|| checked(read_by(), &["another source"])).is_err());
+    assert!(std::panic::catch_unwind(|| never_checked(read_by(), SOURCES)).is_err());
 }
 
 /// The answers of a server to the whole read, one after the other.

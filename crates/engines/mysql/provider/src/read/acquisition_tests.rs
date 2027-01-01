@@ -308,6 +308,37 @@ async fn a_first_statement_that_was_sent_and_never_answered_may_still_run() {
     }
 }
 
+/// A scan waits for its last read as long as this takes, besides the read's own limit.
+#[tokio::test]
+async fn a_read_of_a_server_that_hangs_waits_only_for_the_limit_of_its_stop_and_nothing_is_asked_after_it() {
+    use crate::{
+        interruptions::{Behavior, TABLE},
+        scripted_server::Server,
+    };
+    let server = Server::start(Behavior::NeverConfirm).await;
+    let connector = connector_to(&server);
+    let sql = format!("SELECT id FROM {TABLE}");
+    let budget = CollectionBudget { statement_timeout_ms: 1_000, ..Default::default() };
+    let limit = Duration::from_millis(budget.statement_timeout_ms.into());
+    let stop = owned::ACKNOWLEDGEMENT_TIMEOUT;
+    let asked = async || {
+        let began = std::time::Instant::now();
+        let mut reader = ReadSession::new(connector.clone(), budget.clone(), Scope::Server);
+        let error = reader.read(&sql, vec![], 1).await.err().unwrap();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+        assert_eq!(reader.close().await, SourceShutdown::Unconfirmed);
+        began.elapsed()
+    };
+    let waited = asked().await;
+    let busy_computer = Duration::from_secs(3);
+    let at_most = limit + stop + Peer::DISCONNECT_TIMEOUT + busy_computer;
+    assert!((stop..at_most).contains(&waited), "{waited:?}");
+    let sent = server.log();
+    assert!(sent.iter().any(|sql| sql.contains("KILL QUERY")), "{sent:?}");
+    assert!(asked().await < stop, "nobody waits again for a server that is lost");
+    assert_eq!(server.log(), sent);
+}
+
 /// The mark only helps to count Culprit's own sessions, but the rest of its line keeps a session from waiting for locks.
 #[tokio::test]
 async fn a_server_that_refuses_the_mark_still_gets_the_limit_for_locks_and_the_read_goes_on() {

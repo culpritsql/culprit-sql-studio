@@ -17,7 +17,7 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, DatasetFields, LocalResourceReadScope, RecipePurpose, RetainedPointFamily,
     TelemetryCollection,
-    declared_reads::{Approval, ListedRead, OnStandby, Repeats},
+    declared_reads::{Approval, CheckedRows, ListedRead, OnStandby, Repeats},
     recipes::RecipeSubject,
     request_work::{NativeRequestOrigin, RequestOrigin},
     saved_scan::ScanUse,
@@ -64,6 +64,8 @@ pub struct ReadDeclaration {
     pub statements: fn(Server<'_>) -> Result<Vec<String>>,
     /// What the checks do with its rows.
     pub(crate) read_by: fn() -> ScanUse<ServerAnalysis>,
+    /// The rows, if a check looks at them as they are. A scan asks such a read too.
+    pub(crate) checked: Option<CheckedRows>,
 }
 
 /// What the form of a read says about it.
@@ -75,6 +77,27 @@ struct Place {
     records: Records,
     history: Option<RetainedPointFamily>,
     read_by: fn() -> ScanUse<ServerAnalysis>,
+    checked: Option<CheckedRows>,
+}
+
+/// The rows of a read that says in `READ_BY` that a check looks at them as they are.
+pub(crate) const fn checked(read_by: ScanUse<ServerAnalysis>, sources: &[&str]) -> Option<CheckedRows> {
+    let rows = match &read_by {
+        ScanUse::Read(ServerAnalysis::TheRowItself(rows)) => Some(*rows),
+        _ => None,
+    };
+    // A constant can't drop the list that another answer holds.
+    std::mem::forget(read_by);
+    if let Some(rows) = rows {
+        rows.assert_fits(sources);
+    }
+    rows
+}
+
+/// For a form that no scan asks in this way, so its check would never see a row of a live server.
+pub(crate) const fn never_checked(read_by: ScanUse<ServerAnalysis>, sources: &[&str]) -> Option<CheckedRows> {
+    assert!(checked(read_by, sources).is_none(), "a scan asks only a point read for the rows that a check looks at");
+    None
 }
 
 pub(crate) const A_SERVER: &[RecipeSubject] = &[RecipeSubject::Shared(SharedResourceKind::Instance)];
@@ -90,6 +113,7 @@ impl ReadDeclaration {
             records: Records::Nothing,
             history: None,
             read_by: || R::READ_BY,
+            checked: checked(R::READ_BY, R::SOURCES),
         };
         let statements = |server: Server<'_>| {
             let mut statements = R::Proof::statements(server);
@@ -109,6 +133,7 @@ impl ReadDeclaration {
             records: R::CAPTURES.records,
             history: R::CAPTURES.history,
             read_by: || R::READ_BY,
+            checked: never_checked(R::READ_BY, R::SOURCES),
         })
     }
 
@@ -121,6 +146,7 @@ impl ReadDeclaration {
             records: Records::Nothing,
             history: None,
             read_by: || R::READ_BY,
+            checked: never_checked(R::READ_BY, R::SOURCES),
         })
     }
 
@@ -133,12 +159,13 @@ impl ReadDeclaration {
             records: Records::Nothing,
             history: None,
             read_by: || R::READ_BY,
+            checked: never_checked(R::READ_BY, sources),
         })
     }
 
     const fn of<R: DeclaredRecipe>(place: Place) -> Self {
         let Recipe { id, version, purpose, repeats, approval, on_standby, rights, limit, statements } = &R::RECIPE;
-        let Place { kind, subjects, collects, sources, records, history, read_by } = place;
+        let Place { kind, subjects, collects, sources, records, history, read_by, checked } = place;
         let has_own_dataset = matches!(collects, TelemetryCollection::Snapshot(DatasetFields::Native(_)));
         repeats.assert_fits(*purpose, has_own_dataset);
         let (approved, unasked) = match approval {
@@ -166,6 +193,7 @@ impl ReadDeclaration {
             history,
             statements: *statements,
             read_by,
+            checked,
         }
     }
 

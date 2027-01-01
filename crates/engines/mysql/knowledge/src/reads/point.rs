@@ -11,14 +11,17 @@ use super::{
     session::{QueryRead, Rec, Value},
 };
 use crate::{
+    facts::MysqlFact,
     frozen_capture::{FrozenCapture, InstanceCapture},
     instance as sent, invalid,
+    read_request::checked,
 };
 use culprit_model::{
     Error, ObservationBounds, Result, SharedResourceIdentity, SourceFailure, StateSourceCoverage, coverage::SourcePart,
 };
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionTarget, StateSnapshotDescription, declared_reads::ReadRow,
+    saved_scan::ObservedFact,
 };
 use std::{collections::BTreeSet, future::Future, marker::PhantomData};
 
@@ -199,6 +202,14 @@ pub struct RowsFrame<Row> {
 }
 
 impl<Row: ReadRow> RowsFrame<Row> {
+    /// Each row at its place in a scan, if a check looks at them as they are.
+    pub(crate) fn observed<R: PointRead<Row = Row>, Observed, Read, Focus>(
+        self,
+    ) -> Result<Vec<ObservedFact<MysqlFact<Observed, Read, Focus>>>> {
+        let rows = const { checked(R::READ_BY, R::SOURCES) }.ok_or_else(invalid)?;
+        self.rows.into_iter().map(|row| rows.observed(R::into_fact(row)).ok_or_else(invalid)).collect()
+    }
+
     /// Each row is there once, and the read could have left it.
     pub(crate) fn is_whole<R: PointRead<Row = Row>>(&self) -> bool {
         let Self { owner: InstanceCapture { member, observed_from, observed_until, .. }, coverage, rows } = self;

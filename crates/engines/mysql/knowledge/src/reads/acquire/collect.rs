@@ -3,6 +3,7 @@ use super::{
     catalog::{
         columns, foreign_keys, indexes, measure_innodb_catalog, replica_role, settings, tables, writes_by_table,
     },
+    checked::{self, CheckedReads},
     digest_status::ServerDigestStatus,
     probe::probe,
     workload::collect_workload,
@@ -11,7 +12,7 @@ use crate::grants::Grants;
 use crate::innodb_transactions::lists::InnodbLists;
 use crate::probe::{GrantSource, Probe};
 use crate::reads::{
-    Flavor,
+    Flavor, InstanceRead,
     capture::recipes::rights::INSTRUMENTS,
     session::{QueryRead, Scope, SessionHost},
     sources,
@@ -280,6 +281,12 @@ async fn acquire_with_event_validation(
             super::session_memory::collect(host.clone(), session_memory, &probe),
         )
         .await;
+    let mut checked = CheckedReads::within(checked::TIME);
+    for read in InstanceRead::ALL {
+        let Some(rows) = read.declared().checked else { continue };
+        let asked = checked.read(rows.source(), |left| read.asked(host.clone(), probe.flavor, left));
+        originals.checked.extend(additional.read(rows.source(), true, asked).await);
+    }
     let shutdown = additional.shutdown;
     base.duration_ms = started.elapsed().as_secs_f64() * 1000.0;
     base.workload = workload;

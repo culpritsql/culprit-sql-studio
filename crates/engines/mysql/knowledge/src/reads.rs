@@ -30,7 +30,7 @@ pub mod testing;
 pub mod variables;
 
 pub use culprit_protocol::declared_reads::{
-    Approval, MaskedText, NestedTexts, OnStandby, ReadId, ReadRow, Repeats, Shared, Texts,
+    Approval, CheckedRow, CheckedRows, MaskedText, NestedTexts, OnStandby, ReadId, ReadRow, Repeats, Shared, Texts,
 };
 pub use declaration::{
     Captures, CapturesOf, DatasetRead, DeclaredRecipe, FillsDataset, Listed, OwnRead, Recipe, Records, Saved,
@@ -56,12 +56,13 @@ use crate::{
     paged_capture::MysqlSnapshotKind,
     read_request::ReadDeclaration,
 };
+use acquire::checked::{Answer, one};
 use capture::{instance::InstanceQuery, paged};
 use culprit_model::Result;
 use culprit_protocol::{
-    CollectionSubject, CollectionTarget, DatasetFields, StateSnapshotDescription,
+    CollectionBudget, CollectionSubject, CollectionTarget, DatasetFields, StateSnapshotDescription,
     declared_reads::{ListedRead, count_outside_archive, outside_archive},
-    saved_scan::SavedSource,
+    saved_scan::{ObservedFact, SavedSource},
     scan_sources::ArchiveSources,
 };
 
@@ -189,6 +190,22 @@ macro_rules! declare_reads {
                 }
             }
 
+            /// Asks a read whose rows a check looks at, for a scan. The table asserts that no other form has such a row.
+            pub(crate) async fn asked(
+                self,
+                host: std::sync::Arc<impl session::SessionHost>,
+                product: Flavor,
+                left: CollectionBudget,
+            ) -> Result<Answer<FrozenRows>> {
+                match self {
+                    $(Self::$dataset => Ok(one::<$read>(host, product, left).await?.map(<$read as Listed>::freeze)),)*
+                    $(Self::$common => {
+                        Ok(one::<$common_read>(host, product, left).await?.map(<$common_read as Listed>::freeze))
+                    })*
+                    $(Self::$server)|* => Err(crate::invalid()),
+                }
+            }
+
             fn own_dataset(self) -> DatasetFields<MysqlCaptureDataset> {
                 match self {
                     $(Self::$dataset => <$read as Listed>::DATASET,)*
@@ -282,6 +299,14 @@ macro_rules! declare_reads {
                 match self {
                     $(Self::$dataset(frame) => InstanceHeader::of_rows::<$read, _, _, _>(subject, frame),)*
                     $(Self::$common(frame) => InstanceHeader::of_rows::<$common_read, _, _, _>(subject, frame),)*
+                }
+            }
+
+            /// Each row at its place in a scan, if a check looks at the rows of this read.
+            pub fn observed<Row, Read, Focus>(self) -> Result<Vec<ObservedFact<MysqlFact<Row, Read, Focus>>>> {
+                match self {
+                    $(Self::$dataset(frame) => frame.observed::<$read, _, _, _>(),)*
+                    $(Self::$common(frame) => frame.observed::<$common_read, _, _, _>(),)*
                 }
             }
         }
@@ -388,6 +413,8 @@ macro_rules! of_each_read {
 }
 
 const LISTED: &[ListedRead] = of_each_read!(DECLARED[0].listed(), read => read.listed());
+/// The rows that a check looks at as they are, one entry for each read.
+pub(crate) const CHECKED: &[Option<CheckedRows>] = of_each_read!(None, read => read.checked);
 
 /// The reads that no case asks for, each with the reason from its declaration.
 pub(crate) const UNASKED: &[(&str, &[&str])] = &{

@@ -1,8 +1,11 @@
 //! Source names and capabilities at the interactive scan boundary.
 
-use super::capture::recipes::rights;
+use super::{CHECKED, capture::recipes::rights};
 use culprit_model::{Capability, Source};
-use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
+use culprit_protocol::{
+    declared_reads::{count_with_checked, with_checked},
+    scan_sources::{ArchiveSources, OptionalSources, ScanSources},
+};
 
 pub const CURRENT_REQUEST_WORK: Source = Source {
     name: "mysql-current-request-work",
@@ -303,8 +306,11 @@ pub const REPLICATION: Source = Source {
 pub const MISC: &[Source] =
     &[SETTINGS, WAITS, GLOBAL_STATUS, RUNNING_STATEMENTS, CONNECTION_LIMIT, UNDO_HISTORY, OPEN_TRANSACTIONS];
 
-/// Every source above, for listings (`culprit sources`).
-pub const ALL: &[Source] = &[
+/// Every source that a scan reads, for listings (`culprit sources`): those below, and those of the reads whose rows a check
+/// looks at.
+pub const ALL: &[Source] = &with_checked::<{ count_with_checked(SCANNED, CHECKED) }>(SCANNED, CHECKED);
+
+const SCANNED: &[Source] = &[
     GROUP_REPLICATION,
     GALERA,
     SCHEDULED_EVENTS,

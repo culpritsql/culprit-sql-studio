@@ -39,6 +39,7 @@ use culprit_model::{
 use culprit_protocol::{
     DatasetFields,
     captured_snapshot::OperationalSource,
+    declared_reads::CheckedRows,
     saved_scan::{
         CaptureSubject, CopyFact, OnlyLive, RowUse, RowsBySource, SavedCapture, SavedIndexReads, SavedRow, SavedScans,
         SavedSource, ScanAnswer, ScanParts, ScanRead, ScanSources, ScanUse, rows_by_source,
@@ -53,7 +54,7 @@ const SAVED_TABLE_WRITES: DeclaredSource = DeclaredSource { delivers: TABLES.del
 impl<Observed, Read, Focus, Source, Row: SavedRow + 'static> SavedScans<Source, Row>
     for MysqlFact<Observed, Read, Focus>
 where
-    Self: 'static,
+    Self: Clone + 'static,
     Source: OperationalSource<Row> + 'static,
 {
     type Recorded = Infallible;
@@ -115,6 +116,8 @@ pub enum ServerAnalysis {
     Node,
     /// The members of a group.
     Group,
+    /// A check looks at each row as it is, and a scan asks the read itself.
+    TheRowItself(CheckedRows),
 }
 
 impl ServerAnalysis {
@@ -122,6 +125,7 @@ impl ServerAnalysis {
         self,
     ) -> ScanRead<MysqlFact<Observed, Read, Focus>, Source, Row, Infallible>
     where
+        MysqlFact<Observed, Read, Focus>: Clone,
         Source: OperationalSource<Row>,
         Row: SavedRow,
     {
@@ -131,14 +135,16 @@ impl ServerAnalysis {
             Self::Channel => ScanRead::Copies(copy),
             Self::Node => ScanRead::Facts(node::<_, _, _, _, Row>),
             Self::Group => ScanRead::Facts(group::<_, _, _, _, Row>),
+            Self::TheRowItself(rows) => ScanRead::themselves(rows),
         }
     }
 
-    const fn supplies(self) -> &'static [DeclaredSource] {
+    pub(crate) const fn supplies(self) -> &'static [DeclaredSource] {
         match self {
             Self::Counters => &[FILE_LATENCY, SAVED_TABLE_WRITES],
             Self::Node | Self::Group => &[CLUSTER_HEALTH],
             Self::OldestTransaction | Self::Channel => &[],
+            Self::TheRowItself(rows) => std::slice::from_ref(rows.source()),
         }
     }
 }

@@ -19,7 +19,7 @@ pub(crate) use replica::project_channel;
 
 use crate::{
     galera::ClusterHealth, jobs::EventAcquisition, native_failures::error_log::MysqlErrorLogSnapshot,
-    session_memory::SessionMemorySnapshot,
+    reads::FrozenRows, session_memory::SessionMemorySnapshot,
 };
 
 #[derive(Default)]
@@ -110,6 +110,8 @@ pub struct ScanOriginals {
     pub events: Option<EventAcquisition>,
     pub error_log: Option<MysqlErrorLogSnapshot>,
     pub session_memory: Option<SessionMemorySnapshot>,
+    /// The rows that a check looks at as they are, in the order of the table.
+    pub checked: Vec<FrozenRows>,
 }
 
 pub struct MysqlAcquisition {
