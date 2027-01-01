@@ -4960,9 +4960,10 @@ and these experiments do not enable automatic production recipes.
 ## Container image, Helm chart and offline packaging checks
 
 Multi-arch collector images (`linux/amd64` and `linux/arm64`) are published to
-`ghcr.io/culpritsql/culprit-collector` (`:sha-<commit>` and `:main` on `main`, plus `:vX.Y.Z`, `:X.Y` and `:latest`
-on release tags). The image runs `/usr/local/bin/culprit` directly, so operators can generate warehouse schema DDL
-without installing a local CLI:
+`ghcr.io/culpritsql/culprit-collector` for each release tag (`:vX.Y.Z`, `:X.Y`, `:latest` and `:sha-<commit>`). A
+merge into `main` only builds and tests them. To publish a commit without a release, start the workflow "Collector OCI &
+Helm Publish" by hand. The image then gets `:sha-<commit>` and `:main`. It runs `/usr/local/bin/culprit` directly, so
+operators can generate warehouse schema DDL without installing a local CLI:
 
 ```sh
 docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.4 collect schema --store adx --format json

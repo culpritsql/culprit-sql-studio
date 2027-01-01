@@ -252,6 +252,24 @@ test("the verification step fails when the checksum signature is missing", () =>
   }
 });
 
+test("the collector is published for a release tag or by hand, never for a merge", async () => {
+  const file = new URL("../.github/workflows/collector-publish.yml", import.meta.url);
+  const { concurrency, jobs, permissions } = Bun.YAML.parse(await Bun.file(file).text());
+  const publishes = (event_name, tag) =>
+    new Function("needs", "github", `return ${jobs.publish.if}`)({ source: { outputs: { tag } } }, { event_name });
+  expect(publishes("push", "")).toBe(false);
+  expect(publishes("push", "v1.0.0")).toBe(true);
+  expect(publishes("workflow_dispatch", "")).toBe(true);
+  expect(publishes("workflow_dispatch", "v1.0.0")).toBe(true);
+  expect(jobs.publish.needs).toEqual(["source", "licenses", "build"]);
+  // No other job may write a package.
+  expect(permissions).toEqual({ contents: "read" });
+  expect(Object.keys(jobs).filter((job) => jobs[job].permissions)).toEqual(["publish"]);
+  // A merge must not cancel somebody's release halfway.
+  expect(concurrency["cancel-in-progress"]).toBe("${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}");
+  expect(concurrency.group).toContain("github.event_name == 'workflow_dispatch' && format('manual/{0}', github.ref)");
+});
+
 // The cache action looks at .cargo/config.toml and not at the profiles in Cargo.toml. It never saves a full hit again, so
 // after a change there every later run would compile everything.
 test("the profile of the tests is where the cache of compiled packages notices a change", () => {
