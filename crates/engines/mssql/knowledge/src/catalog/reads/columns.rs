@@ -49,7 +49,7 @@ pub struct Columns;
 impl DeclaredRecipe for Columns {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.columns"),
-        version: 3,
+        version: 4,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         editions: EDITIONS,

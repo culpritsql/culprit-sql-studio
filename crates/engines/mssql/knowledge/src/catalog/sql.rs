@@ -177,13 +177,13 @@ SELECT TOP (@P1) DB_ID() AS database_id,t.object_id,
  c.user_type_id,c.system_type_id,ts.name AS type_schema,ty.name AS type_name,
  c.max_length,c.precision,c.scale,c.is_nullable,c.is_identity,c.is_computed,c.collation_name,
  c.default_object_id,{default},{computed}
-FROM sys.columns c JOIN sys.tables t ON t.object_id=c.object_id
+FROM sys.columns c JOIN sys.objects t ON t.object_id=c.object_id AND t.type='U'
 JOIN sys.schemas s ON s.schema_id=t.schema_id
 JOIN sys.types ty ON ty.user_type_id=c.user_type_id
 JOIN sys.schemas ts ON ts.schema_id=ty.schema_id
-LEFT JOIN sys.default_constraints dc ON dc.object_id=c.default_object_id
-LEFT JOIN sys.computed_columns cc ON cc.object_id=c.object_id AND cc.column_id=c.column_id
-WHERE t.is_ms_shipped=0 {predicate} ORDER BY t.object_id,c.column_id OPTION(MAXDOP 1)
+LEFT JOIN sys.default_constraints dc ON c.default_object_id<>0 AND dc.object_id=c.default_object_id
+LEFT JOIN sys.computed_columns cc ON c.is_computed=1 AND cc.object_id=c.object_id AND cc.column_id=c.column_id
+WHERE t.is_ms_shipped=0 {predicate} ORDER BY t.object_id,c.column_id {BY_NUMBER}
 "#
     )
 }
