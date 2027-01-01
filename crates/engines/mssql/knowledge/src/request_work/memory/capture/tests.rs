@@ -334,6 +334,7 @@ fn a_read_of_the_queue_says_whether_the_server_or_a_request_is_missing() {
             choice: None,
             grants,
             unread_counts: vec![],
+            unfit_rows: vec![],
             texts: None,
         };
         read.coverage().unwrap().why_partial

@@ -30,11 +30,11 @@ use crate::row::{
 };
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
-use culprit_model::coverage::UnreadCount;
+use culprit_model::coverage::{UnfitRows, UnreadCount};
 use culprit_model::plan::DefinitionPayload;
 use culprit_model::{Counter, NativeIdentity, Result, SharedResourceKind};
 use culprit_mssql_portable::Handle;
-use culprit_protocol::activity::ActivityDetailStatus;
+use culprit_protocol::activity::{ActivityDetailStatus, fitting_parts};
 use culprit_protocol::{CollectionStop, NativeReadContext};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -52,6 +52,8 @@ pub struct MemoryFrame {
     grants: Vec<NativeExecutionGrant>,
     /// The columns whose number a grant or its request lacks.
     unread: BTreeMap<NativeIdentity, Vec<String>>,
+    /// The grants that were left out because their rows can't be true.
+    unfit_rows: Vec<UnfitRows>,
 }
 pub struct MemoryCapture {
     pub owner: crate::local_source::Context,
@@ -63,7 +65,11 @@ pub struct MemoryCapture {
     pub choice: Option<Choice>,
     pub observations: Vec<NativeExecutionGrant>,
     pub unread_counts: Vec<UnreadCount>,
+    pub unfit_rows: Vec<UnfitRows>,
 }
+/// A grant, its request if the two belong together, and the columns whose number they lack.
+type Listed = (NativeExecutionGrant, Option<ActivityRecord>, Vec<String>);
+
 impl MemoryFrame {
     pub fn grants(&self) -> &[NativeExecutionGrant] {
         &self.grants
@@ -74,6 +80,7 @@ impl MemoryFrame {
 
     pub fn finish(mut self) -> Result<MemoryCapture> {
         let choice = self.choice.take();
+        let unfit_rows = std::mem::take(&mut self.unfit_rows);
         let context = self.context.clone();
         let owner = self.owner.clone();
         let scope = self.scope.clone();
@@ -81,7 +88,7 @@ impl MemoryFrame {
         let unread_counts =
             crate::row::unread_counts(self.grants.iter().filter_map(|grant| self.unread.get(&grant.identity)));
         let observations = self.into_observations()?;
-        Ok(MemoryCapture { context, owner, scope, complete_scope, choice, observations, unread_counts })
+        Ok(MemoryCapture { context, owner, scope, complete_scope, choice, observations, unread_counts, unfit_rows })
     }
     pub fn into_observations(self) -> Result<Vec<NativeExecutionGrant>> {
         let mut requests = self
@@ -193,15 +200,32 @@ impl<R: SqlServerSession> ActivityReader<R> {
             Some((choice, queues)) => (Some(choice), queues),
             None => (None, queues_of(&native)?),
         };
-        let mut records = Vec::new();
-        let mut grants = Vec::new();
+        let (mut listed, mut records, mut grants) = (Vec::new(), Vec::new(), Vec::new());
         let mut unread = BTreeMap::new();
         for row in &native {
             if context != self.decode_memory_context(row, identity)? {
                 return Err(CollectionStop::SourceChanged.error());
             }
             let (grant, columns) = decode_row(row, |row| decode(row, &context, &layout, &queues))?;
-            let Some((grant, request)) = grant else { continue };
+            listed.extend(grant.map(|(grant, request)| (grant, request, columns)));
+        }
+        // A request can get its next grant while the server makes its list, and nobody can say which of the two it has.
+        let part = |(grant, request, _): &Listed| {
+            let request = request.as_ref().map(|record| record.facts.key.clone());
+            let alone = request.is_none().then(|| grant.identity.clone());
+            grant.is_valid().then_some((request, alone))
+        };
+        let listed = fitting_parts(
+            listed,
+            part,
+            |(_, request, _)| request.as_ref().map(|record| &record.facts),
+            str::cmp,
+            &mut self.unfit,
+        )?;
+        if focus.is_some() {
+            self.has_every_row()?;
+        }
+        for (grant, request, columns) in listed {
             if unread.insert(grant.identity.clone(), columns).is_some() {
                 return Err(invalid_data());
             }
@@ -215,9 +239,11 @@ impl<R: SqlServerSession> ActivityReader<R> {
         }
         let activity = ActivityFrame { context: context.clone(), records };
         activity.validate()?;
-        let complete_scope = initial.require_database().is_ok()
+        let complete_scope = self.unfit.is_empty()
+            && initial.require_database().is_ok()
             && grants.iter().all(|row| row.request_association == RequestGrantAssociation::GenerationChecked);
-        Ok(MemoryFrame { context, owner: initial, scope, complete_scope, choice, activity, grants, unread })
+        let unfit_rows = self.unfit.clone();
+        Ok(MemoryFrame { context, owner: initial, scope, complete_scope, choice, activity, grants, unread, unfit_rows })
     }
     /// The list has no sort and no texts, because a statement that needs memory would wait behind those that it is about.
     async fn choose_requests(
@@ -425,9 +451,6 @@ fn decode(
             let handle = Handle::from(format!("0x{}", value.to_ascii_uppercase()));
             grant.native_properties.insert(name.into(), handle.into());
         }
-    }
-    if !grant.is_valid() {
-        return Err(invalid_data().into());
     }
     Ok(Some((grant, request)))
 }

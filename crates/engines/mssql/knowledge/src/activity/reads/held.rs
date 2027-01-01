@@ -36,7 +36,7 @@ use crate::sql_parameter::SqlParameter;
 
 use crate::activity::MssqlActivityPoint;
 use crate::statement_texts::{StatementText, StatementTexts, WantedText, statement_texts, texts_by_handle};
-use culprit_model::coverage::{HiddenRows, QueryMemoryGap, SourcePart, UnreadCount};
+use culprit_model::coverage::{HiddenRows, QueryMemoryGap, SourcePart, UnfitRows, UnreadCount};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{ActivityKey, Error, ErrorCode, Result, SourceFailure, StateSourceCoverage};
 use culprit_protocol::activity::{
@@ -288,6 +288,8 @@ pub struct ActivityReader<R> {
     observed: bool,
     /// The columns whose number was out of range, for a read that keeps all its rows in one record.
     unread: Vec<String>,
+    /// The rows that were left out because they can't be true.
+    unfit: Vec<UnfitRows>,
     /// What the login may not see of that record.
     hidden: Option<HiddenRows>,
     request_page_server_read_capability: page_server_reads::Availability,
@@ -303,6 +305,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
             port,
             observed: false,
             unread: Vec::new(),
+            unfit: Vec::new(),
             hidden: None,
             request_page_server_read_capability: page_server_reads::Availability::Unknown,
             census_scope: census_scope::CensusScope::Database,
@@ -320,6 +323,14 @@ impl<R: SqlServerSession> ActivityReader<R> {
     /// The numbers that the one record of this read lacks. A reader serves one read, so there is no other's among them.
     fn unread_of_record(&self) -> Vec<UnreadCount> {
         crate::row::unread_counts([&self.unread])
+    }
+    /// What one read asked about one request or a few can't be told from a list without all of their rows.
+    fn has_every_row(&self) -> Result<()> {
+        if self.unfit.is_empty() {
+            Ok(())
+        } else {
+            Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+        }
     }
     pub fn session(&self) -> &R {
         &self.io

@@ -50,6 +50,7 @@ pub struct GrantRead {
     pub choice: Option<Choice>,
     pub grants: Vec<NativeExecutionGrant>,
     pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
+    pub unfit_rows: Vec<culprit_model::coverage::UnfitRows>,
     /// What everybody ran whom the question names. `None` if nobody asked.
     pub texts: Option<AskedTexts>,
 }
@@ -66,7 +67,8 @@ impl GrantRead {
         .with_part(self.why_partial().map(SourcePart::Because))
         .with_part(part)
         .with_query_memory(unlisted)
-        .with_unread_counts(self.unread_counts.clone());
+        .with_unread_counts(self.unread_counts.clone())
+        .with_unfit_rows(self.unfit_rows.clone());
         Ok(match self.participants {
             // Whoever asked about one request has to know the server, whether or not that request has memory.
             Some(_) => coverage.with_hidden_start(self.hidden.start().cloned()),

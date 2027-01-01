@@ -63,6 +63,7 @@ pub async fn collect_from<R: SqlServerSession>(
         Ok(captured) => {
             coverage.completed(&sources::TASK_SPACE, captured.snapshot.observations.len());
             coverage.unread_counts(&sources::TASK_SPACE, &captured.unread_counts);
+            coverage.unfit_rows(&sources::TASK_SPACE, &captured.unfit_rows);
             if captured.limited {
                 coverage.partial(&sources::TASK_SPACE, culprit_model::message!("provider.mssql.task_space.limited"));
             }

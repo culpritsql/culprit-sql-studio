@@ -54,7 +54,7 @@ use crate::request_work::page_waits::{
     classify_sql_server_page_header,
 };
 use crate::request_work::page_waits::{NativePageWait, NativePageWaitSnapshot};
-use culprit_model::coverage::UnreadCount;
+use culprit_model::coverage::{UnfitRows, UnreadCount};
 use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
 use culprit_protocol::activity::ActivityDetailStatus;
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
@@ -73,6 +73,8 @@ pub struct PageWaitCapture {
     pub limited: bool,
     /// Numbers that the requests of these observations lack.
     pub unread_counts: Vec<UnreadCount>,
+    /// The rows of the lists that were left out because they can't be true.
+    pub unfit_rows: Vec<UnfitRows>,
     pub guard: PageWaitGuard,
 }
 pub struct PageWaitGuard(context::LookupContext);
@@ -101,6 +103,7 @@ impl PageWaitCapture {
             snapshot: self.snapshot,
             limited: self.limited,
             unread_counts: self.unread_counts,
+            unfit_rows: self.unfit_rows,
             unread_tasks,
             long_waits_failure: self.guard.0.long_waits_failure.clone(),
             focus,
@@ -455,7 +458,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
                 Err(_) => candidate.withhold(PageWaitResolution::UnverifiedSource),
             }
         }
-        finish(frame, candidates, limited, initial, final_context.observed_until().to_owned())
+        let captured = finish(frame, candidates, limited, initial, final_context.observed_until().to_owned())?;
+        Ok(PageWaitCapture { unfit_rows: self.unfit.clone(), ..captured })
     }
 
     async fn admit_page_headers(&mut self, context: &context::LookupContext) -> Result<()> {
@@ -502,7 +506,8 @@ impl<R: SqlServerSession> ActivityReader<R> {
             }
             let until = checked.observed_until().to_owned();
             initial.shared = checked.shared;
-            finish(frame, candidates, limited, initial, until)
+            let captured = finish(frame, candidates, limited, initial, until)?;
+            Ok(PageWaitCapture { unfit_rows: self.unfit.clone(), ..captured })
         })
     }
 
@@ -737,7 +742,8 @@ fn finish(
     if !snapshot.is_valid() {
         return Err(invalid_data());
     }
-    Ok(PageWaitCapture { context, snapshot, limited, unread_counts, guard: PageWaitGuard(guard) })
+    let (unfit_rows, guard) = (Vec::new(), PageWaitGuard(guard));
+    Ok(PageWaitCapture { context, snapshot, limited, unread_counts, unfit_rows, guard })
 }
 
 pub fn chronological(instants: &[&str]) -> bool {

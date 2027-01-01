@@ -8,6 +8,7 @@ use crate::request_work::workers::WorkerStarvationEvidence;
 use crate::row::{Val, lacks, names, replace};
 use crate::session::ReadResult;
 use crate::session::scripted::{FakeRead, Pinned, refusal};
+use culprit_model::coverage::{UnfitRow, UnfitRows};
 use culprit_model::{ErrorCode, SourceState};
 use culprit_protocol::{CollectionBudget, LocalResourceReadScope, SourceShutdown};
 
@@ -239,6 +240,26 @@ async fn a_request_that_goes_on_while_its_tasks_are_listed_keeps_them_and_names_
         assert_eq!(texts.limit, 1, "nobody asks for the text of the one that went on");
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }
+}
+
+#[tokio::test]
+async fn a_task_that_is_listed_twice_costs_only_itself() {
+    let expected = expected_from_owner().await;
+    let address = |address: &str| {
+        let address = || Val::Text(address.into());
+        let own = [("worker_task_address", address()), ("worker_current_task_address", address())];
+        replace(&row(3), &own)
+    };
+    let twice = replace(&address("0000000000000009"), &[("assigned_worker_address", Val::Null)]);
+    let mut answers = replies(3);
+    answers[TASKS] = Ok(vec![twice.clone(), row(3), twice]);
+    let mut reader = activity_reader(answers);
+    let (point, hidden) = reader.capture_worker_starvation(&expected).await.unwrap();
+    assert_eq!(point.tasks.iter().map(|task| task.address.as_str()).collect::<Vec<_>>(), ["0000000000000001"]);
+    let (unread_counts, unfit_rows) = (reader.unread_of_record(), reader.unfit.clone());
+    assert_eq!(unfit_rows, [UnfitRows { why: UnfitRow::ListedTwice, rows: 2 }]);
+    let read = crate::request_work::workers::WorkerStarvationRead { point, hidden, unread_counts, unfit_rows };
+    assert!(!read.coverage().complete_scope, "such a list proves nobody's absence");
 }
 
 #[tokio::test]

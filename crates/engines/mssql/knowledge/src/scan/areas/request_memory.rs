@@ -4,7 +4,7 @@ use crate::activity::reads::{census_scope::CensusScope, held::ActivityReader};
 use crate::request_work::memory::{NativeRequestMemory, choice::Choice};
 use crate::session::SqlServerSession;
 use crate::sources;
-use culprit_model::{Coverage, Result};
+use culprit_model::{Coverage, Result, coverage::UnfitRows};
 use culprit_protocol::CollectionBudget;
 
 #[cfg(any(test, feature = "native-test-support"))]
@@ -52,7 +52,7 @@ pub async fn collect(
 }
 async fn staged<R: SqlServerSession>(
     reader: &mut ActivityReader<R>,
-) -> Result<(NativeRequestMemory, bool, Option<Choice>)> {
+) -> Result<(NativeRequestMemory, bool, Option<Choice>, Vec<UnfitRows>)> {
     let captured = reader.capture_memory(CensusScope::Database).await?;
     let context = reader.verify_memory_context(&captured.owner, &captured.scope).await?;
     let snapshot = NativeRequestMemory {
@@ -64,7 +64,7 @@ async fn staged<R: SqlServerSession>(
     if !snapshot.is_valid() {
         return Err(crate::row::invalid_data());
     }
-    Ok((snapshot, captured.complete_scope, captured.choice))
+    Ok((snapshot, captured.complete_scope, captured.choice, captured.unfit_rows))
 }
 pub async fn collect_from<R: SqlServerSession>(
     reader: &mut ActivityReader<R>,
@@ -73,9 +73,10 @@ pub async fn collect_from<R: SqlServerSession>(
     let result = culprit_protocol::confirm_shutdown(reader.close().await, result);
     let mut coverage = Coverage::default();
     match result {
-        Ok((snapshot, complete_scope, choice)) => {
+        Ok((snapshot, complete_scope, choice, unfit_rows)) => {
             let read = snapshot.observations.len();
             coverage.completed(&sources::CURRENT_REQUEST_MEMORY, read);
+            coverage.unfit_rows(&sources::CURRENT_REQUEST_MEMORY, &unfit_rows);
             if !complete_scope {
                 coverage.partial(
                     &sources::CURRENT_REQUEST_MEMORY,

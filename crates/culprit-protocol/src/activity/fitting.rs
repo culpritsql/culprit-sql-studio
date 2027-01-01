@@ -3,7 +3,7 @@
 use super::ActivityFrameEntry;
 use crate::CollectionStop;
 use culprit_model::{
-    NativeActivityIdentity, Result,
+    ActivityKey, NativeActivityIdentity, Result,
     coverage::{UnfitRow, UnfitRows},
 };
 use std::{
@@ -29,14 +29,7 @@ pub fn fitting_rows<T, Row: ActivityFrameEntry>(
     entry: impl Fn(&T) -> &Row,
     by_age: impl Fn(&str, &str) -> Ordering,
 ) -> Result<FittingRows<T>> {
-    let mut latest = BTreeMap::<String, String>::new();
-    for row in rows.iter().map(&entry).filter(|row| row.entry_is_valid()) {
-        let session = &row.activity_key().session;
-        let known = latest.entry(session.id.clone()).or_insert_with(|| session.generation.clone());
-        if by_age(&session.generation, known).is_gt() {
-            known.clone_from(&session.generation);
-        }
-    }
+    let latest = latest_sessions(rows.iter().map(&entry), by_age);
     let came = !rows.is_empty();
     let (mut unfit, mut unknown_sessions, mut keys) = (Vec::new(), BTreeSet::new(), BTreeSet::new());
     let mut rows = rows;
@@ -46,7 +39,7 @@ pub fn fitting_rows<T, Row: ActivityFrameEntry>(
         let why = if !row.entry_is_valid() {
             unknown_sessions.insert(key.session.clone());
             UnfitRow::Impossible
-        } else if latest.get(&key.session.id) != Some(&key.session.generation) {
+        } else if has_ended(&latest, key) {
             UnfitRow::EndedSession
         } else if !keys.insert(key.clone()) {
             UnfitRow::ListedTwice
@@ -62,10 +55,69 @@ pub fn fitting_rows<T, Row: ActivityFrameEntry>(
     Ok(FittingRows { rows, unfit, unknown_sessions })
 }
 
+/// The same for a list of tasks or grants. A row names what it is about, or nothing if it contradicts itself, and the request
+/// behind it if somebody knows it.
+///
+/// Two rows of one task say different things about one moment, and nobody knows which one is true. So neither of them counts.
+pub fn fitting_parts<T, Row: ActivityFrameEntry, Part: Ord>(
+    mut rows: Vec<T>,
+    part: impl Fn(&T) -> Option<Part>,
+    request: impl Fn(&T) -> Option<&Row>,
+    by_age: impl Fn(&str, &str) -> Ordering,
+    unfit: &mut Vec<UnfitRows>,
+) -> Result<Vec<T>> {
+    let latest = latest_sessions(rows.iter().filter_map(&request), by_age);
+    let mut listed = BTreeMap::<Part, usize>::new();
+    for part in rows.iter().filter_map(&part) {
+        *listed.entry(part).or_default() += 1;
+    }
+    let came = !rows.is_empty();
+    rows.retain(|row| {
+        let (part, request) = (part(row), request(row));
+        let why = match part {
+            Some(part) if request.is_none_or(ActivityFrameEntry::entry_is_valid) => {
+                if request.is_some_and(|request| has_ended(&latest, request.activity_key())) {
+                    UnfitRow::EndedSession
+                } else if listed.get(&part) != Some(&1) {
+                    UnfitRow::ListedTwice
+                } else {
+                    return true;
+                }
+            }
+            _ => UnfitRow::Impossible,
+        };
+        UnfitRows::record(unfit, why);
+        false
+    });
+    if came && rows.is_empty() {
+        return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+    }
+    Ok(rows)
+}
+
+/// Who has each session number now.
+fn latest_sessions<'a, Row: ActivityFrameEntry + 'a>(
+    rows: impl Iterator<Item = &'a Row>,
+    by_age: impl Fn(&str, &str) -> Ordering,
+) -> BTreeMap<String, String> {
+    let mut latest = BTreeMap::<String, String>::new();
+    for row in rows.filter(|row| row.entry_is_valid()) {
+        let session = &row.activity_key().session;
+        let known = latest.entry(session.id.clone()).or_insert_with(|| session.generation.clone());
+        if by_age(&session.generation, known).is_gt() {
+            known.clone_from(&session.generation);
+        }
+    }
+    latest
+}
+
+fn has_ended(latest: &BTreeMap<String, String>, key: &ActivityKey) -> bool {
+    latest.get(&key.session.id) != Some(&key.session.generation)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::ActivityKey;
 
     struct Row {
         key: ActivityKey,
@@ -114,6 +166,27 @@ mod tests {
         for rows in [vec![row("8", "monday"), row("8", "tuesday")], vec![row("8", "tuesday"), row("8", "monday")]] {
             assert_eq!(of_two(rows), (vec!["tuesday".into()], one(UnfitRow::EndedSession), vec![]));
         }
+    }
+
+    #[test]
+    fn two_rows_of_one_task_cost_both_and_the_other_tasks_stay() {
+        let of_tasks = |tasks: Vec<(Option<u32>, Option<Row>)>| {
+            let mut unfit = Vec::new();
+            let tasks = fitting_parts(tasks, |task| task.0, |task| task.1.as_ref(), str::cmp, &mut unfit);
+            (tasks.map(|tasks| tasks.into_iter().filter_map(|task| task.0).collect::<Vec<_>>()), unfit)
+        };
+        let working = |task, generation| (Some(task), Some(row("8", generation)));
+        let one = |why, rows| vec![UnfitRows { why, rows }];
+        let (left, unfit) = of_tasks(vec![working(1, "monday"), (Some(2), None), working(1, "monday")]);
+        assert_eq!((left.unwrap(), unfit), (vec![2], one(UnfitRow::ListedTwice, 2)));
+        // The tasks of a session that ended go with it, and nobody knows whose the one without a request is.
+        let (left, unfit) = of_tasks(vec![working(1, "monday"), working(2, "tuesday"), (Some(3), None)]);
+        assert_eq!((left.unwrap(), unfit), (vec![2, 3], one(UnfitRow::EndedSession, 1)));
+        let (left, unfit) = of_tasks(vec![(None, None), (Some(3), None)]);
+        assert_eq!((left.unwrap(), unfit), (vec![3], one(UnfitRow::Impossible, 1)));
+        let refused = of_tasks(vec![working(1, "monday"), working(1, "monday")]).0.unwrap_err();
+        assert_eq!(CollectionStop::from_error(&refused), CollectionStop::InvalidPage);
+        assert!(of_tasks(Vec::new()).0.unwrap().is_empty());
     }
 
     #[test]

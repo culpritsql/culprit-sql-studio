@@ -9,6 +9,7 @@ use crate::request_work::page_waits::{PageWaitAddress, PageWaitRelation, PageWai
 use crate::row::{lacks, names, replace};
 use crate::session::ReadError;
 use crate::session::scripted::{FakeRead, refusal};
+use culprit_model::coverage::UnfitRow;
 use culprit_model::i18n::Message;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::wait_resources::WaitResourceKind;
@@ -255,6 +256,27 @@ async fn unavailable_task_sql_preserves_the_native_payload_reason_instead_of_rel
     assert!(row.statement_identity.is_none());
     assert!(row.plan_identity.is_none());
     assert!(row.target.is_some());
+}
+
+/// Two of these four rows can't be true together, and one contradicts itself. The wait of the fourth is still followed to its
+/// page, and the read says that it lacks the others.
+#[tokio::test]
+async fn a_task_row_that_cannot_be_true_costs_only_itself() {
+    let (good, twice) = (task_row("0000000000000101", 1), task_row("0000000000000102", 2));
+    let of_another = replace(&task_row("0000000000000103", 3), &[("task_request_id", Val::Int(8))]);
+    let mut answers = replies(vec![good.clone()]);
+    answers[1] = Ok(vec![twice.clone(), good, of_another, twice]);
+    let mut native = crate::activity::reads::held::page_targets::fixture::reader(answers);
+    let capture = native.capture_page_wait_targets().await.unwrap();
+    let followed = &capture.snapshot.observations[0];
+    assert_eq!(capture.snapshot.observations.len(), 1);
+    assert_eq!(followed.task_wait.as_ref().unwrap().task_address, "0000000000000101");
+    assert!(followed.target.is_some());
+    let rows = |why, rows| UnfitRows { why, rows };
+    assert_eq!(capture.unfit_rows, [rows(UnfitRow::ListedTwice, 2), rows(UnfitRow::Impossible, 1)]);
+    let coverage = capture.into_population(None).unwrap().0.coverage().unwrap();
+    assert!(!coverage.complete_scope && coverage.is_valid());
+    assert_eq!(coverage.unfit_rows.len(), 2);
 }
 
 #[tokio::test]

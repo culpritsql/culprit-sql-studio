@@ -177,6 +177,7 @@ pub struct PagePopulationRead {
     pub snapshot: NativePageWaitSnapshot,
     pub limited: bool,
     pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
+    pub unfit_rows: Vec<culprit_model::coverage::UnfitRows>,
     pub unread_tasks: Option<UnreadTasks>,
     /// Why those who have waited for long may be missing from a cut list.
     pub long_waits_failure: Option<SourceFailure>,
@@ -231,7 +232,8 @@ impl PagePopulationRead {
         let usually = if self.focus.is_some() { WhyPartial::OnlyAsked } else { WhyPartial::OneMoment };
         let mut coverage = page_coverage(count, usually, self.unread_tasks)
             .with_failure(failure)
-            .with_unread_counts(self.unread_counts.clone());
+            .with_unread_counts(self.unread_counts.clone())
+            .with_unfit_rows(self.unfit_rows.clone());
         coverage.stopped = self.stopped();
         Ok(coverage)
     }
@@ -508,6 +510,7 @@ mod tests {
             long_waits_failure: None,
             focus: None,
             unread_counts: Vec::new(),
+            unfit_rows: Vec::new(),
         }
     }
 

@@ -77,7 +77,8 @@ impl HeldRequest for WorkerReadScope {
     type Proof = ();
     async fn observe<S: SqlServerSession>(&self, reader: &mut ActivityReader<S>) -> Result<(Self::Frame, Self::Proof)> {
         let (point, hidden) = reader.capture_worker_starvation(self).await?;
-        Ok((WorkerStarvationRead { point, hidden, unread_counts: reader.unread_of_record() }, ()))
+        let (unread_counts, unfit_rows) = (reader.unread_of_record(), reader.unfit.clone());
+        Ok((WorkerStarvationRead { point, hidden, unread_counts, unfit_rows }, ()))
     }
 }
 pub struct TaskSpaceRequest(pub Option<LocalResourceReadScope>);
@@ -113,6 +114,7 @@ impl HeldRequest for TaskSpaceRequest {
                 snapshot,
                 hidden: captured.hidden,
                 unread_counts: captured.unread_counts,
+                unfit_rows: captured.unfit_rows,
                 part: if captured.limited {
                     Some(SourcePart::FirstRows { of: None })
                 } else {
@@ -175,6 +177,7 @@ impl HeldRequest for GrantRequest {
                 choice: captured.choice,
                 grants: captured.observations,
                 unread_counts: captured.unread_counts,
+                unfit_rows: captured.unfit_rows,
                 texts,
             },
             proof,

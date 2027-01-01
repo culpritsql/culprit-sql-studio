@@ -510,6 +510,13 @@ impl Coverage {
         }
     }
 
+    /// Say how many rows of `source` were left out because they can't be true.
+    pub fn unfit_rows(&mut self, source: &Source, counts: &[UnfitRows]) {
+        for count in counts {
+            self.partial(source, count.message(source.name));
+        }
+    }
+
     /// `source` was read, and this is what its rows lack.
     pub fn lacks(&mut self, source: &Source, rows: usize, part: SourcePart) {
         let read = StateSourceCoverage::collected(source.name.into(), rows as u32).with_part(Some(part));
