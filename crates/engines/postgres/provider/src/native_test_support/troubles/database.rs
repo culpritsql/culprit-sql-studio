@@ -183,6 +183,10 @@ impl Database {
         ("free_places", self.release.free_places.map(|free| free.to_string()))
     }
 
+    pub(super) fn version(&self) -> u32 {
+        self.release.version.parse().unwrap()
+    }
+
     pub(super) fn now(&self) -> String {
         iso(self.at.now)
     }

@@ -33,6 +33,10 @@ use culprit_mysql_knowledge::{
     reads::{InstanceRead, TRIED},
 };
 use culprit_portable_roster::engine_ids;
+use culprit_postgres_knowledge::{
+    facts::PostgresFact,
+    reads::{Read, checked::checked_reads},
+};
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, connection::ConnectionSpec};
 use culprit_provider_roster::mssql::test_support::bind;
 use culprit_read::scripted_trouble::{Has, Running};
@@ -358,6 +362,21 @@ async fn a_check_says_the_same_about_a_live_mysql_server_and_about_a_saved_captu
                 };
                 looked.is_the_same_both_ways(subject, connect).await;
             }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_check_says_the_same_about_a_live_postgresql_server_and_about_a_saved_capture_of_it() {
+    for (read, checked) in checked_reads() {
+        let id = Read::Page(read).declared().id;
+        for looked in looked::<PostgresFact<(), (), (), (), (), ()>>(engine_ids::POSTGRES, id, checked.source()) {
+            let start = async |has| {
+                let server = culprit_postgres_provider::native_test_support::troubles::without_trouble(read, has).await;
+                let spec = connected(engine_ids::POSTGRES, &server, ("sslmode", "disable"));
+                (server, spec)
+            };
+            looked.is_the_same_both_ways(CollectionSubject::Database, start).await;
         }
     }
 }
