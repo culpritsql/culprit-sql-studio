@@ -33,8 +33,11 @@ async fn configuration_validation_labels_use_the_same_bounded_select_without_rea
     assert!(sql.contains("j.check_schema::text AS check_schema"));
     assert!(sql.contains("j.check_name::text AS check_name"));
     assert!(
-        sql.ends_with("THEN s.last_run_started_at END DESC NULLS LAST,j.job_id LIMIT 257"),
-        "failed jobs come first"
+        sql.ends_with(
+            "ORDER BY CASE WHEN s.last_run_status='Failed' THEN s.last_run_started_at END DESC NULLS LAST,\
+             CASE WHEN s.job_status='Running' THEN s.last_run_started_at END NULLS LAST,j.scheduled,j.job_id LIMIT 257"
+        ),
+        "failed jobs come first, then those that run and those that are paused"
     );
     for forbidden in [
         "j.config",
