@@ -63,7 +63,9 @@ pub fn log_next_waits(
 }
 
 /// The lock each waiting backend asked for. A row-lock wait is a wait on another transaction's id; the table comes from
-/// the tuple lock the waiter holds (or queues on), or else the table it is changing.
+/// the tuple lock the waiter holds (or queues on). An insert that waits for a transaction with the same key has no such
+/// lock. It has one on each table that its transaction wrote, and nothing says which of several it waits in. So only a
+/// transaction that wrote a single table has a name there. A partitioned table never counts, because its partition does.
 pub const LOCK_WAITS_SQL: &str = "
 SELECT w.pid::text AS session, w.mode, w.locktype,
        coalesce(rel.name, tup.name, mod.name) AS object
@@ -73,10 +75,11 @@ SELECT w.pid::text AS session, w.mode, w.locktype,
   LEFT JOIN LATERAL (SELECT n.nspname || '.' || c.relname AS name FROM pg_locks t
                        JOIN pg_class c ON c.oid = t.relation JOIN pg_namespace n ON n.oid = c.relnamespace
                       WHERE t.pid = w.pid AND t.locktype = 'tuple' LIMIT 1) tup ON true
-  LEFT JOIN LATERAL (SELECT n.nspname || '.' || c.relname AS name FROM pg_locks t
+  LEFT JOIN LATERAL (SELECT min(n.nspname || '.' || c.relname) AS name FROM pg_locks t
                        JOIN pg_class c ON c.oid = t.relation JOIN pg_namespace n ON n.oid = c.relnamespace
-                      WHERE t.pid = w.pid AND t.locktype = 'relation' AND t.mode = 'RowExclusiveLock' AND c.relkind IN ('r', 'p')
-                        AND n.nspname NOT IN ('pg_catalog', 'information_schema') LIMIT 1) mod ON true
+                      WHERE w.locktype IN ('transactionid', 'spectoken')
+                        AND t.pid = w.pid AND t.locktype = 'relation' AND t.mode = 'RowExclusiveLock' AND c.relkind = 'r'
+                        AND n.nspname NOT IN ('pg_catalog', 'information_schema') HAVING count(*) = 1) mod ON true
  WHERE NOT w.granted AND w.pid <> pg_backend_pid()";
 
 pub fn decode_lock_waits(
