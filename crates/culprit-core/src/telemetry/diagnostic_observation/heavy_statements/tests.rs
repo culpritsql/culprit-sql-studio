@@ -171,6 +171,7 @@ fn captured_on(
             }),
             population_binding,
             waits: None,
+            unlisted: vec![],
             dimensions: server
                 .map(|_| ("server".into(), servers.iter().map(|server| (*server).into()).collect()))
                 .into_iter()

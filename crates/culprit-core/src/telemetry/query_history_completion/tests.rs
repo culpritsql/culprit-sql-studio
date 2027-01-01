@@ -57,6 +57,7 @@ fn source() -> CollectionDescription {
             population_catalog: None,
             population_binding: QueryHistoryPopulationBinding::Unknown,
             waits: None,
+            unlisted: vec![],
             dimensions: Default::default(),
             native_properties: [("source-capability".into(), "native-known".into())].into(),
         }),

@@ -96,6 +96,7 @@ impl Source {
             query_ids: QueryIdGeneration::InTarget,
             population_catalog: None,
             population_binding: QueryHistoryPopulationBinding::Unknown,
+            unlisted: vec![],
             dimensions: Default::default(),
             native_properties: Default::default(),
             waits: None,

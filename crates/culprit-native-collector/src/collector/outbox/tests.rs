@@ -67,6 +67,7 @@ pub(in crate::collector) fn source() -> CollectionDescription {
                     from: request().bounds().unwrap().0.to_rfc3339(),
                     until: request().bounds().unwrap().1.to_rfc3339(),
                 },
+                unlisted: vec![],
                 dimensions: [("replica_group_id".into(), vec!["1".into()])].into(),
                 native_properties: [
                     ("capture_mode".into(), "AUTO".into()),
@@ -281,6 +282,7 @@ fn marked_query_history(engine: &culprit_model::EngineId) -> (CollectionDescript
             population_catalog: None,
             population_binding: QueryHistoryPopulationBinding::Unknown,
             waits: None,
+            unlisted: vec![],
             dimensions: Default::default(),
             native_properties: Default::default(),
         }),

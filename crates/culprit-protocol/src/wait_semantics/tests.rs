@@ -136,6 +136,7 @@ fn enabled_capture_requires_a_dictionary_but_never_establishes_read_completeness
             until: "2020-01-01T07:00:00Z".into(),
         },
         waits: None,
+        unlisted: vec![],
         dimensions: Default::default(),
         native_properties: Default::default(),
     };

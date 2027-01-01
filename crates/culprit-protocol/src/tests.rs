@@ -552,6 +552,7 @@ fn export_protocol_declarations() {
     QueryIdGeneration::export(&config).unwrap();
     IntervalRecording::export(&config).unwrap();
     PartlyRecorded::export(&config).unwrap();
+    crate::RestOfPopulation::export(&config).unwrap();
     QueryHistoryPopulationBinding::export(&config).unwrap();
     QueryHistoryPopulationBindingEntry::export(&config).unwrap();
     crate::QueryIdGeneration::export(&config).unwrap();

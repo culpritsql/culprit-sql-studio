@@ -69,6 +69,7 @@ fn history(said: Option<&str>) -> QueryHistoryDescription {
             until: "2020-01-01T07:00:00Z".into(),
         },
         waits: None,
+        unlisted: vec![],
         dimensions: Default::default(),
         native_properties: said.map(|said| (Counting::PROPERTY.into(), said.into())).into_iter().collect(),
     }

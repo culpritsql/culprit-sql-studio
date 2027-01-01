@@ -207,6 +207,7 @@ fn description() -> CollectionDescription {
                     from: "2020-01-01T06:00:00Z".into(),
                     until: "2020-01-01T07:00:00Z".into(),
                 },
+                unlisted: vec![],
                 dimensions: [("replica_group_id".into(), vec!["17".into(), "18".into()])].into(),
                 native_properties: [
                     ("capture_mode".into(), "ALL".into()),

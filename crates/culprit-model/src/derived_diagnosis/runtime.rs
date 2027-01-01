@@ -18,7 +18,7 @@ use crate::{
     workload::{
         RecordedTotals, RecordedWaits, StatementOrigin, StatementTemporaryWork,
         family::{RecordedWork, UnreadWork, longer},
-        share::WorkMeasure,
+        share::{OmittedStatements, WorkMeasure},
     },
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -32,6 +32,8 @@ pub struct CapturedTotals {
     /// supplies them.
     work: RecordedWork,
     queries: BTreeSet<String>,
+    /// The most queries that a single interval had. It can have more of them than it lists.
+    most_queries: u64,
 }
 
 /// The waits of some statements. A kind of wait without all its numbers isn't known, but the others are.
@@ -69,6 +71,7 @@ impl CapturedTotals {
             failed: Some(0),
             work: RecordedWork { totals: recorded, ..RecordedWork::nothing() },
             queries: BTreeSet::new(),
+            most_queries: 0,
         };
         let mut unread = UnreadNumbers::default();
         for row in rows {
@@ -116,7 +119,19 @@ impl CapturedTotals {
             totals.queries.insert(query_id.to_owned());
         }
         totals.work.unread = unread.beside_known_ones();
+        totals.most_queries = totals.queries.len() as u64;
         Ok(Some(totals))
+    }
+
+    /// The same with the statements of which the read has only the sum. Call it after [`Self::with_waits`].
+    pub fn with_unlisted(mut self, rest: Option<&OmittedStatements>) -> Self {
+        let Some(rest) = rest else { return self };
+        self.executions = self.executions.saturating_add(rest.work.calls as u128);
+        let failed = self.failed.zip(rest.work.failed_calls);
+        self.failed = failed.and_then(|(own, rest)| own.checked_add(rest as u64));
+        self.work.add(&rest.work);
+        self.most_queries = self.most_queries.saturating_add(u64::from(rest.statements));
+        self
     }
 
     /// The waits of the same statements, or `None` when they aren't all known.
@@ -143,7 +158,7 @@ impl CapturedTotals {
             executions: calls,
             time_ms: self.work.at_least(WorkMeasure::Elapsed)?.known,
             cpu_ms,
-            query_count: self.queries.len() as f64,
+            query_count: self.query_count() as f64,
             recorded: totals,
         })
     }
@@ -166,7 +181,13 @@ impl CapturedTotals {
         self.failed = self.failed.zip(other.failed).and_then(|(own, other)| own.checked_add(other));
         self.work.add(&other.work);
         self.queries.extend(other.queries);
+        self.most_queries = self.most_queries.max(other.most_queries);
         Ok(())
+    }
+
+    /// At least that many, if an interval doesn't list all of its queries.
+    fn query_count(&self) -> u64 {
+        self.most_queries.max(self.queries.len() as u64)
     }
 
     pub fn report(&self) -> CollectedQueryRuntimeTotals {
@@ -176,7 +197,7 @@ impl CapturedTotals {
         };
         CollectedQueryRuntimeTotals {
             executions: self.executions.to_string(),
-            query_identities: self.queries.len().to_string(),
+            query_identities: self.query_count().to_string(),
             duration: time(self.work.elapsed_ms),
             cpu: time(self.work.cpu_ms),
         }

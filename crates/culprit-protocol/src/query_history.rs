@@ -21,9 +21,11 @@ mod populations;
 mod recording;
 #[cfg(test)]
 mod tests;
+mod unlisted;
 pub use owner::{QueryIdGeneration, QueryIdOwner};
 pub use populations::{QueryExecutionPopulation, QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry};
 pub use recording::{IntervalRecording, PartlyRecorded};
+pub use unlisted::RestOfPopulation;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
@@ -44,6 +46,10 @@ pub struct QueryHistoryDescription {
     pub population_binding: QueryHistoryPopulationBinding,
     /// Source-owned native wait meaning frozen with this capture. None establishes neither a vocabulary nor zero waits.
     pub waits: Option<QueryWaitSemantics>,
+    /// The sums of the statements without a measurement, if the interval had too many of them to list them all.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<RestOfPopulation>>", optional)]
+    pub unlisted: Vec<RestOfPopulation>,
     /// Dimensions required on every native measurement, with the admissible values observed by the source.
     pub dimensions: BTreeMap<String, Vec<String>>,
     /// Native audit facts and the reserved, source-declared definition mode.
@@ -71,6 +77,7 @@ impl QueryHistoryDescription {
                 catalog.membership.matches_window(Some(&self.interval.from), Some(&self.interval.until))
             })
             && self.waits.as_ref().is_none_or(QueryWaitSemantics::is_valid)
+            && self.has_valid_unlisted()
             && self.dimensions.len() <= MAX_NATIVE_QUALIFIERS
             && native_properties_valid(&self.native_properties)
             && (!self.native_properties.contains_key(Self::DEFINITION_MODE) || self.uses_versioned_definitions())

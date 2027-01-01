@@ -114,6 +114,7 @@ fn recorded() -> (Snapshot, CollectionDescription, Vec<TelemetryRecord>) {
                 from: workload.window_start.clone().unwrap(),
                 until: workload.window_end.clone().unwrap(),
             },
+            unlisted: vec![],
             dimensions: Default::default(),
             native_properties: Default::default(),
         }),

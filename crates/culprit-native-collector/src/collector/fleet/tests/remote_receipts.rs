@@ -38,6 +38,7 @@ fn prepared_interval(root: &std::path::Path, backend: &Backend, contract: Contra
             population_catalog: None,
             waits: None,
             interval: interval(10),
+            unlisted: vec![],
             dimensions: [("replica_group_id".into(), vec!["0".into()])].into(),
             native_properties: [
                 ("capture_mode".into(), "ALL".into()),

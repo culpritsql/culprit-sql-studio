@@ -210,6 +210,7 @@ pub(super) fn empty_query_history(root: &Path) -> PreparedRange<NativeRange> {
                 from: "2020-01-01T06:00:00Z".into(),
                 until: "2020-01-01T07:00:00Z".into(),
             },
+            unlisted: vec![],
             dimensions: Default::default(),
             native_properties: Default::default(),
             waits: None,

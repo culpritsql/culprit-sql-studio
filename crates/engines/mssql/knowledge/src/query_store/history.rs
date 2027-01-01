@@ -62,6 +62,7 @@ impl HistoryMetadata {
             query_ids: self.query_ids.clone(),
             population_catalog: self.population_catalog.clone(),
             population_binding,
+            unlisted: vec![],
             dimensions: self.dimensions(),
             native_properties: self.settings.native_properties(),
             waits: Some(waits::semantics(self.settings.wait_capture)),

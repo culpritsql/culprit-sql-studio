@@ -47,6 +47,7 @@ fn history() -> QueryHistoryDescription {
                 .collect(),
         },
         waits: None,
+        unlisted: vec![],
         dimensions: [
             ("native-site".into(), vec!["east".into(), "west".into()]),
             ("native-slot".into(), vec!["blue".into(), "green".into()]),

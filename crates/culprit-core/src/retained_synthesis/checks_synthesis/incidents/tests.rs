@@ -65,6 +65,7 @@ async fn capture(sequence: u64, sql: DefinitionPayload, query_compiled_at: &str)
             population_catalog: Some(unpartitioned()),
             population_binding: QueryHistoryPopulationBinding::Unpartitioned,
             waits: None,
+            unlisted: vec![],
             dimensions: Default::default(),
             native_properties: Default::default(),
         }),

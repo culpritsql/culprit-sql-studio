@@ -21,7 +21,7 @@ use culprit_model::{
     time::SourceContinuity,
     workload::{
         family::{RecordedInterval, StatementId},
-        share::{RankedStatements, RecognizedStatements},
+        share::{OmittedStatements, RankedStatements, RecognizedStatements},
     },
 };
 use culprit_mssql::suspect_pages;
@@ -34,7 +34,7 @@ use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_mysql_knowledge::settings::MysqlSettingsFormat;
 use culprit_postgres_knowledge::settings::cohort::PostgresSettingsFormat;
 use culprit_protocol::EvidenceGap;
-use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition, TelemetryStream};
+use culprit_protocol::{CollectionTarget, NativeReadContext, RestOfPopulation, SourcePartition, TelemetryStream};
 use std::sync::Arc;
 
 use crate::test_support::captures::{self, ReadOnlyFixture};
@@ -367,6 +367,63 @@ async fn a_closed_hour_in_which_nothing_ran_is_ranked_too() {
     assert!(quiet.workload.is_none());
     let [whole] = &quiet.ranked.as_ref().unwrap().whole[..] else { panic!("one hour") };
     assert_eq!((whole.work.calls, whole.work.elapsed_ms), (0.0, Some(0.0)));
+}
+
+/// Nobody may take a statement that isn't listed for one that didn't run.
+#[tokio::test]
+async fn the_page_of_an_hour_with_a_rest_says_how_much_a_statement_without_a_measurement_can_have_done() {
+    use culprit_checks::ledger;
+    use culprit_model::{
+        cause::CauseSubject,
+        derived_diagnosis::CollectedQueryRuntimeTotals,
+        ledger::{LedgerKey, LedgerMeasure},
+        workload::{family::RecordedWork, share::WorkMeasure},
+    };
+    let page = async |rest: Option<OmittedStatements>| {
+        let (mut source, rows) = captures::orders_history();
+        let history = history_of(&mut source);
+        let qualifiers = history.population_catalog.iter().flat_map(|catalog| &catalog.populations).next();
+        assert!(qualifiers.is_none(), "this history has one population");
+        history.unlisted =
+            rest.into_iter().map(|statements| RestOfPopulation { qualifiers: [].into(), statements }).collect();
+        let families = &WHOLE_HISTORY;
+        let capture = ReadOnlyFixture::capture_selected(source, rows, 303, "2020-01-01T12:00:00Z", families).await;
+        let original = capture.verified_original().unwrap();
+        let history = super::HistoryInput::<NativeRange>::require(&original).unwrap().index(None).unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
+        let engine = RetainedAccess::resolve(&roster, capture.source().target.engine()).unwrap();
+        let pipeline = culprit_core::analysis::Pipeline::builtin();
+        let rank = super::ranking(&pipeline, engine);
+        let hour = history.prepare(engine.owner(), |_| Ok(None), rank).unwrap().next().unwrap().unwrap();
+        let totals = hour.totals.as_ref().unwrap().report();
+        let ranked = hour.workload.unwrap().contributors.unwrap();
+        let read = ledger::ReadInterval {
+            scope: "orders".into(),
+            source: "history".into(),
+            query_ids: culprit_protocol::QueryIdGeneration::InTarget,
+            recording: culprit_protocol::IntervalRecording::Throughout,
+            read_at: culprit_model::UtcInstant::parse("2020-01-01T12:00:00Z").unwrap(),
+            input: culprit_model::Digest::sha256(b"hour"),
+        };
+        let page = ledger::page_of(read, &ranked, hour.without_text.as_ref()).unwrap().unwrap();
+        (page, totals)
+    };
+    let elapsed = LedgerMeasure::Work(WorkMeasure::Elapsed);
+    let all = LedgerKey { subject: CauseSubject::Database, by: None, measure: elapsed };
+    let (whole, listed) = page(None).await;
+    assert!(whole.left_out.is_empty());
+
+    let ran = |calls, ms| RecordedWork { calls, elapsed_ms: Some(ms), ..RecordedWork::nothing() };
+    let mut rest = OmittedStatements::nothing();
+    rest.add(&ran(700.0, 9_000.0), true);
+    rest.add(&ran(200.0, 1_000.0), true);
+    let (cut, totals) = page(Some(rest)).await;
+    let left = &cut.left_out[&elapsed];
+    assert_eq!((left.subjects, left.most_of_one()), (2, 9_000.0));
+    assert_eq!(cut.entries[&all].size(), whole.entries[&all].size() + 10_000.0);
+    let runs = |totals: &CollectedQueryRuntimeTotals| totals.executions.parse::<u64>().unwrap();
+    assert_eq!(runs(&totals), runs(&listed) + 900);
+    assert_eq!((listed.query_identities.as_str(), totals.query_identities.as_str()), ("1", "3"));
 }
 
 #[tokio::test]

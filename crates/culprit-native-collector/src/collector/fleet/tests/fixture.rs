@@ -250,6 +250,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                         } else {
                             interval(11)
                         },
+                        unlisted: vec![],
                         dimensions: [("replica_group_id".into(), vec!["0".into()])].into(),
                         native_properties: [
                             ("capture_mode".into(), "ALL".into()),

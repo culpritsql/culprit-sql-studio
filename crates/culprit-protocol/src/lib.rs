@@ -128,6 +128,7 @@ pub mod query_progress;
 pub use query_history::{
     IntervalRecording, PartlyRecorded, QueryExecutionPopulation, QueryHistoryDescription,
     QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry, QueryIdGeneration, QueryIdOwner,
+    RestOfPopulation,
 };
 mod dataset;
 pub use dataset::{DatasetFields, DeclaredDataset, NativeDatasetRules};

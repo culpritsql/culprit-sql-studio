@@ -53,6 +53,7 @@ fn source(engine: EngineId, nested: bool, complete: bool) -> CollectionDescripti
                     from: "2020-01-01T11:00:00Z".into(),
                     until: "2020-01-01T12:00:00Z".into(),
                 },
+                unlisted: vec![],
                 dimensions: Default::default(),
                 native_properties: Default::default(),
             })

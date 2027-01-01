@@ -72,6 +72,7 @@ pub(super) fn history(hour: u32) -> culprit_protocol::QueryHistoryDescription {
             until: format!("2030-05-06T{:02}:00:00Z", hour + 1),
         },
         waits: None,
+        unlisted: vec![],
         dimensions: Default::default(),
         native_properties: Default::default(),
     }

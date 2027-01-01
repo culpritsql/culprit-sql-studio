@@ -494,7 +494,22 @@ impl OmittedStatements {
         is_unknown || is_some(&self.highest) || !(is_some(&self.work) || is_some(&self.nested))
     }
 
-    fn is_valid(&self) -> bool {
+    /// No part of them did more than all of them together. The sums of a ledger are rounded one by one, so only a source
+    /// that adds the same numbers in the same order for both can promise that.
+    pub fn is_sum_of_parts(&self) -> bool {
+        let fits = |part: &RecordedWork, all: &RecordedWork| {
+            let known = |measure| Some((part.amount(measure)?, all.amount(measure)?));
+            WorkMeasure::all().filter_map(known).all(|(part, all)| part <= all)
+                && part.failed_calls.zip(all.failed_calls).is_none_or(|(part, all)| part <= all)
+        };
+        fits(&self.unidentified, &self.work) && fits(&self.unidentified_nested, &self.nested) && {
+            let mut all = self.work.clone();
+            all.add(&self.nested);
+            fits(&self.highest, &all)
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
         let is_part =
             |part: &RecordedWork, all: &RecordedWork| all.is_valid() && part.is_valid() && part.calls <= all.calls;
         self.statements > 0

@@ -81,6 +81,7 @@ impl FailedRun {
                 population_catalog: None,
                 population_binding: QueryHistoryPopulationBinding::Unknown,
                 waits: None,
+                unlisted: vec![],
                 dimensions: Default::default(),
                 native_properties: Default::default(),
             }),

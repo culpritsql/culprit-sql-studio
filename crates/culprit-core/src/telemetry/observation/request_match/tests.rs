@@ -79,6 +79,7 @@ fn request_refusals_distinguish_source_snapshot_and_history_rules() {
         population_binding: QueryHistoryPopulationBinding::Unknown,
         population_catalog: None,
         waits: None,
+        unlisted: vec![],
         dimensions: Default::default(),
         native_properties: Default::default(),
     }));

@@ -132,6 +132,7 @@ fn target_history_has_one_database_namespace_independent_of_native_replica_cohor
             from: "2020-01-01T11:00:00Z".into(),
             until: "2020-01-01T12:00:00Z".into(),
         },
+        unlisted: vec![],
         dimensions: [("replica_group_id".into(), vec!["1".into(), "2".into()])].into(),
         native_properties: [("reader_member".into(), "member-a".into())].into(),
     });

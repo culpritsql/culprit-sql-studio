@@ -477,6 +477,7 @@ fn sealed_query_history(directory: &Path) -> Writer {
                         from: request().bounds().unwrap().0.to_rfc3339(),
                         until: request().bounds().unwrap().1.to_rfc3339(),
                     },
+                    unlisted: vec![],
                     dimensions: [("replica_group_id".into(), vec!["1".into()])].into(),
                     native_properties: [
                         ("capture_mode".into(), "AUTO".into()),

@@ -9,6 +9,7 @@ use culprit_model::{
     workload::{
         StatementOrigin,
         family::{RecordedInterval, RecordedPeriod, RecordedQuery, RecordedWork, UndescribedQuery},
+        share::OmittedStatements,
     },
 };
 use culprit_protocol::query_definitions::QueryDefinition;
@@ -36,10 +37,11 @@ struct QueryRows<'a, Pages> {
     waits: Vec<&'a WaitMeasurement>,
 }
 
-/// `whole` is the work of all these measurements together. The result is `None` when the work of one query can't be
-/// counted, because then the others would look larger than they are.
+/// `whole` is the work of all these measurements and of the `unlisted` statements together. The result is `None` when the
+/// work of one query can't be counted, because then the others would look larger than they are.
 pub(super) fn recorded<'a, Pages: 'a>(
     whole: RecordedPeriod,
+    unlisted: Option<OmittedStatements>,
     measurements: impl IntoIterator<Item = Measurement<'a, Pages>>,
     resolve: impl Fn(&StatementReferences) -> Result<BoundDefinitions<'a>>,
     rules: MeasurementRules,
@@ -65,7 +67,7 @@ pub(super) fn recorded<'a, Pages: 'a>(
             Measurement::Wait(wait) => query.waits.push(wait),
         }
     }
-    let mut recorded = RecordedInterval { whole, queries: vec![], undescribed: vec![], unlisted: None };
+    let mut recorded = RecordedInterval { whole, queries: vec![], undescribed: vec![], unlisted };
     for query in queries.into_values() {
         let totals = CapturedTotals::from_measurements(&recorded.whole.interval, query.runtime, rules, |_| Ok(None))?;
         let Some(work) = totals.and_then(|totals| totals.with_waits(waits(query.waits)).work()) else {

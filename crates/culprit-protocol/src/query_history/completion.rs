@@ -11,6 +11,7 @@ impl QueryHistoryDescription {
             && self.interval == completed.interval
             && self.recording == completed.recording
             && self.accepts_waits(completed)
+            && self.unlisted == completed.unlisted
             && self.native_properties == completed.native_properties
             && self.query_ids == completed.query_ids
             && match (&self.acquisition_owner, &completed.acquisition_owner) {

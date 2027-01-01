@@ -23,7 +23,7 @@ use culprit_model::{
     },
 };
 use culprit_protocol::{
-    TelemetryStream,
+    QueryExecutionPopulation, TelemetryStream,
     own_remote_reads::{OwnRemoteReads, RuntimeRow, Summarizer, summarizer},
     query_definitions::{PlanDefinition, QueryDefinition},
 };
@@ -212,7 +212,9 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
             native_waits.entry(key).or_default().push((record, wait));
         }
         let waits = WaitProjection::new(capture, history.waits.as_ref(), wait_joins_complete, limitations);
-        prepared.totals = prepared.totals.map(|totals| totals.with_waits(waits.recorded(recorded_waits)));
+        let unlisted = history.unlisted_of(native_population(&self.population));
+        prepared.totals =
+            prepared.totals.map(|totals| totals.with_waits(waits.recorded(recorded_waits)).with_unlisted(unlisted));
         for (id, query) in &mut queries {
             prepared.partial |=
                 waits.apply(query, native_waits.get(id).map(Vec::as_slice).unwrap_or_default(), limitations);
@@ -228,6 +230,7 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
         if let Some(work) = prepared.totals.as_ref().and_then(CapturedTotals::work)
             && let Some(recorded) = recorded(
                 RecordedPeriod::one(history.interval.clone(), work),
+                unlisted.cloned(),
                 self.runtime
                     .iter()
                     .map(|(_, row)| Measurement::Runtime(*row))
@@ -303,6 +306,14 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
                 .push((record, runtime));
         }
         Ok(groups)
+    }
+}
+
+fn native_population(population: &CollectedQueryPopulation) -> QueryExecutionPopulation<'_> {
+    match population {
+        CollectedQueryPopulation::Unknown => QueryExecutionPopulation::Unknown,
+        CollectedQueryPopulation::Unpartitioned => QueryExecutionPopulation::Unpartitioned,
+        CollectedQueryPopulation::Population { identity } => QueryExecutionPopulation::Population(identity),
     }
 }
 
