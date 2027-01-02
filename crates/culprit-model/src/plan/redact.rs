@@ -730,17 +730,12 @@ fn scan_identifier_prefix_in_mode(
         if expect_ident {
             match span {
                 RawSpan::Number(num) if is_name_slot_digit_token(num) => {
-                    if !parts.is_empty() && start != consumed_end + 1 {
-                        valid = false;
-                        return false;
-                    }
                     parts.push((start, end));
                     consumed_end = end;
                     expect_ident = false;
                 }
                 RawSpan::Word(_) => {
-                    if end - start > MAX_IDENTIFIER_COMPONENT_BYTES || (!parts.is_empty() && start != consumed_end + 1)
-                    {
+                    if end - start > MAX_IDENTIFIER_COMPONENT_BYTES {
                         valid = false;
                         return false;
                     }
@@ -751,10 +746,6 @@ fn scan_identifier_prefix_in_mode(
                 RawSpan::QuotedIdentifier { closed: true, .. }
                     if grammar.is_valid_quoted_identifier_token(&text[start..end]) =>
                 {
-                    if !parts.is_empty() && start != consumed_end + 1 {
-                        valid = false;
-                        return false;
-                    }
                     parts.push((start, end));
                     consumed_end = end;
                     expect_ident = false;
@@ -793,11 +784,7 @@ fn scan_identifier_prefix_in_mode(
         true
     });
 
-    if valid && !expect_ident && !parts.is_empty() && parts.len() <= max_parts {
-        Some((parts, consumed_end))
-    } else {
-        None
-    }
+    (valid && !expect_ident).then_some((parts, consumed_end))
 }
 
 /// Consume one balanced `(...)` SQL expression starting at byte 0 of `text`, verifying that all
@@ -931,11 +918,7 @@ fn scan_identifier_parts(
 
     let only_the_schema_is_missing =
         parts.iter().position(|(start, end)| start == end).is_none_or(|missing| missing + 2 == parts.len());
-    if valid && only_the_schema_is_missing && !expect_ident && !parts.is_empty() && parts.len() <= max_parts {
-        Some(parts)
-    } else {
-        None
-    }
+    (valid && only_the_schema_is_missing && !expect_ident).then_some(parts)
 }
 
 /// Strict check for a non-negative plain decimal (digits, optional single `.` with digits on both sides,
@@ -2614,3 +2597,6 @@ fn is_cache_stats_value(v: &str) -> bool {
     }
     true
 }
+
+#[cfg(test)]
+mod tests;
