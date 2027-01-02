@@ -196,7 +196,7 @@ impl SilentNode {
         let (node, asked) = (&self.node, &self.asked);
         match self.within_ms {
             Some(ms) => {
-                let within = culprit_model::format::duration(ms as f64);
+                let within = MessageValue::Duration(ms as f64);
                 message!("incident.ysql.wait.silent", node = node, asked = asked, within = within)
             }
             None => message!("incident.ysql.wait.silent_about_itself", node = node, asked = asked),
@@ -595,7 +595,6 @@ impl LongWait {
             last = &self.last
         );
         let window = WINDOW_MINUTES * 60;
-        let time = |milliseconds: &u64| culprit_model::format::duration(*milliseconds as f64);
         let mut said = match &self.waited_for {
             WaitedFor::Storage { node, slow_ms } => vec![
                 message!(
@@ -607,7 +606,10 @@ impl LongWait {
                 ),
                 seen,
             ],
-            WaitedFor::Row { waited_ms } => vec![seen, message!("incident.ysql.row.held", waited = time(waited_ms))],
+            WaitedFor::Row { waited_ms } => {
+                let waited = MessageValue::Duration(*waited_ms as f64);
+                vec![seen, message!("incident.ysql.row.held", waited = waited)]
+            }
             WaitedFor::Unknown { why, .. } => vec![
                 seen,
                 message!("incident.ysql.wait.unknown"),
