@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    DiagnosticLifecycle,
     diagnostic_revision::{HistoryOf, TransitionViolation},
     source_read::tests::{
         episode::{Episode, Signal, evidence},

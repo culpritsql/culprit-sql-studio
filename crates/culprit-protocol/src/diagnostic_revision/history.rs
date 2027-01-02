@@ -736,7 +736,7 @@ impl<Source: PartialEq, Signal: PartialEq, Report, Stages> EpisodeHistory<Source
             next.recurrence.as_ref().and_then(Recurrence::statement).and_then(|returned| returned.pauses.last());
         pause.is_some_and(|pause| {
             pause.until < next.last_seen_at && self.returned(&pause.until).as_ref() == next.recurrence.as_ref()
-        }) && self.latest != next.latest
+        })
     }
 
     /// Whether the next revision only adds a read that came later: one of the query history that says more about its

@@ -429,7 +429,7 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStage<Focus, Answer> {
         if self.asked_as == next.asked_as {
             return self.permits(&next.state, lifecycle) && next.last_try == self.last_try_in(&next.state);
         }
-        self.asked_as.is_none() && next.is_valid() && self.needs_admission() && self.owes_work(lifecycle)
+        self.needs_admission() && self.owes_work(lifecycle)
     }
 
     fn check_transition(&self, state: &SourceReadStageState<Answer>, lifecycle: DiagnosticLifecycle) -> Result<()>
