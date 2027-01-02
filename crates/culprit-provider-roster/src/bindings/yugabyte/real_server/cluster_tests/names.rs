@@ -1,5 +1,5 @@
 //! Which node answers, on the cluster of three.
-use super::{CLUSTER, Endpoint, spec};
+use super::{CLUSTER, Endpoint, spec, whole::sessions};
 use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_core::telemetry::*;
 use culprit_pgwire_host::{COLLECTOR, query_one};
@@ -44,7 +44,7 @@ async fn live_every_endpoint_of_the_cluster_names_the_server_that_answers() {
         let somebody = connect(direct).await.unwrap();
         somebody.simple_query("SET application_name='culprit_cluster_somebody'").await.unwrap();
         let provider = YugabyteProvider::new(&spec(endpoint, "culprit_cluster_monitor")).unwrap();
-        let live = provider.live().await.unwrap();
+        let live = sessions(&provider).await.unwrap();
         drop(somebody);
         assert!(live.sessions.iter().any(|session| session.id.starts_with(&format!("{node}/"))), "{endpoint:?}");
         // A poll knows the release only from what the server said to the login.

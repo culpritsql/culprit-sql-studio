@@ -133,9 +133,10 @@ CULPRIT_YSQL_CLUSTER_TEST=1 cargo test --locked -p culprit-provider-roster --no-
 
 The database creation command is for a fresh cluster; the seed itself can be repeated. The fixture explicitly enables
 global views for its monitoring role and adds the reset/settings views. Production collection does neither.
-Its remote-query timeout is set to one second **at startup** to bound failure tests; changing the TServer flag at
-runtime did not update existing PostgreSQL backends on the verified release. This test setting is not a production
-tuning recommendation.
+Node two waits only one second for the answer of another one, and the test of a late node asks through it. Nodes one and
+three wait 15 seconds, the server's default, so that a healthy node on a busy machine isn't left out. The limit is set
+**at startup**; changing the TServer flag at runtime did not update existing PostgreSQL backends on the verified release.
+This test setting is not a production tuning recommendation.
 
 The cases check 1+2+3 calls aggregated across three nodes, a single-node reset that invalidates subtraction,
 unknown index history dates, shared resources, and actual pooled-worker refusal through a direct connection to

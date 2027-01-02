@@ -1,5 +1,5 @@
 //! What a read still knows if a node of the cluster hangs.
-use super::{super::YugabyteBinding, CLUSTER, Endpoint, names::connect, pause_fixture_node, spec};
+use super::{super::YugabyteBinding, CLUSTER, Endpoint, names::connect, pause_fixture_node, spec, whole::whole};
 use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_core::{ObservationBody, telemetry::*};
 use culprit_model::native_counters::NativeCounterSet;
@@ -15,13 +15,22 @@ async fn writer() -> tokio_postgres::Client {
     client
 }
 
-/// The rows of the second operational read of the first node, each with the name of its source. Without the name of a node that
-/// hangs, the first read can come to it before the others, and then it has no time for them. The second one asks it last.
-async fn second_read(budget: CollectionBudget) -> Vec<(String, NativeCounterSet)> {
+/// The rows of an operational read of the first node, each with the name of its source. Without the name of a node that hangs,
+/// the first read can come to it before the others, and then it has no time for them. The next one asks it last.
+async fn later_read(budget: CollectionBudget) -> Vec<(String, NativeCounterSet)> {
     let provider = YugabyteProvider::new(&spec(Endpoint::First, "culprit_cluster_monitor")).unwrap();
     let provider = YugabyteBinding::bind(provider);
     read(&provider, budget.clone()).await;
-    read(&provider, budget).await
+    whole("the long waits", async || {
+        let rows = read(&provider, budget.clone()).await;
+        let wait = rows.iter().find(|(source, _)| source == LONG_WAITS_SOURCE).map(|(_, row)| &row.properties);
+        let unheard = wait.filter(|said| said.get("not-known-because").is_some_and(|why| why == "no-answer"));
+        match unheard.map(|said| format!("{said:?}")) {
+            Some(lacks) => Err(lacks),
+            None => Ok(rows),
+        }
+    })
+    .await
 }
 
 async fn read(provider: &dyn TelemetryProvider, budget: CollectionBudget) -> Vec<(String, NativeCounterSet)> {
@@ -100,7 +109,7 @@ async fn live_cluster_a_node_that_hangs_costs_only_its_own_answer() {
     let own = CollectionBudget { statement_timeout_ms: 6_000, ..Default::default() };
     let mut answers = vec![];
     for (limit, budget) in [("its own limit", own), ("no budget", CollectionBudget::default())] {
-        answers.push((limit, second_read(budget).await));
+        answers.push((limit, later_read(budget).await));
     }
     drop(paused);
     holder.batch_execute("ROLLBACK").await.unwrap();

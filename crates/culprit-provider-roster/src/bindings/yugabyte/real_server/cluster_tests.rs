@@ -1,6 +1,6 @@
 //! Opt-in verification against dev/yugabyte/cluster.compose.yml, never an application database.
 use super::database_tests::AcquireSnapshot;
-use culprit_model::{AdviceDisclosure, Engine, error::Error, snapshot_options::SnapshotOptions, t};
+use culprit_model::{AdviceDisclosure, Capability, Engine, error::Error, snapshot_options::SnapshotOptions, t};
 use culprit_model::{
     coverage::{Coverage, SourceState},
     workload::CounterScope,
@@ -10,12 +10,15 @@ use culprit_pgwire_host::{BorrowedQuery, BorrowedRead, COLLECTOR};
 use culprit_pgwire_host::{INTERACTIVE, query_one};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::connection::ConnectionSpec;
+use culprit_yugabyte_knowledge::evidence::scan::{activity_history, termination_history};
 use culprit_yugabyte_knowledge::scan::{IndexPopulation, YugabyteWorkload};
 use culprit_yugabyte_provider::{YugabyteProvider, native_test_support as native, sources};
 use std::collections::BTreeSet;
+use whole::whole;
 
 mod hanging;
 pub(super) mod names;
+mod whole;
 
 pub(super) static CLUSTER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 const WORK: &str = "/* native-cluster-workload */ SELECT sum(id) FROM public.cluster_probe WHERE id>0";
@@ -105,11 +108,11 @@ pub(super) fn spec(endpoint: Endpoint, user: &str) -> ConnectionSpec {
     spec
 }
 
-async fn reader() -> culprit_pgwire::ObservedSession {
+async fn reader(endpoint: Endpoint) -> culprit_pgwire::ObservedSession {
     let roster = culprit_portable_roster::builtin_roster();
     {
         let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
-        culprit_yugabyte_provider::native_test_connector(&spec(Endpoint::First, "culprit_cluster_monitor"), owner)
+        culprit_yugabyte_provider::native_test_connector(&spec(endpoint, "culprit_cluster_monitor"), owner)
     }
     .unwrap()
     .connect_observed(COLLECTOR)
@@ -117,13 +120,18 @@ async fn reader() -> culprit_pgwire::ObservedSession {
     .unwrap()
 }
 
+/// The statements of every node that this one asks.
 async fn workload(session: &culprit_pgwire::ObservedSession) -> YugabyteWorkload {
-    let p = native::read_probe(session.fixture_client()).await.unwrap();
-    assert_eq!([p.cluster, p.global], [p.has_global_views; 2]);
-    let mut coverage = Coverage::default();
-    native::read_workload(&mut BorrowedRead::new(session), &p, 100, &mut coverage, fixture_owner().spec())
-        .await
-        .unwrap()
+    whole("the statements", async || {
+        let p = native::read_probe(session.fixture_client()).await.unwrap();
+        assert_eq!([p.cluster, p.global], [p.has_global_views; 2]);
+        let (before, mut coverage) = (session.notices(), Coverage::default());
+        let mut read = BorrowedRead::new(session);
+        let seen = native::read_workload(&mut read, &p, 100, &mut coverage, fixture_owner().spec()).await;
+        seen.filter(|seen| seen.counter_set.as_ref().is_some_and(|nodes| nodes.complete))
+            .ok_or_else(|| format!("{} warnings, {:#?}", session.notices() - before, coverage.outcomes()))
+    })
+    .await
 }
 
 #[tokio::test]
@@ -148,7 +156,7 @@ async fn live_cluster_aggregation_resets_resources_and_pooled_session_guards() {
             .unwrap();
         nodes.push(session);
     }
-    let monitor = reader().await;
+    let monitor = reader(Endpoint::First).await;
     let inventory = native::read_nodes(&monitor).await.unwrap();
     assert_eq!(inventory.len(), 3);
     let mut ids = BTreeSet::new();
@@ -168,8 +176,12 @@ async fn live_cluster_aggregation_resets_resources_and_pooled_session_guards() {
     } else {
         each_node_counts_for_itself(&nodes, id, &inventory).await;
     }
-    let resources = native::read_resources(&monitor, 1000).await.unwrap();
-    assert!(!resources.partial && resources.nodes_expected == Some(3));
+    let resources = whole("the resources", async || {
+        let seen = native::read_resources(&monitor, 1000).await.unwrap();
+        if seen.partial { Err(format!("{seen:?}")) } else { Ok(seen) }
+    })
+    .await;
+    assert_eq!(resources.nodes_expected, Some(3));
     assert_eq!(resources.nodes.iter().map(|n| n.node.clone()).collect::<BTreeSet<_>>(), inventory);
     assert!(resources.nodes.iter().all(|n| n.available));
     a_pooled_worker_is_no_client(whole_cluster).await;
@@ -273,7 +285,7 @@ async fn a_pooled_worker_is_no_client(whole_cluster: bool) {
     let observed = tokio::time::timeout(POOLED_OBSERVATION_BUDGET, async {
         let mut found = None;
         for _ in 0..40 {
-            let live = provider.live().await?;
+            let live = whole::sessions(&provider).await?;
             if let Some(session) = live
                 .sessions
                 .into_iter()
@@ -286,10 +298,17 @@ async fn a_pooled_worker_is_no_client(whole_cluster: bool) {
         }
         let session =
             found.ok_or_else(|| Error::internal("the pooled application backend was not visible to the monitor"))?;
-        let progress = provider.query_progress(&session.id, true).await?;
+        let progress =
+            whole("the progress of a pooled worker", async || match provider.query_progress(&session.id, true).await {
+                Ok(seen) if seen.running.is_none() => {
+                    Err(format!("{:?}", seen.note.as_ref().map(|note| note.as_str())))
+                }
+                seen => Ok(seen),
+            })
+            .await?;
         // Connect directly to that same node, so a wrong-node guard cannot hide a missing worker guard.
         let local = YugabyteProvider::new(&spec(Endpoint::Third, "yugabyte")).unwrap();
-        let local_live = local.live().await?;
+        let local_live = whole::sessions(&local).await?;
         let worker = local_live
             .sessions
             .iter()
@@ -317,11 +336,24 @@ async fn a_pooled_worker_is_no_client(whole_cluster: bool) {
         "observing a pooled worker must leave its empty COPY intact"
     );
     assert!(query_one(&pool, "SELECT 1 AS still_connected").await.unwrap().is_some());
-    let snapshot = provider
-        .acquire_snapshot("cluster-verification", &SnapshotOptions { plans: 0, ..Default::default() })
-        .await
-        .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
-        .unwrap();
+    let snapshot = whole("a scan", async || {
+        let seen = provider
+            .acquire_snapshot("cluster-verification", &SnapshotOptions { plans: 0, ..Default::default() })
+            .await
+            .and_then(|input| input.compose(provider.engine(), &culprit_portable_roster::builtin_roster()))
+            .unwrap();
+        let counters = seen.workload.as_ref().and_then(|workload| workload.counter_set.as_ref());
+        let is_whole = counters.is_some_and(|nodes| nodes.complete)
+            && seen.server.has(Capability::IndexUsage) == whole_cluster
+            && !activity_history(&seen).is_some_and(|history| history.period.partial)
+            && !termination_history(&seen).is_some_and(|history| history.partial);
+        if is_whole {
+            return Ok(seen);
+        }
+        let lacks: Vec<_> = seen.sources.iter().filter(|source| source.state != SourceState::Complete).collect();
+        Err(format!("{lacks:#?}"))
+    })
+    .await;
     assert_eq!(snapshot.server.engine, engine_ids::YUGABYTE);
     assert!(snapshot.server.database_size_bytes.is_none());
     assert!(snapshot.tables.iter().all(|t| t.dead_rows.is_none() && t.xid_age.is_none()));
@@ -331,14 +363,8 @@ async fn a_pooled_worker_is_no_client(whole_cluster: bool) {
     assert!(snapshot.indexes.iter().all(|i| i.reads.is_some() == whole_cluster && i.counters_since.is_none()));
     let never = t!("provider.yugabyte.coverage.no_global_views");
     assert_eq!(snapshot.notes.iter().any(|note| note.message.text() == never), !whole_cluster);
-    assert!(
-        culprit_yugabyte_knowledge::evidence::scan::activity_history(&snapshot)
-            .is_some_and(|h| !h.period.partial && h.period.nodes.len() == nodes)
-    );
-    assert!(
-        culprit_yugabyte_knowledge::evidence::scan::termination_history(&snapshot)
-            .is_some_and(|h| !h.partial && h.nodes.len() == nodes)
-    );
+    assert!(activity_history(&snapshot).is_some_and(|h| !h.period.partial && h.period.nodes.len() == nodes));
+    assert!(termination_history(&snapshot).is_some_and(|h| !h.partial && h.nodes.len() == nodes));
 }
 
 /// What Culprit tells a person to run. Another node can have a session with the same process ID.
@@ -432,7 +458,7 @@ fn pause_fixture_node() -> PausedNode {
 async fn live_cluster_single_session_progress_does_not_contact_an_unrelated_failed_node() {
     let roster = culprit_portable_roster::builtin_roster();
     let _fixture = CLUSTER.lock().await;
-    let monitor = reader().await;
+    let monitor = reader(Endpoint::First).await;
     let active = {
         let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
         culprit_yugabyte_provider::native_test_connector(&spec(Endpoint::First, "culprit_cluster_app"), owner)
@@ -446,27 +472,33 @@ async fn live_cluster_single_session_progress_does_not_contact_an_unrelated_fail
     active.batch_execute(&tagged("SET default_transaction_read_only=off")).await.unwrap();
     active.batch_execute(&tagged("CREATE TEMP TABLE culprit_prune_probe(id int)")).await.unwrap();
     let paused = pause_fixture_node();
-    let before = monitor.notices();
-    let observe = async {
-        super::until_it_sleeps(monitor.fixture_client(), &own[1]).await;
+    // The frozen node gives a warning to every read that asks it, so a read that doesn't leave it out is never whole.
+    let observed = async || {
+        let before = monitor.notices();
         let (progress, _) = native::read_session_progress(&monitor, &id, false).await.unwrap();
-        assert_eq!(progress.running, Some(true));
-        assert_eq!(
-            monitor.notices(),
-            before,
-            "a single-node session observation must prune unrelated global-view nodes"
-        );
+        match monitor.notices() - before {
+            0 => Ok(progress),
+            warnings => Err(format!("{warnings} warnings")),
+        }
     };
     let sql = tagged("SELECT pg_sleep(4)");
-    let (done, ()) = tokio::join!(active.batch_execute(&sql), observe);
-    done.unwrap();
+    let progress = whole("the node of one session", async || {
+        let observe = async {
+            super::until_it_sleeps(monitor.fixture_client(), &own[1]).await;
+            observed().await
+        };
+        let (done, seen) = tokio::join!(active.batch_execute(&sql), observe);
+        done.unwrap();
+        seen
+    })
+    .await;
+    assert_eq!(progress.running, Some(true));
     // Check the command-progress view's own UUID predicate as well as its current-activity identity subquery.
     // No rows are written; holding COPY open provides a stable command phase without a timing-dependent DDL.
     let copy = active.copy_in::<_, &'static [u8]>(&tagged("COPY culprit_prune_probe FROM STDIN")).await.unwrap();
     tokio::pin!(copy);
-    let (progress, _) = native::read_session_progress(&monitor, &id, false).await.unwrap();
+    let progress = whole("the node of one COPY", observed).await;
     assert!(progress.phase.as_deref().is_some_and(|p| p.starts_with("COPY FROM PIPE: IN PROGRESS")));
-    assert_eq!(monitor.notices(), before, "command progress must also prune unrelated global-view nodes");
     assert_eq!(copy.as_mut().finish().await.unwrap(), 0);
     drop(paused);
 }
@@ -477,11 +509,12 @@ async fn live_cluster_single_session_progress_does_not_contact_an_unrelated_fail
 async fn live_cluster_skipped_node_withdraws_complete_counters_and_marks_native_history_partial() {
     let roster = culprit_portable_roster::builtin_roster();
     let _fixture = CLUSTER.lock().await;
-    let monitor = reader().await;
+    // The second node waits only one second for another one.
+    let monitor = reader(Endpoint::Second).await;
     assert_eq!(native::read_nodes(&monitor).await.unwrap().len(), 3);
     let connected = {
         let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
-        culprit_yugabyte_provider::native_test_connector(&spec(Endpoint::First, "yugabyte"), owner)
+        culprit_yugabyte_provider::native_test_connector(&spec(Endpoint::Second, "yugabyte"), owner)
     }
     .unwrap()
     .connect_unsettled_for_test(INTERACTIVE)
@@ -546,7 +579,7 @@ async fn live_cluster_skipped_node_withdraws_complete_counters_and_marks_native_
     .await;
     drop(paused);
     observed.unwrap();
-    let restored = workload(&reader().await).await;
+    let restored = workload(&reader(Endpoint::Second).await).await;
     assert!(restored.counter_set.as_ref().unwrap().epochs_known());
 }
 
