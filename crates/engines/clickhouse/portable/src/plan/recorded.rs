@@ -16,13 +16,13 @@ pub(super) fn version(value: &Value) -> Option<u64> {
 }
 
 pub(super) fn recognized(value: &Value) -> bool {
-    version(value) == Some(1) && value["Root"].is_string() && value["Nodes"].is_array()
+    version(value) == Some(1) && step_id(&value["Root"]).is_ok() && value["Nodes"].is_array()
 }
 
 #[cfg(feature = "plan-codecs")]
 pub(super) fn parse(value: &Value) -> Result<(PlanKind, PlanNode)> {
     let mut graph = Graph { remaining: records(value)?, visited: 0, has_statistics: false };
-    let root = graph.visit(label(&value["Root"])?, 0)?;
+    let root = graph.visit(&step_id(&value["Root"])?, 0)?;
     if !graph.remaining.is_empty() {
         return Err(invalid());
     }
@@ -30,14 +30,14 @@ pub(super) fn parse(value: &Value) -> Result<(PlanKind, PlanNode)> {
     Ok((kind, root))
 }
 
-fn records(value: &Value) -> Result<BTreeMap<&str, &Value>> {
+fn records(value: &Value) -> Result<BTreeMap<String, &Value>> {
     let nodes = value["Nodes"].as_array().ok_or_else(invalid)?;
     if nodes.len() > MAX_NODES as usize {
         return Err(too_deep());
     }
     let mut records = BTreeMap::new();
     for node in nodes {
-        let id = label(&node["NodeId"])?;
+        let id = step_id(&node["NodeId"])?;
         if records.insert(id, node).is_some() {
             return Err(invalid());
         }
@@ -47,14 +47,14 @@ fn records(value: &Value) -> Result<BTreeMap<&str, &Value>> {
 
 pub(super) fn require_operator_depth(value: &Value) -> Result<()> {
     let mut records = records(value)?;
-    let mut pending = vec![(label(&value["Root"])?, 1)];
+    let mut pending = vec![(step_id(&value["Root"])?, 1)];
     while let Some((key, depth)) = pending.pop() {
-        let record = records.remove(key).ok_or_else(invalid)?;
+        let record = records.remove(&key).ok_or_else(invalid)?;
         if depth > MAX_PLAN_DEPTH {
             return Err(too_deep());
         }
         for child in record["Children"].as_array().ok_or_else(invalid)? {
-            pending.push((label(child)?, depth + 1));
+            pending.push((step_id(child)?, depth + 1));
         }
     }
     if !records.is_empty() {
@@ -65,7 +65,7 @@ pub(super) fn require_operator_depth(value: &Value) -> Result<()> {
 
 #[cfg(feature = "plan-codecs")]
 struct Graph<'a> {
-    remaining: BTreeMap<&'a str, &'a Value>,
+    remaining: BTreeMap<String, &'a Value>,
     visited: u32,
     has_statistics: bool,
 }
@@ -85,7 +85,7 @@ impl Graph<'_> {
             .as_array()
             .ok_or_else(invalid)?
             .iter()
-            .map(|child| self.visit(label(child)?, depth + 1))
+            .map(|child| self.visit(&step_id(child)?, depth + 1))
             .collect::<Result<_>>()?;
         let mut node = operator(op, id, children);
         node.detail = record["Description"].as_str().map(str::to_owned);
@@ -108,8 +108,18 @@ fn integer(value: &Value) -> Option<u64> {
     })
 }
 
+#[cfg(feature = "plan-codecs")]
 fn label(value: &Value) -> Result<&str> {
     value.as_str().filter(|s| !s.is_empty()).ok_or_else(invalid)
+}
+
+/// ClickHouse writes it as a text or as a number.
+fn step_id(value: &Value) -> Result<String> {
+    match value {
+        Value::String(id) if !id.is_empty() => Ok(id.clone()),
+        Value::Number(id) if id.is_u64() => Ok(id.to_string()),
+        _ => Err(invalid()),
+    }
 }
 
 #[cfg(all(test, feature = "plan-codecs"))]
@@ -117,7 +127,7 @@ mod tests {
     use super::super::json::{parse, parse_recorded};
     use super::super::{ClickHousePlanFacts, recorded_operator_shape};
     use super::*;
-    use culprit_model::plan::PlanWire;
+    use culprit_model::plan::{ParsedPlan, PlanWire};
     use serde_json::json;
 
     fn recorded() -> Value {
@@ -170,6 +180,30 @@ mod tests {
         assert_eq!(wire["plan_version"], 1);
         let reopened: PlanWire<ClickHousePlanFacts> = serde_json::from_value(wire).unwrap();
         assert_eq!(recorded_operator_shape(&reopened), Some(shape));
+    }
+
+    /// From 26.12, which writes the IDs as numbers.
+    #[test]
+    fn steps_that_are_numbered_make_the_same_tree_as_steps_with_a_text() {
+        let numbered = json!({"Version":1,"Root":10,"Nodes":[
+            {"NodeId":17,"NodeType":"ReadFromMergeTree","Children":[],"Statistics":{
+                "IO":{"OutputRows":0},"Stages":[]}},
+            {"NodeId":10,"NodeType":"Aggregating","Children":[17],"Statistics":{
+                "IO":{"OutputRows":1},"Time":{"StepTimeNs":2500000,"BranchTimeNs":4000000},"Stages":[]}}
+        ]});
+        assert!(super::recognized(&numbered));
+        super::require_operator_depth(&numbered).unwrap();
+        let [numbered, named] = [numbered, recorded()].map(|plan| parse_recorded(&plan.to_string()).unwrap().unwrap());
+        assert_eq!(numbered.native, named.native);
+        let steps = |plan: &ParsedPlan<ClickHousePlanFacts>| {
+            plan.plan.nodes().iter().map(|step| (step.op.clone(), step.act_rows, step.act_time_ms)).collect::<Vec<_>>()
+        };
+        assert_eq!(steps(&numbered), steps(&named));
+        for broken in [json!(-1), json!(1.5), json!(true), json!(null), json!("")] {
+            let mut data = recorded();
+            data["Nodes"][0]["NodeId"] = broken;
+            assert!(parse(&data.to_string()).is_err());
+        }
     }
 
     #[test]
