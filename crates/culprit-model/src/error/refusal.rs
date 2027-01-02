@@ -180,9 +180,10 @@ fn engine_sentence(words: &StoredCatalogKey, said: &[(&str, MessageValue)]) -> O
     Some(Message::catalog(borrow_catalog_key(words), said)).filter(Message::is_our_sentence)
 }
 
-fn unshown_sentence(words: &StoredCatalogKey, session: Option<&str>) -> Option<Message> {
+/// What every text about an unshown session says.
+fn whose_session(session: Option<&str>) -> [(&'static str, MessageValue); 2] {
     let is_known = if session.is_some() { "yes" } else { "no" };
-    engine_sentence(words, &[("is_known", is_known.into()), ("session", session.unwrap_or_default().into())])
+    [("is_known", is_known.into()), ("session", session.unwrap_or_default().into())]
 }
 
 impl SourceRefusal {
@@ -299,7 +300,9 @@ impl SourceRefusal {
             Self::NotOffered { elsewhere: Some(words) } | Self::OnlyOnPrimary { words } => {
                 engine_sentence(words, &[]).is_some()
             }
-            Self::UnshownSession { words, session } => unshown_sentence(words, session.as_deref()).is_some(),
+            Self::UnshownSession { words, session } => {
+                engine_sentence(words, &whose_session(session.as_deref())).is_some()
+            }
             Self::UnapprovedRelease { .. }
             | Self::MissingRight { .. }
             | Self::NotOffered { .. }
@@ -348,8 +351,11 @@ impl SourceRefusal {
             },
             Self::OnlyOnPrimary { words } => engine_sentence(words, &[])
                 .unwrap_or_else(|| crate::message!("collection.read_refused.only_on_primary")),
-            Self::UnshownSession { words, session } => unshown_sentence(words, session.as_deref())
-                .unwrap_or_else(|| crate::message!("collection.read_refused.unshown_session")),
+            Self::UnshownSession { words, session } => {
+                let said = whose_session(session.as_deref());
+                let plain = || Message::catalog(crate::catalog_key!("collection.read_refused.unshown_session"), &said);
+                engine_sentence(words, &said).unwrap_or_else(plain)
+            }
         }
     }
 
