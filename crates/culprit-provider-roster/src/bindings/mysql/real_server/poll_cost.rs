@@ -1,8 +1,10 @@
 //! What a poll costs while nobody waits, and while hundreds of sessions wait for a row or behind a change of a table.
 use super::{
     table_queues::{self, list_table_locks, poll_while_all_wait},
+    unshown_statements::{client, is_refused, until_at_work, write_an_image},
     *,
 };
+use std::collections::BTreeMap;
 
 const POLLS: usize = 8;
 
@@ -15,6 +17,66 @@ const WITH_A_THOUSAND: &str = "CULPRIT_POLL_COST";
 #[ignore = "requires the owned MySQL or MariaDB fixture"]
 async fn a_poll_names_who_has_the_row_however_many_wait() {
     names_the_holder_however_many_wait("row").await;
+}
+
+/// The same while MySQL 9.7 refuses its lists, because somebody writes an image. Then the poll asks for the status text, which
+/// has every open transaction and ends at 1 MiB.
+#[tokio::test]
+#[ignore = "requires the owned MySQL or MariaDB fixture"]
+async fn a_poll_without_the_servers_lists_names_who_has_the_row_however_many_wait() {
+    let fixture = OwnedServer::open();
+    let mut control = fixture.control().await;
+    let version: String = control.query_first("SELECT VERSION()").await.unwrap().unwrap();
+    let limit = let_connect(&mut control, 4_400).await;
+    let mut captures = OwnedCaptures::new().unwrap();
+    let crowds = std::env::var_os(WITH_A_THOUSAND).map_or(vec![], |_| vec![(200, 1_000), (1_000, 0), (5, 3_000)]);
+    for (waiters, open) in [(0, 0), (5, 20), (150, 0)].into_iter().chain(crowds) {
+        make_the_table(&mut control).await;
+        let line = Queue::behind_row(&fixture, WorksIn::TheSame, 1, waiters).await;
+        line.until_everybody(WORKS, &fixture).await;
+        let mut connected = stream::iter(0..open).map(|_| client(&control, "pool")).buffer_unordered(CONNECT_TOGETHER);
+        let mut transactions = Vec::new();
+        while let Some(mut session) = connected.next().await {
+            let row = format!("INSERT INTO culprit_queues VALUES ({},0)", 1_000 + transactions.len());
+            for sql in ["START TRANSACTION", &row] {
+                session.query_drop(sql).await.unwrap();
+            }
+            transactions.push(session);
+        }
+        drop(connected);
+        let writes = client(&control, "pictures").await;
+        let image = writes.id();
+        let runs = tokio::spawn(write_an_image(writes));
+        until_at_work(&mut control, image).await;
+        tokio::time::sleep(WORTH_AN_INCIDENT).await;
+        let (mut took, mut slowest) = (Vec::new(), BTreeMap::new());
+        for _ in 0..POLLS {
+            let (polled, time) = poll_while_all_wait(&fixture, &mut captures, "poll-cost", &[]).await;
+            took.push(time.as_millis());
+            for template in &polled.manifest.read_metrics.as_ref().unwrap().templates {
+                let took = template.slowest.as_ref().and_then(|timing| timing.last_row_ms).unwrap_or(f64::NAN);
+                let sql = format!("{:?}", template.statement).chars().take(200).collect::<String>();
+                let longest = slowest.entry(sql).or_insert(took);
+                *longest = longest.max(took);
+            }
+            let expected = (waiters > 0).then(|| line.holder.id().to_string()).into_iter().collect();
+            let blamed = blamed(&incidents(&polled, None).checkpoint);
+            assert_eq!(blamed, expected, "{version}, {waiters} waiting beside {open} open transactions");
+            tokio::time::sleep(NEXT_POLL).await;
+        }
+        let refused = is_refused(&mut control).await;
+        took.sort_unstable();
+        let (middle, longest) = (took[POLLS / 2], took[POLLS - 1]);
+        println!("poll-cost {version}|{waiters}|{open} open|refused {refused}|{middle} ms|{longest} ms");
+        slowest.iter().for_each(|(sql, took)| println!("    {took:.1} ms {sql}"));
+        control.query_drop(format!("KILL {image}")).await.unwrap();
+        runs.await.unwrap();
+        drop(transactions);
+        line.end().await;
+    }
+    control.query_drop("DROP TABLE culprit_queues").await.unwrap();
+    put_the_limit_back(&mut control, limit).await;
+    control.disconnect().await.unwrap();
 }
 
 /// Everybody waits for the `ALTER TABLE`, and the poll still finds the forgotten transaction behind it.

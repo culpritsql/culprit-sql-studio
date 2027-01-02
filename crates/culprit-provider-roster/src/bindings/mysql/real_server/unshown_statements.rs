@@ -22,7 +22,7 @@ enum Shows {
     SomebodyElse,
 }
 
-async fn is_refused(control: &mut Conn) -> bool {
+pub(super) async fn is_refused(control: &mut Conn) -> bool {
     match control.query_drop("SELECT ID FROM information_schema.PROCESSLIST").await {
         Ok(()) => false,
         Err(support::NativeError::Server(error)) if error.code == REFUSED => true,
@@ -31,7 +31,7 @@ async fn is_refused(control: &mut Conn) -> bool {
 }
 
 /// Somebody who is connected to the database of the poll under this name.
-async fn client(control: &Conn, application: &str) -> Conn {
+pub(super) async fn client(control: &Conn, application: &str) -> Conn {
     // The driver names its application only without encryption.
     let options = support::OptsBuilder::from_opts(control.opts().clone())
         .ssl_opts(None)
@@ -41,7 +41,7 @@ async fn client(control: &Conn, application: &str) -> Conn {
 }
 
 /// Waits without the server's own list until this session is at work.
-async fn until_at_work(control: &mut Conn, session: u32) {
+pub(super) async fn until_at_work(control: &mut Conn, session: u32) {
     let sql = "SELECT COUNT(*) FROM performance_schema.threads
         WHERE PROCESSLIST_ID=? AND PROCESSLIST_COMMAND IN ('Query','Execute')";
     for _ in 0..600 {
@@ -51,6 +51,11 @@ async fn until_at_work(control: &mut Conn, session: u32) {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     panic!("session {session} doesn't work after a minute");
+}
+
+/// Runs until somebody ends it.
+pub(super) async fn write_an_image(mut session: Conn) {
+    let _ = session.query_drop([b"SELECT SLEEP(600), _binary'".as_slice(), IMAGE, b"'"].concat()).await;
 }
 
 /// How often somebody has asked the server for its status text.
@@ -143,11 +148,9 @@ async fn names_both(shows: Shows) {
     everybody.push(only_began);
     let mut image = None;
     if shows == Shows::SomebodyElse {
-        let mut writes = client(&control, "pictures").await;
+        let writes = client(&control, "pictures").await;
         image = Some(writes.id());
-        running.spawn(async move {
-            let _ = writes.query_drop([b"SELECT SLEEP(600), _binary'".as_slice(), IMAGE, b"'"].concat()).await;
-        });
+        running.spawn(write_an_image(writes));
         until_at_work(&mut control, image.unwrap()).await;
     }
     tokio::time::sleep(WORTH_AN_INCIDENT).await;
