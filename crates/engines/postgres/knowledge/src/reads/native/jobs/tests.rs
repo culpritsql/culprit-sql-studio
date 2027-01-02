@@ -172,7 +172,7 @@ async fn the_history_is_looked_through_only_as_far_as_there_is_time() {
     capture(&mut io, "fixture.invalid", 9, &LIMIT).await.unwrap();
     let looks = |sql: &String| sql.contains("FROM timescaledb_information.job_history r");
     let sql = io.calls.iter().find(|sql| looks(sql)).unwrap();
-    let newest = "r.id>(SELECT n.id FROM timescaledb_information.job_history n ORDER BY n.id DESC LIMIT 1)-100000";
+    let newest = "r.id>(SELECT newest.id-100000 FROM newest) AND r.id<=(SELECT newest.id FROM newest)";
     let chosen = "WHERE r.id=ANY(ARRAY(SELECT chosen.id FROM chosen))";
     let bounded = sql.matches(newest).count() + sql.matches(chosen).count();
     assert_eq!((bounded, sql.matches("job_history r").count()), (3, 3), "{sql}");
