@@ -249,6 +249,32 @@ pub fn verify_reference<D: RangeDomain>(manifest: &RangeManifest<D>, reference: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_evidence::analytical::{
+        catalog::PhysicalCatalog,
+        test_support::{FixtureRecovery, JsonProjection},
+    };
+    use culprit_model::plan::digest;
+
+    /// Somebody who opens the evidence of an incident would read another row as its proof.
+    #[test]
+    fn a_reference_opens_only_the_row_that_it_was_made_from() {
+        let catalog = PhysicalCatalog::<JsonProjection>::new().unwrap();
+        let FixtureRecovery { manifest, row, .. } = FixtureRecovery::new("file:warehouse", &catalog).unwrap();
+        let manifest_sha256 = &manifest.capture_manifest_sha256;
+        let own = DiagnosticEvidenceRef::from_export(&manifest.source, manifest_sha256, &row, 0).unwrap();
+        verify_reference(&manifest, &own).unwrap();
+        let refused = |change: fn(&mut DiagnosticEvidenceRef)| {
+            let mut reference = own.clone();
+            change(&mut reference);
+            let error = verify_reference(&manifest, &reference).unwrap_err();
+            error.diagnostic().unwrap().locator_in_test().unwrap().to_owned()
+        };
+        let other = "delivery.diagnostic_recovery.reference.receipt_matches";
+        assert_eq!(refused(|reference| reference.record_id = digest(b"another row").into()), other);
+        assert_eq!(refused(|reference| reference.payload_sha256 = digest(b"other values").into()), other);
+        let missing = "delivery.diagnostic_recovery.reference.row_ordinal_present";
+        assert_eq!(refused(|reference| reference.row_ordinal = 1), missing);
+    }
 
     #[test]
     fn only_an_answer_about_the_object_itself_says_that_it_is_lost() {

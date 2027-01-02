@@ -72,7 +72,10 @@ pub struct ScriptedStore {
     pub lost_commits: BTreeSet<u64>,
     /// How often somebody opened a manifest, or looked for one.
     pub opened: AtomicUsize,
-    pub refuses_next_commit: AtomicBool,
+    /// What the next commit meets.
+    pub next_commit_fails: Mutex<Option<DeliveryProblem>>,
+    /// The lists of pending ranges that can't be read, by the end from which they begin.
+    pub failing_pages: Vec<(RecoveryOrder, DeliveryProblem)>,
     /// Samples that wait for their diagnosis.
     pub diagnostic_inputs: Vec<Manifest>,
     id: String,
@@ -93,7 +96,8 @@ impl ScriptedStore {
             lost: BTreeMap::new(),
             lost_commits: BTreeSet::new(),
             opened: AtomicUsize::new(0),
-            refuses_next_commit: AtomicBool::new(false),
+            next_commit_fails: Mutex::default(),
+            failing_pages: vec![],
             diagnostic_inputs: vec![],
             id: digest(b"scripted store"),
             saved: Mutex::default(),
@@ -171,8 +175,8 @@ impl RecoveryWrite<FixtureDomain> for ScriptedStore {
         expected_head: Option<&str>,
         range: &PreparedCommit<FixtureDomain>,
     ) -> Result<CommitReceipt> {
-        if self.refuses_next_commit.swap(false, Ordering::SeqCst) {
-            return Err(DeliveryProblem::Transport.error());
+        if let Some(problem) = self.next_commit_fails.lock().unwrap().take() {
+            return Err(problem.error());
         }
         let mut saved = self.saved.lock().unwrap();
         assert!(!saved.ranges.contains_key(&range.manifest().range_id), "committed twice");
@@ -192,6 +196,9 @@ impl RecoveryStore<FixtureDomain> for ScriptedStore {
         unreachable!()
     }
     async fn pending_ranges(&self, cursor: Option<&str>, limit: u32, order: RecoveryOrder) -> Result<PendingPage> {
+        if let Some((_, problem)) = self.failing_pages.iter().find(|(failing, _)| *failing == order) {
+            return Err(problem.error());
+        }
         let page = {
             let saved = self.saved.lock().unwrap();
             let (orders, next_cursor) = saved.pending.page(cursor, limit, &self.id, saved.order(), order)?;

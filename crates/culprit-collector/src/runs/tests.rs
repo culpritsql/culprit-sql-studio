@@ -80,10 +80,10 @@ fn four_starts_within_an_hour_are_too_many() {
 #[test]
 fn a_loop_of_starts_keeps_the_list_small_and_a_restart_reads_it() {
     let mut runs = Runs::default();
-    for start in 0..MAX_STARTS as i64 + 5 {
+    for start in 0..245 {
         runs.starts(NOW + start * 1_000);
     }
-    assert_eq!((runs.starts_ms.len(), runs.starts_ms[0]), (MAX_STARTS, NOW + 5_000));
+    assert_eq!((runs.starts_ms.len(), runs.starts_ms[0]), (240, NOW + 5_000));
     let saved = serde_json::to_string(&runs).unwrap();
     assert_eq!(serde_json::from_str::<Runs>(&saved).unwrap(), runs);
 }

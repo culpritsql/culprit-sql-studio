@@ -292,3 +292,8 @@ pub async fn collect_prepared<D: CaptureReadDomain>(
         }
     }
 }
+
+#[cfg(test)]
+pub(crate) mod scripted;
+#[cfg(test)]
+mod tests;

@@ -26,7 +26,7 @@ use tokio_util::sync::CancellationToken;
 const TURN_DELAY: Duration = Duration::from_millis(250);
 /// Whoever found nothing to do looks again after this time, whether somebody has written or not. The end of a source's
 /// read, for example, isn't written anywhere.
-pub(super) const LOOK_AGAIN: Duration = Duration::from_secs(5);
+const LOOK_AGAIN: Duration = Duration::from_secs(5);
 type Clock<'a> = dyn Fn() -> i64 + Sync + 'a;
 type ReportDelivery<'a> = dyn Fn(Option<&DeliveryEntry>, Result<DeliveryEntry>) -> Result<()> + Sync + 'a;
 

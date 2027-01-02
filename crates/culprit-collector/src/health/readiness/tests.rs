@@ -121,6 +121,20 @@ fn a_list_that_is_too_long_for_one_read_is_named_until_a_read_has_all_of_it() {
     is(&health, true, &[], "it has all of its rows again");
 }
 
+#[test]
+fn twenty_lists_that_are_too_long_are_named_and_the_metrics_have_the_others() {
+    use culprit_model::coverage::{ListedTables, SourcePart};
+    let health = two_pools();
+    let first = SourcePart::Tables(ListedTables::First { read: 500, of: 900, stopped: CollectionStop::TimedOut });
+    let cut = |list| StateSourceCoverage::observed(format!("list-{list}"), 900, true).with_part(Some(first.clone()));
+    let cut_lists = (0..23).map(cut).collect();
+    let (target, connection) = ("catalog".into(), "catalog".into());
+    health
+        .collection(&FleetCollectionEvent { target, connection, cut_lists, ..event(CollectionStatus::Complete) })
+        .unwrap();
+    is(&health, true, &["list-too-long"; 20], "nobody reads more lines than these");
+}
+
 /// Its interval says six hours, but a long list is read once a day.
 #[test]
 fn a_long_list_that_waits_for_its_next_day_is_neither_late_nor_overdue() {

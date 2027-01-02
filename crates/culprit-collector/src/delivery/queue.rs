@@ -3,7 +3,6 @@
 use super::driver::DeliveryPolicy;
 use super::journal::{DeliveryJournal, DueRange};
 use super::operation::{MAX_BACKOFF_MS, asked_to_wait, retry_delay_ms};
-use super::worker::LOOK_AGAIN;
 use culprit_evidence::delivery::contract::MAX_MANIFEST_BYTES;
 use culprit_model::Result;
 use culprit_protocol::{DeliveryEntry, DeliveryPhase};
@@ -41,7 +40,6 @@ pub(super) struct Queue {
 struct NothingDue {
     written: u64,
     next: Option<i64>,
-    seen: Instant,
 }
 #[derive(Default)]
 struct Held {
@@ -114,20 +112,17 @@ impl Queue {
         taken.extend(self.passed.iter().map(|(range, _)| range.entry.range_id.clone()));
         self.unsaved.retain(|_, until| *until > now);
         taken.extend(self.unsaved.keys().cloned());
-        let (written, seen) = (journal.written(), Instant::now());
-        let still_nothing = |nothing: &mut NothingDue| {
-            nothing.written == written
-                && nothing.next.is_none_or(|next| now < next)
-                && nothing.seen.elapsed() < LOOK_AGAIN
-        };
-        if self.nothing.as_mut().is_some_and(still_nothing) {
+        // Only this process writes here, and each of its writes counts. So nothing else can become due in between.
+        let written = journal.written();
+        let still_nothing =
+            |nothing: &NothingDue| nothing.written == written && nothing.next.is_none_or(|next| now < next);
+        if self.nothing.as_ref().is_some_and(still_nothing) {
             return Ok(());
         }
-        let has_all = taken.is_empty();
         self.due = journal.due(now, WORK_PAGE, taken).await?.into();
         self.nothing = None;
-        if has_all && self.due.is_empty() {
-            self.nothing = Some(NothingDue { written, next: journal.next_due().await?, seen });
+        if self.due.is_empty() {
+            self.nothing = Some(NothingDue { written, next: journal.next_due().await? });
         }
         Ok(())
     }

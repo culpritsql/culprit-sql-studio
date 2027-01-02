@@ -183,4 +183,33 @@ mod tests {
         assert_eq!(stopped.phase, DeliveryPhase::Quarantined);
         assert_eq!(stopped.attempt, 0, "pre-submission failures also exhaust the budget");
     }
+
+    /// Otherwise a range that always fails later would begin to count anew with each of its early steps, and nobody would
+    /// ever hear of it.
+    #[tokio::test]
+    async fn a_range_that_failed_works_again_only_once_somebody_has_taken_it() {
+        let root = tempfile::tempdir().unwrap();
+        let catalog = PhysicalCatalog::<JsonProjection>::new().unwrap();
+        let manifest = FixtureRecovery::new("file:warehouse", &catalog).unwrap().manifest;
+        let (contract, observation) = (manifest.contract.clone(), manifest.capture.observation_id.clone());
+        let prepared = PreparedRange { manifest: Arc::new(manifest), directory: root.path().into() };
+        let id = &prepared.manifest().range_id;
+        let journal = DeliveryJournal::create(&root.path().join("delivery"), contract).unwrap();
+        journal.register(&prepared).await.unwrap();
+        for (phase, stage, piece, works_again) in [
+            (DeliveryPhase::Captured, Stage::Archive, &observation, false),
+            (DeliveryPhase::DispatchPending, Stage::Delivery, id, false),
+            (DeliveryPhase::AwaitingData, Stage::Delivery, id, true),
+        ] {
+            let mut entry = journal.load::<FixtureDomain>(id).await.unwrap();
+            entry.state.phase = phase;
+            journal.save(&mut entry).await.unwrap();
+            let unplanned = Ok(Err(crate::delivery::scripted::unplanned()));
+            finish(&journal, id, entry, unplanned, 0, DeliveryPolicy::default()).await.unwrap_err();
+            assert!(journal.waits(stage, piece, 1), "{phase:?}");
+            let entry = journal.load::<FixtureDomain>(id).await.unwrap();
+            finish(&journal, id, entry, Ok(Ok(())), 1, DeliveryPolicy::default()).await.unwrap();
+            assert_eq!(journal.waits(stage, piece, 1), !works_again, "{phase:?}");
+        }
+    }
 }

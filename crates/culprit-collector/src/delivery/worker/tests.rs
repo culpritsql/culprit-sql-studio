@@ -200,6 +200,24 @@ async fn a_lost_owner_ends_the_worker_when_the_open_calls_have_ended() {
     assert_eq!(slow.await.unwrap().phase, DeliveryPhase::AwaitingData, "its transfer had ended and was saved");
 }
 
+/// Both collectors would read the same databases, and only one of them could still save what it read.
+#[tokio::test(start_paused = true)]
+async fn a_commit_that_the_archive_refuses_to_an_earlier_owner_ends_the_worker() {
+    for (problem, ending) in [(DeliveryProblem::Fenced, Some(Ending::OwnerLost)), (DeliveryProblem::Transport, None)] {
+        let root = tempfile::tempdir().unwrap();
+        let store = ScriptedStore::new();
+        *store.next_commit_fails.lock().unwrap() = Some(problem);
+        let outbox = ScriptedOutbox::new(&store);
+        let warehouse = ScriptedWarehouse::arriving_after(0);
+        let mut machine = Machine::new(root.path());
+        let mut worker = machine.worker(&outbox, &store, &warehouse);
+        outbox.finish(captures(1..=1));
+        let (result, _) = run(&mut worker, sleep(secs(60))).await;
+        assert_eq!(result.err().and_then(|ended| ended.ending()), ending, "{problem:?}");
+        assert_eq!(outbox.is_empty(), ending.is_none(), "{problem:?}");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_range_that_always_fails_uses_up_its_own_attempts_and_no_others() {
     let root = tempfile::tempdir().unwrap();
@@ -562,7 +580,7 @@ async fn a_damaged_archive_row_is_registered_again_and_keeps_its_commit() {
             let mut machine = Machine::new(root.path());
             outbox.finish(ranges.clone());
             outbox.loses_next_mark.store(committed, Ordering::SeqCst);
-            store.refuses_next_commit.store(!committed, Ordering::SeqCst);
+            *store.next_commit_fails.lock().unwrap() = (!committed).then_some(DeliveryProblem::Transport);
             let mut worker = machine.worker(&outbox, &store, &warehouse);
             assert!(worker.archive_turn(0, &CancellationToken::new()).await.is_err());
             assert_eq!(store.commits(), u64::from(committed), "those behind the first capture wait for it");
