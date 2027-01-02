@@ -1,5 +1,6 @@
 use super::*;
-use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+use culprit_protocol::lost_read::{RecordedSession, StatementKind};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::SeqCst};
 use tokio::time::advance;
 
 const S: fn(u64) -> Duration = Duration::from_secs;
@@ -76,4 +77,44 @@ async fn a_window_that_somebody_else_granted_is_never_made_longer() {
     for window in [admission.admit(&budget).await, admission.renew(&budget), admission.window()] {
         assert_eq!(reason(window.unwrap().check_start()), CollectionStop::AdmissionExpired);
     }
+}
+
+/// It has waited so many seconds for its disk.
+#[derive(Default)]
+struct SlowRecord(AtomicU64);
+#[async_trait::async_trait]
+impl SessionJournal for SlowRecord {
+    async fn opening(&self) -> Result<()> {
+        unreachable!()
+    }
+    async fn opened(&self, _: Option<RecordedSession>) -> Result<()> {
+        unreachable!()
+    }
+    async fn sending(&self, _: &RecordedSession, _: StatementKind) -> Result<()> {
+        unreachable!()
+    }
+    async fn nothing_sent(&self) {
+        unreachable!()
+    }
+    fn names(&self, _: &RecordedSession) -> bool {
+        unreachable!()
+    }
+    fn waited(&self) -> Duration {
+        S(self.0.load(SeqCst))
+    }
+}
+
+/// A read that ends too early shows nothing of a busy server, and one that ends too late goes on burdening it.
+#[tokio::test(start_paused = true)]
+async fn a_read_has_its_whole_time_and_the_waits_for_its_record_on_top() {
+    let (started, record) = (Instant::now(), SlowRecord::default());
+    time_is_over(started + S(10), None).await;
+    assert_eq!(started.elapsed(), S(10));
+    record.0.store(3, SeqCst);
+    let slow_disk = async {
+        tokio::time::sleep(S(5)).await;
+        record.0.store(7, SeqCst);
+    };
+    tokio::join!(time_is_over(started + S(20), Some(&record)), slow_disk);
+    assert_eq!(started.elapsed(), S(24), "what it waited before counts for an earlier read");
 }

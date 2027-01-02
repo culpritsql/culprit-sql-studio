@@ -91,3 +91,16 @@ pub fn sealed_manifest_value<Manifest: Serialize>(value: &ManifestRead<Manifest>
 pub fn is_capture_binding_mismatch(error: &Error) -> bool {
     error.detail == Some(ErrorDetail::Outbox(OutboxProblem::OtherBinding))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One of an earlier configuration is passed over. One that is damaged is reported.
+    #[test]
+    fn a_capture_of_another_configuration_is_told_apart_from_a_damaged_one() {
+        for (problem, is_other) in [(OutboxProblem::OtherBinding, true), (OutboxProblem::Integrity, false)] {
+            assert_eq!(is_capture_binding_mismatch(&problem.error()), is_other, "{problem:?}");
+        }
+    }
+}
