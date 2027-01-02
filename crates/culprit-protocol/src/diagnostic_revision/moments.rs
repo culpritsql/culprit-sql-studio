@@ -2,7 +2,7 @@
 //! happened, and this decides whether a read shows one that is already known, or that it happened again.
 use super::{AfterRestart, EpisodeHistory, HOURS_TO_COME_BACK, Often, OldMoment, RevisionSignal};
 use crate::{
-    DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
+    DiagnosticCaptureRef, DiagnosticEvidenceRef,
     diagnostic_scope::{DiagnosticScope, DiagnosticSource},
     invalid_page,
 };
@@ -333,8 +333,7 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
     where
         Source: DiagnosticSource,
     {
-        self.lifecycle == DiagnosticLifecycle::Happened
-            && self.scope.same_scope(scope)
+        self.scope.same_scope(scope)
             && at.datetime() - self.last_seen_at.datetime() <= TimeDelta::hours(HOURS_TO_COME_BACK)
     }
 
@@ -346,8 +345,8 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
         at: &UtcInstant,
         reference: &DiagnosticEvidenceRef,
     ) -> culprit_model::Result<()> {
-        let can = self.lifecycle == DiagnosticLifecycle::Happened && self.latest != *reference;
-        let (Some(known), Some(last)) = (self.moments.as_mut().filter(|_| can), later.last()) else {
+        let is_new = self.latest != *reference;
+        let (Some(known), Some(last)) = (self.moments.as_mut().filter(|_| is_new), later.last()) else {
             return Err(culprit_model::locate_error!(invalid_page()));
         };
         known.times = known.times.saturating_add(u32::try_from(later.len()).unwrap_or(u32::MAX));

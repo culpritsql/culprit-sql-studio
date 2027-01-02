@@ -1,7 +1,7 @@
 //! Incidents that come and go. `culprit-checks` decides what is still the same one.
 use super::{EpisodeHistory, HOURS_TO_NAME_THE_EARLIER};
 use crate::{
-    DiagnosticLifecycle, DiagnosticRecoveryProof,
+    DiagnosticRecoveryProof,
     blocking::{LongRuns, WaitRecurrence},
 };
 use culprit_model::{UtcInstant, valid_digest, workload::family::StatementId};
@@ -143,12 +143,10 @@ impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stag
         returned.pauses.last().map(|pause| &pause.until)
     }
 
-    /// The quiet hours that ended it. Only an incident with this proof can come back.
+    /// The quiet hours that ended it. Only an incident with this proof can come back, and an open one has none.
     pub fn quiet_hours(&self) -> Option<StatementPause> {
         match &self.recovery {
-            Some(DiagnosticRecoveryProof::QuietHours { since, until, .. })
-                if self.lifecycle == DiagnosticLifecycle::Resolved =>
-            {
+            Some(DiagnosticRecoveryProof::QuietHours { since, until, .. }) => {
                 Some(StatementPause { from: since.clone(), until: until.clone() })
             }
             _ => None,

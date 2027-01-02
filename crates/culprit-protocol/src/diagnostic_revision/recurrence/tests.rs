@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceOrigin,
-    NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition, TelemetryStream, batch_id,
+    CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle,
+    EvidenceOrigin, NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition, TelemetryStream, batch_id,
     blocking::{CaseLink, KnownBy},
     diagnostic_revision::{
         EarlierIncident, EpisodeRevision, NotFollowed, ReadLacks, Told, TransitionViolation, UnseenEnd,
