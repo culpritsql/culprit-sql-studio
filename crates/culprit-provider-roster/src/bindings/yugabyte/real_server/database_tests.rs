@@ -14,6 +14,8 @@ use culprit_pgwire_host::{BorrowedRead, COLLECTOR, QueryRead as _};
 use culprit_pgwire_host::{INTERACTIVE, query_one};
 use culprit_portable_roster::engine_ids;
 
+mod unseen_sessions;
+
 #[async_trait::async_trait]
 pub(super) trait AcquireSnapshot {
     async fn acquire_snapshot(

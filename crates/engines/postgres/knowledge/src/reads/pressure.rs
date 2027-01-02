@@ -294,7 +294,7 @@ mod tests {
         let active = row(&[("type", "Lock"), ("event", "tuple"), ("hidden", "f"), ("n", "1")]);
         let hidden = |n: &str| row(&[("hidden", "t"), ("n", n)]);
         let idle = t!("provider.postgres.sample.idle");
-        let missing = "Culprit's login \"reader\" can't see what 3 sessions of other logins do";
+        let missing = "Culprit's login reader can't see what 3 sessions of other logins do";
         for (samples, busy, said) in [
             ([vec![hidden("3")], vec![hidden("2")]], None, Some(missing)),
             ([vec![active.clone(), hidden("3")], vec![]], None, Some(missing)),
