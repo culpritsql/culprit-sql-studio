@@ -270,6 +270,28 @@ async fn ambiguous_backend_matches_never_signal() {
     assert!(reader.bound_params.is_empty());
 }
 
+/// A signal on a wrong answer ends the work of somebody else.
+#[tokio::test]
+async fn only_one_valid_row_about_the_session_sends_a_signal() {
+    let target = original().await;
+    let good = || activity(BACKEND, REQUEST, "app");
+    let invalid = || activity("no time", REQUEST, "app");
+    for (case, rows) in [
+        ("two rows", vec![good(), good()]),
+        ("no row", vec![]),
+        ("a row that isn't valid", vec![invalid()]),
+        ("a valid row and one that isn't", vec![good(), invalid()]),
+    ] {
+        for action in [SessionAction::Cancel, SessionAction::Terminate] {
+            let mut reader = attempt(good(), "127.0.0.1", true);
+            reader.replies[2] = Ok(rows.clone());
+            assert!(act(&mut reader, &target, action).await.is_err(), "{case}");
+            assert!(!reader.calls.iter().any(|sql| sql.contains("_backend(a.pid)")), "{case} sends a signal");
+            assert!(reader.bound_params.is_empty(), "{case}");
+        }
+    }
+}
+
 #[test]
 fn production_refuses_to_open_an_action_reader() {
     assert!(actions::action_budget(Environment::Production, ACTION_QUERIES).is_err());
