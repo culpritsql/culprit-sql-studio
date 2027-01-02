@@ -830,6 +830,7 @@ test("gapWords and waitWords cover every DerivedUnproven, SourceRefusal, Collect
       asks_again: true,
     },
     "only-on-primary": { kind: "only-on-primary", words: "view.hyperscale_log_components.primary_only" },
+    "unshown-session": { kind: "unshown-session", words: "provider.mysql.sessions.unshown", session: "75" },
   } satisfies Record<SourceRefusal["kind"], SourceRefusal>;
 
   for (const [kind, refusal] of Object.entries(refusals)) {
@@ -844,6 +845,9 @@ test("gapWords and waitWords cover every DerivedUnproven, SourceRefusal, Collect
   expect(said(ended)).toContain("Culprit doesn't ask this question again in this incident.");
   expect(said({ ...unproven, right: null })).toContain("it doesn't say when it was started");
   expect(said({ ...ended, right: null })).toContain("it doesn't say when it was started");
+  const unshown = refusals["unshown-session"];
+  expect(said(unshown)).toContain("because session 75 was running");
+  expect(said({ ...unshown, session: null })).toContain("because somebody was running");
   const elsewhere: SourceRefusal = { kind: "not-offered", elsewhere: "provider.mssql.not_offered.waits" };
   expect(gapWords({ reason: { kind: "refused", refusal: elsewhere }, when: [] }, singleRole)).toContain(
     "Add the whole server as a target of the collector",

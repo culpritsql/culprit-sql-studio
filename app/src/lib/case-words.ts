@@ -555,6 +555,10 @@ function refusalWords(refusal: Extract<DerivedUnproven, { kind: "refused" }>["re
     }
     case "only-on-primary":
       return t(refusal.words);
+    case "unshown-session": {
+      const { words, session } = refusal;
+      return t(words, session === null ? { is_known: "no", session: "" } : { is_known: "yes", session: name(session) });
+    }
   }
 }
 

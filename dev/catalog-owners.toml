@@ -845,6 +845,8 @@ keys = [
   "provider.mysql.replica.needs_privilege",
   "provider.mysql.scheduled_events.coverage",
   "provider.mysql.session.own",
+  "provider.mysql.sessions.unshown",
+  "provider.mysql.sessions.unshown_without_instruments",
   "provider.mysql.signal.buffer_pool_hit",
   "provider.mysql.signal.buffer_pool_hit.healthy",
   "provider.mysql.signal.buffer_pool_reads",

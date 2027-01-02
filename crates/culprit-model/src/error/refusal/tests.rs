@@ -122,6 +122,27 @@ fn a_text_that_no_engine_wrote_for_a_setting_is_not_shown() {
     );
 }
 
+/// The list comes back by itself, so the collector goes on asking for it.
+#[test]
+fn a_server_that_cannot_show_a_session_names_it_if_somebody_knows_which_one() {
+    let words = crate::catalog_key!("collection.read_refused.unshown_session");
+    for session in [Some("75".to_owned()), None] {
+        let refusal = SourceRefusal::unshown_session(words, session.clone());
+        assert!(refusal.is_worded() && refusal.says_what_is_unknown());
+        assert_eq!(refusal.labels(), ("unshown-session", session.unwrap_or_default()));
+        let error = refusal.clone().into_error();
+        assert_eq!((error.code, error.diagnostic().unwrap().is_not_offered()), (ErrorCode::Unsupported, false));
+        assert!(refusal.message().render().starts_with("The server refused one of its lists"));
+        assert_eq!(serde_json::from_value::<SourceRefusal>(serde_json::to_value(&refusal).unwrap()).unwrap(), refusal);
+    }
+    let saved =
+        serde_json::json!({"kind": "unshown-session", "words": "collection.nobody_wrote_this", "session": null});
+    let refusal: SourceRefusal = serde_json::from_value(saved).unwrap();
+    assert!(!refusal.is_worded());
+    assert!(refusal.message().render().starts_with("The server refused one of its lists"));
+    assert!(!SourceRefusal::switched_off("lock_history").says_what_is_unknown());
+}
+
 /// The collector stops asking for what a server doesn't have. Any other refusal can end while the server runs.
 #[test]
 fn only_what_a_server_does_not_have_counts_as_not_offered() {

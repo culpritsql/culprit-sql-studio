@@ -1640,9 +1640,11 @@ impl UnreadAnswer {
         )
     }
 
-    /// `unknown` says what nobody knows without the answer.
+    /// `unknown` says what nobody knows without the answer, unless its reason does.
     fn message(&self, unknown: crate::i18n::Message) -> crate::i18n::Message {
-        crate::i18n::Message::paragraph([unknown].into_iter().chain(self.reasons()).collect())
+        let says_it = matches!(self, Self::Refused(refusal) if refusal.says_what_is_unknown());
+        let unknown = Some(unknown).filter(|_| !says_it);
+        crate::i18n::Message::paragraph(unknown.into_iter().chain(self.reasons()).collect())
     }
 
     fn reasons(&self) -> impl Iterator<Item = crate::i18n::Message> {
@@ -3350,6 +3352,14 @@ mod tests {
         assert!(said.contains("the right SEE TRANSACTIONS"), "{said}");
         let nobody = StateSourceCoverage::collected("sessions".into(), 0);
         assert!(!nobody.with_unread_transactions(Some(refused)).is_valid(), "nobody was there to have one");
+
+        let words = crate::catalog_key!("collection.read_refused.unshown_session");
+        let unshown = SourceRefusal::unshown_session(words, Some("75".into()));
+        let poll = StateSourceCoverage::collected("sessions".into(), 3);
+        let unread = poll.with_unread_transactions(Some(UnreadAnswer::because_of(&unshown.clone().into_error())));
+        assert!(unread.is_valid() && unread.fully_observed());
+        let said = unread.unread_transactions_message().unwrap().render();
+        assert_eq!(said, unshown.message().render(), "its own sentence says what nobody knows");
     }
 
     #[test]

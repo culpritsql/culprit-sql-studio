@@ -131,6 +131,14 @@ pub enum SourceRefusal {
         #[ts(as = "String")]
         words: StoredCatalogKey,
     },
+    /// The server refuses a whole list, because it can't show what one of its sessions does right now. That ends by itself.
+    UnshownSession {
+        /// The key of the text, which belongs to the engine that has the list. It also says what stays unknown.
+        #[ts(as = "String")]
+        words: StoredCatalogKey,
+        /// Which session it is, as the server calls it. `None` if nobody knows.
+        session: Option<String>,
+    },
 }
 
 /// What stays unknown while a setting is off, and how an administrator switches it on. Culprit never does that by itself.
@@ -170,6 +178,11 @@ impl SwitchOn {
 /// `None` if this build doesn't have the engine's text, or if a saved one asks for something else.
 fn engine_sentence(words: &StoredCatalogKey, said: &[(&str, MessageValue)]) -> Option<Message> {
     Some(Message::catalog(borrow_catalog_key(words), said)).filter(Message::is_our_sentence)
+}
+
+fn unshown_sentence(words: &StoredCatalogKey, session: Option<&str>) -> Option<Message> {
+    let is_known = if session.is_some() { "yes" } else { "no" };
+    engine_sentence(words, &[("is_known", is_known.into()), ("session", session.unwrap_or_default().into())])
 }
 
 impl SourceRefusal {
@@ -243,6 +256,7 @@ impl SourceRefusal {
             Self::HiddenServer { answer } => ("hidden-server", answer.missing.clone()),
             Self::UnprovenRun { right, .. } => ("unproven-run", right.clone().unwrap_or_default()),
             Self::OnlyOnPrimary { .. } => ("only-on-primary", String::new()),
+            Self::UnshownSession { session, .. } => ("unshown-session", session.clone().unwrap_or_default()),
         }
     }
 
@@ -256,6 +270,15 @@ impl SourceRefusal {
 
     pub fn only_on_primary(words: CatalogKey<'static>) -> Self {
         Self::OnlyOnPrimary { words: store_catalog_key(words) }
+    }
+
+    pub fn unshown_session(words: CatalogKey<'static>, session: Option<String>) -> Self {
+        Self::UnshownSession { words: store_catalog_key(words), session }
+    }
+
+    /// Whether [`Self::message`] says everything that stays unknown, so that nobody has to say it before.
+    pub(crate) fn says_what_is_unknown(&self) -> bool {
+        matches!(self, Self::UnshownSession { .. })
     }
 
     pub fn switched_off(setting: &str) -> Self {
@@ -276,6 +299,7 @@ impl SourceRefusal {
             Self::NotOffered { elsewhere: Some(words) } | Self::OnlyOnPrimary { words } => {
                 engine_sentence(words, &[]).is_some()
             }
+            Self::UnshownSession { words, session } => unshown_sentence(words, session.as_deref()).is_some(),
             Self::UnapprovedRelease { .. }
             | Self::MissingRight { .. }
             | Self::NotOffered { .. }
@@ -324,6 +348,8 @@ impl SourceRefusal {
             },
             Self::OnlyOnPrimary { words } => engine_sentence(words, &[])
                 .unwrap_or_else(|| crate::message!("collection.read_refused.only_on_primary")),
+            Self::UnshownSession { words, session } => unshown_sentence(words, session.as_deref())
+                .unwrap_or_else(|| crate::message!("collection.read_refused.unshown_session")),
         }
     }
 
@@ -338,6 +364,7 @@ impl SourceRefusal {
             | Self::NotOffered { .. }
             | Self::OnlyOnPrimary { .. }
             | Self::HiddenServer { .. }
+            | Self::UnshownSession { .. }
             | Self::UnprovenRun { .. } => Error::new(ErrorCode::Unsupported, self.message()),
         };
         error.with_refusal(self)
