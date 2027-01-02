@@ -210,7 +210,8 @@ impl Source {
 
     /// Why this one source has no rows. Any other error ends the whole read.
     fn unread(&self, error: Error, limit: Duration) -> Result<SourceFailure> {
-        if self.left_out || self.recipe.accepts_partial(error.code) {
+        let is_unshown = server_lists::cannot_show_a_statement(&error);
+        if self.left_out || is_unshown || self.recipe.accepts_partial(error.code) {
             Ok(SourceFailure::of(&error, self.recipe.rights()))
         } else if self.recipe.can_be_too_slow() && !self.has_rows() && ended_at_time_limit(&error) {
             Ok(SourceFailure::not_in_time(limit))
@@ -891,6 +892,34 @@ mod tests {
         assert!(streams.active().unwrap().operational(text, &meta, &budget()).unwrap().is_empty());
         assert!(streams.finish(Ok(()), TOOK, &budget()).unwrap());
         assert!(matches!(&streams.scopes[..], [scope] if scope.is_whole()));
+    }
+
+    /// MySQL 9.7 refuses its lists while somebody runs a statement with an image in it. The Performance Schema has the
+    /// transactions too, but not how many rows they have locked.
+    #[test]
+    fn a_source_whose_list_is_refused_comes_from_the_other_lists_and_says_that_it_lacks_something() {
+        let marked = || {
+            let code = Some(culprit_model::error::DatabaseCode::Number(3854));
+            Error::database(ErrorCode::QueryFailed, culprit_model::error::DatabaseFailure::Other, code)
+                .with_message("Cannot convert string 'MARKED' from utf8mb4 to utf8mb3")
+        };
+        for kind in [Operational::ReadViews, Operational::Transactions] {
+            let (mut streams, _) = asked(Flavor::Mysql, "9.7.4", kind, true);
+            assert!(!streams.finish(Err(marked()), TOOK, &budget()).unwrap(), "{kind:?} is asked again");
+            let source = streams.begin(&budget()).unwrap().expect("it is asked again");
+            assert_eq!(source.way, Way::OtherLists);
+            assert!(streams.finish(Ok(()), TOOK, &budget()).unwrap());
+            assert_eq!(part(&streams), Some(&SourcePart::Because(WhyPartial::LeftOut)));
+
+            // Without the Performance Schema it costs only this one source, and nobody reads what the server couldn't show.
+            let (mut streams, _) = asked(Flavor::Mysql, "9.7.4", kind, true);
+            assert!(!streams.finish(Err(marked()), TOOK, &budget()).unwrap());
+            assert!(streams.begin(&budget()).unwrap().is_some());
+            assert!(streams.finish(Err(marked()), TOOK, &budget()).unwrap(), "there is no third way");
+            let [SnapshotScope::Unavailable { failure, .. }] = &streams.scopes[..] else { panic!("nobody has it") };
+            assert_eq!(failure, &SourceFailure::of(&server_lists::refusal(), rights::PROCESS));
+            assert!(!format!("{failure:?}").contains("MARKED"));
+        }
     }
 
     /// Only a login that may read `performance_schema` learns who holds a table. Any other one still gets its list.

@@ -584,6 +584,44 @@ mod tests {
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
     }
 
+    /// MySQL 9.7 refuses its lists while somebody runs a statement that it can't show. The pairs need them, and the queues do
+    /// without.
+    #[test]
+    fn without_the_servers_lists_also_a_short_queue_is_behind_whoever_has_the_row() {
+        use crate::reads::{
+            native::activity::test_support::{has_rows_in_the_text, status, waits_in_the_text},
+            testing::{Read, complete},
+        };
+        let look = |answers: Vec<Result<Vec<Rec>>>| {
+            let nothing_about_tables = [Ok(vec![]), Ok(vec![])];
+            let replies = [is("9.7.4")].into_iter().chain(answers).chain(nothing_about_tables);
+            let mut reader = Read::with(replies.collect());
+            reader.refuses_lists = true;
+            let seen = complete(blocking_evidence(&mut reader));
+            assert!(reader.replies.is_empty(), "nobody asked for everything");
+            let pairs = locks::RowLockList::PerformanceSchema.sql(Flavor::Mysql);
+            assert!(reader.queries.iter().all(|(sql, ..)| *sql != pairs), "they would need the server's own list");
+            seen
+        };
+        let blocked = |by: &[(&str, &str)]| -> HashMap<String, String> {
+            by.iter().map(|(session, by)| ((*session).to_owned(), (*by).to_owned())).collect()
+        };
+        let seen = look(vec![waiting(10..12), Ok(vec![behind(410), behind(411)])]);
+        assert_eq!(seen.blockers, blocked(&[("10", "7"), ("11", "7")]));
+        assert!(seen.notes.is_empty() && seen.unread.is_none(), "{:?}", seen.notes);
+
+        // Nobody is listed. Perhaps so many wait that the server was told to do without this list as well, and the text knows.
+        let text = |blocks: &[String]| Ok(status("MySQL", blocks));
+        let seen = look(vec![waiting(0..0), text(&[has_rows_in_the_text(7), waits_in_the_text(8, 2)])]);
+        assert_eq!(seen.blockers, blocked(&[("8", "7")]));
+        assert_eq!(seen.row_waiters.values().collect::<Vec<_>>(), [&Some(7_000)]);
+        let seen = look(vec![waiting(0..0), text(&[has_rows_in_the_text(7)])]);
+        assert!(seen.row_waiters.is_empty() && seen.notes.is_empty() && seen.unread.is_none(), "nobody waits");
+        let seen = look(vec![waiting(0..0), Ok(vec![])]);
+        let [note] = seen.notes.as_slice() else { panic!("{:?}", seen.notes) };
+        assert!(note.as_str().contains("MySQL refused its own lists") && seen.unread.is_some(), "{note:?}");
+    }
+
     /// MariaDB and MySQL 5.7 do without their lists then. The text also has statements and rows of the application.
     #[test]
     fn a_long_queue_without_a_list_is_read_from_the_status_text_and_nothing_else_of_it_stays() {
