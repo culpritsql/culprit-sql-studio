@@ -442,3 +442,100 @@ fn a_question_disappears_only_if_it_came_too_late_and_the_next_request_takes_its
     assert!(!becomes(&first(true), pending(Question::Live)), "another question takes no place");
     assert!(!becomes(&first(true), stages(vec![])), "nobody asks about the next request");
 }
+
+/// Two incidents can be about the same request, and the server is asked once for both.
+#[test]
+fn a_question_takes_over_the_answer_that_another_incident_got() {
+    let live = || Asked::new(Question::Live);
+    let one = |focus: Asked, state: State| stages(vec![(focus, state)]);
+    let asked = one(live(), answered(false));
+    let open = one(live(), State::Pending);
+    let taken = open.answered_by(&asked, Active).unwrap();
+    assert_eq!(taken.get_focus(&live()).unwrap().asked_as.as_deref(), Some(&live()));
+    assert!(open.accepts_transition(&taken, Active));
+    let collecting = one(live(), State::Collecting);
+    assert!(collecting.answered_by(&asked, Active).is_none(), "its own read is on the way");
+    assert!(!collecting.accepts_transition(&taken, Active));
+    assert!(open.answered_by(&asked, Resolved).is_none(), "nobody can ask about the end of it any more");
+    assert!(!open.accepts_transition(&taken, Resolved));
+    assert!(open.answered_by(&taken, Active).is_none(), "only who asked hands an answer on");
+    assert!(one(Asked::new(Question::Recorded), State::Pending).answered_by(&asked, Active).is_none());
+
+    let valid = |change: fn(&mut SourceReadStage<Asked, Answer>)| {
+        let mut stage = taken.get_focus(&live()).unwrap().clone();
+        change(&mut stage);
+        stage.is_valid()
+    };
+    assert!(valid(|_| {}));
+    assert!(!valid(|stage| stage.state = State::Pending), "it says who asked, and there is no answer");
+    assert!(!valid(|stage| stage.focus.1.source_scope_id.clear()));
+    assert!(!valid(|stage| stage.asked_as = Some(Box::new(Asked::new(Question::Recorded)))));
+    assert!(!valid(|stage| {
+        let SourceReadStageState::Answered { answer } = &mut stage.state else { unreachable!() };
+        answer.fits = false;
+    }));
+}
+
+/// A question that nobody had asked yet begins open, or with the answer that another incident got.
+#[test]
+fn a_new_question_of_an_incident_has_no_answer_of_its_own() {
+    let live = || Asked::new(Question::Live);
+    let none = SourceReadStages::<Asked, Answer>::new();
+    let open = stages(vec![(live(), State::Pending)]);
+    let taken = open.answered_by(&stages(vec![(live(), answered(false))]), Active).unwrap();
+    assert!(none.accepts_transition(&open, Active) && none.accepts_transition(&taken, Active));
+    assert!(!none.accepts_transition(&open, Resolved), "only a live one can be asked about this");
+    for state in [State::Collecting, answered(false)] {
+        assert!(!none.accepts_transition(&stages(vec![(live(), state.clone())]), Active), "{state:?}");
+    }
+    let mut broken = live();
+    broken.1.source_scope_id.clear();
+    assert!(none.needs_admission(&live(), Active) && !none.needs_admission(&broken, Active));
+}
+
+/// The journal repeats an outcome after a restart. If it said something else than the question, one of the two would be lost.
+#[test]
+fn a_question_records_exactly_the_outcome_that_it_had() {
+    use crate::diagnostic_revision::DiagnosticInvestigationOutcome as Outcome;
+    let captured = |observation| Outcome::Captured { capture: evidence(observation).capture_ref(), found: None };
+    let states = [
+        State::Pending,
+        State::Collecting,
+        State::Stopped { issue: denied() },
+        State::Refused { issue: denied() },
+        answered(false),
+    ];
+    let records = |outcome: Outcome| {
+        let of =
+            |state: &State| SourceReadStage::new(Asked::new(Question::Live), state.clone()).records_outcome(&outcome);
+        states.iter().map(of).collect::<Vec<_>>()
+    };
+    assert_eq!(records(Outcome::Admitted), [false, true, false, false, false]);
+    assert_eq!(records(Outcome::Stopped { issue: denied() }), [false, false, true, false, false]);
+    assert_eq!(records(Outcome::Refused { issue: denied() }), [false, false, false, true, false]);
+    assert_eq!(records(captured("answer")), [false, false, false, false, true]);
+    for other in [Outcome::Stopped { issue: unread() }, Outcome::Refused { issue: unread() }, captured("another")] {
+        assert_eq!(records(other.clone()), [false; 5], "{other:?}");
+    }
+}
+
+/// A reader is told of a question only when it has something new.
+#[test]
+fn a_question_says_the_same_until_it_has_another_answer() {
+    let stage = |question, state| SourceReadStage::new(Asked::new(question), state);
+    let same = |one: State, next: State| stage(Question::Live, one).says_the_same(&stage(Question::Live, next));
+    assert!(same(State::Pending, State::Collecting) && same(answered(false), answered(false)));
+    assert!(!same(State::Collecting, answered(false)) && !same(answered(false), answered(true)));
+    assert!(!same(State::Pending, State::Refused { issue: denied() }), "why it waits is news");
+    let other = stage(Question::Recorded, State::Pending);
+    assert!(!stage(Question::Live, State::Pending).says_the_same(&other));
+}
+
+/// The collector keeps the originals of an incident for as long as an answer about them can still arrive.
+#[test]
+fn an_incident_awaits_the_answers_that_are_on_the_way() {
+    let waits =
+        |analysis, state| HistoryOf::<Episode> { analysis, ..asking([State::Recovered, state]) }.awaits_answer();
+    assert!(!waits(Status::Pending, State::Pending) && !waits(Status::Analyzed, answered(false)));
+    assert!(waits(Status::Collecting, State::Pending) && waits(Status::Analyzed, State::Collecting));
+}
