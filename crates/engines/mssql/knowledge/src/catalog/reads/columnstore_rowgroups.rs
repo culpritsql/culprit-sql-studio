@@ -59,7 +59,7 @@ pub struct ColumnstoreRowgroups;
 impl DeclaredRecipe for ColumnstoreRowgroups {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.columnstore-rowgroups"),
-        version: 3,
+        version: 4,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         editions: &[],

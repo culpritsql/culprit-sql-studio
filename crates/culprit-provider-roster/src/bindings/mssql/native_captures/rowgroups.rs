@@ -93,3 +93,33 @@ async fn owned_selected_rowgroups_keep_compressed_deleted_empty_and_native_targe
     })
     .await;
 }
+
+/// An index with more row groups than one list has room for. The worst ones are in the last partitions.
+#[tokio::test]
+#[ignore = "requires explicit nonce-owned SQL2022+ fixture; makes and drops a table with 200 partitions"]
+async fn owned_row_groups_that_cost_the_most_stay_in_a_list_that_is_cut() {
+    with_rowgroup_fixture(|fixture| {
+        Box::pin(async move {
+            fixture.spread(200, 185..190, 190..195).await;
+            let target = fixture.whole_target("many-rowgroups").await;
+            let mut captures = OwnedCaptures::new(fixture.provider()).unwrap();
+            let cut = captures.capture(selection(&target), &CancellationToken::new()).await.unwrap();
+            let header = cut.source().unwrap().observation.snapshot().unwrap();
+            assert_eq!((header.records, header.sources[0].state), (128, SourceState::Partial));
+            let partitions = |chosen: fn(&MssqlColumnstoreRowgroup) -> bool| {
+                points(&cut)
+                    .into_iter()
+                    .filter(|point| chosen(point))
+                    .map(|point| point.partition_number)
+                    .collect::<Vec<_>>()
+            };
+            // The partition of row 0 has number 1.
+            assert_eq!(
+                partitions(|point| point.deleted_rows == Some(culprit_model::Counter::new(2))),
+                (186..=190).collect::<Vec<_>>()
+            );
+            assert_eq!(partitions(|point| point.state == 1), (191..=195).collect::<Vec<_>>());
+        })
+    })
+    .await;
+}

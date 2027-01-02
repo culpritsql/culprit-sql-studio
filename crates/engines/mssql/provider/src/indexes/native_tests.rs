@@ -90,7 +90,7 @@ impl Fixture<'_> {
             return;
         }
         if self.owns {
-            self.command(&format!("IF OBJECT_ID(N'dbo.{}',N'U') IS NOT NULL DROP TABLE dbo.[{}]; IF USER_ID(N'{}') IS NOT NULL DROP USER [{}];",self.table,self.table,self.user,self.user)).await;
+            self.command(&format!("IF OBJECT_ID(N'dbo.{}',N'U') IS NOT NULL DROP TABLE dbo.[{}]; IF USER_ID(N'{}') IS NOT NULL DROP USER [{}]; IF EXISTS(SELECT 1 FROM sys.partition_schemes WHERE name=N'{}') DROP PARTITION SCHEME [{}]; IF EXISTS(SELECT 1 FROM sys.partition_functions WHERE name=N'{}') DROP PARTITION FUNCTION [{}];",self.table,self.table,self.user,self.user,self.table,self.table,self.table,self.table)).await;
             self.owns = false;
         }
     }

@@ -3,6 +3,7 @@ use super::*;
 use culprit_mssql_knowledge::columnstore_rowgroups::MssqlColumnstoreTarget;
 use culprit_protocol::CollectionStop;
 use futures_util::future::LocalBoxFuture;
+use std::ops::Range;
 
 pub struct RowgroupFixture<'a>(Fixture<'a>);
 
@@ -21,6 +22,11 @@ impl RowgroupFixture<'_> {
         }
     }
 
+    /// The same index with all of its partitions.
+    pub async fn whole_target(&self, stage: &str) -> MssqlColumnstoreTarget {
+        MssqlColumnstoreTarget { partition_number: None, ..self.target(stage).await }
+    }
+
     pub async fn prove_native_denial(&mut self, target: &MssqlColumnstoreTarget) {
         denied_target(&mut self.0, target).await;
     }
@@ -30,6 +36,28 @@ impl RowgroupFixture<'_> {
             "DELETE FROM dbo.[{}] WHERE id=1; IF @@ROWCOUNT<>1 THROW 51000,'owned rowgroup delete quota incomplete',1;",
             self.0.table,
         )).await;
+    }
+
+    /// One compressed row group in each of `partitions` partitions. Two of the three rows of those in `deleted` go again, and the
+    /// partitions in `open` get rows that aren't compressed yet.
+    pub async fn spread(&mut self, partitions: u32, deleted: Range<u32>, open: Range<u32>) {
+        let table = &self.0.table;
+        let edges = (1..partitions).map(|edge| edge.to_string()).collect::<Vec<_>>().join(",");
+        let spread = format!(
+            "CREATE PARTITION FUNCTION [{table}](int) AS RANGE RIGHT FOR VALUES({edges}); \
+             CREATE PARTITION SCHEME [{table}] AS PARTITION [{table}] ALL TO([PRIMARY]); \
+             TRUNCATE TABLE dbo.[{table}]; DROP INDEX cci_owned ON dbo.[{table}]; \
+             INSERT dbo.[{table}] SELECT p.n,v.n FROM (SELECT TOP({partitions}) ROW_NUMBER() OVER(ORDER BY (SELECT 1))-1 AS n \
+             FROM sys.all_columns) p CROSS JOIN (VALUES(1),(2),(3)) v(n); \
+             CREATE CLUSTERED COLUMNSTORE INDEX cci_owned ON dbo.[{table}] WITH(MAXDOP=1) ON [{table}](id);"
+        );
+        let change = format!(
+            "DELETE dbo.[{table}] WHERE id>={} AND id<{} AND payload<3; \
+             INSERT dbo.[{table}] SELECT DISTINCT id,4 FROM dbo.[{table}] WHERE id>={} AND id<{};",
+            deleted.start, deleted.end, open.start, open.end
+        );
+        self.0.command(&spread).await;
+        self.0.command(&change).await;
     }
 
     pub async fn truncate(&mut self) {

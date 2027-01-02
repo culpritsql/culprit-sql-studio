@@ -22,13 +22,15 @@ fn catalog_query_selects_only_the_exact_target_with_lookahead_and_no_physical_or
     assert!(ROWGROUPS.contains("rg.partition_number=@P4"));
     assert!(TARGET.contains("VIEW DEFINITION"));
     assert!(TARGET.contains("system_type_id=127"));
+    assert!(!TARGET.contains("ORDER BY"));
+    let (_, order) = ROWGROUPS.split_once("ORDER BY ").unwrap();
+    assert!(order.starts_with("CASE WHEN rg.state IN(1,2) THEN rg.total_rows ELSE rg.deleted_rows END DESC,"));
     for sql in [TARGET, ROWGROUPS] {
         for forbidden in [
             "dm_db_column_store",
             "row_group_physical",
             "dictionaries",
             "segments",
-            "ORDER BY",
             "COUNT_BIG",
             "SELECT *",
             "ALTER INDEX",

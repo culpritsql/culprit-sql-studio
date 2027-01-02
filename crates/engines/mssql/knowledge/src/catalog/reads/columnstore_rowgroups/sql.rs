@@ -12,10 +12,13 @@ pub const TARGET: &str = r#"SELECT TOP(2) /* culprit */
  FROM sys.tables t JOIN sys.indexes i ON i.object_id=t.object_id JOIN sys.schemas s ON s.schema_id=t.schema_id
  WHERE t.object_id=@P1 AND i.index_id=@P2 AND t.is_ms_shipped=0 OPTION(MAXDOP 1)"#;
 
+/// A list that is cut begins with the row groups that cost the most: each deleted row and each row that isn't compressed yet is
+/// extra work for a query. SQL Server itself gives them in no promised order.
 pub const ROWGROUPS: &str = r#"DECLARE /* culprit */ @culprit_rowgroups_at datetime2(7)=SYSUTCDATETIME();
  SELECT TOP(@P1) /* culprit */ DB_ID() AS database_id,
  CONVERT(varchar(40),@culprit_rowgroups_at,127)+'Z' AS observed_at,
  rg.object_id,rg.index_id,rg.partition_number,rg.row_group_id,i.type AS index_type,
  rg.delta_store_hobt_id,rg.state,rg.total_rows,rg.deleted_rows,rg.size_in_bytes
  FROM sys.column_store_row_groups rg JOIN sys.indexes i ON i.object_id=rg.object_id AND i.index_id=rg.index_id
- WHERE rg.object_id=@P2 AND rg.index_id=@P3 AND(@P4=0 OR rg.partition_number=@P4) OPTION(MAXDOP 1)"#;
+ WHERE rg.object_id=@P2 AND rg.index_id=@P3 AND(@P4=0 OR rg.partition_number=@P4)
+ ORDER BY CASE WHEN rg.state IN(1,2) THEN rg.total_rows ELSE rg.deleted_rows END DESC,rg.partition_number,rg.row_group_id OPTION(MAXDOP 1)"#;

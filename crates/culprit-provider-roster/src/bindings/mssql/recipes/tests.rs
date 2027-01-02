@@ -65,7 +65,7 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.task-space", 9),
             ("mssql.worker-starvation", 3),
             ("mssql.cleanup", 5),
-            ("mssql.columnstore-rowgroups", 3),
+            ("mssql.columnstore-rowgroups", 4),
             ("mssql.cdc", 3),
             ("mssql.backup-history", 4),
             ("mssql.operational", 16),
@@ -544,7 +544,7 @@ fn backup_history_is_an_explicit_manual_profile_with_no_baseline_or_cost_approva
 #[test]
 fn selected_columnstore_rowgroups_recipe_requires_native_target_and_stays_manual_unqualified() {
     let recipe = declarations().into_iter().find(|recipe| recipe.id == "mssql.columnstore-rowgroups").unwrap();
-    assert_eq!(recipe.version, 3);
+    assert_eq!(recipe.version, 4);
     assert_eq!(
         recipe.selector,
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(
