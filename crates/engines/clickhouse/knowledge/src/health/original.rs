@@ -218,7 +218,7 @@ fn source_of<'a>(late: &ClickHouseReplica, others: &[(usize, &'a ClickHouseObser
 #[derive(Clone, Copy)]
 enum Writing {
     Bytes,
-    /// Each run makes at least one part, however little it writes.
+    /// A run makes at least one part, however little it writes, unless the server collects small inserts.
     Runs,
 }
 
@@ -696,7 +696,8 @@ mod tests {
             said.collect::<Vec<_>>()
         };
         let often = |family: &str, runs: &str| {
-            format!("Runs of statement {family} that wrote to this table: {runs}. Each one made at least one part.")
+            let made = "Each one made at least one part, unless the server collected small inserts first.";
+            format!("Runs of statement {family} that wrote to this table: {runs}. {made}")
         };
         // Most runs of the first one failed, and those made no part.
         assert_eq!(named(|_| ()), [(1, often("8", "4,000")), (3, often("10", "60")), (0, often("7", "50"))]);

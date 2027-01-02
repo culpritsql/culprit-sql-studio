@@ -197,7 +197,7 @@ fn insert_into(partition: &ClickHousePartLimit) -> Insert {
     }
 }
 
-/// Each run writes at least one part, so the ones that ran most often come first.
+/// A run writes at least one part, unless the server collects small inserts. So the ones that ran most often come first.
 fn writers_of(partition: &ClickHousePartLimit, statements: &[LoggedStatement<'_>]) -> Vec<QueryRef> {
     let table = format!("{}.{}", partition.database, partition.table);
     let mut writers: Vec<_> =
