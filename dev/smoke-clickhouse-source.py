@@ -1035,6 +1035,8 @@ def verify(image, provider_test, question_test, cli):
             db.run(f"INSERT INTO orders.events VALUES ({value})", f"--query_id=insert-{value}")
         refused = db.run("INSERT INTO orders.events VALUES (7)", "--query_id=refused", check=False)
         assert "TOO_MANY_PARTS" in refused.stderr, refused.stderr
+        # The server creates the table of a log with its first rows. Until then, every release seems to save no plans.
+        db.write_logs()
         recorded_plans = db.ask("SELECT count() FROM system.columns WHERE database='system' "
                                 "AND table='query_log' AND name='query_plan' AND type='JSON'") == "1"
         record_plan = ["--log_query_plans=1"] if recorded_plans else []
