@@ -51,6 +51,7 @@ pub fn text(id: u64, event: u64, sql: &str) -> Rec {
         ("sql_text", Value::from(sql)),
         ("sql_text_bytes", Value::from(sql.len() as u64)),
         ("is_listed", Value::from(0u64)),
+        ("is_cut", Value::from(0u64)),
     ])
 }
 pub fn row(id: u64, command: &str, current: bool) -> Rec {
@@ -129,6 +130,7 @@ pub fn row_with(id: u64, command: &str, current: bool, changes: &[(&str, Value)]
         ("sql_text", Value::Null),
         ("sql_text_bytes", Value::Null),
         ("is_listed", Value::from(0u64)),
+        ("is_cut", Value::from(0u64)),
     ];
     for (name, value) in changes {
         values.iter_mut().find(|(column, _)| column == name).expect("known native activity field").1 = value.clone();

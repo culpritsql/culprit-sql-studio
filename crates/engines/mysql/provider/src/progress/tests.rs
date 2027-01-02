@@ -57,7 +57,7 @@ async fn a_text_of_the_list_of_sessions_counts_only_if_a_look_before_had_the_sam
     let listed = |sql: Option<&str>| {
         let bytes = sql.map_or(Value::Null, |sql| (sql.len() as u64).into());
         let text = sql.map_or(Value::Null, Value::from);
-        statement(&[("sql_text", text), ("sql_text_bytes", bytes), ("is_listed", 1u64.into())])
+        statement(&[("sql_text", text), ("sql_text_bytes", bytes), ("is_listed", 1u64.into()), ("is_cut", 0u64.into())])
     };
     let (earlier, this) = ("DELETE FROM others", "UPDATE orders SET note='Canary'");
     let focus = original_focus();

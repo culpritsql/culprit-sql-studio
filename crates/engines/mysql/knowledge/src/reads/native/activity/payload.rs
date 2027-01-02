@@ -2,8 +2,8 @@
 use super::*;
 use crate::{prepared_runs::PREPARED_RUN, reads::Flavor};
 use culprit_model::sql::lexer::readings_for_grammar;
-/// MySQL keeps only so many bytes of each text in its list of sessions, and the last letter of a longer one can be missing.
-const MOST_LISTED: usize = 1_024 - 4;
+/// The server ends a statement with dots if it was too long for an event.
+const CUT: &str = "...";
 /// The text of the statement `e` of the session `t`. Bind the greatest length, and add `joins` to the question.
 ///
 /// What a client prepared has no text in `e` before MySQL 9.7 and on MariaDB. While it runs, the list of sessions has it, on
@@ -11,19 +11,20 @@ const MOST_LISTED: usize = 1_024 - 4;
 /// if a look before already had the same event. While a procedure, a function or a trigger runs, the list has the
 /// statement inside, which isn't what the client sent.
 pub fn columns(flavor: Flavor) -> String {
-    let (listed, is_whole) = match flavor {
-        Flavor::Mysql => (
-            "t.PROCESSLIST_INFO",
-            format!(" AND (e.SQL_TEXT IS NOT NULL OR OCTET_LENGTH(t.PROCESSLIST_INFO)<={MOST_LISTED})"),
-        ),
-        Flavor::Mariadb => ("p.INFO", String::new()),
+    // The list has so many bytes of room for a text, and leaves out a last letter of up to four bytes that doesn't fit. A whole
+    // text of that length counts as cut too.
+    let (listed, room) = match flavor {
+        Flavor::Mysql => ("t.PROCESSLIST_INFO", 1_024),
+        Flavor::Mariadb => ("p.INFO", 65_535),
     };
+    let shortest_cut = room - 3;
     let text = format!(
         "COALESCE(e.SQL_TEXT,CASE WHEN e.EVENT_NAME='{PREPARED_RUN}' AND inside.THREAD_ID IS NULL THEN {listed} END)"
     );
     format!(
-        "NULL AS info,CASE WHEN OCTET_LENGTH({text})<=?{is_whole} THEN {text} END AS sql_text,
-        OCTET_LENGTH({text}) AS sql_text_bytes,e.SQL_TEXT IS NULL AS is_listed"
+        "NULL AS info,CASE WHEN OCTET_LENGTH({text})<=? THEN {text} END AS sql_text,
+        OCTET_LENGTH({text}) AS sql_text_bytes,e.SQL_TEXT IS NULL AS is_listed,
+        e.SQL_TEXT IS NULL AND OCTET_LENGTH({listed})>={shortest_cut} AS is_cut"
     )
 }
 /// A statement has at most one other directly inside it that still runs.
@@ -110,8 +111,9 @@ pub fn decode_previous(
 /// What a statement says.
 pub struct StatementText {
     pub masked: DefinitionPayload,
-    /// As the client sent it.
+    /// As the client sent it, or the beginning of it.
     pub raw: Option<String>,
+    pub is_cut: bool,
     /// It comes from the list of sessions, which the server read before the event beside it.
     pub is_listed: bool,
 }
@@ -124,16 +126,26 @@ pub fn decode(row: &Rec, max_bytes: usize, grammar: &culprit_model::GrammarProfi
         return Err(invalid());
     }
     let is_listed = sql.is_some() && row.unsigned("is_listed")? == Some(1);
-    // The server ends such a text at a byte that is no letter, for example in an image that the client sent.
-    let breaks_off = |sql: &String| is_listed && readings_for_grammar(sql, grammar).is_err();
-    let without = |reason| (DefinitionPayload::Unavailable { reason }, None);
-    let (masked, raw) = match sql {
-        Some(sql) if breaks_off(&sql) => without(PayloadUnavailable::RedactionFailed),
-        Some(sql) => (DefinitionPayload::sql_with_grammar(&sql, grammar), Some(sql)),
-        None if source_bytes.is_some() => without(PayloadUnavailable::Oversized),
-        None => without(PayloadUnavailable::NotCollected),
+    let Some(sql) = sql else {
+        let reason =
+            if source_bytes.is_some() { PayloadUnavailable::Oversized } else { PayloadUnavailable::NotCollected };
+        let masked = DefinitionPayload::Unavailable { reason };
+        return Ok(StatementText { masked, raw: None, is_cut: false, is_listed });
     };
-    Ok(StatementText { masked, raw, is_listed })
+    let (kept, is_cut) = match sql.strip_suffix(CUT) {
+        Some(beginning) if !is_listed => (beginning, true),
+        // The list also ends a text at a byte that is no letter, for example in an image that the client sent.
+        _ => {
+            let breaks_off = || readings_for_grammar(&sql, grammar).is_err();
+            let is_cut = row.unsigned("is_cut")? == Some(1);
+            (sql.as_str(), is_listed && (is_cut || breaks_off()))
+        }
+    };
+    let mut masked = DefinitionPayload::kept_sql_with_grammar(kept, is_cut, grammar);
+    if is_cut && masked.shown_text().is_none_or(|text| text == "…") {
+        masked = DefinitionPayload::Unavailable { reason: PayloadUnavailable::RedactionFailed };
+    }
+    Ok(StatementText { masked, raw: Some(sql), is_cut, is_listed })
 }
 
 #[cfg(test)]
@@ -184,7 +196,7 @@ mod tests {
     }
 
     #[test]
-    fn a_text_of_the_list_of_sessions_is_masked_and_left_out_if_it_is_not_whole() {
+    fn a_text_of_the_list_of_sessions_is_masked() {
         let grammar = culprit_mysql_portable::PROFILE.grammar();
         let listed = |text: Option<&str>, bytes: usize| {
             let text = text.map_or(Value::Null, Value::from);
@@ -192,6 +204,7 @@ mod tests {
                 ("sql_text", text),
                 ("sql_text_bytes", (bytes as u64).into()),
                 ("is_listed", 1u64.into()),
+                ("is_cut", 0u64.into()),
             ]);
             decode(&row, 64 * 1024, grammar).unwrap()
         };
@@ -206,27 +219,58 @@ mod tests {
             assert!(!masked.contains("Canary") && !masked.contains("4711"), "{masked}");
             assert!(text.is_listed && text.raw.as_deref() == Some(whole));
         }
-        let breaks_off = "UPDATE t SET image=_binary'Canary";
-        assert_eq!(reason(listed(Some(breaks_off), breaks_off.len())), (PayloadUnavailable::RedactionFailed, None));
-        assert_eq!(
-            reason(listed(None, 1_024)),
-            (PayloadUnavailable::Oversized, None),
-            "the server has only its beginning"
-        );
+        assert_eq!(reason(listed(None, 70_000)), (PayloadUnavailable::Oversized, None), "no room in the answer");
+    }
+
+    /// MySQL keeps 1,024 bytes of a statement, and the ones that a framework writes are often longer.
+    #[test]
+    fn a_statement_that_the_server_has_cut_shows_its_beginning_without_values() {
+        let grammar = culprit_mysql_portable::PROFILE.grammar();
+        let read = |sql: &str, is_listed: bool, is_cut: bool| {
+            let fields = [
+                ("sql_text", sql.into()),
+                ("sql_text_bytes", (sql.len() as u64).into()),
+                ("is_listed", u64::from(is_listed).into()),
+                ("is_cut", u64::from(is_cut).into()),
+            ];
+            decode(&row(1, "Execute", true).with_fields(&fields), 64 * 1024, grammar).unwrap()
+        };
+        let long = "UPDATE orders o SET o.note = 'it''s Canary', o.state = 4711 WHERE o.id = 47114711 AND o.customer";
+        for (end, shown) in [
+            (long.len(), "UPDATE orders o SET o.note = '?', o.state = ? WHERE o.id = ? AND …"),
+            (long.len() - 8, "UPDATE orders o SET o.note = '?', o.state = ? WHERE o.id = ? AND …"),
+            (long.len() - 20, "UPDATE orders o SET o.note = '?', o.state = ? WHERE o.id = …"),
+            (43, "UPDATE orders o SET o.note = …"),
+            (33, "UPDATE orders o SET o.note = …"),
+        ] {
+            let beginning = &long[..end];
+            // The event of a statement ends with dots, and the list of sessions just ends.
+            for (sql, is_listed) in [(format!("{beginning}..."), false), (beginning.to_owned(), true)] {
+                let text = read(&sql, is_listed, is_listed);
+                assert_eq!(text.masked.shown_text().as_deref(), Some(shown), "{sql}");
+                assert!(text.masked.is_cut() && text.is_cut && text.raw.as_deref() == Some(sql.as_str()));
+            }
+        }
+        // Nothing but the text itself says that it ends at a byte that is no letter.
+        let image = read("UPDATE t SET image=_binary'Canary ", true, false);
+        assert_eq!(image.masked.shown_text().as_deref(), Some("UPDATE t SET image=…"));
+        for nothing_to_show in ["/* Canary", "'Canary"] {
+            let hidden = DefinitionPayload::Unavailable { reason: PayloadUnavailable::RedactionFailed };
+            assert_eq!(read(nothing_to_show, true, true).masked, hidden);
+        }
     }
 
     /// Only the first columns tell whether a question may take its text from there, so both products get the same rule.
     #[test]
     fn the_list_of_sessions_is_only_asked_for_what_the_event_does_not_say() {
-        for (flavor, list) in [(Flavor::Mysql, "t.PROCESSLIST_INFO"), (Flavor::Mariadb, "p.INFO")] {
+        for (flavor, list, cut) in [(Flavor::Mysql, "t.PROCESSLIST_INFO", 1_021), (Flavor::Mariadb, "p.INFO", 65_532)] {
             let (columns, joins) = (columns(flavor), joins(flavor));
             let text = format!(
                 "COALESCE(e.SQL_TEXT,CASE WHEN e.EVENT_NAME='statement/com/Execute' AND inside.THREAD_ID IS NULL THEN {list} END)"
             );
             assert!(columns.contains(&format!("OCTET_LENGTH({text}) AS sql_text_bytes")), "{columns}");
             assert!(joins.contains("inside.NESTING_EVENT_LEVEL=1"), "{joins}");
-            let cuts = columns.contains("e.SQL_TEXT IS NOT NULL OR OCTET_LENGTH(t.PROCESSLIST_INFO)<=1020");
-            assert_eq!(cuts, flavor == Flavor::Mysql, "{columns}");
+            assert!(columns.contains(&format!("OCTET_LENGTH({list})>={cut} AS is_cut")), "{columns}");
             assert_eq!(joins.contains("information_schema.PROCESSLIST"), flavor == Flavor::Mariadb, "{joins}");
             for sql in [texts_query(flavor, 2).unwrap(), request_query(flavor)] {
                 let places = [

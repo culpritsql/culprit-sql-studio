@@ -58,6 +58,7 @@ pub fn statement(changes: &[(&str, Value)]) -> Rec {
             ("sql_text", sql.into()),
             ("sql_text_bytes", (sql.len() as u64).into()),
             ("is_listed", 0u64.into()),
+            ("is_cut", 0u64.into()),
             ("rows_examined", 9_007_199_254_740_993u64.into()),
             ("rows_sent", 0u64.into()),
             ("created_tmp_tables", 1u64.into()),

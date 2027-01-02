@@ -74,15 +74,21 @@ pub fn redact_long_sql(text: &str, grammar: &GrammarProfile, is_name: &dyn Fn(&s
     if let Ok(run) = run_statements(text, grammar, is_name, false) {
         return RedactedStatement { text: run.out, is_cut: false };
     }
-    let beginning = run_statements(complete_beginning(text), grammar, is_name, false);
+    let beginning = complete_beginning(&text[..text.floor_char_boundary(MAX_REDACT_BEGINNING_BYTES)]);
+    let beginning = run_statements(beginning, grammar, is_name, false);
     RedactedStatement { text: beginning.map_or_else(|_| "…".to_owned(), |run| run.out), is_cut: true }
 }
 
-/// The beginning of a long text up to its last space or comma. A name, number or key that the cut is in would look like a
+/// Redact a statement of which its source has kept only the beginning. The source can have cut it at any byte, also within
+/// a value.
+pub fn redact_sql_beginning(text: &str, grammar: &GrammarProfile) -> String {
+    redact_long_sql(complete_beginning(text), grammar, &|_| false).text
+}
+
+/// The beginning of a longer text up to its last space or comma. A name, number or key that the cut is in would look like a
 /// shorter one. The space or comma can be in a string, a quoted name or a comment. That is then open at the end, and
 /// [`span_is_closed_and_safe`] withholds it. A dot without its second name would withhold the whole statement.
-fn complete_beginning(text: &str) -> &str {
-    let beginning = &text[..text.floor_char_boundary(MAX_REDACT_BEGINNING_BYTES)];
+fn complete_beginning(beginning: &str) -> &str {
     let end = beginning.rfind(|c: char| c == ',' || c.is_ascii_whitespace()).map_or(0, |last| last + 1);
     let complete = &beginning[..end];
     match complete.trim_end() {
@@ -3454,15 +3460,16 @@ mod tests {
 
     #[test]
     fn the_beginning_of_a_text_ends_after_a_whole_word() {
-        let up_to = |end: &str| format!("{}{end}", " ".repeat(MAX_REDACT_BEGINNING_BYTES - end.len()));
         for (end, dropped) in
             [("bc", 2), ("b,", 0), ("b\n", 0), ("b,cde ", 0), ("b, c.d", 3), ("b . ", 3), ("b . c", 4)]
         {
-            let beginning = up_to(end);
-            let kept = complete_beginning(&format!("{beginning}SECRET")).len();
-            assert_eq!(kept, beginning.len() - dropped, "{end:?}");
+            let beginning = format!("  {end}");
+            assert_eq!(complete_beginning(&beginning).len(), beginning.len() - dropped, "{end:?}");
         }
-        assert_eq!(complete_beginning(&"é".repeat(MAX_REDACT_BEGINNING_BYTES)), "");
+        assert_eq!(complete_beginning("ééé"), "");
+        let grammar = dual_mode_grammar();
+        let long = format!("SELECT {}", "é".repeat(MAX_REDACT_INPUT_BYTES / 2));
+        assert_eq!(redact_long_sql(&long, &grammar, &|_| false).text, "SELECT ", "the room ends within a letter");
     }
 
     /// A quote glued to an identifier shifts the next literal's boundaries and would emit its body as a name.

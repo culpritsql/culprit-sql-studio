@@ -186,13 +186,19 @@ const NUMBER: i32 = 47_114_711;
 /// A session with what it prepares and runs next, and the values.
 async fn runs(
     provider: &crate::MysqlProvider,
-    sql: &'static str,
+    sql: impl Into<String>,
     values: Vec<mysql_async::Value>,
 ) -> (u32, tokio::task::JoinHandle<()>) {
     let mut session = LockScene::connect(provider).await;
     session.query_drop("SET SESSION innodb_lock_wait_timeout=120").await.unwrap();
     let id = session.id();
-    (id, tokio::spawn(async move { session.exec_drop(sql, values).await.unwrap_or_default() }))
+    let sql = sql.into();
+    let running = tokio::spawn(async move {
+        let ended =
+            if values.is_empty() { session.query_drop(sql).await } else { session.exec_drop(sql, values).await };
+        ended.unwrap_or_default()
+    });
+    (id, running)
 }
 
 fn has_no_value(answer: serde_json::Result<String>, of: &str) {
@@ -271,7 +277,7 @@ async fn a_chain_shows_what_clients_prepared_and_none_of_their_values() {
             if answer.is_ok() {
                 reader.verify().await.unwrap();
             }
-            reader.close().await;
+            let _ = reader.close().await;
             answer
         }
     };
@@ -300,29 +306,43 @@ async fn a_chain_shows_what_clients_prepared_and_none_of_their_values() {
         Err(reason) => assert!(!keeps_texts && reason == PayloadUnavailable::NotCollected, "{version}: {reason:?}"),
     }
 
-    // The bytes of an image are no letters, and the name comes after it.
-    let sql = "UPDATE prepared_chain SET image=?, name=? WHERE id=1";
-    let image = mysql_async::Value::Bytes(b"Canary \xff\xfe'\\ Canary".to_vec());
-    let (paints, painting) = runs(&provider, sql, vec![image, NAME.into()]).await;
-    let answer = LockScene::asked(&provider, &paints.to_string()).await.unwrap();
-    has_no_value(serde_json::to_string(&answer.frame.rows), &version);
-    eprintln!("{version}: a statement with an image is {:?}", text(&of(&answer, paints).statement));
+    let (mut sessions, mut running) = (vec![holds, waits, calls], vec![working, waiting, calling]);
+    // The bytes of an image are no letters, and the name comes after it. While such a statement runs, MySQL 9.7 refuses its
+    // list of transactions, and the poll with it. Once Culprit asks for them in another way there, 9.7 has this step too.
+    if !keeps_texts {
+        let sql = "UPDATE prepared_chain SET image=?, name=? WHERE id=1";
+        let image = mysql_async::Value::Bytes(b"Canary \xff\xfe'\\ Canary".to_vec());
+        let (paints, painting) = runs(&provider, sql, vec![image, NAME.into()]).await;
+        let answer = LockScene::asked(&provider, &paints.to_string()).await.unwrap();
+        has_no_value(serde_json::to_string(&answer.frame.rows), &version);
+        let shown = text(&of(&answer, paints).statement).unwrap();
+        assert!(shown.starts_with("UPDATE prepared_chain SET image="), "{version}: {shown}");
+        sessions.push(paints);
+        running.push(painting);
+    }
 
-    // MySQL cuts a long text off in its list of sessions, and so the last value as well.
+    // A list and an event only have room for the beginning of a long text, which can end within a value.
     let long = format!("{}{NAME}", "a".repeat(990));
     let (writes, writing) = runs(&provider, update, vec![long.into(), NUMBER.into()]).await;
-    let answer = LockScene::asked(&provider, &writes.to_string()).await.unwrap();
-    has_no_value(serde_json::to_string(&answer.frame.rows), &version);
-    match text(&of(&answer, writes).statement) {
-        Ok(text) => assert!(!cuts_texts && text.contains("prepared_chain"), "{version}: {text}"),
-        Err(reason) => assert!(cuts_texts && reason == PayloadUnavailable::Oversized, "{version}: {reason:?}"),
+    let same = "AND number<47114711 ".repeat(100);
+    let as_text = format!("UPDATE prepared_chain SET name='Canary', number={NUMBER} WHERE id=1 {same}");
+    let (sends, sending) = runs(&provider, as_text, vec![]).await;
+    for (session, is_cut) in [(writes, cuts_texts), (sends, true)] {
+        let answer = LockScene::asked(&provider, &session.to_string()).await.unwrap();
+        has_no_value(serde_json::to_string(&answer.frame.rows), &version);
+        let statement = of(&answer, session).statement;
+        let shown = text(&statement).unwrap();
+        assert!(shown.starts_with("UPDATE ") && shown.contains("prepared_chain"), "{version}: {shown}");
+        assert_eq!(statement.is_cut(), is_cut, "{version}: {shown}");
     }
 
-    for session in [holds, waits, calls, paints, writes] {
+    sessions.extend([writes, sends]);
+    running.extend([writing, sending]);
+    for session in sessions {
         let _ = admin.query_drop(format!("KILL {session}")).await;
     }
-    for running in [working, waiting, calling, painting, writing] {
-        running.await.unwrap();
+    for statement in running {
+        statement.await.unwrap();
     }
     for sql in ["DROP PROCEDURE prepared_inside", "DROP TABLE prepared_chain"] {
         admin.query_drop(sql).await.unwrap();

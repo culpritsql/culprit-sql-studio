@@ -60,8 +60,10 @@ pub async fn by_name<R: QueryRead>(
     let mut awaited = Vec::new();
     for text in &texts {
         let thread = native::integer(text, "thread_id")?;
-        let sql = payload::decode(text, MAX_STATEMENT_BYTES, grammar)?.raw;
-        awaited.extend(sql.and_then(|sql| AwaitedLock::of(&sql, grammar)).map(|lock| (thread, lock)));
+        let text = payload::decode(text, MAX_STATEMENT_BYTES, grammar)?;
+        // The missing end can ask for another lock.
+        let whole = text.raw.filter(|_| !text.is_cut);
+        awaited.extend(whole.and_then(|sql| AwaitedLock::of(&sql, grammar)).map(|lock| (thread, lock)));
     }
     if awaited.is_empty() {
         return Ok(Edges::default());

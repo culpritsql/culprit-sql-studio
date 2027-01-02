@@ -4,6 +4,8 @@ pub mod advice_fragments;
 #[cfg(feature = "native-profile")]
 mod brief_rules;
 mod dialect;
+#[cfg(test)]
+mod hidden_values;
 mod profile;
 #[cfg(feature = "native-profile")]
 mod signal_rules;

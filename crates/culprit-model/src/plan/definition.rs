@@ -106,6 +106,14 @@ impl DefinitionPayload {
         Self::available(shown.text, recompile_on_execution).with_cut(shown.is_cut)
     }
 
+    /// Redact an observed statement of which the source may have kept only the beginning.
+    pub fn kept_sql_with_grammar(raw: &str, is_cut: bool, grammar: &crate::GrammarProfile) -> Self {
+        if !is_cut {
+            return Self::sql_with_grammar(raw, grammar);
+        }
+        Self::available(crate::sql::redact_sql_beginning(raw, grammar), None).with_cut(true)
+    }
+
     /// Re-redact an existing SQL payload idempotently while preserving an already-derived ingress fact.
     pub fn redact_for_grammar(&mut self, grammar: &crate::GrammarProfile) {
         if let Self::Available { text, sha256, redaction_version, recompile_on_execution, is_cut } = self {
