@@ -8,7 +8,7 @@ use culprit_model::{
     message,
     period::epoch,
 };
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::LazyLock};
 
 /// Changes that a scan keeps of each list, the newest first. A read asks for one more, to know whether there are older
 /// ones.
@@ -56,17 +56,22 @@ pub const RECORDED_SETTINGS_SQL: &str = "SELECT i.VARIABLE_NAME AS n,
 /// in one pass over the statement statistics. The first row is about all other statements. The flags say what the statistics
 /// can't tell: whether they reach back to `since`, had room for every statement, and saw a procedure or an EXECUTE run,
 /// whose own statements they never keep. A function, a trigger or an event that sets a value leaves no trace here. The scans
-/// still see the new value then, without its time. With 10,000 statements this took 20 to 33 ms.
-pub const SERVER_SETS_SQL: &str = "SELECT IF(LAST_SEEN > ? AND DIGEST_TEXT LIKE 'SET %'
+/// still see the new value then, without its time. With 10,000 statements this took 43 to 50 ms.
+pub static SERVER_SETS_SQL: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "SELECT IF(LAST_SEEN > ? AND (DIGEST_TEXT LIKE 'SET %' OR DIGEST_TEXT LIKE 'EXECUTE SET %')
                  AND (DIGEST_TEXT LIKE '%GLOBAL %' OR DIGEST_TEXT LIKE '%PERSIST %'), DIGEST_TEXT, NULL) AS sql_text,
             DATE_FORMAT(MAX(LAST_SEEN), '%Y-%m-%dT%H:%i:%sZ') AS at,
             SUM(COUNT_STAR) AS runs, SUM(SUM_ERRORS) AS errors,
             MIN(FIRST_SEEN) <= ? AS reaches_back,
             MAX(DIGEST IS NULL AND LAST_SEEN > ?) AS overflowed,
-            MAX((DIGEST_TEXT LIKE 'CALL %' OR DIGEST_TEXT LIKE 'EXECUTE %') AND LAST_SEEN > ?) AS programs
+            MAX({unseen} AND LAST_SEEN > ?) AS programs
        FROM performance_schema.events_statements_summary_by_digest
       WHERE COUNT_STAR>0
-      GROUP BY sql_text ORDER BY sql_text IS NULL DESC, MAX(LAST_SEEN) DESC LIMIT 1002";
+      GROUP BY sql_text ORDER BY sql_text IS NULL DESC, MAX(LAST_SEEN) DESC LIMIT 1002",
+        unseen = crate::digest_text::runs_something_unseen()
+    )
+});
 /// One row less than the statement asks for.
 const MAX_SERVER_SETS: usize = 1_001;
 
@@ -172,7 +177,7 @@ impl ServerSets {
 fn set_for_the_server(digest_text: &str) -> Vec<String> {
     let mut server = false;
     let mut names = Vec::new();
-    for assignment in digest_text.strip_prefix("SET ").unwrap_or_default().split(" , ") {
+    for assignment in crate::digest_text::that_ran(digest_text).strip_prefix("SET ").unwrap_or_default().split(" , ") {
         let Some((target, _)) = assignment.split_once(" = ").or_else(|| assignment.split_once(" := ")) else {
             continue;
         };
@@ -327,11 +332,13 @@ mod tests {
         assert_eq!(SERVER_SETS_SQL.matches('?').count(), 4);
     }
 
-    /// The normalized texts of MySQL 8.4.
+    /// The normalized texts of MySQL 8.4, and of 9.7 for a statement that a client prepared.
     #[test]
     fn a_statement_names_the_settings_that_it_sets_for_the_whole_server() {
         for (text, settings) in [
             ("SET GLOBAL `net_retry_count` = ?", &["net_retry_count"][..]),
+            ("EXECUTE SET GLOBAL `net_retry_count` = ?", &["net_retry_count"]),
+            ("PREPARE SET GLOBAL `net_retry_count` = ?", &[]),
             ("SET GLOBAL `lock_wait_timeout` = ? , `Max_Connections` = ?", &["lock_wait_timeout", "max_connections"]),
             ("SET @@GLOBAL . `sort_buffer_size` = ? , @@SESSION . `join_buffer_size` = ?", &["sort_buffer_size"]),
             ("SET @@PERSIST . `net_write_timeout` = ? , `sql_mode` = ?", &["net_write_timeout"]),

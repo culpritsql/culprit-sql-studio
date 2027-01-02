@@ -2,7 +2,7 @@
 
 /// Statements a driver, a pool or a framework sends around the application's own: transaction control (`BEGIN`,
 /// `COMMIT`, `SAVEPOINT x`, `END`), session settings (`SET`, `USE`, `RESET`, `DISCARD ALL`), `SHOW`, `PRAGMA`, and the
-/// keep-alive `SELECT 1` a pool checks a connection with. They count in the totals (a slow COMMIT is time the database
+/// keep-alive `SELECT 1` a pool checks a connection with. So are the preparing and the forgetting of a statement. They count in the totals (a slow COMMIT is time the database
 /// spent), but they aren't queries to tune or to batch: a loop in the application doesn't send them.
 pub fn is_session_statement(text: &str) -> bool {
     let mut rest = text.trim_start();
@@ -37,9 +37,16 @@ pub fn is_session_statement(text: &str) -> bool {
             | "discard"
             | "show"
             | "pragma"
+            | "prepare"
+            | "deallocate"
     ) {
-        // `START` begins a transaction; `SET` also starts `SET TRANSACTION` and session settings alike.
-        return first != "start" || lower.starts_with("start transaction");
+        // `START` begins a transaction; `SET` also starts `SET TRANSACTION` and session settings alike. The application
+        // asks for a commit in two phases itself.
+        return match first {
+            "start" => lower.starts_with("start transaction"),
+            "prepare" => !lower.starts_with("prepare transaction"),
+            _ => true,
+        };
     }
     // A keep-alive: SELECT of one constant or parameter, nothing read.
     lower.strip_prefix("select").is_some_and(|value| {
@@ -73,6 +80,8 @@ mod tests {
             "SELECT ?",
             "select $1",
             "PRAGMA foreign_keys = ?",
+            "PREPARE SELECT `id` FROM `orders` WHERE `id` = ?",
+            "DEALLOCATE ALL",
         ] {
             assert!(is_session_statement(text), "{text}");
         }
@@ -81,6 +90,8 @@ mod tests {
             "SELECT id FROM users",
             "SET NOCOUNT ON; SELECT * FROM t",
             "STARTUP",
+            "PREPARE TRANSACTION ?",
+            "EXECUTE `s` USING @?",
             "UPDATE t SET a = 1",
             "SELECT count(*)",
         ] {

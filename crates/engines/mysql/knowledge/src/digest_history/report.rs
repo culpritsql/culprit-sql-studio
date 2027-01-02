@@ -45,7 +45,8 @@ impl CountedServer for CountedDigests {
     /// can be seen from the text.
     fn is_application(definition: &Definition<'_>) -> bool {
         let DefinitionPayload::Available { text, .. } = definition.sql else { return false };
-        !definition.origin.excludes_application_work() && !PLAN_POLICY.is_monitoring_text(text)
+        !definition.origin.excludes_application_work()
+            && !PLAN_POLICY.is_monitoring_text(crate::digest_text::word_and_statement(text).1)
     }
 
     fn rows_examined(totals: &[StatementCounter]) -> Option<f64> {

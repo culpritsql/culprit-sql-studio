@@ -73,17 +73,17 @@ pub(crate) struct SetupLine {
     pub sql: &'static str,
     /// Without it, a session that a person started doesn't go on either.
     pub required: bool,
-    /// What goes out if the server refuses the line because of the mark in it. The mark only helps to count sessions, and the
+    /// What goes out if the server refuses the line because of the last part of it. Culprit can do without that part, and the
     /// rest of the line protects the server.
-    pub unmarked: Option<&'static str>,
+    pub otherwise: Option<&'static str>,
 }
 
 impl SetupLine {
     const fn required(sql: &'static str) -> Self {
-        Self { sql, required: true, unmarked: None }
+        Self { sql, required: true, otherwise: None }
     }
-    const fn wanted(sql: &'static str) -> Self {
-        Self { sql, required: false, unmarked: None }
+    const fn wanted(sql: &'static str, otherwise: &'static str) -> Self {
+        Self { sql, required: false, otherwise: Some(otherwise) }
     }
 }
 
@@ -93,18 +93,20 @@ impl SetupLine {
 ///
 /// MySQL 8 keeps the sizes and next numbers of its tables for a day as soon as any session with default settings has asked
 /// for them. With an expiry of 0 a session gets what they are now, and keeps nothing for others. Any login may set it.
-/// Older servers and MariaDB take that part for a comment.
+///
+/// MySQL 9.7 writes a plan as JSON in a new form, and has none in it for an `UPDATE`. The session that asks for the plan
+/// chooses the form, also for the statement of another session. Any login may set that as well.
+/// Older servers and MariaDB take these parts for comments.
 pub(crate) const SESSION_SETUP: [SetupLine; 4] = [
     SetupLine::required("SET SESSION TRANSACTION READ ONLY"),
     SetupLine::required(
         "SET SESSION time_zone = '+00:00', sql_mode = TRIM(BOTH ',' FROM REPLACE(CONCAT(',', @@SESSION.sql_mode, ','), ',NO_BACKSLASH_ESCAPES,', ','))",
     ),
-    SetupLine {
-        sql: "SET SESSION lock_wait_timeout = 2, @culprit_session = 1",
-        required: false,
-        unmarked: Some("SET SESSION lock_wait_timeout = 2"),
-    },
-    SetupLine::wanted("SET SESSION innodb_lock_wait_timeout = 2 /*!80000 , information_schema_stats_expiry = 0 */"),
+    SetupLine::wanted("SET SESSION lock_wait_timeout = 2, @culprit_session = 1", "SET SESSION lock_wait_timeout = 2"),
+    SetupLine::wanted(
+        "SET SESSION innodb_lock_wait_timeout = 2 /*!80000 , information_schema_stats_expiry = 0 */ /*!80300 , explain_json_format_version = 1 */",
+        "SET SESSION innodb_lock_wait_timeout = 2 /*!80000 , information_schema_stats_expiry = 0 */",
+    ),
 ];
 
 pub use culprit_mysql_knowledge::reads::Flavor;

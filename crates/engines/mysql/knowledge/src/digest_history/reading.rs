@@ -70,7 +70,7 @@ impl DigestDefinition {
         grammar: &GrammarProfile,
     ) -> Result<Self> {
         let sql = match text {
-            Some(text) if text.len() <= sql_limit => DefinitionPayload::sql_with_grammar(&text, grammar),
+            Some(text) if text.len() <= sql_limit => without_values(&text, grammar),
             Some(_) => return Err(crate::invalid()),
             None => DefinitionPayload::Unavailable {
                 reason: if bytes.is_some_and(|bytes| bytes > sql_limit as u64) {
@@ -81,6 +81,17 @@ impl DigestDefinition {
             },
         };
         Ok(Self { identity, sql, source_text_bytes: bytes.map(|bytes| bytes.to_string()) })
+    }
+}
+
+/// A statement behind a word of the server is hidden like any other. Of a `PREPARE` itself only that word would be left.
+fn without_values(text: &str, grammar: &GrammarProfile) -> DefinitionPayload {
+    let (word, statement) = crate::digest_text::word_and_statement(text);
+    match DefinitionPayload::sql_with_grammar(statement, grammar) {
+        DefinitionPayload::Available { text, is_cut, .. } if !word.is_empty() => {
+            DefinitionPayload::from_redacted_text(format!("{word}{text}")).with_cut(is_cut)
+        }
+        sql => sql,
     }
 }
 

@@ -749,6 +749,7 @@ keys = [
   "core.engines.mysql.refresh_statistics",
   "core.engines.mysql.runtime_histogram_note",
   "core.engines.mysql.runtime_note",
+  "core.engines.mysql.session_advice",
   "core.engines.mysql.undated_deadlock",
   "core.model.capability.performance_schema",
   "core.waits.category.log.gist.mysql",

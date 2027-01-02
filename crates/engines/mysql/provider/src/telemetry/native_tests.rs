@@ -43,6 +43,7 @@ mod live_plan;
 mod lock_events;
 mod long_queues;
 mod own_sessions;
+mod prepared;
 mod same_name;
 mod second_look;
 
@@ -311,6 +312,11 @@ async fn routine_namespaces_and_index_visibility_are_shared_with_scans() {
         );
     }
     admin.disconnect().await.unwrap();
+}
+
+/// Whether this is MySQL, and at least that release. MariaDB counts its own.
+fn is_mysql_since(version: &str, release: [u32; 3]) -> bool {
+    !version.contains("MariaDB") && culprit_model::version_at_least(version, release)
 }
 
 fn frozen_reader(

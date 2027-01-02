@@ -61,6 +61,15 @@ pub(super) fn too_large(len: usize) -> Error {
 }
 
 pub(super) fn first_plan(value: &Value) -> &Value {
+    let document = first_document(value);
+    document.get(QUERY_PLAN).unwrap_or(document)
+}
+
+/// Where MySQL 9.7 puts a plan of version 2. Older releases have its first operation beside the statement.
+pub(super) const QUERY_PLAN: &str = "query_plan";
+
+/// A plan with what the server says about its statement.
+pub(super) fn first_document(value: &Value) -> &Value {
     value.as_array().and_then(|items| items.first()).unwrap_or(value)
 }
 

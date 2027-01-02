@@ -10,7 +10,8 @@ impl PlanCodec for JsonCodec {
 
     fn parse(&self, probe: &Probe<'_>, policy: &'static PlanPolicy) -> Result<ParsedPlan<Self::Facts>> {
         let value = probe.json().ok_or_else(|| Error::invalid(t!("plans.parse.data")))?;
-        let value = shape::first_plan(value.as_value());
+        let document = shape::first_document(value.as_value());
+        let value = shape::first_plan(document);
         let plan = if value.get("query_block").is_some() {
             let ordered = shape::ordered_json(probe.document, probe.positioned)?;
             let ordered = shape::first_plan(&ordered);
@@ -23,7 +24,7 @@ impl PlanCodec for JsonCodec {
                 *policy,
             )?
         } else {
-            v2::decode(value, probe.document, statement_from(value), None)?
+            v2::decode(value, probe.document, statement_from(document), None)?
         };
         Ok(ParsedPlan { plan, native: None })
     }
@@ -72,6 +73,60 @@ mod tests {
         assert_eq!(relation.schema.unwrap().as_str(), "sales.eu");
         assert_eq!(relation.relation.as_str(), "orders.2026");
         assert_eq!(parsed.plan.root.names.index.unwrap().as_str(), "by code.with dots");
+    }
+
+    /// An answer of MySQL 9.7.4 without most of its costs. The filter was added by hand, for the value in it.
+    const OF_9_7: &str = concat!(
+        r#"{"query":"/* select#1 */ select `a`.`value` AS `value` from `shop`.`orders` `a` join `shop`.`items` `b` "#,
+        r#"where ((`b`.`id` = `a`.`id`) and (`a`.`name` = 'Mary'))","query_plan":{"inputs":[
+        {"alias":"a","operation":"Filter: (a.`name` = 'Mary')","access_type":"filter","condition":"(a.`name` = 'Mary')",
+         "filter_columns":["shop.a.name"],"estimated_rows":1.0,"estimated_total_cost":0.55,"inputs":[
+        {"alias":"a","operation":"Table scan on a","table_name":"orders","access_type":"table","schema_name":"shop",
+         "estimated_rows":3.0,"estimated_total_cost":0.55,"estimated_first_row_cost":0.3}]},
+        {"alias":"b","covering":true,"operation":"Single-row covering index lookup on b using PRIMARY (id = a.id)",
+         "index_name":"PRIMARY","table_name":"items","access_type":"index","key_columns":["id"],"schema_name":"shop",
+         "estimated_rows":1.0,"lookup_condition":"id = a.id","index_access_type":"index_lookup",
+         "lookup_references":["shop.a.id"],"estimated_total_cost":0.28}],"join_type":"inner join",
+        "operation":"Nested loop inner join","access_type":"join","estimated_rows":3.0,"join_algorithm":"nested_loop",
+        "estimated_total_cost":1.6},"query_type":"select","json_schema_version":"2.0"}"#
+    );
+
+    #[test]
+    fn a_plan_of_mysql_9_7_is_read_with_its_statement() {
+        let probe = Probe::new(OF_9_7, OF_9_7, OF_9_7, OF_9_7, true).unwrap();
+        (super::super::CODEC_MYSQL_JSON.preflight)(&probe).unwrap();
+        let plan = JsonCodec.parse(&probe, &PLAN_POLICY).unwrap().plan;
+        let objects: Vec<_> = plan.nodes().into_iter().filter_map(|node| node.object.as_deref()).collect();
+        assert_eq!(objects, ["shop.orders", "shop.items"]);
+        assert_eq!(
+            (plan.kind, plan.total_cost, plan.root.op.as_str()),
+            (PlanKind::Estimated, 1.6, "Nested loop inner join")
+        );
+        assert!(plan.statement.unwrap().contains("from `shop`.`orders`"));
+        // The server's answer about a running statement has no statement in it, and Culprit knows it already.
+        let live = json::read_mysql_fixture(OF_9_7, PlanKind::Estimated, Some("SELECT 1"), Some("shop")).unwrap();
+        assert_eq!((live.statement.as_deref(), live.root.children.len()), (Some("SELECT 1"), 2));
+    }
+
+    #[test]
+    fn a_plan_of_mysql_9_7_is_shared_without_the_values_of_its_statement() {
+        let shared = JsonCodec.redact_raw(OF_9_7, &PLAN_POLICY).unwrap().unwrap();
+        assert!(!shared.contains("Mary"), "{shared}");
+        for kept in ["Nested loop inner join", "\"orders\"", "\"estimated_first_row_cost\": 0.3", "\"shop.a.id\""] {
+            assert!(shared.contains(kept), "{kept}: {shared}");
+        }
+    }
+
+    /// For an `UPDATE`, the new form of MySQL 9.7 has no plan at all.
+    #[test]
+    fn an_answer_without_a_plan_says_how_to_get_one() {
+        let doc = r#"{"query_plan":{"operation":"<not executable by iterator executor>"},"query_type":"update",
+            "json_schema_version":"2.0"}"#;
+        let probe = Probe::new(doc, doc, doc, doc, true).unwrap();
+        let said = "MySQL's new JSON format has no plan for this statement. Run SET SESSION explain_json_format_version = 1, \
+                    then EXPLAIN FORMAT=JSON again.";
+        assert_eq!(JsonCodec.parse(&probe, &PLAN_POLICY).err().unwrap().message, said);
+        assert_eq!(json::read_mysql_fixture(doc, PlanKind::Estimated, None, None).unwrap_err().message, said);
     }
 
     #[test]

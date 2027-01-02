@@ -55,7 +55,7 @@ pub fn parse_in(
         ))
     })?;
     let value = super::shape::first_plan(&value);
-    if value.get("operation").is_some() && value.get("access_type").is_some() && value.get("query_block").is_none() {
+    if value.get("operation").is_some() && value.get("query_block").is_none() {
         super::shape::preflight_json(json, true, value)?;
         super::v2::decode(value, json, statement, schema)
     } else {

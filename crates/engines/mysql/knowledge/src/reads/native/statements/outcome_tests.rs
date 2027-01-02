@@ -136,3 +136,25 @@ fn retained_digest_binding_keeps_exact_counts_without_claiming_an_epoch_or_full_
     assert_eq!(outcomes.errors, Some(culprit_model::Counter::new(9_007_199_254_740_993)));
     assert_eq!(outcomes.warnings, Some(culprit_model::Counter::new(0)));
 }
+
+/// MySQL 9.7 writes a word in front of a statement that a client prepared. A digest has no values, but nobody here relies on it.
+#[test]
+fn the_sql_of_a_prepared_statement_is_the_statement_and_its_values_are_hidden_behind_every_word() {
+    let text = |sql: &str| {
+        let row = Rec::from_values(vec![
+            ("digest", "0123456789abcdef0123456789abcdef".into()),
+            ("schema_name", "shop".into()),
+            ("source_text_bytes", Value::UInt(sql.len() as u64)),
+            ("sql_text", sql.into()),
+        ]);
+        let definition = definition(&row, "shop", 1_024, culprit_mysql_portable::PROFILE.grammar()).unwrap();
+        definition.sql.whole_text().unwrap().to_owned()
+    };
+    let statement = "SELECT `id` FROM `orders` WHERE `customer` = 'Mary'";
+    let shown = text(statement);
+    assert!(shown.contains("`customer`") && !shown.contains("Mary"), "{shown}");
+    assert_eq!(text(&format!("EXECUTE {statement}")), shown);
+    for word in ["PREPARE", "DEALLOCATE"] {
+        assert_eq!(text(&format!("{word} {statement}")), format!("{word} {shown}"));
+    }
+}

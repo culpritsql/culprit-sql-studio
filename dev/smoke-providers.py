@@ -246,7 +246,7 @@ MSSQL_CDC_TESTS = MSSQL_NATIVE_CAPTURES + "cdc::"
 MSSQL_INVESTIGATION_COST_TEST = (MSSQL_NATIVE_CAPTURES + "investigation_cost::"
                                  "every_declared_read_is_sent_through_its_installed_source")
 MYSQL_OPERATIONAL_TESTS = "real_server::operational::"
-# These get every read once. All other live tests run on the releases before them.
+# These get every read once, and the provider's own tests. The collector's other tests run on the releases before them.
 NEWEST_MYSQL_FIXTURES = ("mysql-9.7", "mariadb-12.3")
 
 
@@ -1363,17 +1363,17 @@ def parts(fixture):
         return {"incidents": [(WORKSPACE, selection) for selection in POSTGRES_INCIDENT_TESTS],
                 "counted work": [(WORKSPACE, selection) for selection in POSTGRES_COUNTED_WORK_TESTS],
                 "reads": reads, "restart": [restart]}
-    if fixture.name in NEWEST_MYSQL_FIXTURES:
-        return {"every read": [(PROVIDER_ROSTER, MYSQL_OPERATIONAL_TESTS)]}
     if fixture.engine == "mysql":
+        own = [(provider, "telemetry::native_tests::"), (provider, "read::native_tests::"),
+               (provider, "preview::tests::live_"), (provider, "interactive_tests::live::"), restart]
+        if fixture.name in NEWEST_MYSQL_FIXTURES:
+            return {"every read": [(PROVIDER_ROSTER, MYSQL_OPERATIONAL_TESTS)], "provider": own}
         collector = [*live, (PROVIDER_ROSTER, MYSQL_OPERATIONAL_TESTS), (PROVIDER_ROSTER, "real_server::scheduled_events::")]
         if fixture.name in ("mysql", "mysql-8.0", "mariadb-11.8"):
             collector.append((PROVIDER_ROSTER, "real_server::settings::"))
         if fixture.name in ("mysql", "mysql-8.0"):
             collector.append((PROVIDER_ROSTER, NO_GROUP_REPLICATION_TEST))
-        return {"collector": collector,
-                "provider": [(provider, "telemetry::native_tests::"), (provider, "read::native_tests::"),
-                             (provider, "preview::tests::live_"), (provider, "interactive_tests::live::"), restart]}
+        return {"collector": collector, "provider": own}
     if fixture.engine == "mssql":
         # `native_tests::` includes the tests of scheduler fields, telemetry, the protocol and cancellation. It takes the
         # longest, so most of the provider's other tests run after those of the collector. No test runs twice.

@@ -1,6 +1,7 @@
 //! The live progress of a running statement, with its plan. If the server shows none, the progress keeps everything else
 //! and says why.
 use super::*;
+use crate::{connect::Scope, read::QueryRead};
 use culprit_mysql_knowledge::request_work::MysqlProgress;
 use mysql_async::prelude::Queryable;
 
@@ -22,18 +23,25 @@ async fn seen(
     words: &str,
     expected: impl Fn(&MysqlProgress) -> bool,
 ) -> MysqlProgress {
+    let says = |progress: &MysqlProgress| progress.statement.as_deref().is_some_and(|sql| sql.contains(words));
+    seen_at_work(provider, session, |progress| says(progress) && expected(progress)).await
+}
+
+async fn seen_at_work(
+    provider: &crate::MysqlProvider,
+    session: u32,
+    expected: impl Fn(&MysqlProgress) -> bool,
+) -> MysqlProgress {
     let mut last = None;
     for _ in 0..50 {
         let progress = provider.query_progress(&session.to_string(), true).await.unwrap();
-        let runs =
-            progress.running == Some(true) && progress.statement.as_deref().is_some_and(|sql| sql.contains(words));
-        if runs && expected(&progress) {
+        if progress.running == Some(true) && expected(&progress) {
             return progress;
         }
         last = Some((progress.running, progress.statement, progress.state, progress.note));
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    panic!("no look saw {words} as expected, the last one saw {last:?}")
+    panic!("no look saw what was expected, the last one saw {last:?}")
 }
 
 async fn end(provider: &crate::MysqlProvider, session: u32) {
@@ -62,6 +70,86 @@ async fn a_running_statement_is_shown_with_its_plan() {
         let progress = seen(&provider, id, "SLEEP", |progress| progress.elapsed_ms.is_some()).await;
         assert!(progress.plan.is_none() && progress.note.as_deref() == Some(why.as_str()), "{:?}", progress.note);
     }
+    end(&provider, id).await;
+    let _ = working.await.unwrap();
+}
+
+/// MySQL explains no statement of another session that a client prepared, in any release. Before 9.7, MySQL has no text of
+/// it among the statements of a session, and neither has MariaDB.
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn a_running_statement_that_a_client_prepared_is_shown_with_its_plan_or_with_the_reason_why_there_is_none() {
+    let provider = fixture();
+    let mut session = LockScene::connect(&provider).await;
+    let version: String = session.query_first("SELECT VERSION()").await.unwrap().unwrap();
+    let id = session.id();
+    // The plan of MariaDB has the alias of a table, and only the statement would have its name.
+    let sql = format!("{} WHERE smoke_rows.id > ?", LONG_SELECT.replace("smoke_rows a", "smoke_rows"));
+    let working = tokio::spawn(async move { session.exec_drop(sql, (0,)).await });
+    if version.contains("MariaDB") && shows_plans(&version) {
+        seen_at_work(&provider, id, names_the_table).await;
+    } else {
+        let why = if shows_plans(&version) {
+            culprit_model::t!("provider.mysql.progress.no_plan")
+        } else {
+            culprit_model::t!("provider.mysql.progress.no_show_analyze")
+        };
+        let progress = seen_at_work(&provider, id, |progress| progress.elapsed_ms.is_some()).await;
+        assert!(progress.plan.is_none(), "{version}");
+        if is_mysql_since(&version, [9, 7, 0]) {
+            assert!(progress.statement.is_some_and(|sql| sql.contains("SLEEP")), "{version}");
+        }
+        assert!(progress.note.as_deref().is_some_and(|note| note.ends_with(&why)), "{version}: {:?}", progress.note);
+    }
+    end(&provider, id).await;
+    let _ = working.await.unwrap();
+}
+
+/// Each line of the setup works as it is, and no server needs the shorter one. A comment for newer releases must stay one on
+/// the others, because every session begins with these lines.
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn every_server_takes_the_whole_setup_of_a_session_and_writes_its_plans_in_the_old_form() {
+    let provider = fixture();
+    let mut session = LockScene::connect(&provider).await;
+    let version: String = session.query_first("SELECT VERSION()").await.unwrap().unwrap();
+    for line in crate::connect::SESSION_SETUP {
+        session.query_drop(line.sql).await.unwrap_or_else(|error| panic!("{version}: {}: {error}", line.sql));
+    }
+    let limits: (u64, u64) = session
+        .query_first("SELECT @@SESSION.lock_wait_timeout, @@SESSION.innodb_lock_wait_timeout")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(limits, (2, 2), "{version}");
+    let form: Option<(String, String)> =
+        session.query_first("SHOW SESSION VARIABLES LIKE 'explain_json_format_version'").await.unwrap();
+    let chooses = is_mysql_since(&version, [8, 3, 0]);
+    assert_eq!(form.map(|(_, form)| form), chooses.then(|| "1".to_owned()), "{version}");
+    let mut reader = ReadSession::new(provider.connector.clone(), CollectionBudget::default(), Scope::Server);
+    let rows = reader.read("EXPLAIN FORMAT=JSON SELECT 1", vec![], 1).await.unwrap();
+    assert!(rows[0].first_text().unwrap().contains("query_block"), "{version}");
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+/// An application can choose the other optimizer of MySQL 9.7 for its sessions. The server writes its plans only in the new
+/// form, whichever one it's asked for.
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn a_statement_of_the_hypergraph_optimizer_is_shown_with_its_plan() {
+    let provider = fixture();
+    let mut session = LockScene::connect(&provider).await;
+    let version: String = session.query_first("SELECT VERSION()").await.unwrap().unwrap();
+    let chosen = session.query_drop("SET SESSION optimizer_switch='hypergraph_optimizer=on'").await;
+    let has_it = is_mysql_since(&version, [9, 7, 0]);
+    assert_eq!(chosen.is_ok(), has_it, "{version}: {chosen:?}");
+    if !has_it {
+        return;
+    }
+    let id = session.id();
+    let working = tokio::spawn(async move { session.query_drop(LONG_SELECT).await });
+    let progress = seen(&provider, id, "SLEEP", names_the_table).await;
+    assert!(progress.elapsed_ms.is_some(), "{version}");
     end(&provider, id).await;
     let _ = working.await.unwrap();
 }

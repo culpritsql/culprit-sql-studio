@@ -24,6 +24,7 @@ mod connection_churn;
 pub mod connection_clients;
 pub mod connection_limit_words;
 pub mod digest_history;
+mod digest_text;
 pub mod facts;
 pub mod frozen_capture;
 pub mod galera;
