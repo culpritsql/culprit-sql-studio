@@ -143,27 +143,24 @@ fn word_now<Native>(profile: &Profile, live: &LiveStateInput<'_, Native>) -> Til
         (TileStatus::Good, takeaway)
     };
     let mut tile = Tile::new(TileKey::Now, status, takeaway);
-    let counted = |count: usize, is_all: bool| match is_all {
-        true => (Some(count as f64), MetricFormat::Integer),
-        false => (None, MetricFormat::AtLeast(count)),
-    };
     let sees_everybody = live.unseen_sessions.is_none();
     let metrics = [
-        ("active", catalog_key!("view.dashboard.now.metric.running"), counted(activity.running, sees_everybody)),
-        (
-            "blocked",
-            catalog_key!("view.dashboard.now.metric.blocked"),
-            counted(blocked as usize, !live.blocking_incomplete),
-        ),
-        ("idle-in-transaction", catalog_key!("view.dashboard.now.metric.idle"), counted(activity.idle, sees_everybody)),
+        ("active", catalog_key!("view.dashboard.now.metric.running"), activity.running, sees_everybody),
+        ("blocked", catalog_key!("view.dashboard.now.metric.blocked"), blocked as usize, !live.blocking_incomplete),
+        ("idle-in-transaction", catalog_key!("view.dashboard.now.metric.idle"), activity.idle, sees_everybody),
         (
             "long-idle-in-transaction",
             catalog_key!("view.dashboard.now.metric.long_idle"),
-            counted(activity.long_idle, sees_everybody),
+            activity.long_idle,
+            sees_everybody,
         ),
-        ("sessions", catalog_key!("view.dashboard.now.metric.sessions"), counted(live.sessions.len(), sees_everybody)),
+        ("sessions", catalog_key!("view.dashboard.now.metric.sessions"), live.sessions.len(), sees_everybody),
     ];
-    tile.metrics = metrics.map(|(key, label, (value, format))| TileMetric::measured(key, label, value, format)).into();
+    let metrics = metrics.map(|(key, label, count, is_all)| {
+        let format = if is_all { MetricFormat::Integer } else { MetricFormat::AtLeast(count) };
+        TileMetric::measured(key, label, Some(count as f64), format)
+    });
+    tile.metrics = metrics.into();
     let mut items: Vec<TileItem> = chains
         .iter()
         .take(VISIBLE_ROWS_PER_GROUP)

@@ -3,7 +3,7 @@ use super::{ConnectionSpec, inspection, wait_until_blocked};
 use crate::{QuerySession as _, postgres::PostgresBinding};
 use culprit_core::{BlockingChain, LiveState};
 use culprit_model::derived_diagnosis::DerivedParticipantRole;
-use culprit_protocol::{blocking::HeadKind, derived_diagnosis::DerivedParticipant};
+use culprit_protocol::{blocking::HeadKind, derived_diagnosis::participants::DerivedParticipant};
 use tokio_postgres::Client;
 
 fn env(name: &str) -> String {

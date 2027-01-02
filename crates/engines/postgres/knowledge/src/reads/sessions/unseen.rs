@@ -3,14 +3,17 @@
 //! Without `pg_read_all_stats` a login learns of the sessions of others only whose they are. But `pg_locks` and
 //! `pg_blocking_pids` hide nothing, so a chain is there with the names of everybody in it.
 //! https://www.postgresql.org/docs/current/monitoring-stats.html#MONITORING-STATS-VIEWS
-use super::native::activity::{ActivityFrame, MIN_LOCK_VERSION, lock_wait, project};
+use super::native::activity::{ActivityFrame, lock_wait, project};
 use crate::{
     backend_activity::{ActivityRecord, LOCK_OBJECT, LOCK_OBJECT_JOINS, LOCK_WAITED_MS},
-    family::activity::{LOCK_TABLE_SIZE, MAX_POSSIBLE_LOCKS, optional_counter},
+    family::{
+        activity::{LOCK_TABLE_SIZE, MAX_POSSIBLE_LOCKS, optional_counter},
+        session::{IS_HIDDEN, own_name, unseen_sessions},
+    },
     prepared_transactions::{self, ANY},
     relation_locks::PostgresLockPoint,
 };
-use culprit_model::{Result, plan::PayloadUnavailable};
+use culprit_model::{Profile, Result, i18n::ReportText, plan::PayloadUnavailable};
 use culprit_protocol::{
     CollectionStop, MAX_BLOCKING_LOOKUPS, Session,
     activity::{ActivityWaitOwner, LockWait},
@@ -27,6 +30,20 @@ pub(super) struct Unseen {
     pub locks: Vec<LockWait<PostgresLockPoint>>,
     /// So many of them wait. `sessions` can have fewer.
     pub waiting: usize,
+}
+
+/// What a view without the hidden sessions of this database has to say, if there are any. A login that is the only one
+/// there sees everybody without any right.
+pub(super) async fn told(reader: &mut impl QueryRead, profile: &Profile) -> Result<Option<ReportText>> {
+    let sql = format!(
+        "SELECT count(*)::text AS hidden FROM pg_catalog.pg_stat_activity WHERE datname=pg_catalog.current_database() AND {IS_HIDDEN}"
+    );
+    let rows = reader.query(&sql, 1).await?;
+    let hidden = rows.first().map(|row| optional_counter(row, "hidden")).transpose()?.flatten();
+    match hidden.ok_or_else(|| CollectionStop::InvalidPage.error())?.get() {
+        0 => Ok(None),
+        hidden => Ok(Some(unseen_sessions(&own_name(reader, profile).await?, hidden))),
+    }
 }
 
 /// The longest wait for each lock comes first. `$1` has those that a visible session waits for.
@@ -55,14 +72,10 @@ fn sql() -> String {
 /// Adds whom they wait for to `owners`, and takes out those who have a name now.
 pub(super) async fn read(
     reader: &mut impl QueryRead,
-    version: u32,
     shown: &ActivityFrame,
     owners: &mut Vec<ActivityWaitOwner>,
 ) -> Result<Unseen> {
     let mut unseen = Unseen::default();
-    if version < MIN_LOCK_VERSION {
-        return Ok(unseen);
-    }
     let waited_for = owners.iter().filter_map(|owner| match owner {
         ActivityWaitOwner::Session { id, .. } => Some(id.clone()),
         ActivityWaitOwner::Transaction { .. } | ActivityWaitOwner::Unknown { .. } => None,

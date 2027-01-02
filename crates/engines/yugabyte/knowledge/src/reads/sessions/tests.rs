@@ -1,7 +1,10 @@
 use super::*;
 use crate::reads::fixture::{BACKEND, NODE, NOW, REQUEST, Reader, probe, row};
 use crate::reads::fixture_owner;
-use culprit_model::error::{DatabaseCode, DatabaseFailure, Error, ErrorCode};
+use culprit_model::{
+    error::{DatabaseCode, DatabaseFailure, Error, ErrorCode},
+    plan::PayloadUnavailable,
+};
 use culprit_protocol::{
     CollectionStop,
     activity::{MissingPart, MissingReason},
@@ -55,6 +58,7 @@ fn lock_of(all: &str) -> Row {
         ("transaction", Some(WAITING)),
         ("blocked_by", Some(&format!("{{{HOLDING}}}"))),
         ("mode", Some("{STRONG_WRITE}")),
+        ("wait_ms", Some("5000")),
         ("locktype", Some("row")),
         ("object", Some("public.orders")),
     ])
@@ -115,15 +119,13 @@ async fn the_sql_of_a_session_that_runs_nothing_is_its_last_statement() {
 
 #[tokio::test]
 async fn only_a_missing_right_is_told_as_one() {
-    for (sql, bytes, reason, is_hidden) in [
-        (Some("<insufficient privilege>"), "24", PayloadUnavailable::Restricted, true),
-        (None, "9000000", PayloadUnavailable::Oversized, false),
-        (Some(""), "0", PayloadUnavailable::Missing, false),
+    for (sql, bytes, reason) in [
+        (Some("<insufficient privilege>"), "24", PayloadUnavailable::Restricted),
+        (None, "9000000", PayloadUnavailable::Oversized),
+        (Some(""), "0", PayloadUnavailable::Missing),
     ] {
         let live = read(vec![backend_with("42", WAITING, "active", (sql, Some(bytes)))]).await;
         assert_eq!(live.sessions[0].sql_unavailable, Some(reason));
-        let hidden = t!("provider.yugabyte.sessions.hidden");
-        assert_eq!(live.notes.iter().any(|note| note.as_str() == hidden), is_hidden, "{reason:?}");
     }
 }
 
@@ -137,11 +139,9 @@ async fn a_statement_that_the_server_has_cut_ends_with_an_ellipsis() {
 /// Each thing that a reader should know about the list is said once, however many rows it applies to.
 #[tokio::test]
 async fn a_note_about_several_rows_is_said_once() {
-    let hidden = |pid, transaction| backend_that(pid, transaction, "active", Some("<insufficient privilege>"));
-    let live = read(vec![hidden("0", HOLDING), hidden("0", HOLDING), hidden("42", WAITING)]).await;
+    let live = read(vec![backend("0", HOLDING), backend("0", HOLDING), backend("42", WAITING)]).await;
     let mut expected = [
         t!("provider.yugabyte.sessions.no_backend"),
-        t!("provider.yugabyte.sessions.hidden"),
         t!("provider.yugabyte.sessions.lock_limits"),
         t!("provider.yugabyte.sessions.node_scope", node = NODE),
     ];
@@ -163,12 +163,13 @@ async fn a_release_without_views_of_the_whole_cluster_says_that_nobody_can_switc
 /// The view used to fail as a whole if the server was too slow to list its locks.
 #[tokio::test]
 async fn sessions_stay_when_their_locks_do_not_come() {
-    let denied = Error::database(ErrorCode::PermissionDenied, DatabaseFailure::Other, DatabaseCode::sql_state("42501"));
     for (error, reason) in [
-        (denied, MissingReason::Refused { code: ErrorCode::PermissionDenied }),
+        (denied(), MissingReason::Refused { code: ErrorCode::PermissionDenied }),
         (CollectionStop::TimedOut.error(), MissingReason::NotInTime),
     ] {
-        let live = read_with(vec![backend("42", WAITING)], Err(error)).await.unwrap();
+        let mut replies = answers(vec![backend("42", WAITING)], Err(error));
+        replies.push(Ok(vec![its_name()]));
+        let live = view(&mut Reader { replies: replies.into(), ..Default::default() }).await.unwrap();
         assert_eq!((live.sessions.len(), live.locks.len()), (1, 0));
         assert_eq!(live.missing, [MissingPart { part: AnswerPart::Locks, reason }]);
     }
@@ -257,4 +258,104 @@ async fn a_quiet_node_learns_its_name_from_the_session_that_asks() {
     let mut reader = Reader { replies: replies.into(), ..Default::default() };
     view(&mut reader).await.unwrap();
     assert!(!reader.calls.iter().any(|sql| sql == own_node::BE_SAMPLED));
+}
+
+/// What the server shows a login without `pg_read_all_stats` of somebody else's session.
+fn hidden(pid: &str, transaction: &str, (user, application): (&str, &str)) -> Row {
+    row(&[
+        ("observed_at", Some(NOW)),
+        ("pid", Some(pid)),
+        ("database_oid", Some("42")),
+        ("database", Some("shop")),
+        ("username", Some(user)),
+        ("application_name", Some(application)),
+        ("backend_type", None),
+        ("backend_start", None),
+        ("state", None),
+        ("live_state", None),
+        ("live_query", Some("<insufficient privilege>")),
+        ("live_query_bytes", Some("24")),
+        ("live_query_cut", Some("false")),
+        ("transaction_id", Some(transaction)),
+    ])
+}
+
+/// The answers to a login without `pg_read_all_stats`.
+fn seen_by_a_limited_login(backends: Vec<Row>, locks: Result<Vec<Row>>) -> Vec<Result<Vec<Row>>> {
+    let mut replies = answers(backends, locks);
+    replies[0] = Ok(vec![probe(&[("all_stats", Some("f")), ("role_oid", Some("77"))])]);
+    replies.insert(4, Ok(vec![its_name()]));
+    replies
+}
+
+fn its_name() -> Row {
+    row(&[("login", Some("The \"reader\""))])
+}
+
+fn denied() -> Error {
+    Error::database(ErrorCode::PermissionDenied, DatabaseFailure::Other, DatabaseCode::sql_state("42501"))
+}
+
+/// Otherwise an empty list looks as if nobody worked or waited, and nobody learns what to do about it.
+#[tokio::test]
+async fn a_login_that_may_not_see_others_reads_which_rights_it_lacks() {
+    let mut replies = seen_by_a_limited_login(vec![hidden("42", WAITING, ("billing", "invoices"))], Err(denied()));
+    replies.push(Ok(vec![its_name()]));
+    let live = view(&mut Reader { replies: replies.into(), ..Default::default() }).await.unwrap();
+    let said = live.unseen_sessions.unwrap();
+    assert!(said.as_str().contains("GRANT pg_read_all_stats TO \"The \"\"reader\"\"\";"), "{said:?}");
+    let locks = t!("provider.yugabyte.sessions.locks_denied", login = "\"The \"\"reader\"\"\"");
+    assert!(locks.contains("GRANT yb_db_admin TO \"The \"\"reader\"\"\";"), "{locks}");
+    assert!(live.notes.iter().any(|note| note.as_str() == locks), "{:?}", live.notes);
+    assert!(live.sessions.is_empty(), "nothing says that this session does anything");
+
+    // `pg_read_all_stats` alone shows the sessions, but not their locks.
+    let mut replies = answers(vec![backend("42", WAITING)], Err(denied()));
+    replies.push(Ok(vec![its_name()]));
+    let live = view(&mut Reader { replies: replies.into(), ..Default::default() }).await.unwrap();
+    assert_eq!((live.sessions.len(), live.unseen_sessions), (1, None));
+    assert!(live.notes.iter().any(|note| note.as_str() == locks), "{:?}", live.notes);
+
+    // Nobody else is there, so nobody is hidden.
+    let mut replies = seen_by_a_limited_login(vec![backend("42", WAITING)], Ok(vec![lock()]));
+    replies.remove(4);
+    let live = view(&mut Reader { replies: replies.into(), ..Default::default() }).await.unwrap();
+    assert!(live.unseen_sessions.is_none() && live.notes.iter().all(|note| note.as_str() != locks), "{:?}", live.notes);
+}
+
+/// `yb_db_admin` shows the locks of everybody. Without `pg_read_all_stats` a wait between two others was dropped.
+#[tokio::test]
+async fn a_wait_between_two_hidden_sessions_has_the_names_of_both() {
+    let waiter = hidden("42", WAITING, ("billing", "invoices"));
+    let owner = hidden("43", HOLDING, ("payroll", "orders-api"));
+    let bystander = hidden("44", "3d2d9e10-555b-4ae2-a683-a8402505e420", ("reports", "nightly"));
+    let replies = seen_by_a_limited_login(vec![bystander, owner, waiter], Ok(vec![lock()]));
+    let live = view(&mut Reader { replies: replies.into(), ..Default::default() }).await.unwrap();
+    let shown: Vec<_> = live
+        .sessions
+        .iter()
+        .map(|session| {
+            let names = (session.user.as_deref().unwrap(), session.application.as_deref().unwrap());
+            (names, session.state.as_str(), session.waiting_on_lock, session.wait_ms, session.blocked_by.as_ref())
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (("billing", "invoices"), UNKNOWN_SESSION_STATE, Some(true), Some(5000.0), Some(&live.sessions[1].id)),
+            (("payroll", "orders-api"), UNKNOWN_SESSION_STATE, None, None, None),
+        ]
+    );
+    assert_eq!((live.locks.len(), &live.locks[0].session), (1, &live.sessions[0].id));
+}
+
+/// A wait that the server lists is never dropped in silence, even if nothing says whose it is.
+#[tokio::test]
+async fn a_wait_whose_session_is_not_found_is_counted() {
+    for (backends, count) in [(vec![backend("42", WAITING)], 0), (vec![backend("43", HOLDING)], 1)] {
+        let live = read_with(backends, Ok(vec![lock(), lock()])).await.unwrap();
+        let more = (count > 0).then(|| t!("provider.yugabyte.sessions.waits_without_a_session", count = count));
+        let told: Vec<_> = live.notes.iter().map(|note| note.as_str()).filter(|note| note.contains("more")).collect();
+        assert_eq!(told, more.as_deref().into_iter().collect::<Vec<_>>());
+    }
 }

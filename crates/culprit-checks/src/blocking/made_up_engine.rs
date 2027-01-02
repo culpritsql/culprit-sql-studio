@@ -11,7 +11,7 @@ use culprit_model::{
         BlockingRequestState, DatabaseIdentity, FocusedRequestBinding, FocusedRequestMembership, SessionLifecycle,
     },
     plan::{DefinitionPayload, PayloadUnavailable, digest},
-    profile::{ClassifiedLockKind, LockScope},
+    profile::{ClassifiedLockKind, LockScope, UNKNOWN_SESSION_STATE},
 };
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, DiagnosticCaptureRef,

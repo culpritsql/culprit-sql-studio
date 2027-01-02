@@ -43,7 +43,7 @@
   "provider.postgres.plan.guessed": "Planned with a default selectivity for its parameter (a fixed share of the rows for a range or a pattern, 10 values for ANY): the rows it expects, and the cost of the steps above it, rest on that guess, not on the column's statistics.",
   "provider.postgres.plan.no_root": "PostgreSQL plan has no root node",
   "provider.postgres.sessions.left_out": "Shows {shown} of this database's {all} sessions. Those that wait for a lock come first, then those that left a transaction open, then those that run something.",
-  "provider.postgres.sessions.unseen": "Culprit's login {login} can't see what the sessions of other logins do, because it lacks the right {right}. Somebody who waits can be missing here. An administrator can change that: GRANT {right} TO {login};",
+  "provider.postgres.sessions.unseen": "Culprit's login {login} can't see what {count, plural, one {a session of another login does} other {{count} sessions of other logins do}}, because it lacks the right {right}. Somebody who waits can be missing here. An administrator can change that: GRANT {right} TO {login};",
   "provider.postgres.source.columns": "columns",
   "provider.postgres.source.constraints": "constraints",
   "provider.postgres.source.foreign_keys": "foreign keys",

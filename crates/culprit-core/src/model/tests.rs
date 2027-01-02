@@ -29,6 +29,23 @@ fn blocking_completeness_uses_the_native_wait_fact() {
     assert!(live.blocking_incomplete(), "it waits for somebody whom the read doesn't name");
 }
 
+/// No engine's other limits change that. It comes first, because everything else in the answer depends on it.
+#[test]
+fn a_login_that_cannot_see_others_never_gets_a_complete_answer_about_who_waits() {
+    let mut live: LiveState = serde_json::from_value(serde_json::json!({
+        "taken_at": "2026-10-11T12:00:00Z", "notes": ["One node was skipped"], "waits": [], "session_actions": [],
+        "session_actions_note": null, "blocking": {"chains": [], "waiting": 0, "note": "The locks ran out of time"},
+        "sessions": []
+    }))
+    .unwrap();
+    live.finished = super::FinishedRead::notes_beside_blocking();
+    assert!(!live.blocking_incomplete());
+    live.finished.unseen_sessions = Some("The login reader can't see others".into());
+    assert!(live.blocking_incomplete());
+    let notes: Vec<_> = live.all_notes().map(|note| note.as_str()).collect();
+    assert_eq!(notes, ["The login reader can't see others", "The locks ran out of time", "One node was skipped"]);
+}
+
 #[test]
 fn a_finished_live_read_publishes_whether_someone_who_waits_may_be_missing() {
     let profile = culprit_portable_roster::builtin_roster()

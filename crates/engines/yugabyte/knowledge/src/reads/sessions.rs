@@ -5,20 +5,20 @@ use super::{
 };
 use crate::{
     activity::LiveRow,
-    family::session::{parts::Parts, refused_only_this_statement},
+    family::session::{own_name, parts::Parts, refused_only_this_statement, unseen_sessions},
     interactive::YsqlSessions,
     own_node::{self, OwnNode},
 };
 use culprit_model::{
-    Engine, Environment, Result,
+    Engine, Environment, ErrorCode, Result,
     i18n::{MessageValue, ReportText},
     message,
-    plan::PayloadUnavailable,
+    profile::UNKNOWN_SESSION_STATE,
     t,
 };
 use culprit_protocol::{
     ActivityWaitOwner, NativeReadContext, Session, SessionStatementContext, TransactionWaitOwner,
-    activity::{AnswerPart, LockWait},
+    activity::{AnswerPart, LockWait, MissingPart, MissingReason},
     text_query::{ArrayParameter, NoticeRead, Row, query},
 };
 use std::{
@@ -65,11 +65,22 @@ pub async fn read_live(
     let partial = observed.notices() != count;
     let (mut live, mut notes) =
         SessionIndex::from_activity(&p, owner, activity.rows, activity.native_rows, partial, action_context.as_ref());
+    let unseen_sessions = match live.hidden.len() as u64 {
+        0 => None,
+        hidden => Some(unseen_sessions(&own_name(observed, owner.spec()).await?, hidden)),
+    };
     // The sessions are there. The locks only add a part.
     let mut parts = Parts::default();
     let locks = live.read_locks(observed, p.oid, &mut notes);
     let locks = parts.ask(AnswerPart::Locks, locks).await?.unwrap_or_default();
     let sessions = live.sessions;
+    let missing = parts.into_missing();
+    let denied =
+        MissingPart { part: AnswerPart::Locks, reason: MissingReason::Refused { code: ErrorCode::PermissionDenied } };
+    if missing.contains(&denied) {
+        let login = own_name(observed, owner.spec()).await?;
+        notes.push(message!("provider.yugabyte.sessions.locks_denied", login = login).into());
+    }
     notes.sort_by(|one, other| one.as_str().cmp(other.as_str()));
     notes.dedup_by(|one, other| one.as_str() == other.as_str());
     let session_actions = crate::family::session::actions::offered(&sessions, environment, owner.spec());
@@ -77,7 +88,8 @@ pub async fn read_live(
         taken_at: activity.at,
         sessions,
         locks,
-        missing: parts.into_missing(),
+        missing,
+        unseen_sessions,
         unresolved_owners: live.unresolved_owners.into_iter().collect(),
         notes,
         session_actions,
@@ -131,6 +143,8 @@ fn optional_context<T>(result: Result<T>) -> Result<Option<T>> {
 #[derive(Default)]
 struct SessionIndex {
     sessions: Vec<Session>,
+    /// The server says whose these are, but not what they do. One of them is only shown if it takes part in a wait.
+    hidden: Vec<Session>,
     transactions: HashMap<String, String>,
     backends: HashMap<(String, String), String>,
     unresolved_owners: BTreeSet<ActivityWaitOwner>,
@@ -177,7 +191,8 @@ impl SessionIndex {
         notes: &mut Vec<ReportText>,
     ) {
         let node = row.node;
-        if node.is_none() {
+        let is_hidden = row.started.is_none() && row.state.is_none();
+        if node.is_none() && !is_hidden {
             notes.push(message!("provider.yugabyte.sessions.unknown_node").into());
         }
         let original = row.actor.and_then(|actor| actions::original(actor, node.as_deref()?));
@@ -201,9 +216,6 @@ impl SessionIndex {
         if let Some(tx) = row.transaction_id {
             self.transactions.insert(tx, id.clone());
         }
-        if row.statement == Err(PayloadUnavailable::Restricted) && row.state.as_deref().is_none_or(|s| s == "active") {
-            notes.push(message!("provider.yugabyte.sessions.hidden").into());
-        }
         let active = row.state.as_deref() == Some("active");
         let maintenance = active
             .then(|| {
@@ -213,7 +225,8 @@ impl SessionIndex {
             })
             .flatten();
         let (sql, sql_unavailable) = Session::sql_or_reason(row.statement, None);
-        self.sessions.push(Session {
+        let sessions = if is_hidden { &mut self.hidden } else { &mut self.sessions };
+        sessions.push(Session {
             resource_usage: None,
             progress_eligible: None,
             blocking_status: None,
@@ -228,7 +241,7 @@ impl SessionIndex {
             database: row.database,
             state: row.state.unwrap_or_else(|| UNKNOWN_SESSION_STATE.into()),
             command: None,
-            waiting_on_lock: Some(row.waiting_on_lock),
+            waiting_on_lock: (!is_hidden).then_some(row.waiting_on_lock),
             wait: row.wait,
             wait_resources: None,
             wait_ms: None,
@@ -272,10 +285,27 @@ impl SessionIndex {
                 message!("provider.yugabyte.sessions.waits_left_out", shown = count(rows.len()), all = count(all));
             notes.push(left_out.into());
         }
-        Ok(rows.into_iter().filter_map(|row| self.lock(row)).collect())
+        let (mut waits, mut without_a_session) = (Vec::new(), BTreeSet::new());
+        for row in &rows {
+            match self.lock(row) {
+                Some(wait) => waits.push(wait),
+                None => _ = without_a_session.insert(row.text("transaction")),
+            }
+        }
+        if !without_a_session.is_empty() {
+            let count = without_a_session.len();
+            notes.push(message!("provider.yugabyte.sessions.waits_without_a_session", count = count).into());
+        }
+        Ok(waits)
     }
 
-    fn lock(&mut self, row: Row) -> Option<LockWait<Infallible>> {
+    fn show(&mut self, session: &str) {
+        if let Some(at) = self.hidden.iter().position(|hidden| hidden.id == session) {
+            self.sessions.push(self.hidden.remove(at));
+        }
+    }
+
+    fn lock(&mut self, row: &Row) -> Option<LockWait<Infallible>> {
         let waiter = node_id(&row.string("node"))
             .and_then(|node| self.backends.get(&(node, row.string("pid"))).cloned())
             .or_else(|| row.text("transaction").and_then(|id| self.transactions.get(&id.replace('-', "")).cloned()));
@@ -295,7 +325,12 @@ impl SessionIndex {
                     tx
                 }
             });
+        for session in std::iter::once(&waiter).chain(&blocker) {
+            self.show(session);
+        }
         if let Some(s) = self.sessions.iter_mut().find(|s| s.id == waiter) {
+            s.waiting_on_lock = Some(true);
+            s.wait_ms = s.wait_ms.or(row.number("wait_ms"));
             s.blocked_by = s.blocked_by.take().or(blocker);
         }
         Some(LockWait {

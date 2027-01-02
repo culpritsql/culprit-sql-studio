@@ -3,8 +3,8 @@ use super::*;
 use crate::{
     family::{activity::withheld, session::parts::Parts},
     prepared_transactions,
+    relation_locks::PostgresLockPoint,
 };
-use crate::relation_locks::PostgresLockPoint;
 use culprit_protocol::activity::{AnswerPart, LockWait};
 pub mod capture;
 pub mod relation_locks;
@@ -12,7 +12,7 @@ pub mod relation_locks;
 mod tests;
 
 /// The oldest release whose `pg_locks` says since when a session waits.
-pub(in crate::reads) const MIN_LOCK_VERSION: u32 = 140_000;
+const MIN_LOCK_VERSION: u32 = 140_000;
 
 pub trait DatabaseOid {
     fn to_oid_string(&self) -> String;

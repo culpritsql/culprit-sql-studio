@@ -506,7 +506,8 @@ fn a_view_with_too_many_waits_says_which_part_of_the_blocking_it_shows() {
 /// What a login without `pg_read_all_stats` gets: only its own sessions, and of the others those in `hidden`.
 async fn seen_by_a_limited_login(sessions: Vec<Row>, walk: Vec<Row>, hidden: Vec<Row>) -> LiveSessions {
     let login = row(&[("login", Some("Shop \"reader\""))]);
-    let mut replies = vec![Ok(vec![metadata_of("f")]), Ok(vec![login]), Ok(sessions)];
+    let others = row(&[("hidden", Some("2"))]);
+    let mut replies = vec![Ok(vec![metadata_of("f")]), Ok(vec![others]), Ok(vec![login]), Ok(sessions)];
     let locks = vec![row(&[("pid", Some("42")), ("locktype", Some("relation"))])];
     if !walk.is_empty() {
         replies.extend([Ok(walk), Ok(vec![]), Ok(locks)]);
@@ -543,15 +544,20 @@ async fn a_login_that_sees_only_its_own_sessions_never_says_that_nobody_waits() 
     assert_eq!(
         live.unseen_sessions.as_ref().map(|note| note.as_str()),
         Some(
-            "Culprit's login \"Shop \"\"reader\"\"\" can't see what the sessions of other logins do, because it lacks the \
+            "Culprit's login \"Shop \"\"reader\"\"\" can't see what 2 sessions of other logins do, because it lacks the \
              right pg_read_all_stats. Somebody who waits can be missing here. An administrator can change that: GRANT \
              pg_read_all_stats TO \"Shop \"\"reader\"\"\";"
         )
     );
-    let calm = vec![Ok(vec![metadata()]), Ok(vec![one_of("42", false, "1", Some("0"))]), Ok(vec![])];
-    let mut reader = Reader { replies: calm.into(), ..Default::default() };
-    let live = view(&mut reader, Environment::Production).await.unwrap();
-    assert_eq!((live.unseen_sessions, live.blocking_is_complete), (None, true), "this login sees everybody");
+    // With the right it sees everybody, and without it too if nobody else is there.
+    let nobody_else = Ok(vec![row(&[("hidden", Some("0"))])]);
+    for first in [vec![Ok(vec![metadata()])], vec![Ok(vec![metadata_of("f")]), nobody_else]] {
+        let calm = first.into_iter().chain([Ok(vec![one_of("42", false, "1", Some("0"))]), Ok(vec![])]);
+        let mut reader = Reader { replies: calm.collect(), ..Default::default() };
+        let live = view(&mut reader, Environment::Production).await.unwrap();
+        assert_eq!((live.unseen_sessions, live.blocking_is_complete), (None, true));
+        assert!(reader.replies.is_empty(), "{:#?}", reader.calls);
+    }
 }
 
 /// The server shows everybody who waits for whom, and whose sessions these are.

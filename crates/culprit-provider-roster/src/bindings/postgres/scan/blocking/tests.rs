@@ -149,6 +149,7 @@ fn a_live_view_without_some_sessions_is_complete_about_blocking_if_every_wait_is
             locks: vec![],
             session_actions: vec![],
             session_actions_note: None,
+            unseen_sessions: None,
         };
         let live = crate::postgres::interactive::bind_sessions(engine, read);
         assert_eq!(live.notes.len(), 1);

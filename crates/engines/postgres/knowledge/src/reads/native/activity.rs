@@ -20,8 +20,8 @@ pub type ActivityRecord = shared::ActivityRecord<Row>;
 
 pub mod blocking;
 pub mod transaction_metadata;
+pub(in crate::reads) use blocking::lock_wait;
 pub use blocking::{BlockingReadOptions, BlockingWalk, name_locks, name_prepared, observe_blocking, unresolved_owners};
-pub(in crate::reads) use blocking::{MIN_LOCK_VERSION, lock_wait};
 
 /// The commands of PostgreSQL. `pg_stat_activity` gives the application's text, whose first word can be anything.
 const COMMANDS: &[&str] = &[

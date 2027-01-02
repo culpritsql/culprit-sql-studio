@@ -3,6 +3,7 @@
 pub mod local;
 use crate::family::{
     activity::{self, ActivityRow, LockWaits, UserNames, ViewColumns},
+    session::IS_HIDDEN,
     session_text::TextColumns,
     statement_texts::sessions_name_statements,
 };
@@ -126,7 +127,7 @@ fn live_query(database_oid: u32, layout: &LiveLayout) -> String {
         activity::counted_columns()
     );
     let sessions = format!(
-        "{relation} WHERE datid={database_oid} AND backend_type IN ({BACKENDS})
+        "{relation} WHERE datid={database_oid} AND (backend_type IN ({BACKENDS}) OR {IS_HIDDEN})
          AND COALESCE(application_name,'') <> 'culprit'"
     );
     activity::metadata_query(

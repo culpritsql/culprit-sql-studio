@@ -5,7 +5,7 @@ use crate::{
     backend_activity::LiveSessions,
     family::{
         activity::left_out,
-        session::{actions, parts::Parts, unseen_sessions},
+        session::{actions, parts::Parts},
     },
     prepared_transactions::put_names_into_ids,
 };
@@ -38,7 +38,7 @@ pub async fn live(
     let meta = native::metadata::read(reader, host, port).await?;
     let unseen_sessions = match meta.full_visibility {
         true => None,
-        false => Some(unseen_sessions(reader, owner.spec(), "pg_read_all_stats").await?),
+        false => unseen::told(reader, owner.spec()).await?,
     };
     let action_context = if environment.is_production() { None } else { Context::observe(reader, &meta).await? };
     let mut frame = native::activity::observe(reader, &meta, budget).await?;
@@ -76,7 +76,7 @@ pub async fn live(
     let mut unresolved_owners = native::activity::unresolved_owners(&frame);
     let mut unseen = Unseen::default();
     if walk.is_some() && unseen_sessions.is_some() {
-        let read = unseen::read(reader, meta.version, &frame, &mut unresolved_owners);
+        let read = unseen::read(reader, &frame, &mut unresolved_owners);
         unseen = parts.ask(AnswerPart::Locks, read).await?.unwrap_or_default();
         let most = MAX_BLOCKING_LOOKUPS as usize;
         notes.extend((unseen.waiting > most).then(|| not_followed(most, unseen.waiting)));

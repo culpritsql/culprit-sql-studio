@@ -19,14 +19,21 @@ pub async fn elevated(reader: &mut dyn QueryRead) -> Result<bool> {
     Ok(!matches!(rows.as_slice(), [row] if row.value("elevated") == Some(Some("f"))))
 }
 
-/// Why a view of the live sessions lacks those of other logins, for a login that may not see what they do. `right` is the
-/// one that shows them.
-/// https://www.postgresql.org/docs/current/monitoring-stats.html#MONITORING-STATS-VIEWS
-pub async fn unseen_sessions(reader: &mut impl QueryRead, profile: &Profile, right: &str) -> Result<ReportText> {
+/// The name of this login as a statement needs it.
+pub async fn own_name(reader: &mut impl QueryRead, profile: &Profile) -> Result<String> {
     let rows = reader.query("SELECT CURRENT_USER::text AS login", 1).await?;
     let login = rows.first().and_then(|row| row.value("login").flatten()).unwrap_or_default();
-    let login = crate::quote_ident_for(profile, login).map_err(|_| CollectionStop::InvalidPage.error())?;
-    Ok(message!("provider.postgres.sessions.unseen", login = login, right = right).into())
+    crate::quote_ident_for(profile, login).map_err(|_| CollectionStop::InvalidPage.error())
+}
+
+/// Whether a row of `pg_stat_activity` is a client's session that the server hides from this login: it says whose it is,
+/// but not what it does. Its own workers have no login.
+/// https://www.postgresql.org/docs/current/monitoring-stats.html#MONITORING-STATS-VIEWS
+pub const IS_HIDDEN: &str = "(backend_start IS NULL AND usesysid IS NOT NULL AND datid IS NOT NULL)";
+
+/// Why a view of the live sessions lacks what `hidden` of them do, and the statement that changes it.
+pub fn unseen_sessions(login: &str, hidden: u64) -> ReportText {
+    message!("provider.postgres.sessions.unseen", login = login, right = "pg_read_all_stats", count = hidden).into()
 }
 
 /// Gives the server a shorter limit for the later statements of this session.

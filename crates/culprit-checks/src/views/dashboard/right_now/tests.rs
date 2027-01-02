@@ -53,10 +53,14 @@ fn idle(id: &str, transaction_ms: f64) -> Session {
 }
 
 fn tile_of(sessions: &[Session], blocking_incomplete: bool) -> Tile {
+    tile_for(sessions, blocking_incomplete, None)
+}
+
+fn tile_for(sessions: &[Session], blocking_incomplete: bool, unseen_sessions: Option<&ReportText>) -> Tile {
     let blocking = analyze_graph_in::<(), _>(&PROFILE, sessions, &[], &[]);
     let input = LiveStateInput {
         taken_at: "2026-10-11T12:00:00Z",
-        unseen_sessions: None,
+        unseen_sessions,
         notes: &[],
         sessions,
         chains: blocking.as_ref().map_or(&[], |blocking| &blocking.chains),
@@ -159,4 +163,19 @@ fn live_sessions_replace_the_earlier_tile() {
     dashboard.tiles.pop();
     without_now(&mut dashboard, "refused");
     assert_eq!(keys(&dashboard).len(), 2);
+}
+
+/// An incident's first question is what runs now. "Nothing" from a login that sees only itself sends people elsewhere.
+#[test]
+fn a_login_that_cannot_see_others_gives_least_counts_and_says_why() {
+    let why = "The login reader can't see others.".into();
+    let (hidden, sessions) = (session("h", "unknown", |_| {}), [running("a", 5.0), idle("b", 700_000.0)]);
+    let sessions: Vec<_> = sessions.into_iter().chain([hidden]).collect();
+    let counts = |tile: &Tile| tile.metrics.iter().map(|metric| metric.text.clone()).collect::<Vec<_>>();
+    assert_eq!(counts(&tile_of(&sessions, false)), ["1", "0", "1", "1", "3"]);
+    let tile = tile_for(&sessions, true, Some(&why));
+    assert_eq!(counts(&tile), ["at least 1", "at least 0", "at least 1", "at least 1", "at least 3"]);
+    assert!(tile.detail.unwrap().ends_with("The login reader can't see others."));
+    let quiet = tile_for(&[], true, Some(&why));
+    assert_eq!((quiet.status, quiet.metrics[0].value), (TileStatus::Info, None));
 }
