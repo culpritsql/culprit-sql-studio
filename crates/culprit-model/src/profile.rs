@@ -1919,3 +1919,35 @@ pub fn no_wait_match(_: &str) -> bool {
 pub fn no_session_lock(_: Option<&str>, _: Option<&str>) -> bool {
     false
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{PlanningStep, ReadUnit, StatementMetricValues, WriteLog};
+
+    /// Only such a server can say how often a statement was compiled. The others would show an empty line for it.
+    #[test]
+    fn the_compilations_are_shown_if_the_server_keeps_a_history_of_every_statement() {
+        let without = StatementMetricValues {
+            planning: PlanningStep::Planning,
+            planning_label: "Planning",
+            planning_setting: None,
+            statement_history: None,
+            reads: ReadUnit::Pages,
+            reads_label: "Pages",
+            write_rows: None,
+            write_rows_label: None,
+            lock_time: false,
+            log: WriteLog::TransactionLog,
+            log_name: "log",
+            log_label: "Log",
+            missing_costs_note: None,
+            errors_note: None,
+            runtime_note: "Runtime",
+            runtime_histogram_note: None,
+            runtime_cache_note: None,
+        };
+        assert!(!without.to_wire().compilation_history);
+        let with = StatementMetricValues { statement_history: Some(|_, _| None), ..without };
+        assert!(with.to_wire().compilation_history);
+    }
+}

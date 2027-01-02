@@ -186,6 +186,35 @@ impl PostureSnapshot {
 mod tests {
     use super::PostureSnapshot;
 
+    /// The server and the provider's own interface each know a part. What the one said doesn't change because of the other.
+    #[test]
+    fn a_second_source_only_adds_what_the_first_one_did_not_know() {
+        let known = |yes: bool, name: &str, number: u32| PostureSnapshot {
+            public_network_access: Some(yes),
+            private_endpoint_only: Some(yes),
+            tls_enforced: Some(yes),
+            min_tls_version: Some(name.into()),
+            unencrypted_sessions: Some(number.into()),
+            password_auth_enabled: Some(yes),
+            auditing_enabled: Some(yes),
+            exported_log_types: Some(vec![name.into()]),
+            backup_retention_days: Some(number),
+            last_full_backup_days: Some(number.into()),
+            days_without_full_backup: Some(number.into()),
+            last_integrity_check_days: Some(number.into()),
+            days_without_integrity_check: Some(number.into()),
+            page_checksums: Some(yes),
+            coverage_notes: vec![],
+        };
+        let (first, second) = (known(true, "1.2", 7), known(false, "1.0", 30));
+        let merged = |mut posture: PostureSnapshot| {
+            posture.merge(second.clone());
+            posture
+        };
+        assert_eq!(merged(PostureSnapshot::default()), second);
+        assert_eq!(merged(first.clone()), first);
+    }
+
     #[test]
     fn coverage_deduplicates_by_recipe_after_storage_and_preserves_distinct_raw_notes() {
         let recipe = crate::message!("common.error.database.timeout");
