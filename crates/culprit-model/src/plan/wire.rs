@@ -695,4 +695,4 @@ fn invalid_plan() -> Error {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

@@ -46,6 +46,10 @@ reason = "No SQL Server keeps more than 64 old files, so a list with room for mo
 rule = '''crates/culprit-collector/src/delivery/journal.rs `7` to `22` in `const JOURNAL_VERSION: i64 = 7;`'''
 reason = "It only has to differ from the number before it, and no test knows that one"
 
+[[survivor]]
+rule = '''crates/culprit-model/src/resources.rs `1_024` to `3073` in `pub const REPLICA_BEHIND_BYTES: u64 = 1_024 * 1_024 * 1_024;`'''
+reason = "The checks ask for it, and this package only names it. culprit-checks' replica_lag::tests::a_slot_says_what_limits_the_log_it_keeps notices it"
+
 # Answers of an engine that no test of Core notices when they stop, each with the reason. `rule_mutation.py --answers` fails
 # over every other one, and over an entry here that a test notices by now.
 
