@@ -6,6 +6,7 @@ use super::sources;
 use crate::probe::Probe;
 use crate::{
     connection_outcomes::DatabaseOutcomes,
+    family::session::{own_name, unseen_sessions},
     scan::pressure::{self as knowledge, ScanPressure as Pressure},
 };
 use culprit_model::{Coverage, Result, SourceFailure, t, waits::WaitSample};
@@ -60,13 +61,24 @@ pub async fn collect(
     {
         knowledge::push_wal_buffers_full_signal(&r, &probe.now, &mut p);
     }
-    let connections = query_one(client, knowledge::CONNECTIONS_SQL).await;
+    // A count without the sessions of others would look like room for more connections.
+    let connections = match query_one(client, &knowledge::connections_sql()).await {
+        Ok(Some(row)) if row.number("hidden").is_some_and(|hidden| hidden > 0.0) => Err(hidden_from_this_login()),
+        read => read,
+    };
     if let Some(Some(r)) = coverage.read(&sources::CONNECTIONS, connections) {
         knowledge::push_connections_signal(&r, &mut p);
     }
     let retention = cleanup_holders(client, probe, &mut coverage).await;
     knowledge::project_cleanup(&mut p, retention);
     (p, coverage)
+}
+
+pub fn hidden_from_this_login() -> culprit_model::Error {
+    culprit_model::Error::new(
+        culprit_model::ErrorCode::PermissionDenied,
+        t!("provider.postgres.capability.waits.hidden"),
+    )
 }
 
 async fn cleanup_holders(
@@ -87,10 +99,7 @@ async fn cleanup_holders(
     ] {
         let remaining = MAX_RETENTION_HOLDERS.saturating_sub(holders.len());
         let result = if !probe.privileged {
-            Err(culprit_model::Error::new(
-                culprit_model::ErrorCode::PermissionDenied,
-                t!("provider.postgres.capability.waits.hidden"),
-            ))
+            Err(hidden_from_this_login())
         } else if remaining == 0 {
             Err(CollectionStop::RowLimit.error())
         } else {
@@ -126,13 +135,18 @@ pub async fn sample<F: std::future::Future<Output = ()>>(
     let mut observed: BTreeMap<(String, String), f64> = BTreeMap::new();
     let mut samples = 0.0;
     let mut busy = 0.0;
+    let mut hidden = 0;
     // N seconds need N + 1 samples, one at each end.
     let ticks = seconds.max(1) + 1;
     for tick in 0..ticks {
-        let rows = query(client, knowledge::SAMPLE_WAITS_SQL).await?;
+        let rows = query(client, &knowledge::sample_waits_sql()).await?;
         samples += 1.0;
         for r in rows {
             let n = r.number("n").unwrap_or(0.0);
+            if r.flag("hidden") {
+                hidden = hidden.max(n as u64);
+                continue;
+            }
             busy += n;
             let key = (r.text("type").unwrap_or_default(), r.text("event").unwrap_or_else(|| "Running".into()));
             *observed.entry(key).or_default() += n;
@@ -143,7 +157,14 @@ pub async fn sample<F: std::future::Future<Output = ()>>(
     }
     let after = commits(query_one(client, knowledge::SAMPLE_COMMITS_SQL).await?);
     let elapsed = started.elapsed().as_secs_f64().max(1.0);
-    Ok(knowledge::assemble_wait_sample(taken_at, seconds, elapsed, before, after, &observed, samples, busy))
+    let mut sample =
+        knowledge::assemble_wait_sample(taken_at, seconds, elapsed, before, after, &observed, samples, busy);
+    if hidden > 0 {
+        // Nobody knows how many of them were busy, so the database wasn't idle either.
+        sample.active_sessions = None;
+        sample.notes = vec![unseen_sessions(&own_name(client, &culprit_postgres_portable::PROFILE).await?, hidden)];
+    }
+    Ok(sample)
 }
 
 #[cfg(test)]
@@ -235,6 +256,71 @@ mod tests {
         }
         let needed = crate::analysis_policy::EVIDENCE_POLICY.settings_sources;
         assert!(needed.iter().all(|(source, _)| source_outcome(&outcomes, source).is_none()));
+    }
+
+    fn row(values: &[(&str, &str)]) -> culprit_protocol::text_query::Row {
+        culprit_protocol::text_query::Row::from_fields(
+            values.iter().map(|(name, value)| (name.to_string(), Some(value.to_string()))),
+        )
+    }
+
+    /// "1 of 40 connections is used" hides that the other 39 are too, and that the next one is refused.
+    #[tokio::test]
+    async fn a_login_that_may_not_see_others_does_not_know_how_many_connections_are_used() {
+        use culprit_model::coverage::{SourceState, source_outcome};
+        let mut probe = crate::probe::decode_probe(&row(&[]), "db.invalid", crate::reads::fixture_owner()).probe;
+        probe.version_num = 130_000;
+        for (hidden, used, state) in [("38", None, SourceState::Unavailable), ("0", Some(5.0), SourceState::Complete)] {
+            let target =
+                culprit_model::DatabaseIdentity::server(culprit_postgres_portable::ID, "shop", "db.invalid", 1, None);
+            let connections = row(&[("used", "2"), ("max", "40"), ("hidden", hidden)]);
+            let mut reader = culprit_protocol::text_query::scripted::Reader {
+                replies: [Ok(vec![]), Ok(vec![]), Ok(vec![connections])].into(),
+                ..Default::default()
+            };
+            let (pressure, coverage) = collect(&mut reader, &probe, target).await;
+            assert!(reader.replies.is_empty(), "{:#?}", reader.calls);
+            assert_eq!(total(&pressure, signal_id::CONNECTIONS), used, "{hidden} sessions are hidden");
+            let outcomes = coverage.outcomes();
+            let read = source_outcome(&outcomes, sources::CONNECTIONS.name).unwrap();
+            assert_eq!(read.state, state);
+            assert_eq!(read.reason_text().is_some(), used.is_none());
+        }
+    }
+
+    /// The database was said to be idle, whatever the sessions of other logins did.
+    #[tokio::test]
+    async fn a_sample_of_waits_does_not_call_a_database_idle_whose_sessions_are_hidden() {
+        let active = row(&[("type", "Lock"), ("event", "tuple"), ("hidden", "f"), ("n", "1")]);
+        let hidden = |n: &str| row(&[("hidden", "t"), ("n", n)]);
+        let idle = t!("provider.postgres.sample.idle");
+        let missing = "Culprit's login \"reader\" can't see what 3 sessions of other logins do";
+        for (samples, busy, said) in [
+            ([vec![hidden("3")], vec![hidden("2")]], None, Some(missing)),
+            ([vec![active.clone(), hidden("3")], vec![]], None, Some(missing)),
+            ([vec![active.clone()], vec![active]], Some(1.0), None),
+            ([vec![], vec![]], Some(0.0), Some(idle.as_str())),
+        ] {
+            let commits = || Ok(vec![row(&[("commits", "7")])]);
+            let [first, last] = samples;
+            let mut reader = culprit_protocol::text_query::scripted::Reader {
+                replies: [
+                    Ok(vec![row(&[("now", "2026-11-14T00:00:00Z")])]),
+                    commits(),
+                    Ok(first),
+                    Ok(last),
+                    commits(),
+                    Ok(vec![row(&[("login", "reader")])]),
+                ]
+                .into(),
+                ..Default::default()
+            };
+            let sample = sample(&mut reader, 1, |_| std::future::ready(())).await.unwrap();
+            assert_eq!(sample.active_sessions, busy);
+            let notes: Vec<_> = sample.notes.iter().map(|note| note.as_str()).collect();
+            assert_eq!(notes.len(), usize::from(said.is_some()), "{notes:?}");
+            assert!(said.is_none_or(|said| notes[0].starts_with(said)), "{notes:?}");
+        }
     }
 
     #[test]

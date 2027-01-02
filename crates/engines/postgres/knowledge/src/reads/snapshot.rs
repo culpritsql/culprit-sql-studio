@@ -259,12 +259,16 @@ impl Scan<'_> {
         let settings = settings(client, self.host, self.port).await;
         // Each read has its own gap. A session that couldn't connect or settle refuses them without sending anything.
         let (pressure, mut coverage) = pressure::collect(client, probe, target).await;
-        let unencrypted_sessions =
-            if probe.privileged && crate::probe::unencrypted_sessions_supported(probe.version_num) {
-                coverage.read(&sources::UNENCRYPTED_SESSIONS, unencrypted_sessions(client, probe.version_num).await)
-            } else {
-                None
+        let unencrypted_sessions = if crate::probe::unencrypted_sessions_supported(probe.version_num) {
+            // The server shows each login how its own sessions are encrypted, and not those of others.
+            let read = match probe.privileged {
+                true => unencrypted_sessions(client, probe.version_num).await,
+                false => Err(pressure::hidden_from_this_login()),
             };
+            coverage.read(&sources::UNENCRYPTED_SESSIONS, read)
+        } else {
+            None
+        };
         let auditing_enabled = if probe.version_num >= crate::audit_trail::MIN_VERSION {
             coverage.read(&sources::AUDIT_TRAIL, crate::audit_trail::read(client).await)
         } else {

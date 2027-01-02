@@ -285,11 +285,10 @@ pub fn lock_query(database: u32, transaction: Option<&str>, limit: usize) -> Res
 pub fn wait_samples_sql(database_oid: u32, cluster: bool) -> String {
     let relation = view("pg_stat_activity", cluster);
     format!(
-        "SELECT state,wait_event_type AS kind,wait_event AS event,count(*)::float8 AS n
-            FROM {relation} WHERE datid={} AND (state='active' OR state IS NULL)
-            AND backend_type IN ('client backend','yb-conn-mgr worker connection')
-            AND COALESCE(application_name,'') <> 'culprit' GROUP BY state,wait_event_type,wait_event",
-        database_oid
+        "SELECT state,wait_event_type AS kind,wait_event AS event,{IS_HIDDEN} AS hidden,count(*)::float8 AS n
+            FROM {relation} WHERE datid={database_oid}
+            AND ((state='active' OR state IS NULL) AND backend_type IN ({BACKENDS}) OR {IS_HIDDEN})
+            AND COALESCE(application_name,'') <> 'culprit' GROUP BY state,wait_event_type,wait_event,{IS_HIDDEN}"
     )
 }
 

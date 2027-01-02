@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 
 use crate::{
     connection_outcomes::{DatabaseOutcomes, database_profile},
-    family::iso_seconds,
+    family::{iso_seconds, session::IS_HIDDEN},
     maintenance::Checkpoints,
     replication::ReplicationRead,
     retention::{CleanupHorizon, RetentionSnapshot, read as cleanup_read},
@@ -35,18 +35,28 @@ pub struct PressureReads {
     pub resource_counters: Option<Vec<NativeCounterSet>>,
 }
 
-pub const CONNECTIONS_SQL: &str = "SELECT count(*) FILTER (WHERE backend_type = 'client backend' AND application_name IS DISTINCT FROM 'culprit') AS used,
-        current_setting('max_connections')::float8 - current_setting('superuser_reserved_connections')::float8 AS max
-   FROM pg_stat_activity";
+pub fn connections_sql() -> String {
+    format!(
+        "SELECT count(*) FILTER (WHERE backend_type = 'client backend' AND application_name IS DISTINCT FROM 'culprit') AS used,
+        current_setting('max_connections')::float8 - current_setting('superuser_reserved_connections')::float8 AS max,
+        count(*) FILTER (WHERE {IS_HIDDEN}) AS hidden
+   FROM pg_stat_activity"
+    )
+}
 
 pub const SAMPLE_COMMITS_SQL: &str =
     "SELECT xact_commit + xact_rollback AS commits FROM pg_stat_database WHERE datname = current_database()";
 
-pub const SAMPLE_WAITS_SQL: &str = "SELECT wait_event_type AS type, wait_event AS event, count(*) AS n
+/// The sessions that the server hides from this login have a row of their own.
+pub fn sample_waits_sql() -> String {
+    format!(
+        "SELECT wait_event_type AS type, wait_event AS event, {IS_HIDDEN} AS hidden, count(*) AS n
    FROM pg_stat_activity
-  WHERE state = 'active' AND backend_type = 'client backend' AND pid <> pg_backend_pid()
+  WHERE (state = 'active' AND backend_type = 'client backend' OR {IS_HIDDEN}) AND pid <> pg_backend_pid()
     AND datname = current_database() AND application_name IS DISTINCT FROM 'culprit'
-  GROUP BY 1, 2";
+  GROUP BY 1, 2, 3"
+    )
+}
 
 pub fn sample_now_sql() -> String {
     format!("SELECT {} AS now", iso_seconds("now()"))

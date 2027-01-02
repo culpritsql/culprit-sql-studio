@@ -1,6 +1,9 @@
 //! Node-scoped wait observations use typed native wait classes and a deadline supplied by the session owner.
 use super::{global, probe};
-use crate::activity::wait_class;
+use crate::{
+    activity::wait_class,
+    family::session::{own_name, unseen_sessions},
+};
 use culprit_model::{
     Result,
     i18n::{MessageValue, ReportText},
@@ -52,6 +55,7 @@ impl WaitWindow {
         let mut counts = BTreeMap::<(WaitClass, Option<String>), f64>::new();
         let mut samples = 0.0;
         let mut partial = false;
+        let mut hidden = 0;
         let sql = crate::activity::wait_samples_sql(p.oid, p.global);
         for tick in 0..=seconds {
             if tick > 0 && now().duration_since(started) >= self.duration() {
@@ -63,6 +67,10 @@ impl WaitWindow {
             let rows = query(session, &sql).await?;
             samples += 1.0;
             for row in rows {
+                if row.flag("hidden") {
+                    hidden = hidden.max(row.number("n").unwrap_or_default() as u64);
+                    continue;
+                }
                 if row.text("state").is_none() {
                     partial = true;
                     continue;
@@ -99,6 +107,10 @@ impl WaitWindow {
             .collect();
         categories.sort_by(|a, b| b.wait_ms.partial_cmp(&a.wait_ms).unwrap_or(std::cmp::Ordering::Equal));
         let mut notes: Vec<ReportText> = vec![message!("provider.yugabyte.waits.weighted").into()];
+        if hidden > 0 {
+            let login = own_name(session, &culprit_yugabyte_portable::PROFILE).await?;
+            notes.push(unseen_sessions(&login, hidden));
+        }
         if partial {
             notes.push(message!("provider.yugabyte.waits.partial").into());
         }
@@ -122,7 +134,7 @@ impl WaitWindow {
             total_ms: active * elapsed * 1000.0,
             categories,
             signals: vec![],
-            active_sessions: (!partial).then_some(active),
+            active_sessions: (!partial && hidden == 0).then_some(active),
             notes,
         })
     }
@@ -131,6 +143,41 @@ impl WaitWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::reads::fixture::{NODE, Reader, probe, row};
+    use std::cell::Cell;
+
+    /// The sample left out the sessions of other logins without a word.
+    #[tokio::test]
+    async fn a_sample_counts_the_sessions_that_it_may_not_see() {
+        let active =
+            || row(&[("state", Some("active")), ("kind", Some("Cpu")), ("hidden", Some("f")), ("n", Some("1"))]);
+        let hidden = row(&[("state", None), ("hidden", Some("t")), ("n", Some("3"))]);
+        let unknown = row(&[("state", None), ("hidden", Some("f")), ("n", Some("1"))]);
+        let partial = t!("provider.yugabyte.waits.partial");
+        for (rows, busy, said) in [
+            (vec![active(), hidden], None, Some("Culprit's login reader can't see what 3 sessions of other logins do")),
+            (vec![active(), unknown], None, Some(partial.as_str())),
+            (vec![active()], Some(1.0), None),
+        ] {
+            let login = row(&[("login", Some("reader"))]);
+            let replies = [vec![probe(&[])], vec![row(&[("node", Some(NODE))])], rows, vec![login]];
+            let mut reader = Reader { replies: replies.map(Ok).into(), ..Default::default() };
+            let (start, seconds) = (Instant::now(), Cell::new(0));
+            let clock = || start + Duration::from_secs(seconds.replace(seconds.get() + 1));
+            let window = WaitWindow::new(1).unwrap();
+            let sample = window.observe(&mut reader, clock, |_| std::future::ready(())).await.unwrap();
+            assert_eq!(sample.active_sessions, busy);
+            let notes: Vec<_> = sample.notes.iter().map(|note| note.as_str()).collect();
+            let found = |said: &str| notes.iter().any(|note| note.starts_with(said));
+            assert_eq!(
+                found("Culprit's login"),
+                said.is_some_and(|said| said.starts_with("Culprit's login")),
+                "{notes:?}"
+            );
+            assert!(said.is_none_or(found), "{notes:?}");
+        }
+    }
+
     #[test]
     fn native_wait_classes_do_not_turn_unknown_events_into_cpu_or_rpc_time_into_client_io() {
         assert_eq!(wait_class("Cpu", "OnCpu_Active"), WaitClass::Cpu);
