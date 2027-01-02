@@ -11,11 +11,12 @@ use crate::{
     test_grammar::STATEMENT_GRAMMAR,
 };
 use culprit_model::{
-    ActivityScopeBasis, ClientName, EngineId,
+    ActivityScopeBasis, ClientName, Counter, EngineId, NativeIdentity,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
 };
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityWaitOwner, EvidenceOrigin, Session,
+    activity::{CodeContent, CodeIdentity, CodePhase, RequestCode},
     blocking::{Blocking, BlockingChain},
     derived_diagnosis::{
         DerivedCase,
@@ -281,4 +282,32 @@ fn a_session_of_the_database_that_runs_nothing_is_no_request() {
     let session = row("61").key.session;
     let owner = ActivityWaitOwner::Session { id: session.id, generation: Some(session.generation) };
     assert_eq!(row("62").wait.unwrap().owners, [owner]);
+}
+
+/// The server gave no statement for the request, so the procedure around it is all that the screen can name.
+#[test]
+fn the_code_stands_in_for_a_statement_that_the_server_did_not_give() {
+    let code = RequestCode {
+        identity: CodeIdentity::new(NativeIdentity::new("A1")),
+        content: CodeContent::module(NativeIdentity::new("42"), Some("billing.close_month".into()), None),
+        phase: CodePhase::Running,
+    };
+    let mut sessions: Vec<_> = rows().iter().map(on_screen).collect();
+    sessions.iter_mut().for_each(|session| session.code = Some(code.clone()));
+    let blocking = chains(&sessions);
+    let nodes = super::nodes(&blocking.chains[0].tree);
+    let shown = |id: &str| nodes[id].row(&nodes, &ENGINE, &STATEMENT_GRAMMAR).unwrap().0.code;
+    assert_eq!(shown("62"), Some(code));
+    assert_eq!(shown("75"), None, "its statement is known");
+    assert_eq!(shown("61"), None, "it runs nothing");
+}
+
+/// A driver can give a number that no clock had. The view would say 0 ms, or 584 million years.
+#[test]
+fn only_a_time_that_can_have_passed_is_shown() {
+    assert_eq!(super::count(Some(1_500.9)), Some(Counter::new(1_500)));
+    assert_eq!(super::count(Some(0.0)), Some(Counter::new(0)));
+    for never in [-1.0, f64::INFINITY, f64::NAN] {
+        assert_eq!(super::count(Some(never)), None, "{never}");
+    }
 }

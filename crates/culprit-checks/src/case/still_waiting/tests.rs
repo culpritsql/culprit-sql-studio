@@ -2,12 +2,19 @@ use super::super::{
     Case, CaseExplanation, Role, Status,
     tests::{FIRST, LATER, OWN_TRANSACTION, affected, edge, head, native, responsible, seen, with},
 };
-use crate::blocking::made_up_engine::ANYBODY;
-use culprit_model::{Counter, i18n::Message};
-use culprit_protocol::derived_diagnosis::{
-    CaseVerdict,
-    explanation::IncidentExplanation,
-    participants::{DerivedParticipant, DerivedParticipants, DerivedWaitEdge},
+use crate::blocking::made_up_engine::{ANYBODY, receipt, request};
+use culprit_model::{
+    Counter, NativeIdentity,
+    i18n::Message,
+    wait_resources::{ObservedWaitResource, WaitResourceKind},
+};
+use culprit_protocol::{
+    blocking::Contended,
+    derived_diagnosis::{
+        CaseVerdict,
+        explanation::IncidentExplanation,
+        participants::{DerivedParticipant, DerivedParticipants, DerivedSharedWait, DerivedWaitCount, DerivedWaitEdge},
+    },
 };
 
 const FIVE_MINUTES: u64 = 300_000;
@@ -72,4 +79,32 @@ fn a_later_wait_counts_without_its_blocker_and_never_for_another_request() {
     alone.entries.retain(|one| !one.is(Role::HeadBlocker));
     assert!(told(&judged(Some(alone))).0.ends_with("had waited 5 min."), "nobody else is known to hold it up");
     assert_eq!(told(&judged(Some(later("61", "80", FIVE_MINUTES)))), told(&judged(None)));
+}
+
+/// Many wait for one page of memory, and the server only counts them. Those at another page are another queue.
+#[test]
+fn a_later_count_belongs_to_the_case_only_if_they_wait_for_the_same() {
+    let shared = |page: &str, at: &str, longest_ms: u64| DerivedSharedWait {
+        observed_at: at.into(),
+        waited_for: Contended::Resource(ObservedWaitResource {
+            kind: WaitResourceKind::MemoryPage,
+            native: NativeIdentity::new(page),
+        }),
+        object: None,
+        object_seen_at: None,
+        object_kind: None,
+        being_changed: None,
+        by_type: vec![DerivedWaitCount { wait_type: "shared".into(), waiters: 7 }],
+        longest_ms: Some(Counter::new(longest_ms)),
+        evidence: vec![receipt(&request("75"))],
+    };
+    let longest = |later: &str| {
+        let mut answer = opened();
+        answer.case.share(shared("7", FIRST, 5_000)).unwrap();
+        let mut poll = Case::default();
+        poll.share(shared(later, LATER, FIVE_MINUTES)).unwrap();
+        answer.seen_later(&poll.participants);
+        told(&answer.judge(ANYBODY).verdict).1
+    };
+    assert_eq!((longest("7"), longest("8")), (FIVE_MINUTES, 5_000));
 }

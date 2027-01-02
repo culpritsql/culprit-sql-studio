@@ -407,7 +407,7 @@ fn a_wait_that_two_readings_saw_is_listed_once() {
     assert_eq!((joined.mode.as_deref(), joined.object.as_deref()), (Some("write"), Some("orders")));
     assert_eq!(joined.index.as_deref(), Some("by_id"));
     assert_eq!(joined.elapsed_ms, Some(Counter::new(9)));
-    let changes: [fn(&mut DerivedWaitEdge); 7] = [
+    let changes: [fn(&mut DerivedWaitEdge); 8] = [
         |edge| edge.observed_at = LATER.into(),
         |edge| edge.wait_type = Some("PAGE".into()),
         |edge| edge.mode = Some("read".into()),
@@ -415,10 +415,12 @@ fn a_wait_that_two_readings_saw_is_listed_once() {
         |edge| edge.index = Some("by_state".into()),
         |edge| edge.resource = Some(DerivedWaitResource::Lock { lock: "TABLE".into() }),
         |edge| edge.held_mode = Some("write".into()),
+        |edge| edge.being_changed = Some(true),
     ];
     let mut full = case.clone();
     full.participants.edges[0].resource = Some(DerivedWaitResource::Lock { lock: "ROW".into() });
     full.participants.edges[0].held_mode = Some("read".into());
+    full.participants.edges[0].being_changed = Some(false);
     for (at, change) in changes.into_iter().enumerate() {
         let mut other = full.participants.edges[0].clone();
         change(&mut other);
@@ -1054,6 +1056,25 @@ fn the_same_few_statements_are_listed_once_with_the_larger_search() {
     assert_eq!(known.participants.entries[0].narrowed.len(), 2);
 }
 
+/// What shows the few at one moment says nothing about the next one, and the answer names the time of each proof.
+#[test]
+fn a_few_statements_with_a_better_proof_stand_alone_if_it_is_for_other_times() {
+    let few = |times: &[&str], shown_by| {
+        let mut entry = narrowed(head("61"), &["a", "b"], 6);
+        entry.narrowed[0].relations = times.iter().map(|at| look(at)).collect();
+        entry.narrowed[0].shown_by = shown_by;
+        case([entry])
+    };
+    let better = Some(DerivedLockBasis::ServerListed);
+    for (known, later, listed) in
+        [(&[FIRST, LATER][..], &[FIRST, LATER][..], 1), (&[FIRST, LATER], &[FIRST], 2), (&[FIRST], &[FIRST, LATER], 2)]
+    {
+        let mut joined = few(known, None);
+        merged(&mut joined, few(later, better));
+        assert_eq!(joined.participants.entries[0].narrowed.len(), listed, "{known:?} and {later:?}");
+    }
+}
+
 #[test]
 fn a_lock_shown_in_two_ways_is_one_proof_and_the_servers_list_counts() {
     use DerivedLockBasis::{ConcludedFromTransaction, ServerListed};
@@ -1110,6 +1131,22 @@ fn a_reason_for_a_missing_proof_goes_when_the_proof_arrives() {
     assert!(gaps(&known).is_empty());
     merged(&mut known, failed(DerivedUnproven::Ended));
     assert!(gaps(&known).is_empty());
+}
+
+/// The answer gives each reason once, with all the times at which it kept the proof from being found.
+#[test]
+fn one_reason_at_two_looks_is_one_gap_with_both_times() {
+    let failed = |at, reason| case([seen("61", Role::HeadBlocker, at, Some(false)).unproven_because(reason)]);
+    let times = |case: &Case| {
+        let gaps = &case.participants.entries[0].unproven;
+        gaps.iter().map(|gap| (gap.reason.clone(), gap.when.len())).collect::<Vec<_>>()
+    };
+    let mut known = failed(FIRST, DerivedUnproven::Ended);
+    merged(&mut known, failed(LATER, DerivedUnproven::Ended));
+    assert_eq!(times(&known), [(DerivedUnproven::Ended, 2)]);
+    let mut known = failed(FIRST, DerivedUnproven::Ended);
+    merged(&mut known, failed(LATER, DerivedUnproven::StatementChanged));
+    assert_eq!(times(&known), [(DerivedUnproven::Ended, 1), (DerivedUnproven::StatementChanged, 1)]);
 }
 
 /// One head with a direct waiter that waited longest, and many others behind one session in between.

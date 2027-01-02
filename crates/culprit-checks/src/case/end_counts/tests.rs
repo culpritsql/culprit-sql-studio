@@ -101,3 +101,23 @@ fn only_whoever_shares_a_known_time_is_counted_together() {
         assert_eq!(can_be_counted(&when, role), counts, "{when:?} {role:?}");
     }
 }
+
+/// Three times more sessions had it a minute later. Nobody may read that number beside the first look.
+#[test]
+fn a_number_belongs_to_one_look_and_one_part() {
+    let mut case = Case::default();
+    let counted = [(FIRST, Role::Holder, 50), (LATER, Role::Holder, 150), (LATER, Role::LastKnownBlocker, 40)];
+    let counted = counted.map(|(at, role, count)| DerivedEndCount {
+        when: DerivedWhen::look(at),
+        role,
+        count,
+        together: None,
+        at_least: false,
+        most_unlisted: None,
+    });
+    case.participants.counted_ends = counted.to_vec();
+    for known in &counted {
+        assert_eq!(case.end_count(known.role, &known.when), Some(known));
+    }
+    assert_eq!(case.end_count(Role::LastKnownBlocker, &DerivedWhen::look(FIRST)), None);
+}

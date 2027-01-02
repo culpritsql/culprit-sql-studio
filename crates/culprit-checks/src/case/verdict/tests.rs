@@ -18,15 +18,18 @@ use culprit_model::{
     message,
     plan::ActivityClient,
 };
-use culprit_protocol::activity::{CountedWaiters, UnknownWaitOwner};
 use culprit_protocol::blocking::{ClientWait, Contended, KnownClient};
 use culprit_protocol::derived_diagnosis::{
     participants::{
-        DerivedActor, DerivedHolding, DerivedPartProof, DerivedParticipant, DerivedParticipantStatement as Statement,
-        DerivedSharedWait, DerivedSightingWait, DerivedStatement, DerivedStatementProof, DerivedUnproven,
-        DerivedWaitCount, ResponsiblePart,
+        DerivedActor, DerivedEndCount, DerivedHolding, DerivedPartProof, DerivedParticipant,
+        DerivedParticipantStatement as Statement, DerivedSharedWait, DerivedSightingWait, DerivedStatement,
+        DerivedStatementProof, DerivedUnproven, DerivedWaitCount, DerivedWhen, ResponsiblePart,
     },
     responsibility::{NamedSession, Responsibility, SeenSession, SeenStatement, StatementEvidence, Suspect, WhenItRan},
+};
+use culprit_protocol::{
+    DiagnosticEvidenceRef, EvidenceOrigin,
+    activity::{CountedWaiters, UnknownWaitOwner},
 };
 
 fn waited(session: &str, at: &str, elapsed_ms: Option<u64>) -> DerivedParticipant {
@@ -307,9 +310,15 @@ fn a_statement_with_measured_work_is_responsible_for_that_and_the_answer_says_wh
     let mut at_a_page = case([worked()]);
     at_a_page.share(shared(&[12])).unwrap();
     let by_the_server = case([counted(worked(), 3, None)]);
-    for others in
-        [case([worked(), waited("75", FIRST, Some(3_000))]), case([worked(), affected("75")]), at_a_page, by_the_server]
-    {
+    // The server ended its request, and nobody had looked at whether it waited.
+    let ended = case([worked(), seen("75", Role::Ended, FIRST, None)]);
+    for others in [
+        case([worked(), waited("75", FIRST, Some(3_000))]),
+        case([worked(), affected("75")]),
+        at_a_page,
+        by_the_server,
+        ended,
+    ] {
         let said = said(others);
         assert_eq!(said[0], work);
         assert!(!said.iter().any(|sentence| sentence == nobody_waited), "somebody waited: {said:?}");
@@ -339,6 +348,50 @@ fn a_session_that_only_contributed_is_never_called_responsible() {
     for named in [vec![head("61")], vec![head("61"), contributed("62")], vec![both]] {
         assert_eq!(first(named), known);
     }
+}
+
+/// The server had counted 40, and the list has room for a few. That number belongs to one look and to what they did there.
+#[test]
+fn a_count_of_contributors_is_told_only_for_the_look_at_which_they_were_seen() {
+    for (role, at, said) in [
+        (Role::Contributor, FIRST, "40 sessions are known to have contributed."),
+        (Role::Contributor, LATER, "One session is known to have contributed."),
+        (Role::Holder, FIRST, "One session is known to have contributed."),
+    ] {
+        let known = seen("61", Role::Contributor, FIRST, Some(false)).holding(amount(1_812));
+        let mut found = case([known, seen("62", role, at, Some(false)).holding(likely(900))]);
+        found.participants.counted_ends = vec![DerivedEndCount {
+            when: DerivedWhen::look(at),
+            role,
+            count: 40,
+            together: None,
+            at_least: false,
+            most_unlisted: None,
+        }];
+        let reasons = found.judge(ANYBODY).verdict.confidence.reasons;
+        assert!(reasons[0].text().starts_with(said), "{role:?} at {at}: {}", reasons[0].text());
+    }
+}
+
+/// A view can show a crowd at one page without any of the sessions in it. It's still one look and no total.
+#[test]
+fn a_crowd_without_a_session_is_one_look_as_well() {
+    let on_screen = |mut receipt: DiagnosticEvidenceRef| {
+        receipt.origin = EvidenceOrigin::LiveView;
+        receipt
+    };
+    let mut work = DerivedParticipant::new(None, DerivedWhen::look(FIRST), [Role::Contributor]);
+    work.statements.push(responsible(native("w"), DerivedStatementProof::MeasuredWork));
+    work.evidence = vec![on_screen(made_up_engine::receipt(&made_up_engine::request("61")))];
+    let says = |case: Case, sentence: &str| {
+        let reasons = case.judge(ANYBODY).verdict.confidence.reasons;
+        reasons.iter().any(|reason| reason.text().starts_with(sentence))
+    };
+    let alone = || case([work.clone()]);
+    let mut at_a_page = alone();
+    at_a_page.share(shared(&[12])).unwrap();
+    assert!(says(alone(), "One scan has only the totals"));
+    assert!(says(at_a_page, "This is one look at the server."));
 }
 
 /// Most of those who have memory for a query are running. Nothing in the answer blames them, but it names them at once.
@@ -375,6 +428,13 @@ fn whoever_was_seen_with_it_at_another_time_only_stays_in_the_answer() {
     assert!(now.contains("Session 62") && before.contains(" had some of it at "), "{said}");
     let seen_at = |id: &str| judged.participants.get(id).unwrap().sightings[0].observed_at.clone();
     assert_eq!((seen_at("61"), seen_at("62")), (FIRST.to_owned(), LATER.to_owned()));
+    // Two had it at the time of the poll, so the answer names both.
+    let mut three = case([had("61", FIRST, 1_812), had("63", FIRST, 1_812), waiting(FIRST)]);
+    let at_work = (64..67).map(|id| had(&id.to_string(), LATER, 1_812));
+    three.merge(case(at_work.chain([waiting(LATER), waited("76", LATER, Some(3_000))])).participants).unwrap();
+    let said = headline(&three.judge(ANYBODY)).unwrap();
+    let (_, before) = said.split_once(" Session 61").expect("the first one of the poll stays");
+    assert!(before.contains("Session 63") && before.contains(" had some of it at "), "{said}");
     // The next read confirms the first one.
     let mut same = case([had("61", FIRST, 1_812), waiting(FIRST)]);
     same.merge(case([had("61", LATER, 1_812), waiting(LATER)]).participants).unwrap();

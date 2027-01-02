@@ -85,6 +85,16 @@ fn a_look_from_before_the_wait_or_at_another_session_says_nothing_about_who_it_w
     let mut undated = look(LATER, &[("75", 100_000, &[("xid 1943", named())])]);
     undated.edges[0].elapsed_ms = None;
     assert_eq!(heads(&both(&poll, &undated)).len(), 2, "nobody knows since when it waits");
+    // A wait for another lock is another wait, however long it lasted.
+    for (known, later) in [(["ROW_LOCK", "write"], ["TABLE", "write"]), (["ROW_LOCK", "write"], ["ROW_LOCK", "read"])] {
+        let waits_for = |mut look: DerivedParticipants, [wait_type, mode]: [&str; 2]| {
+            (look.edges[0].wait_type, look.edges[0].mode) = (Some(wait_type.into()), Some(mode.into()));
+            look
+        };
+        let answer = || look(LATER, &[("75", 100_000, &[("xid 1943", named())])]);
+        assert_eq!(heads(&both(&waits_for(poll.clone(), known), &waits_for(answer(), known))).len(), 1);
+        assert_eq!(heads(&both(&waits_for(poll.clone(), known), &waits_for(answer(), later))).len(), 2, "{later:?}");
+    }
     // The poll can also be the later one, and then its own time counts.
     let answer = look(BEFORE, &[("75", 1_000, &[("xid 1943", named())])]);
     assert_eq!(heads(&both(&answer, &poll)).len(), 2);

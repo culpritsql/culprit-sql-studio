@@ -180,3 +180,22 @@ fn of_two_readings_of_one_moment_the_larger_amount_stays() {
         assert_eq!(more_of(known.clone(), later.clone()), *stays, "{known:?} and {later:?}");
     }
 }
+
+/// The line of the small ones names three. Of the 160 whom the server counted, 157 are left for the headline.
+#[test]
+fn whoever_is_told_with_the_small_ones_is_taken_out_of_the_number_of_that_part_only() {
+    let held = [("58", 319_424), ("59", 319_424), ("60", 3_000), ("61", 3_000), ("62", 3_000)];
+    let mut found = case(held.map(|(session, kibibytes)| holder(session, amount(kibibytes), 10, FIRST)));
+    let counted = |role, count| DerivedEndCount {
+        when: DerivedWhen::look(FIRST),
+        role,
+        count,
+        together: None,
+        at_least: false,
+        most_unlisted: None,
+    };
+    found.participants.counted_ends = vec![counted(Role::Holder, 160), counted(Role::LastKnownBlocker, 50)];
+    found.set_small_holders_apart();
+    assert_eq!(found.participants.small_holders.as_ref().unwrap().holders, 3);
+    assert_eq!(found.participants.counted_ends, [counted(Role::Holder, 157), counted(Role::LastKnownBlocker, 50)]);
+}

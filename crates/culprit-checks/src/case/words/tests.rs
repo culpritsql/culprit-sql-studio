@@ -1,5 +1,11 @@
 use super::*;
-use crate::blocking::made_up_engine::{self, Point, request};
+use crate::{
+    blocking::made_up_engine::{self, Point, request},
+    case::{
+        Case,
+        tests::{case, part},
+    },
+};
 use culprit_check_kit::test_support::unsorted_in;
 use culprit_model::{
     ActivityKey, NativeIdentity, NativePlanIdentity, SharedResourceKind,
@@ -291,6 +297,44 @@ fn each_of_those_who_waited_for_each_other_says_what_it_waited_with_and_nobody_i
     assert_eq!(more(0), None);
     assert_eq!(more(1).unwrap(), "And 1 more waited in the same circle.");
     assert_eq!(more(3).unwrap(), "And 3 more waited in the same circle.");
+}
+
+/// "These two statements waited for each other" is only true if both are known to have been in this ring. One that the
+/// session had in an earlier ring, or without a text, isn't.
+#[test]
+fn a_ring_is_one_of_statements_only_if_each_is_known_for_that_moment() {
+    let member = |id: &str, sql: DefinitionPayload, at: &str| {
+        let mut member = seen(Some(DerivedActor::Activity(key(id))), [Role::IntermediateBlocker]);
+        let relations = vec![DerivedRelation::at(DerivedWhen::look(at))];
+        member.statements.push(Statement::InRing { statement: DerivedStatement::new(sql), relations });
+        member
+    };
+    let known = || DefinitionPayload::from_redacted_text("UPDATE a SET n = ?".into());
+    let missing = || DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
+    let first = member("81", known(), AT);
+    let told = |other: DerivedParticipant| {
+        ring(&[&first, &other], &DerivedWhen::look(AT), MessageValue::name("Session 81 and Session 82")).render()
+    };
+    let of_statements = "These two statements waited for each other";
+    let of_sessions = "Two sessions waited for each other";
+    assert!(told(member("82", known(), AT)).starts_with(of_statements));
+    assert!(told(member("82", known(), LATER)).starts_with(of_sessions));
+    assert!(told(member("82", missing(), AT)).starts_with(of_sessions));
+}
+
+/// Beside the sessions themselves, "nobody knows who" would only repeat what everybody sees.
+#[test]
+fn a_short_answer_says_nothing_if_the_case_names_nobody() {
+    let short = |case: Case| {
+        let judged = case.judge(made_up_engine::ANYBODY);
+        in_short(&DerivedCase::new(judged.verdict, Vec::new(), judged.participants))
+    };
+    assert_eq!(short(Case::default()), []);
+    let session = seen(Some(DerivedActor::Activity(key("75"))), [Role::Affected]);
+    assert!(!short(case([session])).is_empty());
+    let mut limit = Case::default();
+    limit.blame(part(DerivedPartKind::ServiceLimit, DerivedPartProof::ReachedLimit)).unwrap();
+    assert!(said(&short(limit)).contains("nightly"));
 }
 
 /// Otherwise nobody can find the other statement among all those that a session ran.
