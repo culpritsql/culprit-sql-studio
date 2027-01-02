@@ -7,9 +7,11 @@ use super::super::IdentityDetail;
 use super::fields;
 use crate::activity::reads::sql::NO_SPOOLS;
 use crate::activity::waiting_tasks;
+use crate::changing_modules;
 use crate::numbers_in_a_text::{NumbersInAText, is_named};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::Result;
+use std::collections::BTreeSet;
 
 /// Which tasks the statement asks for, besides the requests that wait for a page themselves.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -127,7 +129,7 @@ pub enum PagesOf {
     RequestDatabase,
     SharedTempdb,
     Both,
-    /// Of any database of the server. Its catalog would need a connection there, so nothing here has a name.
+    /// Of any database of the server. Its catalog would need a connection there, so [`names_elsewhere`] asks for the names.
     AnyDatabase,
 }
 
@@ -151,6 +153,29 @@ pub fn headers(of: PagesOf) -> String {
 /// The parameter with these pages. The statement gives each one its place in it.
 pub fn pages(addresses: &[super::PageAddress]) -> Result<SqlParameter> {
     PAGES.parameter(addresses.iter().map(|page| [page.database, page.file, page.page].map(i64::from)))
+}
+
+/// The tables that pages of other databases belong to, each once.
+const TABLES: NumbersInAText<2> = NumbersInAText::new(super::MAX_PAGES, [("database_id", 5), ("object_id", 11)]);
+
+/// What the tables are called in databases that the connection isn't in. SQL Server answers a login that may see the table
+/// there, and NULL to any other one. While somebody changes a table, its name has to wait, so it's left out.
+pub fn names_elsewhere() -> String {
+    let readable = changing_modules::readable(&changing_modules::named("a.database_id", "a.object_id"));
+    let name = |function: &str| format!("CASE WHEN {readable} THEN {function}(a.object_id,a.database_id) END");
+    format!(
+        "{probe}SELECT /* culprit */ a.database_id,a.object_id,{schema} AS schema_name,{table} AS object_name\nFROM {tables} a\n{NO_SPOOLS}",
+        probe = changing_modules::probe_listed_names("@P2"),
+        schema = name("OBJECT_SCHEMA_NAME"),
+        table = name("OBJECT_NAME"),
+        tables = TABLES.relation("@P1"),
+    )
+}
+
+/// The parameters of [`names_elsewhere`].
+pub fn tables(tables: &BTreeSet<(u32, i32)>) -> Result<Vec<SqlParameter>> {
+    let numbers = TABLES.parameter(tables.iter().map(|&(database, object)| [database.into(), object.into()]))?;
+    Ok(vec![numbers, SqlParameter::Text(changing_modules::listed_names(tables.iter().copied()))])
 }
 
 /// The header alone. A page is there if its file is long enough, and the counters of the files know that for each database.

@@ -48,17 +48,31 @@ fn joined(rows: &str) -> String {
 /// The same for a batch that reads names with OBJECT_NAME. `objects` is a SELECT with `database_id` and `object_id`.
 /// Only the names of other databases need it: those of the current one are in sys.objects, which doesn't wait.
 pub fn probe_names(objects: &str) -> String {
-    let second = "CHARINDEX(':',@module,2)";
     each(
         &joined(&format!("SELECT {}+'.' FROM({objects}) q", named("q.database_id", "q.object_id"))),
-        &format!(
-            "SET @object=LEN(OBJECT_NAME(SUBSTRING(@module,{second}+1,LEN(@module)-{second}-1),\
-             SUBSTRING(@module,2,{second}-2)))"
-        ),
+        &ask_for_its_name(),
     )
 }
 
-/// What [`readable`] takes for an object that [`probe_names`] asked about.
+/// The same for a caller that lists the objects itself. `objects` is a parameter with the text of [`listed_names`].
+pub fn probe_listed_names(objects: &str) -> String {
+    each(objects, &ask_for_its_name())
+}
+
+/// A database and an object each, as [`named`] writes them, with a point behind it.
+pub fn listed_names(objects: impl IntoIterator<Item = (u32, i32)>) -> String {
+    objects.into_iter().map(|(database, object)| format!(":{database}:{object}.")).collect()
+}
+
+fn ask_for_its_name() -> String {
+    let second = "CHARINDEX(':',@module,2)";
+    format!(
+        "SET @object=LEN(OBJECT_NAME(SUBSTRING(@module,{second}+1,LEN(@module)-{second}-1),\
+         SUBSTRING(@module,2,{second}-2)))"
+    )
+}
+
+/// What [`readable`] takes for an object that [`probe_names`] or [`probe_listed_names`] asked about.
 pub fn named(database: &str, object: &str) -> String {
     format!("CONCAT(':',{database},':',{object})")
 }

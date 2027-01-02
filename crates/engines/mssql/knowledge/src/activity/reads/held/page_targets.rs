@@ -821,10 +821,14 @@ fn object(record: &HeaderRecord) -> Option<PageWaitObject> {
 }
 /// How to find the name of an object that the catalog hides from the login.
 fn object_lookup(record: &HeaderRecord) -> Option<NameLookup> {
+    nameless_object(record).map(|id| crate::request_work::object_lookup(id, record.address.database))
+}
+
+/// The number of the object that a page belongs to, if the catalog has no row for it.
+fn nameless_object(record: &HeaderRecord) -> Option<i32> {
     /// The pages that map the free space of a file carry this number, and no object has it.
     const ALLOCATION: i32 = 99;
-    let id = record.header.object_id.filter(|&id| id != 0 && id != ALLOCATION)?;
-    record.catalog.object_id.is_none().then(|| crate::request_work::object_lookup(id, record.address.database))
+    record.header.object_id.filter(|&id| id != 0 && id != ALLOCATION && record.catalog.object_id.is_none())
 }
 fn target_kind(header: &PageHeaderFacts, index_type: Option<i32>) -> PageWaitTargetKind {
     // Native format meanings, not an elapsed/cause verdict. Allocation maps retain their separate mechanisms;

@@ -1,7 +1,8 @@
 //! Native request, statement and source limits for targeted page observations.
 use super::MAX_PAGE_WAIT_OBSERVATIONS;
 use culprit_protocol::CollectionBudget;
-const MAX_QUERIES: u32 = 18; // Local identity guards, observed pages/SQL and at most two targeted-index reads.
+// Local identity guards, observed pages/SQL, the names of tables in other databases and at most two targeted-index reads.
+const MAX_QUERIES: u32 = 19;
 
 const WRITER_ENVELOPE_BYTES: usize = 4096;
 

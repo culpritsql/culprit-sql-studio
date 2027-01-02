@@ -49,12 +49,12 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.activity", 13),
             ("mssql.blocking", 7),
             ("mssql.page-wait-targets", 8),
-            ("mssql.page-wait-tasks", 10),
+            ("mssql.page-wait-tasks", 11),
             ("mssql.shared-tempdb-page-wait-targets", 9),
             ("mssql.focused-page-wait", 7),
-            ("mssql.focused-page-task-holders", 10),
+            ("mssql.focused-page-task-holders", 11),
             ("mssql.focused-page-wait-writers", 8),
-            ("mssql.focused-shared-tempdb-page-wait", 9),
+            ("mssql.focused-shared-tempdb-page-wait", 10),
             ("mssql.focused-compiler-admission", 7),
             ("mssql.focused-shared-compiler-admission", 7),
             ("mssql.current-request-work", 4),
@@ -231,7 +231,7 @@ fn a_focused_selector_can_never_fall_back_to_the_broad_page_population() {
     let budget = selected[0].descriptor().budget;
     assert_eq!(budget.max_snapshot_rows, 1);
     assert_eq!(budget.page_rows, 1);
-    assert_eq!(budgets::after_setup(budget).unwrap().max_queries, 20, "two of them read what everybody ran who waited");
+    assert_eq!(budgets::after_setup(budget).unwrap().max_queries, 21, "two of them read what everybody ran who waited");
 }
 
 #[test]
@@ -305,7 +305,7 @@ fn an_ordinary_writer_snapshot_without_original_selectors_is_rejected_before_a_f
 #[test]
 fn specialized_descriptors_take_their_envelopes_from_native_profile_owners() {
     let page = declarations().into_iter().find(|descriptor| descriptor.id == "mssql.page-wait-targets").unwrap();
-    assert_eq!(budgets::after_setup(page.budget).unwrap().max_queries, 18);
+    assert_eq!(budgets::after_setup(page.budget).unwrap().max_queries, 19);
     let activity = declarations().into_iter().find(|descriptor| descriptor.id == "mssql.activity").unwrap();
     assert_eq!(activity.budget, budgets::bounded("mssql.activity", &CollectionBudget::upper_limits()));
     let oom = declarations().into_iter().find(|descriptor| descriptor.id == "mssql.memory-failures").unwrap();

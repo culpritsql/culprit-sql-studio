@@ -122,7 +122,7 @@ pub struct PageWaitTasks;
 impl DeclaredRecipe for PageWaitTasks {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.page-wait-tasks"),
-        version: 10,
+        version: 11,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[],
@@ -242,7 +242,7 @@ pub struct FocusedSharedTempdbPageWait;
 impl DeclaredRecipe for FocusedSharedTempdbPageWait {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.focused-shared-tempdb-page-wait"),
-        version: 9,
+        version: 10,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[],
@@ -353,7 +353,7 @@ fn focused_tempdb_page(admission: Admission) -> Vec<String> {
 
 /// The requests of a whole server can wait for pages of any database. Only the connected one has a catalog at hand.
 pub(super) fn pages_elsewhere() -> Vec<String> {
-    [PagesOf::RequestDatabase, PagesOf::AnyDatabase].map(sql::headers).to_vec()
+    vec![sql::headers(PagesOf::RequestDatabase), sql::headers(PagesOf::AnyDatabase), sql::names_elsewhere()]
 }
 
 pub(super) fn tempdb_pages() -> Vec<String> {

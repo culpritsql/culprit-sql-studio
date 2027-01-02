@@ -65,9 +65,23 @@ pub const ELSEWHERE: &str = "9:1:500";
 
 /// The answers about a page in a database whose catalog isn't at hand.
 pub fn waits_elsewhere(wait: NativeRow) -> Answers {
-    let mut answers: Answers = vec![(&["sys.dm_db_page_info("], vec![header_elsewhere()])];
+    let mut answers: Answers = vec![
+        (&["sys.dm_db_page_info("], vec![header_elsewhere()]),
+        (&["OBJECT_SCHEMA_NAME("], vec![name_elsewhere(Some("orders"))]),
+    ];
     answers.extend(answers_about(vec![wait]));
     answers
+}
+
+/// What the table of that page is called, if the login may see it.
+pub fn name_elsewhere(table: Option<&str>) -> NativeRow {
+    let text = |value: Option<&str>| value.map_or(Val::Null, |value| Val::Text(value.into()));
+    NativeRow::of(&[
+        ("database_id", Val::Int(OTHER_DATABASE)),
+        ("object_id", Val::Int(9_007_199)),
+        ("schema_name", text(table.map(|_| "sales"))),
+        ("object_name", text(table)),
+    ])
 }
 
 pub fn header_elsewhere() -> NativeRow {

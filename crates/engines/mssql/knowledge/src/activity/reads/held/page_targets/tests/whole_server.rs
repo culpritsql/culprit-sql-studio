@@ -5,7 +5,7 @@ use crate::activity::reads::held::fixture::{details, metadata as native_metadata
 use crate::activity::reads::held::{
     ActivityReader, IdentityDetail, ReadOptions, database_context,
     page_targets::{
-        fixture::{OTHER_DATABASE, boxed_context, header, header_elsewhere, page_wait, waiting_task},
+        fixture::{OTHER_DATABASE, boxed_context, header, header_elsewhere, name_elsewhere, page_wait, waiting_task},
         holders::fixture::{blocked, point},
         shared_tempdb::fixture::{on_a_server, resource, tempdb, tempdb_header},
         task_waits::fixture::checks_of,
@@ -77,14 +77,12 @@ fn tasks() -> Vec<NativeRow> {
         .collect()
 }
 
-fn replies(elsewhere: ReadResult<Vec<NativeRow>>) -> Vec<ReadResult<Vec<NativeRow>>> {
+/// `elsewhere` answers what is asked about the page of the other database: what it is, and then what its table is called.
+fn replies(elsewhere: Vec<ReadResult<Vec<NativeRow>>>) -> Vec<ReadResult<Vec<NativeRow>>> {
     let (tasks, mut replies) = (tasks(), proof());
+    replies.extend([Ok(vec![tempdb(None)]), Ok(tasks.clone()), Ok(checks_of(&tasks)), Ok(vec![header(0, 4145)])]);
+    replies.extend(elsewhere);
     replies.extend([
-        Ok(vec![tempdb(None)]),
-        Ok(tasks.clone()),
-        Ok(checks_of(&tasks)),
-        Ok(vec![header(0, 4145)]),
-        elsewhere,
         Ok(vec![tempdb_header(0)]),
         Ok(vec![details(0, "UPDATE dbo.orders SET customer=1")]),
         Ok(vec![tempdb_header(0)]),
@@ -99,7 +97,7 @@ fn replies(elsewhere: ReadResult<Vec<NativeRow>>) -> Vec<ReadResult<Vec<NativeRo
 #[tokio::test]
 async fn a_question_about_a_server_finds_the_pages_of_every_database() {
     let original = poll().await;
-    let mut native = native_reader(replies(Ok(vec![header_elsewhere()])));
+    let mut native = native_reader(replies(vec![Ok(vec![header_elsewhere()]), Ok(vec![name_elsewhere(None)])]));
     let captured = native.capture_paired_page_wait_targets(&original, &selectors(&tasks())).await.unwrap();
     assert_eq!(captured.collection_target(), original.target);
     let [in_tempdb, connected, elsewhere, allocation] = captured.snapshot.observations.as_slice() else {
@@ -164,7 +162,7 @@ async fn an_older_server_says_who_waits_and_answers_for_all_of_itself() {
 #[tokio::test]
 async fn a_database_that_refuses_its_pages_costs_only_their_owners() {
     let refused = Err(refusal(ErrorCode::PermissionDenied, 300));
-    let mut native = native_reader(replies(refused));
+    let mut native = native_reader(replies(vec![refused]));
     let captured = native.capture_paired_page_wait_targets(&poll().await, &selectors(&tasks())).await.unwrap().snapshot;
     let resolutions: Vec<_> = captured.observations.iter().map(|row| row.resolution).collect();
     assert_eq!(
@@ -193,11 +191,42 @@ async fn the_answer_comes_from_the_same_server_in_the_same_run() {
             member.native.id = "another-server".into();
             original.target = CollectionTarget::Shared(member.clone());
         }
-        let mut native = native_reader(replies(Ok(vec![header_elsewhere()])));
+        let mut native = native_reader(replies(vec![Ok(vec![header_elsewhere()]), Ok(vec![name_elsewhere(None)])]));
         let error = native.capture_paired_page_wait_targets(&original, &selectors(&tasks())).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged, "{changed}");
         assert!(!native.session().calls.iter().any(|call| call.sql.contains("sys.dm_db_page_info(")));
     }
+}
+
+/// A page of another database belongs to a table there. SQL Server says its name to a login that may see it. Nothing else may
+/// get lost if it doesn't.
+#[tokio::test]
+async fn a_table_of_another_database_has_its_name_or_says_how_to_find_it() {
+    let refused = || Err(refusal(ErrorCode::QueryFailed, 1222));
+    for (named, answer) in [
+        (true, Ok(vec![name_elsewhere(Some("orders"))])),
+        (false, Ok(vec![name_elsewhere(None)])),
+        (false, Ok(vec![])),
+        (false, refused()),
+    ] {
+        let mut native = native_reader(replies(vec![Ok(vec![header_elsewhere()]), answer]));
+        let captured = native.capture_paired_page_wait_targets(&poll().await, &selectors(&tasks())).await.unwrap();
+        let [_, _, elsewhere, _] = captured.snapshot.observations.as_slice() else { panic!("one row for each task") };
+        assert!(elsewhere.is_valid() && elsewhere.target.is_none(), "{elsewhere:?}");
+        let read = elsewhere.read_once.as_ref().unwrap();
+        let owner = read.owner().map(|table| (table.schema.as_str(), table.name.as_str(), table.index_name.as_deref()));
+        assert_eq!(owner, named.then_some(("sales", "orders", None)));
+        assert_eq!(read.lookup().is_some(), !named);
+        let asked = native.session().calls.iter().find(|call| call.sql.contains("OBJECT_SCHEMA_NAME(")).unwrap();
+        let parameters = ["    9    9007199", ":9:9007199."].map(|text| SqlParameter::Text(text.into()));
+        assert_eq!(asked.parameters, parameters);
+        assert_eq!(native.close().await, SourceShutdown::Quiescent);
+    }
+
+    let another = replace(&name_elsewhere(Some("orders")), &[("object_id", Val::Int(5))]);
+    let mut native = native_reader(replies(vec![Ok(vec![header_elsewhere()]), Ok(vec![another])]));
+    let answer = native.capture_paired_page_wait_targets(&poll().await, &selectors(&tasks())).await;
+    assert!(answer.is_err(), "nobody asked for that table");
 }
 
 /// The poll of a server saw one request wait for a page. The connection of the question can be in another database.
@@ -217,11 +246,11 @@ async fn a_request_of_a_server_is_followed_to_its_page_in_any_database() {
             server.partition.native_epoch().map(str::to_owned),
         );
         let mut script = proof();
-        script.extend([
-            Ok(vec![tempdb(None)]),
-            Ok(vec![wait.clone()]),
-            Ok(vec![if connected { header(0, 4145) } else { header_elsewhere() }]),
-        ]);
+        script.extend([Ok(vec![tempdb(None)]), Ok(vec![wait.clone()])]);
+        script.extend(match connected {
+            true => vec![Ok(vec![header(0, 4145)])],
+            false => vec![Ok(vec![header_elsewhere()]), Ok(vec![name_elsewhere(None)])],
+        });
         script.extend(proof());
         script.push(Ok(vec![tempdb(None)]));
         let mut native = native_reader(script);
@@ -253,7 +282,9 @@ async fn who_holds_the_page_of_a_task_is_known_in_any_database() {
     };
 
     let mut script = begins();
-    script.extend([Ok(vec![task.clone()]), checks(), Ok(vec![header_elsewhere()])]);
+    let named = || [Ok(vec![header_elsewhere()]), Ok(vec![name_elsewhere(None)])];
+    script.extend([Ok(vec![task.clone()]), checks()]);
+    script.extend(named());
     script.extend([Ok(vec![details(0, "SELECT customer FROM dbo.orders")]), checks()]);
     script.extend(begins());
     let mut native = native_reader(script);
@@ -289,7 +320,8 @@ async fn who_holds_the_page_of_a_task_is_known_in_any_database() {
             None => point(&in_database(&page_wait(42, "CXCONSUMER", ""), OTHER_DATABASE), &[]),
         };
         let mut script = begins();
-        script.extend([Ok(point(Some(&owner))), checks(), Ok(vec![header_elsewhere()])]);
+        script.extend([Ok(point(Some(&owner))), checks()]);
+        script.extend(named());
         script.extend([Ok(vec![details(0, "SELECT customer FROM dbo.orders")]), checks()]);
         script.extend(begins());
         script.push(Ok(vec![details(0, "INSERT dbo.orders(customer) VALUES(1)")]));

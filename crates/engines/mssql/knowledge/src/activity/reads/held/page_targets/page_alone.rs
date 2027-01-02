@@ -1,6 +1,7 @@
 //! One look at a page whose waiter can't be followed to it: mostly because the wait was over before the question came.
 use super::{context::LookupContext, *};
 use crate::request_work::page_waits::{capture::PageAlone, space_page};
+use crate::row::{code, optional_text};
 
 impl<R: SqlServerSession> ActivityReader<R> {
     /// One statement at most. `checked_at` is when the request was looked for. `None` if the answer would come too late
@@ -34,11 +35,41 @@ impl<R: SqlServerSession> ActivityReader<R> {
             Err(error) => return Ok(answer(error_resolution(error.code), None)),
         };
         let Some(row) = rows.first() else { return Ok(answer(PageWaitResolution::Unavailable, None)) };
-        let header = HeaderRecord::decode(row)?;
+        let mut header = HeaderRecord::decode(row)?;
         if header.address != address || !chronological(&[checked_at, &header.observed_at]) {
             return Err(invalid_data());
         }
+        if of == PagesOf::AnyDatabase {
+            self.name_tables_elsewhere(std::slice::from_mut(&mut header)).await?;
+        }
         Ok(answer(PageWaitResolution::ReadOnce, Some(read_once(&header, wait_seen_at)?)))
+    }
+
+    /// What the tables of these pages are called. Without a name, the report says how to find it.
+    async fn name_tables_elsewhere(&mut self, headers: &mut [HeaderRecord]) -> Result<()> {
+        let tables: BTreeSet<_> = headers.iter().filter_map(table_elsewhere).collect();
+        if tables.is_empty() {
+            return Ok(());
+        }
+        let read = self.io.query(&sql::names_elsewhere(), sql::tables(&tables)?, tables.len()).await;
+        let rows = match read.map_err(ReadError::into_error) {
+            Ok(rows) => rows,
+            Err(error) if stops_remaining_reads(&error) => return Err(error),
+            // The same as for a login that may not see the table: `object_lookup` says what to ask, and with which right.
+            Err(_) => return Ok(()),
+        };
+        for row in &rows {
+            let table = (code::<u32>(row, "database_id")?, code::<i32>(row, "object_id")?);
+            if !tables.contains(&table) {
+                return Err(invalid_data());
+            }
+            let [schema, name] = ["schema_name", "object_name"].map(|column| optional_text(row, column));
+            let (schema, name) = (schema?, name?);
+            for header in headers.iter_mut().filter(|header| table_elsewhere(header) == Some(table)) {
+                (header.catalog.schema_name, header.catalog.object_name) = (schema.clone(), name.clone());
+            }
+        }
+        Ok(())
     }
 
     /// The pages that aren't in the database of the question, and all of those of a server except the ones in its tempdb. If
@@ -66,8 +97,11 @@ impl<R: SqlServerSession> ActivityReader<R> {
             let read = self.io.query(&sql::headers(of), vec![sql::pages(&asked)?], asked.len()).await;
             match read.map_err(ReadError::into_error) {
                 Ok(rows) if rows.len() == asked.len() => {
-                    for row in &rows {
-                        let header = HeaderRecord::decode(row)?;
+                    let mut headers = rows.iter().map(HeaderRecord::decode).collect::<Result<Vec<_>>>()?;
+                    if of == PagesOf::AnyDatabase {
+                        self.name_tables_elsewhere(&mut headers).await?;
+                    }
+                    for header in headers {
                         if asked.get(header.ordinal) != Some(&header.address)
                             || pages.insert(header.address, Ok(header)).is_some()
                         {
@@ -97,9 +131,22 @@ fn read_once(header: &HeaderRecord, wait_seen_at: &str) -> Result<PageReadOnce> 
     let PageAddress { database, file, page } = header.address;
     let address = PageWaitAddress { database_id: database, file_id: file, page_id: page };
     let is_this_page = header.address.matches(&header.header)?;
-    let owner = object(header).filter(|_| is_this_page);
+    let owner = object(header).or_else(|| object_elsewhere(header)).filter(|_| is_this_page);
     let lookup = object_lookup(header).filter(|_| is_this_page);
     Ok(PageReadOnce::new(address, wait_seen_at.into(), header.observed_at.clone(), owner).or_lookup(lookup))
+}
+
+/// The database and the number of the table that a page belongs to, if no catalog said its name.
+fn table_elsewhere(header: &HeaderRecord) -> Option<(u32, i32)> {
+    Some((header.address.database, nameless_object(header)?))
+}
+
+/// SQL Server tells only the name of a table in another database, not when somebody made it or what its index is called.
+fn object_elsewhere(header: &HeaderRecord) -> Option<PageWaitObject> {
+    let (database, object) = table_elsewhere(header)?;
+    let (schema, name) = (header.catalog.schema_name.clone()?, header.catalog.object_name.clone()?);
+    let native = NativeIdentity::new(object.to_string()).qualified("database_id", database.to_string());
+    Some(PageWaitObject { native, schema, name, index_name: None })
 }
 
 /// How to read this page, or why nobody can. A login that sees only its own database can often still see the system
