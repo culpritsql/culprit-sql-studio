@@ -103,7 +103,7 @@ impl NativeStatementText {
 
     pub fn payload(&self, grammar: &GrammarProfile) -> DefinitionPayload {
         match self {
-            Self::Present { text, cut } => DefinitionPayload::sql_with_grammar(text, grammar).with_cut(*cut),
+            Self::Present { text, cut } => DefinitionPayload::kept_sql_with_grammar(text, *cut, grammar),
             Self::Unavailable(reason) => DefinitionPayload::Unavailable { reason: *reason },
         }
     }

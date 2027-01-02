@@ -106,6 +106,20 @@ mod tests {
         }
     }
 
+    /// Without the name after it, a dot makes the whole text look like something else.
+    #[test]
+    fn a_text_that_the_server_has_cut_within_a_name_keeps_its_beginning() {
+        for end in ["orders.", "orders.cust", "orders"] {
+            let text = format!("SELECT orders.total, {end}");
+            let bytes = text.len().to_string();
+            let row =
+                Row([("sql", Some(text.as_str())), ("sql_bytes", Some(bytes.as_str())), ("sql_cut", Some("true"))]
+                    .into());
+            let text = COLUMNS.read(&row, 100).unwrap().unwrap().payload(culprit_yugabyte_portable::PROFILE.grammar());
+            assert_eq!(text.shown_text().unwrap(), "SELECT orders.total, …", "{end}");
+        }
+    }
+
     #[test]
     fn a_session_sends_its_text_only_if_it_is_asked() {
         let sql = COLUMNS.select("a.state='active'", 40);

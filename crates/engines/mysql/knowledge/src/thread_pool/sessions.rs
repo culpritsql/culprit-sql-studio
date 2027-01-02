@@ -134,8 +134,10 @@ impl ThreadGroupSession {
         let named = |name| Ok::<_, Error>(filled(name)?.map(ClientName::from));
         let text = |name| row.native_text(name)?.ok_or_else(invalid);
         let statement = match row.native_text("sql_text")? {
-            Some(sql) => DefinitionPayload::sql_with_grammar(&sql, culprit_mysql_portable::PROFILE.grammar())
-                .with_cut(row.unsigned("is_cut")? == Some(1)),
+            Some(sql) => {
+                let is_cut = row.unsigned("is_cut")? == Some(1);
+                DefinitionPayload::kept_sql_with_grammar(&sql, is_cut, culprit_mysql_portable::PROFILE.grammar())
+            }
             None => DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing },
         };
         let seen = GroupSession {
