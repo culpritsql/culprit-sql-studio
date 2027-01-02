@@ -200,3 +200,32 @@ async fn a_statement_is_stopped_while_an_image_runs_and_nobody_elses_is() {
     let _ = works.await;
     admin.disconnect().await.unwrap();
 }
+
+/// A scan asks for the sessions and transactions in many places. Beside an image, it has the same answers as without one.
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn a_scan_beside_an_image_lacks_no_source_that_it_has_without_one() {
+    use culprit_model::SourceState::{Collected, Empty};
+    let connector = connector_for(Some("culprit_smoke".into()));
+    let mut admin = connector.connect_unconfigured().await.unwrap();
+    let version: String = admin.query_first("SELECT VERSION()").await.unwrap().unwrap();
+    let spec = connection_spec(Some("culprit_smoke".into()));
+    let without = catalog_scan(&spec).await;
+    let image = Image::run(&connector).await;
+    let beside = catalog_scan(&spec).await;
+    assert_eq!(is_refused(&mut admin).await, refuses(&version), "{version}: the image was there all the time");
+    image.end(&mut admin).await;
+
+    assert!(without.sources.len() > 20, "{version}: {}", without.sources.len());
+    for source in &without.sources {
+        let now = beside.sources.iter().find(|now| now.source == source.source);
+        let now = now.unwrap_or_else(|| panic!("{version}: nothing about {:?}", source.source));
+        // A list can have got its first row between the two scans, or lost its last.
+        let alike =
+            now.state == source.state || [now.state, source.state].iter().all(|s| matches!(s, Collected | Empty));
+        assert!(alike, "{version}, {:?}: {:?} and then {:?}, {:?}", source.source, source.state, now.state, now.reason);
+    }
+    let all = serde_json::to_string(&beside.sources).unwrap() + &serde_json::to_string(&beside.notes).unwrap();
+    assert!(!all.contains("3854") && !all.contains("JFIF"), "{version}: {all}");
+    admin.disconnect().await.unwrap();
+}
