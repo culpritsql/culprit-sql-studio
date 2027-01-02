@@ -596,6 +596,8 @@ fn opens_its_own(reaches_its_limit: bool, followed_by: Option<&CaseLink>) -> boo
 }
 
 #[cfg(test)]
+mod known_before;
+#[cfg(test)]
 mod logged;
 #[cfg(test)]
 mod places;

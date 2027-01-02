@@ -2,7 +2,7 @@
 //! must prove that every required prior observation already exists.
 use std::marker::PhantomData;
 
-use super::{ObservationOrdinal, ReadFocus, ReadQuestion, SourceReadStage, SourceReadStageState};
+use super::{ReadFocus, ReadQuestion, SourceReadStage, SourceReadStageState};
 use crate::{
     DiagnosticAnalysisStatus, DiagnosticLifecycle,
     collector_fleet::DiagnosticAnalysisIssue,
@@ -77,12 +77,6 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStages<Focus, Answer> {
 
     pub fn answers(&self) -> impl Iterator<Item = (&Focus, &Answer)> {
         self.iter().filter_map(SourceReadStage::answered)
-    }
-
-    /// The first response owns the initial interpretation. A continuation can
-    /// qualify that interpretation without becoming a second independent answer.
-    pub fn initial(&self) -> impl Iterator<Item = &SourceReadStage<Focus, Answer>> {
-        self.iter().filter(|stage| stage.focus.observation_ordinal() == ObservationOrdinal::Initial)
     }
 
     /// These questions, with what the same ones found out for another incident. None if that answers none of them.

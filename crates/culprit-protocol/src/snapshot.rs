@@ -371,6 +371,20 @@ mod tests {
         }
     }
 
+    /// A start that proves a restart ends incidents, so a clock that was put back may not make one up.
+    #[test]
+    fn a_server_started_before_it_answered() {
+        let started = |at: &str| {
+            let started = UtcInstant::parse(at).unwrap();
+            let source = StateSourceCoverage::collected("server".into(), 1).with_server_start(Some(started.clone()));
+            started_before(&source, "2026-10-01T10:00:00Z").is_some_and(|read| *read == started)
+        };
+        assert!(started("2026-10-01T09:59:59Z") && started("2026-10-01T10:00:00Z"));
+        assert!(!started("2026-10-01T10:00:01Z"));
+        let silent = StateSourceCoverage::collected("server".into(), 1);
+        assert!(started_before(&silent, "2026-10-01T10:00:00Z").is_none());
+    }
+
     /// The sessions of a list share one page for their statements. A longer list would leave each of them less than a
     /// question about its request takes along.
     #[test]

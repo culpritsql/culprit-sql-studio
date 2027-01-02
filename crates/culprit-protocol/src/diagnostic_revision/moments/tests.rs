@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    DiagnosticLifecycle,
     diagnostic_revision::{HistoryOf, TransitionViolation},
     source_read::tests::{
         episode::{Episode, Signal, evidence},
@@ -44,7 +45,8 @@ fn counted(history: &History) -> (u32, &str, &str) {
 fn it_is_over_from_the_start_and_says_when_it_happened() {
     let once = failed(&[12]);
     assert_eq!(once.lifecycle, DiagnosticLifecycle::Happened);
-    assert!(once.lifecycle.has_ended() && once.moments_are_consistent());
+    assert!(once.lifecycle.has_ended() && once.lifecycle.is_moment() && once.moments_are_consistent());
+    assert!(!incident(Signal::Waits).lifecycle.is_moment());
     assert_eq!(counted(&once), (1, "12", "12"));
     let time = Some(MomentTime::OfServer("2026-10-01T03:12:00".into()));
     assert_eq!(once.moments.unwrap().first.at, time, "the server doesn't say in which time zone");
@@ -82,6 +84,7 @@ fn the_same_time_read_once_more_is_no_further_time() {
 fn the_next_time_is_counted_with_the_first_and_the_last_one() {
     let once = failed(&[12]);
     let again = read_again(&once, &[12, 31, 14, 31], 1).unwrap();
+    assert_eq!(read_again(&again, &[40], 1), None, "the same row can't show one time more");
     assert_eq!(counted(&again), (3, "12", "31"), "one row that comes twice counts once");
     assert_eq!((again.id.as_str(), &again.first, &again.last_seen_at), (once.id.as_str(), &once.first, &at(1)));
     assert_eq!(again.latest, evidence("later"));
@@ -298,4 +301,29 @@ fn what_the_server_only_counts_happened_between_two_reads() {
         once.seen().map(|at| at.canonical()),
         ["03:10", "03:15"].map(|time| { UtcInstant::parse(&clock(time)).unwrap().canonical() })
     );
+}
+
+#[test]
+fn the_times_of_an_incident_fit_their_number_and_come_after_the_incident_before() {
+    let valid = |change: fn(&mut Moments)| {
+        let mut moments = Moments::of(&[run(3), run(5)]).unwrap();
+        moments.read_back_to = Some(MomentTime::OfServer("2026-10-01T02:00:00".into()));
+        change(&mut moments);
+        moments.is_valid()
+    };
+    assert!(valid(|_| {}));
+    assert!(!valid(|moments| moments.first.mark.clear()));
+    assert!(!valid(|moments| moments.last.at = Some(MomentTime::OfServer("at night".into()))));
+    assert!(!valid(|moments| moments.read_back_to = Some(MomentTime::OfServer("at night".into()))));
+    assert!(!valid(|moments| moments.times = 0));
+    assert!(!valid(|moments| moments.times = 1), "it happened at two times");
+    assert!(!valid(|moments| moments.last = moments.first.clone()), "it happened twice at one time");
+    let after = |id: &str, last| {
+        let before = Some(EarlierMoments { id: id.into(), last });
+        Moments { before, ..Moments::of(&[run(3)]).unwrap() }.is_valid()
+    };
+    let id = "a".repeat(64);
+    assert!(after(&id, run(2)) && !after("a", run(2)));
+    assert!(!after(&id, run(3)), "the same time can't be in both");
+    assert!(!after(&id, Moment { at: Some(MomentTime::OfServer("at night".into())), ..run(2) }));
 }
