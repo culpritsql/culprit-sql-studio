@@ -317,10 +317,10 @@ impl QueryRead for ReadSession {
         result.map(|mut rows| rows.pop())
     }
     async fn read(&mut self, sql: &str, parameters: Vec<Value>, row_limit: usize) -> Result<Vec<Rec>> {
-        let form = self.lists.form(sql).into_owned();
+        let form = self.lists.form(sql, Instant::now()).into_owned();
         let mut answer = self.read_once(form, parameters.clone(), row_limit).await;
         if let Err(error) = &answer
-            && let Some(other) = self.lists.other_form(sql, error)
+            && let Some(other) = self.lists.other_form(sql, error, Instant::now())
         {
             answer = self.read_once(other, parameters, row_limit).await;
         }

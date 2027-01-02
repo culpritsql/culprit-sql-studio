@@ -12,7 +12,7 @@ use crate::{
 };
 use culprit_model::Result;
 use culprit_protocol::{CollectionStop, SourceShutdown};
-use std::collections::VecDeque;
+use std::{collections::VecDeque, time::Instant};
 
 #[derive(Default)]
 pub struct Read {
@@ -91,9 +91,9 @@ impl QueryRead for Read {
         let phases = if self.native_phases && !parameters.is_empty() { 2 } else { 1 };
         self.charge(phases)?;
         let asked = parameters.len();
-        let mut form = self.lists.form(sql).into_owned();
+        let mut form = self.lists.form(sql, Instant::now()).into_owned();
         if self.refuses_lists
-            && let Some(other) = self.lists.other_form(sql, &server_lists::refusal())
+            && let Some(other) = self.lists.other_form(sql, &server_lists::refusal(), Instant::now())
         {
             self.queries.push((form, parameters.clone(), row_limit));
             self.charge(phases)?;

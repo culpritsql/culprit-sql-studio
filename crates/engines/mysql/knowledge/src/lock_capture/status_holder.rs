@@ -57,10 +57,12 @@ impl TransactionTimes {
     /// With the session that works in it. `None` if none does.
     fn read(block: &[&str]) -> Option<(u64, Self)> {
         let (number, state) = block[0].strip_prefix(TRANSACTION)?.split_once(", ")?;
-        // The session comes before its statement, and the wait after it.
+        // The session comes before its statement, and the wait after it. A text that ends here can have only a part of its
+        // number.
         let session = block.iter().find_map(|line| {
             let (kind, rest) = line.split_once(" thread id ")?;
-            ["MariaDB", "MySQL"].contains(&kind).then(|| first_number(rest))?
+            let (session, _) = rest.split_once(',')?;
+            ["MariaDB", "MySQL"].contains(&kind).then(|| session.parse().ok())?
         })?;
         let state = state.strip_prefix("ACTIVE (PREPARED) ").or_else(|| state.strip_prefix("ACTIVE "));
         let wait = block.iter().rposition(|line| line.starts_with(WAITS));
@@ -527,6 +529,28 @@ MariaDB thread id 4242, OS thread handle 1, query id 1 MARKED";
         assert_eq!(read(&[&pretends]), [(8, of(Some(57), 90, None))]);
         let twice = [HAS_THE_ROW, &HAS_THE_ROW.replace("ACTIVE 90 sec", "ACTIVE 900 sec"), HAS_THE_ROW];
         assert_eq!(read(&twice), [(8, TransactionTimes::default())], "a statement can have a transaction in it");
+    }
+
+    /// The server ends its text at 1 MiB, mostly in the middle of a transaction. None of what is left may stand for another one.
+    #[test]
+    fn a_text_that_ends_anywhere_gives_no_session_a_wrong_time() {
+        let whole = text(&[WAITS_ON_MYSQL, HAS_THE_ROW, ONLY_READS]);
+        let all = StatusTransactions::read(&whole).unwrap().sessions;
+        assert_eq!(all.len(), 3);
+        let (before, list) = whole.split_once(LIST).unwrap();
+        for at in 0..=list.len() {
+            let without_the_newest = StatusTransactions::read(&format!("{before}{CUT}\n{}", &list[at..])).unwrap();
+            assert!(without_the_newest.cut);
+            let without_the_end = StatusTransactions::read(&format!("{before}{LIST}{}", &list[..at])).unwrap();
+            for (session, times) in without_the_newest.sessions {
+                assert_eq!(times, all[&session], "{at}");
+            }
+            for (session, times) in without_the_end.sessions {
+                // Its wait can be behind the end, and then nobody says for how long.
+                let waited_ms = times.waited_ms.and(all[&session].waited_ms);
+                assert_eq!(times, TransactionTimes { waited_ms, ..all[&session] }, "{at}");
+            }
+        }
     }
 
     #[test]

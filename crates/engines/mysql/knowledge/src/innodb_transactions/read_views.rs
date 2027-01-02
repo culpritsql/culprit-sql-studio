@@ -7,7 +7,7 @@ use crate::{
     connection_clients::{why, without_port},
     lock_capture::{LATEST_INNODB_STATUS_SQL, status_holder},
     operations::{INNODB_HISTORY_LENGTH, INNODB_PURGE_LIMIT},
-    reads::NativeEvidenceRow,
+    reads::session::Rec,
     server_clock,
 };
 use culprit_model::{
@@ -101,11 +101,11 @@ pub(crate) enum Answer {
     LeftOut,
 }
 
-pub(crate) fn answer(row: &impl NativeEvidenceRow, asked: Asked) -> Result<Answer> {
+pub(crate) fn answer(row: &Rec, asked: Asked) -> Result<Answer> {
     let mut properties = BTreeMap::new();
     let (session, seconds) = match asked {
         Asked::Text => {
-            let text = row.native_text("status")?.ok_or_else(crate::invalid)?;
+            let text = row.text_around_statements("status")?;
             let Some(view) = status_holder::oldest_view(&text) else { return Ok(Answer::Nobody) };
             properties.insert("surely".into(), "1".into());
             (view.session.to_string(), Some(view.age_seconds))

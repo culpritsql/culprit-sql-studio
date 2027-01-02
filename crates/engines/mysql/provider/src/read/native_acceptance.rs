@@ -1,7 +1,7 @@
 //! Fixture-only invocation of the production owned reader/cancellation implementation.
 use super::*;
 use culprit_protocol::read_metrics::ClientReadMetrics;
-const SLOW_CATALOG: &str =
+pub(super) const SLOW_CATALOG: &str =
     "SELECT 1 FROM information_schema.COLLATIONS WHERE SLEEP(IF(COLLATION_NAME='',29,30))=0 LIMIT 1";
 
 pub(crate) async fn timeout(connector: Arc<Connector>) -> (u32, ClientReadMetrics) {
@@ -18,7 +18,7 @@ pub(crate) async fn timeout(connector: Arc<Connector>) -> (u32, ClientReadMetric
     assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());
     (reader.query_count(), metrics)
 }
-#[cfg(feature = "native-test-support")]
+#[cfg(any(test, feature = "native-test-support"))]
 pub struct CancellationWitness {
     pub timeout_queries: u32,
     pub timeout_metrics: ClientReadMetrics,
@@ -29,7 +29,7 @@ pub struct CancellationWitness {
     pub oracle_query_cap: u32,
 }
 
-#[cfg(feature = "native-test-support")]
+#[cfg(any(test, feature = "native-test-support"))]
 pub(crate) async fn verify(connector: Arc<Connector>, owner: &str) -> CancellationWitness {
     let (timeout_queries, timeout_metrics) = timeout(connector.clone()).await;
     let mut reader = ReadSession::new(
@@ -47,7 +47,10 @@ pub(crate) async fn verify(connector: Arc<Connector>, owner: &str) -> Cancellati
     let mut oracle_queries = 0;
     for _ in 0..60 {
         oracle_queries += 1;
-        let sql = crate::rows::tagged("SELECT LEFT(INFO, ?) FROM information_schema.PROCESSLIST WHERE ID = ?");
+        // MySQL 9.7 can refuse its list of the sessions, and this one never.
+        let sql = crate::rows::tagged(
+            "SELECT LEFT(PROCESSLIST_INFO, ?) FROM performance_schema.threads WHERE PROCESSLIST_ID = ?",
+        );
         let row: Option<(Option<String>,)> =
             tokio::time::timeout(Duration::from_secs(1), control.exec_first(sql, (512_u64, u64::from(native_id))))
                 .await

@@ -491,7 +491,7 @@ impl Connector {
         self.connect_as(Session::Read).await
     }
 
-    #[cfg(feature = "native-test-support")]
+    #[cfg(any(test, feature = "native-test-support"))]
     pub(crate) async fn connect_for_cancellation(&self) -> Result<Conn> {
         self.connect_as(Session::Control).await
     }

@@ -334,6 +334,13 @@ impl Rec {
         }
     }
 
+    /// A text of the server around the statements of its sessions. Those can have any bytes, for example the bytes of an
+    /// image, and they take nothing from the server's own words.
+    pub(crate) fn text_around_statements(&self, name: &str) -> Result<String> {
+        let text = self.text_bytes(name).filter(|text| !text.is_empty()).ok_or_else(invalid_native_row)?;
+        Ok(String::from_utf8_lossy(text).into_owned())
+    }
+
     /// Optional native diagnostics may be absent, unrecognized, or in another encoding.
     pub fn text_bytes(&self, name: &str) -> Option<&[u8]> {
         let Value::Bytes(bytes) = self.value(name)? else { return None };

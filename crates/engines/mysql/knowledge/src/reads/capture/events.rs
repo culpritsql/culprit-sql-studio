@@ -170,7 +170,7 @@ impl DatabaseQuery for DeadlockHistory {
         if rows.len() != 1 {
             return Err(native::invalid());
         }
-        let status = native::text(&rows[0], "status")?;
+        let status = rows[0].text_around_statements("status")?;
         let records = if let Some(buffer) = native_plan::deadlocks::latest_section(&status) {
             let at = deadlocks::printed_at(reader, buffer).await?;
             // A deadlock without a certain time can't be put into the window, or be left out of it.

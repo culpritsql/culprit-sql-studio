@@ -64,11 +64,12 @@ pub(super) async fn complete_a_poll<R: QueryRead>(
     }
     // After an answer that didn't come, there can be no connection left to ask on.
     let can_ask = status.is_ok();
-    if !add_times(status.ok().flatten().as_ref(), rows) {
+    let status = status.ok().flatten();
+    if !add_times(status.as_ref(), rows) {
         return None;
     }
     let session = if can_ask { whose_statement(reader).await } else { None };
-    Some(UnreadAnswer::Refused(Box::new(server_lists::unshown(session))))
+    Some(UnreadAnswer::Refused(Box::new(server_lists::unshown(session, is_cut(status.as_ref())))))
 }
 
 /// The same for the rows of `activity::live_query`.
@@ -100,7 +101,11 @@ pub(crate) async fn complete_the_live_view<R: QueryRead>(
         return Ok(None);
     }
     let session = if can_ask { whose_statement(reader).await } else { None };
-    Ok(Some(server_lists::unshown(session)))
+    Ok(Some(server_lists::unshown(session, is_cut(status.as_ref()))))
+}
+
+fn is_cut(status: Option<&StatusTransactions>) -> bool {
+    status.is_some_and(|status| status.cut)
 }
 
 const MOST: usize = 200;

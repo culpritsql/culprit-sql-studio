@@ -90,6 +90,59 @@ fn a_poll_says_what_the_other_lists_lack_and_whose_statement_is_the_reason() {
     assert!(is_missing(vec![waits_since_nobody_knows_when(1), idle(2)]));
 }
 
+/// The server ends its text at 1 MiB and leaves out the newest transactions.
+#[test]
+fn a_poll_says_that_the_servers_text_was_cut_and_gives_nobody_a_wrong_time() {
+    const HEADLINE: &str = "LIST OF TRANSACTIONS FOR EACH SESSION:\n";
+    let whole = status("MySQL", &[waits_in_the_text(1, 2), has_rows_in_the_text(2)]).remove(0);
+    let text = whole.native_text("status").unwrap().unwrap();
+    // It goes on in the middle of the newest one, so nobody knows whose statement and whose wait that is.
+    let from = text.find("LOCK WAIT").unwrap();
+    let text = format!("\n... truncated...\n{}", &text[from..]);
+    assert!(!text.contains(HEADLINE) && text.contains(MARKED));
+    let cut = vec![Rec::from_values(vec![("status", text.as_str().into())])];
+    let rows = vec![waits_since_nobody_knows_when(1), idle(2)];
+    let answers = vec![Ok(cut), Ok(vec![runs(75, "SELECT '")]), queue()];
+    let polled = poll_without_lists(&mut EarlierPolls::default(), rows, answers);
+    assert_eq!(polled.rows[0].wait.as_ref().unwrap().elapsed_ms, None);
+    assert_eq!(polled.rows[1].key.transaction.as_deref(), Some("402"), "the oldest ones are still there");
+    assert_eq!(polled.owners(1), [session(2)]);
+    let Some(UnreadAnswer::Refused(refusal)) = &polled.unread_transactions else { panic!("the time is missing") };
+    let said = refusal.message().render();
+    assert!(said.contains("because session 75 was running") && said.contains("That text ends at 1 MB"), "{said}");
+}
+
+/// The text has the statement itself, in the bytes that the application has sent. They are no text, and they end here.
+#[test]
+fn an_image_in_the_status_text_hides_nothing_and_goes_no_further() {
+    let of = |transaction: String| {
+        let text = status("MySQL", &[transaction]).remove(0).native_text("status").unwrap().unwrap();
+        let (before, after) = text.split_once(MARKED).unwrap();
+        let bytes = [before.as_bytes(), b"\xff\xd8\xff\xe0JFIF\0", MARKED.as_bytes(), after.as_bytes()].concat();
+        Ok(vec![Rec::from_values(vec![("status", Value::Bytes(bytes))])])
+    };
+    let polled = poll_without_lists(
+        &mut EarlierPolls::default(),
+        vec![waits_since_nobody_knows_when(1)],
+        vec![of(waits_in_the_text(1, 2)), queue()],
+    );
+    assert_eq!(polled.rows[0].wait.as_ref().unwrap().elapsed_ms, Some(Counter::new(7_000)));
+    assert!(!format!("{:?}", polled.rows).contains(MARKED) && !format!("{:?}", polled.rows).contains("JFIF"));
+
+    // No answer that the reader doesn't understand comes back in its error.
+    for value in [Value::Null, Value::UInt(1), Value::Bytes(vec![])] {
+        let mut reader = Read::with(vec![Ok(vec![Rec::from_values(vec![("status", value)])])]);
+        assert!(complete(read_status(&mut reader)).is_err());
+    }
+    let unknown = format!("SKIP LOCK INFO PRINTING {MARKED}");
+    let mut reader = Read::with(vec![Ok(vec![Rec::from_values(vec![("status", unknown.as_str().into())])])]);
+    assert_eq!(complete(read_status(&mut reader)).unwrap(), None);
+    let without_its_column = Rec::from_values(vec![("text", MARKED.into())]);
+    let mut reader = Read::with(vec![Ok(vec![without_its_column])]);
+    let error = complete(read_status(&mut reader)).unwrap_err();
+    assert!(!format!("{error:?} {error}").contains(MARKED));
+}
+
 #[test]
 fn a_poll_asks_nothing_more_if_nobody_has_a_transaction_or_after_an_answer_that_did_not_come() {
     let polled = poll_without_lists(&mut EarlierPolls::default(), vec![row(1, "Query", true)], vec![]);

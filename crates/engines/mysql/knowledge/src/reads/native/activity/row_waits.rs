@@ -194,8 +194,8 @@ async fn read_the_status<R: QueryRead>(
 /// The text has values of the application, so it's only read here. No error says a word of it.
 pub(crate) async fn read_status<R: QueryRead>(reader: &mut R) -> Result<Option<StatusTransactions>> {
     let rows = reader.read(LATEST_INNODB_STATUS_SQL, vec![], 2).await?;
-    let text = rows.first().map(|row: &Rec| native::text(row, "status")).transpose()?;
-    Ok(text.as_deref().and_then(StatusTransactions::read))
+    let Some(row) = rows.first() else { return Ok(None) };
+    Ok(StatusTransactions::read(&row.text_around_statements("status")?))
 }
 
 /// Whether the text says of one of these sessions that it waits, or that none of them does.

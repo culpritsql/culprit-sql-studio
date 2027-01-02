@@ -18,7 +18,10 @@ use culprit_model::{
     error::{DatabaseCode, DatabaseFailure, SourceRefusal},
     message,
 };
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    time::{Duration, Instant},
+};
 
 const SESSIONS: &str = "information_schema.PROCESSLIST";
 /// `ER_CANNOT_CONVERT_STRING`.
@@ -29,28 +32,38 @@ pub(crate) fn may_be_refused(flavor: Flavor, version: &str) -> bool {
     flavor == Flavor::Mysql && flavor.version_at_least(version, [9, 0, 0])
 }
 
-/// What one reader knows about these lists. Each statement of it goes through here.
+/// What one reader knows about these lists. Each statement of it goes through here. Every read has a reader of its own, so
+/// the next poll asks for the server's own lists again. Only a scan can be at work for longer than [`ASKS_AGAIN_AFTER`].
 #[derive(Debug, Default)]
 pub struct ServerLists {
-    refused: bool,
+    refused_at: Option<Instant>,
 }
 
+/// The statement that the server can't show has probably ended by then. No poll and no question takes that long.
+const ASKS_AGAIN_AFTER: Duration = Duration::from_secs(60);
+
 impl ServerLists {
-    /// Whether this reader had to do without them.
+    /// Whether the last statement had to do without them.
     pub fn are_refused(&self) -> bool {
-        self.refused
+        self.refused_at.is_some()
     }
 
-    /// What to send for this statement.
-    pub fn form<'a>(&self, sql: &'a str) -> Cow<'a, str> {
-        if self.refused { instead_of(sql).map_or(sql.into(), Into::into) } else { sql.into() }
+    /// What to send for this statement at this moment.
+    pub fn form<'a>(&mut self, sql: &'a str, now: Instant) -> Cow<'a, str> {
+        let Some(refused_at) = self.refused_at else { return sql.into() };
+        let Some(other) = instead_of(sql) else { return sql.into() };
+        if now.saturating_duration_since(refused_at) < ASKS_AGAIN_AFTER {
+            return other.into();
+        }
+        self.refused_at = None;
+        sql.into()
     }
 
-    /// What to send after this answer to the statement. From then on, every statement gets this form at once.
-    pub fn other_form(&mut self, sql: &str, error: &Error) -> Option<String> {
-        let Some(DatabaseCode::Number(code)) = native_code(error).filter(|_| !self.refused) else { return None };
+    /// What to send after this answer to the statement. The next ones get this form at once.
+    pub fn other_form(&mut self, sql: &str, error: &Error, now: Instant) -> Option<String> {
+        let Some(DatabaseCode::Number(code)) = native_code(error).filter(|_| !self.are_refused()) else { return None };
         let other = other_form_after(sql, code)?;
-        self.refused = true;
+        self.refused_at = Some(now);
         Some(other)
     }
 }
@@ -79,12 +92,15 @@ pub(crate) fn refusal() -> Error {
         .with_message(message!("provider.mysql.sessions.unshown_without_instruments"))
 }
 
-/// What the other lists lack, and whose statement is the reason.
-pub(crate) fn unshown(session: Option<u64>) -> SourceRefusal {
-    SourceRefusal::unshown_session(
-        catalog_key!("provider.mysql.sessions.unshown"),
-        session.map(|session| session.to_string()),
-    )
+/// What the other lists lack, and whose statement is the reason. `is_cut` if InnoDB's status text would have had it, and the
+/// server ended that text before.
+pub(crate) fn unshown(session: Option<u64>, is_cut: bool) -> SourceRefusal {
+    let words = if is_cut {
+        catalog_key!("provider.mysql.sessions.unshown_and_cut")
+    } else {
+        catalog_key!("provider.mysql.sessions.unshown")
+    };
+    SourceRefusal::unshown_session(words, session.map(|session| session.to_string()))
 }
 
 /// The same statement on the other lists. `None` if it reads neither of the server's own.
@@ -170,4 +186,28 @@ fn waits() -> String {
     GROUP BY o.THREAD_ID LIMIT {LONG_QUEUE}",
         now = gaps::waits_now(Flavor::Mysql),
     )
+}
+
+#[cfg(test)]
+mod tests;
+
+/// For a test that asks a real server.
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod test_support {
+    use super::*;
+    use crate::reads::{DECLARED, capture::recipes::Server};
+
+    pub fn other_form(sql: &str) -> Option<String> {
+        instead_of(sql)
+    }
+
+    /// The other form of every statement that the declared reads send to this server, with the name of the read.
+    pub fn other_forms(version: &str) -> Vec<(&'static str, String)> {
+        let server = Server { flavor: Flavor::of_version(version), version };
+        let forms = DECLARED.iter().flat_map(|read| {
+            let sent = (read.statements)(server).unwrap();
+            sent.into_iter().filter_map(|sql| Some((read.id, instead_of(&sql)?)))
+        });
+        forms.collect()
+    }
 }

@@ -68,7 +68,12 @@ use culprit_protocol::{
     list_parts::Took,
     request_work::RequestOrigin,
 };
-use std::{collections::BTreeSet, pin::Pin, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeSet,
+    pin::Pin,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 mod measured_cost;
 
@@ -247,7 +252,7 @@ impl QueryRead for Session {
     }
     async fn read(&mut self, sql: &str, parameters: Vec<Value>, _: usize) -> Result<Vec<Rec>> {
         self.send(sql, &parameters)?;
-        if self.host.refuses_lists && self.lists.other_form(sql, &server_lists::refusal()).is_some() {
+        if self.host.refuses_lists && self.lists.other_form(sql, &server_lists::refusal(), Instant::now()).is_some() {
             self.send(sql, &parameters)?;
         }
         Ok(self.answer(sql, &parameters)?.into_iter().map(|row| row.selected_by(sql)).collect())

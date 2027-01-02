@@ -266,7 +266,8 @@ impl RowWaits {
 
     /// So many wait that the server was told to do without its lists.
     async fn read_the_status(&mut self, conn: &mut impl crate::reads::session::QueryRead) -> Result<()> {
-        let no_list = if conn.lists_are_refused() { server_lists::unshown(None).into_error() } else { left_out() };
+        let no_list =
+            if conn.lists_are_refused() { server_lists::unshown(None, false).into_error() } else { left_out() };
         let status = match read_status(conn).await {
             Ok(Some(status)) => status,
             Ok(None) => return Err(no_list),

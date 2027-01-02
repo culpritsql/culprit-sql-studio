@@ -10,6 +10,7 @@ use culprit_protocol::{
 #[path = "../../../../../../tests/support/lost_read.rs"]
 mod lost_read;
 mod recorded_changes;
+mod server_lists;
 
 fn connector() -> Arc<Connector> {
     connector_for(None)

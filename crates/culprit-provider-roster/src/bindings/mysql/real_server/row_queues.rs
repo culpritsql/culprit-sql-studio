@@ -16,6 +16,8 @@ use tokio::task::JoinSet;
 mod poll_cost;
 #[path = "table_queues.rs"]
 mod table_queues;
+#[path = "unshown_statements.rs"]
+mod unshown_statements;
 
 /// The server is told to do without InnoDB's lists while more than 200 wait.
 const TOO_MANY_FOR_THE_LIST: usize = 220;
