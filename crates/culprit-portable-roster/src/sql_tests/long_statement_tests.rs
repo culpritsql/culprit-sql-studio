@@ -8,12 +8,13 @@ use culprit_model::{
     plan::DefinitionPayload,
     request_code::RequestCode,
     sql::{
-        MAX_REDACT_BEGINNING_BYTES, MAX_REDACT_PAREN_DEPTH, RedactedStatement, redact_long_sql, redact_sql_for_grammar,
+        MAX_REDACT_BEGINNING_BYTES, MAX_REDACT_PAREN_DEPTH, RedactedStatement, redact_long_sql, redact_sql_beginning,
+        redact_sql_for_grammar,
     },
 };
 
 /// Not in the rest of the statement.
-const SECRET: &str = "ZQXJK0123456789";
+const SECRET: &str = "ZQXJK0123456789éß漢😀Ω\u{fffd}";
 
 /// Only the first `kept` bytes of the piece are in the beginning. The brackets make the statement too long, because that
 /// takes much less time than so many words.
@@ -31,7 +32,9 @@ fn cut_at_every_letter(engine: &EngineId, piece: &str, check: impl Fn(&str)) {
     for kept in 0..=piece.len() + 1 {
         let shown = cut_after(kept, piece, grammar);
         let cut = format!("{engine:?}, {kept} of {piece:?}: {}", shown.text);
-        assert!(shown.is_cut && shown.text.starts_with("SELECT /* … */ * FROM t WHERE c"), "{cut}");
+        // What a session can read in two ways ends the text before the brackets, so nothing was cut.
+        assert!(shown.is_cut || shown.text.ends_with("WHERE c = …"), "{cut}");
+        assert!(shown.text.starts_with("SELECT /* … */ * FROM t WHERE c"), "{cut}");
         check(&shown.text);
     }
 }
@@ -39,26 +42,141 @@ fn cut_at_every_letter(engine: &EngineId, piece: &str, check: impl Fn(&str)) {
 const UUID: &str = "a50e8400-e29b-41d4-a716-446655440000";
 const HASH: &str = "c0ffee0123456789c0ffee01";
 
+/// How a session of any engine can write a value.
+const VALUES: &[&str] = &[
+    "'ZQX JK'",
+    "'ZQX, JK'",
+    "'ZQX'' JK'",
+    "'ZQX'''",
+    "'ZQX\" JK'",
+    "'ZQX /* JK'",
+    "'ZQX */ JK'",
+    "'ZQX -- JK'",
+    "'ZQX\nJK'",
+    "'ZQX [JK], {\"Q\": 1}'",
+    "'ZQX, ...'",
+    "'é ß漢, 😀Ω'",
+    "73550912.25",
+    "1.5",
+    "-.5e-3",
+    "0x5A51584A4B",
+    UUID,
+    HASH,
+    "/* ZQX JK */ 1",
+    "/* it's ZQX 1 */ 1",
+    "-- ZQX JK\n 1",
+    "-- it's \"ZQX\n 1",
+];
+
+/// How only the sessions of this engine can write one. A backslash before a quote ends a text or doesn't, as the session
+/// says.
+const OWN_VALUES: [(EngineId, &[&str]); 6] = [
+    (
+        engine_ids::MSSQL,
+        &["N'ZQX JK'", "N'ZQX'' JK'", r"N'ZQX\ JK'", r"'ZQX\'", r#""ZQX JK""#, r#""it's ZQX""#, "/* Z /* Q */ X */ 1"],
+    ),
+    (
+        engine_ids::MYSQL,
+        &[
+            r"'ZQX\\ JK'",
+            r"'ZQX\' JK'",
+            r"'ZQX\'",
+            r#""ZQX JK""#,
+            r#""ZQX"" JK""#,
+            r#""ZQX\" JK""#,
+            "N'ZQX JK'",
+            "_binary'ZQX JK'",
+            "x'5A51'",
+            "# ZQX JK\n 1",
+        ],
+    ),
+    (
+        engine_ids::POSTGRES,
+        &[
+            "$tag$ZQX JK$tag$",
+            "$$ZQX JK$$",
+            "$tag$ZQX $$ JK$tag$",
+            "$$it's ZQX$$",
+            r"E'ZQX\\ JK'",
+            r"E'ZQX\' JK'",
+            "E'ZQX'' JK'",
+            r"'ZQX\' JK'",
+            r"'ZQX\'",
+            "U&'ZQX JK'",
+            "B'101'",
+            "/* Z /* Q */ X */ 1",
+        ],
+    ),
+    (
+        engine_ids::YUGABYTE,
+        &[
+            "$tag$ZQX JK$tag$",
+            "$$ZQX JK$$",
+            "$$it's ZQX$$",
+            r"E'ZQX\\ JK'",
+            r"E'ZQX\' JK'",
+            r"'ZQX\' JK'",
+            r"'ZQX\'",
+            "U&'ZQX JK'",
+            "/* Z /* Q */ X */ 1",
+        ],
+    ),
+    (
+        engine_ids::CLICKHOUSE,
+        &[
+            r"'ZQX\\ JK'",
+            r"'ZQX\' JK'",
+            "$$ZQX JK$$",
+            "$tag$ZQX $$ JK$tag$",
+            "‘ZQX JK’",
+            "['ZQX', 'JK']",
+            "# ZQX JK\n 1",
+            "// ZQX JK\n 1",
+            "/* Z /* Q */ X */ 1",
+        ],
+    ),
+    (engine_ids::SQLITE, &["x'5A51584A4B'", r"'ZQX\'", r#""ZQX JK""#]),
+];
+
+fn shows_no_value(shown: &str, sent: &str) {
+    assert!(!shown.contains(|letter| SECRET.contains(letter)), "{shown}\n    of {sent}");
+}
+
 #[test]
 fn no_part_of_a_value_that_is_cut_is_shown() {
-    let everywhere =
-        ["'ZQX JK'", "'ZQX'' JK'", "'ZQX, JK'", "73550912.25", UUID, HASH, "/* ZQX JK */ 1", "-- ZQX JK\n 1"];
-    let own: [(EngineId, &[&str]); 6] = [
-        (engine_ids::MSSQL, &["N'ZQX JK'", "N'ZQX'' JK'", "0x5A51584A4B", "N'ZQX\\ JK'"]),
-        (engine_ids::MYSQL, &[r"'ZQX\\ JK'", r#""ZQX JK""#, r#""ZQX"" JK""#, "_binary'ZQX JK'", "# ZQX JK\n 1"]),
-        (
-            engine_ids::POSTGRES,
-            &["$tag$ZQX JK$tag$", "$$ZQX JK$$", "$tag$ZQX $$ JK$tag$", r"E'ZQX\\ JK'", "E'ZQX'' JK'", "U&'ZQX JK'"],
-        ),
-        (engine_ids::YUGABYTE, &["$tag$ZQX JK$tag$", "$$ZQX JK$$", r"E'ZQX\\ JK'", "U&'ZQX JK'"]),
-        (engine_ids::CLICKHOUSE, &[r"'ZQX\\ JK'", "$$ZQX JK$$"]),
-        (engine_ids::SQLITE, &["x'5A51584A4B'"]),
-    ];
-    for (engine, own) in &own {
-        for piece in everywhere.iter().chain(*own) {
-            cut_at_every_letter(engine, piece, |shown| {
-                assert!(!shown.contains(|letter| SECRET.contains(letter)), "{engine:?} {piece:?}: {shown}");
-            });
+    for (engine, own) in &OWN_VALUES {
+        for piece in VALUES.iter().chain(*own) {
+            cut_at_every_letter(engine, piece, |shown| shows_no_value(shown, piece));
+        }
+    }
+}
+
+/// A server keeps only so many bytes of a statement. Some write three dots behind them, and a letter of several bytes can
+/// be cut too.
+#[test]
+fn a_statement_that_a_server_has_cut_at_any_byte_shows_no_part_of_a_value() {
+    let roster = builtin_roster();
+    for (engine, own) in &OWN_VALUES {
+        let grammar = fixture_engine(&roster, engine).grammar();
+        for value in VALUES.iter().chain(*own) {
+            for (one, other) in [(*value, "'ZQX JK'"), ("/* it's ZQX */ 1", *value), (*value, *value)] {
+                let sql = format!("UPDATE t SET a = {one}, b = {other} WHERE c IN ({one},{other})");
+                for end in 0..=sql.len() {
+                    let letters = &sql[..sql.floor_char_boundary(end)];
+                    let half = if letters.len() < end { "\u{fffd}" } else { "" };
+                    for dots in ["", "..."] {
+                        let text = format!("{letters}{half}{dots}");
+                        let shown = redact_sql_beginning(&text, grammar);
+                        shows_no_value(&shown, &text);
+                        assert!(letters.len() < 13 || shown.starts_with("UPDATE t SET"), "{shown}\n    of {text}");
+                        // Whoever takes it for a whole statement shows none either. Only a key that no quotes are around
+                        // looks like a name then, and no statement has one.
+                        if ![UUID, HASH].contains(value) {
+                            shows_no_value(&redact_sql_for_grammar(&text, grammar), &text);
+                        }
+                    }
+                }
+            }
         }
     }
 }
