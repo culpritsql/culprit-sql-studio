@@ -6,10 +6,7 @@ use crate::{
     catalog_scan::{OriginalCatalogRow, OriginalRelation},
     family::{declared::Recipe, rights::OPEN},
     own_scans::NodeAnalysis,
-    reads::{
-        MEASURED_BY_HAND,
-        declaration::{Asked, DeclaredRecipe, ListRead, Whose, WithoutRows},
-    },
+    reads::declaration::{Asked, DeclaredRecipe, ListRead, Whose, WithoutRows},
 };
 use culprit_model::{Result, releases::Releases};
 use culprit_protocol::{
@@ -25,11 +22,11 @@ pub struct Tables;
 impl DeclaredRecipe for Tables {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("yugabyte.tables"),
-        version: 2,
+        version: 3,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         repeats: Repeats::AsForEveryEngine,
-        approval: Approval::WithoutNumbers(Releases::Every, MEASURED_BY_HAND),
+        approval: Approval::Measured(Releases::Every),
         on_standby: OnStandby::Answers,
         sources: &["pg_class"],
         limit: CATALOG_LIMIT,

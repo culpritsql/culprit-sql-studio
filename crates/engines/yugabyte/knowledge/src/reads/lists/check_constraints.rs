@@ -23,7 +23,7 @@ pub struct CheckConstraints;
 impl DeclaredRecipe for CheckConstraints {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("yugabyte.check-constraints"),
-        version: 1,
+        version: 2,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         repeats: Repeats::WhenAsked,

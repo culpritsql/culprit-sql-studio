@@ -99,9 +99,9 @@ fn identity_columns() -> String {
     )
 }
 
-/// All that a poll of the sessions has to know about its server, in one question. The probe also asks which views and
-/// extensions there are. In a new session, and a poll always has a new one, that costs more than the poll itself, because
-/// each catalog is read for the first time.
+/// All that a poll of the sessions or a list has to know about its server, in one question. The probe also asks which views
+/// and extensions there are. In a new session, and such a read always has a new one, that costs more than the read itself,
+/// because each catalog is read for the first time.
 pub fn identity_sql(node: OwnNode) -> String {
     format!(
         "SELECT {}, {}::text AS node, pg_catalog.pg_backend_pid()::text AS backend",
@@ -112,8 +112,19 @@ pub fn identity_sql(node: OwnNode) -> String {
 
 /// The initial probe is deliberately independent of all PostgreSQL/DocDB size and heap APIs.
 pub fn probe_sql() -> String {
+    format!("SELECT {}, {}", identity_columns(), instrument_columns())
+}
+
+/// The second half of the probe, for a read that has asked [`identity_sql`] before. A node with a lot to do answers each of two
+/// short questions sooner than one long one.
+pub fn instruments_sql() -> String {
+    format!("SELECT {}", instrument_columns())
+}
+
+/// Which of the instruments that Culprit reads the server has.
+fn instrument_columns() -> String {
     format!(
-        "SELECT {}, current_setting('yb_enable_global_views',true) AS global_views,
+        "current_setting('yb_enable_global_views',true) AS global_views,
         (SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace
           WHERE e.extname='pg_stat_statements') AS statement_schema,
         {STATEMENT_INFO} AS statement_info,
@@ -121,7 +132,6 @@ pub fn probe_sql() -> String {
         to_regclass('pg_catalog.\"gv$pg_stat_statements\"') IS NOT NULL AS cluster_statements,
         current_setting('yb_enable_pg_stat_statements_docdb_metrics',true) AS metrics,
         current_setting('yb_enable_pg_stat_statements_rpc_stats',true) AS rpc_metrics",
-        identity_columns(),
         history_has(&["root_request_id", "top_level_node_id"]),
         history_has(&["pid"])
     )
@@ -204,6 +214,24 @@ pub struct Probe {
     pub ash_requests: AshRequests,
 }
 
+/// What a read knows about its server.
+pub trait KnownServer: std::borrow::Borrow<Identity> {
+    /// Whether our login still sees as much there as before.
+    fn sees_the_same(&self, other: &Self) -> bool;
+}
+
+impl KnownServer for Identity {
+    fn sees_the_same(&self, other: &Self) -> bool {
+        self.statement_role == other.statement_role
+    }
+}
+
+impl KnownServer for Probe {
+    fn sees_the_same(&self, other: &Self) -> bool {
+        self.same_instruments(other) && self.ash_requests == other.ash_requests && self.global == other.global
+    }
+}
+
 impl std::borrow::Borrow<Identity> for Probe {
     fn borrow(&self) -> &Identity {
         &self.identity
@@ -218,6 +246,15 @@ impl std::ops::Deref for Probe {
 }
 
 impl Probe {
+    /// What the counters of the statements depend on.
+    pub fn same_instruments(&self, other: &Self) -> bool {
+        self.identity.sees_the_same(&other.identity)
+            && self.statement_schema == other.statement_schema
+            && self.statement_info == other.statement_info
+            && self.metrics == other.metrics
+            && self.rpc_metrics == other.rpc_metrics
+    }
+
     /// The node that the interactive reads are about, or `None` if they read the whole cluster.
     pub fn only_node(&self) -> Option<OwnNode> {
         (!self.global).then(|| self.own_node())
@@ -281,7 +318,10 @@ pub fn decode_identity(row: &impl NativeRow) -> Result<Identity> {
 }
 
 pub fn decode_probe(row: &impl NativeRow, node: Option<String>) -> Result<Probe> {
-    let identity = decode_identity(row)?;
+    decode_instruments(row, decode_identity(row)?, node)
+}
+
+pub fn decode_instruments(row: &impl NativeRow, identity: Identity, node: Option<String>) -> Result<Probe> {
     let statement_info = decode_statement_info(row)?;
     let statement_schema = text(row, "statement_schema");
     let global = flag(row, "global_views");

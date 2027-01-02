@@ -20,8 +20,26 @@ pub fn measured<Server>(product: &Product<Server>, files: &[(&str, &str)]) -> Ve
     files.iter().map(|(name, text)| (known(name), serde_json::from_str(text).unwrap())).collect()
 }
 
+/// No statement of a read that comes by itself may take longer.
+const SLOWEST_MS: u64 = 500;
+
+/// The reads with a slower statement, and where each of them had it.
+pub fn too_slow(measured: &[Measured]) -> Vec<(&str, String)> {
+    let mut slow = Vec::new();
+    for (release, file) in measured {
+        for (id, read) in file["reads"].as_object().expect("a file with the reads of an engine") {
+            for (size, cost) in read["sizes"].as_object().into_iter().flatten() {
+                if let Some(ms) = cost["slowest_ms"].as_u64().filter(|ms| *ms > SLOWEST_MS) {
+                    slow.push((id.as_str(), format!("a statement of {ms} ms at {size} on {}", release.name)));
+                }
+            }
+        }
+    }
+    slow
+}
+
 /// Each approval that says something else about its numbers than the files, and each number that belongs to no read or doesn't
-/// say where it was measured.
+/// say where it was measured. A read with a slow statement keeps the reason of its approval.
 pub fn mistaken_costs<Server>(
     product: &Product<Server>,
     reads: &[Declared<Server>],
@@ -34,9 +52,12 @@ pub fn mistaken_costs<Server>(
             sends: releases.map(|release| (*release, sends(product, read, release))).collect(),
         })
     });
+    let slow = too_slow(measured);
     let mut excused = BTreeMap::<_, Vec<_>>::new();
     for read in reads {
-        if let Approval::WithoutNumbers(_, reason) = read.approval {
+        if let Approval::WithoutNumbers(_, reason) = read.approval
+            && !slow.iter().any(|(id, _)| *id == read.id)
+        {
             excused.entry(reason).or_default().push(read.id);
         }
     }

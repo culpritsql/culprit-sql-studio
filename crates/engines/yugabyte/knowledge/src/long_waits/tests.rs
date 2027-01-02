@@ -49,7 +49,7 @@ fn judged(here: Vec<Sampled>, others: OtherNodes) -> Vec<LongWait> {
     long_waits(&node(NODE), 1, here, others)
 }
 
-const QUIET: OtherNodes = OtherNodes::NotAsked(NotAsked::NotAllowed);
+const QUIET: OtherNodes = OtherNodes::not_asked(NotAsked::NotAllowed);
 
 /// Whether all of them together open an incident, and which one.
 fn opens(waits: &[LongWait]) -> Vec<YugabyteDiagnosticIncident> {
@@ -62,6 +62,10 @@ fn opens(waits: &[LongWait]) -> Vec<YugabyteDiagnosticIncident> {
         }
     }
     all
+}
+
+fn all_say(seen: Vec<Sampled>) -> OtherNodes {
+    OtherNodes { seen, why_not_all: None }
 }
 
 fn slow(name: &str) -> YugabyteDiagnosticIncident {
@@ -93,7 +97,7 @@ fn slow_storage_names_its_own_node_also_for_sessions_of_another_one() {
     assert_eq!((waits[0].session_on.as_deref(), waits[0].operation), (Some(OTHER), None));
 
     let session = sampled(1, FLUSH, 10, 51);
-    let all = OtherNodes::Asked(vec![on(OTHER, sampled(1, Shown::SlowStorage, 10, 50))]);
+    let all = all_say(vec![on(OTHER, sampled(1, Shown::SlowStorage, 10, 50))]);
     let waits = judged(vec![session], all);
     assert_eq!(opens(&waits), [slow(OTHER)]);
     assert_eq!((waits[0].node.as_str(), waits[0].session_on.as_deref()), (NODE, None));
@@ -110,24 +114,20 @@ fn a_wait_names_its_process_only_if_all_samples_of_the_session_have_the_same() {
     assert_eq!((process(Some(4712)), process(None)), (None, None));
 }
 
-/// Nobody asks the other node who else worked there, so the incident has to say what helps.
+/// The node that Culprit reads passes the question on to the slow one.
 #[test]
-fn an_incident_about_a_node_that_is_not_asked_says_that_this_node_needs_a_target() {
-    let slow_on = |name: &str| OtherNodes::Asked(vec![on(name, sampled(1, Shown::SlowStorage, 10, 50))]);
+fn an_incident_asks_who_worked_on_the_slow_node_wherever_the_request_came_from() {
+    let slow_on = |name: &str| all_say(vec![on(name, sampled(1, Shown::SlowStorage, 10, 50))]);
     let there = judged(vec![sampled(1, FLUSH, 10, 51)], slow_on(OTHER));
     let beside = LongWait {
         waited_for: WaitedFor::Unknown { why: NotAsked::Rests, waited_ms: 41_000, slow_node: Some(OTHER.into()) },
         ..there[0].clone()
     };
-    for wait in [&there[0], &beside] {
-        let said = wait.explanation().render();
-        assert!(said.contains(&format!("Culprit asked node {NODE} here")), "{said}");
-        assert!(said.contains(&format!("Make node {OTHER} a target of the collector too")), "{said}");
-        assert_eq!(crate::node_work::NodeWorkRequest::of_wait(wait), None, "the question would get no answer");
-    }
     let here = judged(vec![sampled(1, Shown::SlowStorage, 10, 50)], QUIET).remove(0);
-    assert!(!here.explanation().render().contains("a target of the collector"));
-    assert!(crate::node_work::NodeWorkRequest::of_wait(&here).is_some());
+    for (wait, slow_node) in [(&there[0], OTHER), (&beside, OTHER), (&here, NODE)] {
+        let asked = crate::node_work::NodeWorkRequest::of_wait(wait).unwrap();
+        assert_eq!(asked.node, slow_node);
+    }
 }
 
 /// The server ends each wait after 30 seconds and asks again. Alone, no such call would be long enough.
@@ -156,7 +156,7 @@ fn a_session_that_reads_opens_nothing_and_joins_the_slow_storage_that_others_sho
     let unknown = WaitedFor::Unknown { why: NotAsked::NotAllowed, waited_ms: 54_000, slow_node: None };
     assert_eq!(alone[0].waited_for, unknown);
     assert_eq!((alone[0].incident(), opens(&alone)), (None, vec![]));
-    assert_eq!(judged(vec![session()], OtherNodes::Asked(vec![])), [], "all nodes were asked, and no call waited");
+    assert_eq!(judged(vec![session()], all_say(vec![])), [], "all nodes were asked, and no call waited");
 
     let beside = judged(vec![session(), sampled(2, Shown::SlowStorage, 0, 40)], QUIET);
     assert_eq!(beside.iter().map(LongWait::incident).collect::<Vec<_>>(), [Some(slow(NODE)), Some(slow(NODE))]);
@@ -165,18 +165,31 @@ fn a_session_that_reads_opens_nothing_and_joins_the_slow_storage_that_others_sho
     assert_eq!(opens(&short), [], "its own time doesn't count for the disk");
 }
 
+/// Each of the others can only speak for its own storage.
+#[test]
+fn what_one_node_saw_counts_although_another_one_gave_no_answer() {
+    let some = OtherNodes {
+        seen: vec![on(OTHER, sampled(1, Shown::SlowStorage, 0, 40))],
+        why_not_all: Some(NotAsked::NoAnswer),
+    };
+    let waits = judged(vec![sampled(1, READ, 0, 41), sampled(3, READ, 0, 30)], some);
+    assert_eq!(waits[0].waited_for, WaitedFor::Storage { node: OTHER.into(), slow_ms: 40_000 });
+    assert!(matches!(waits[1].waited_for, WaitedFor::Unknown { why: NotAsked::NoAnswer, .. }), "{waits:?}");
+    assert_eq!(opens(&waits), [slow(OTHER)]);
+}
+
 /// On a healthy server, an INSERT whose function changes one row for each of its own showed this wait for 49 seconds, and
 /// nothing between.
 #[test]
 fn a_session_that_changes_single_rows_opens_nothing_either_whatever_keeps_the_reason_from_us() {
     for why in NotAsked::ALL {
-        let waits = judged(vec![sampled(1, WRITE, 0, 49)], OtherNodes::NotAsked(why));
+        let waits = judged(vec![sampled(1, WRITE, 0, 49)], OtherNodes::not_asked(why));
         assert_eq!(waits[0].waited_for, WaitedFor::Unknown { why, waited_ms: 49_000, slow_node: None });
         assert_eq!((waits[0].incident(), opens(&waits)), (None, vec![]), "{why:?}");
         let said = waits[0].explanation().render();
         assert!(said.contains("the request just reads or changes a lot of rows"), "{said}");
     }
-    assert_eq!(opens(&judged(vec![sampled(1, WRITE, 0, 60)], OtherNodes::Asked(vec![]))), [], "nobody saw a wait");
+    assert_eq!(opens(&judged(vec![sampled(1, WRITE, 0, 60)], all_say(vec![]))), [], "nobody saw a wait");
     let beside = vec![sampled(1, WRITE, 0, 60), sampled(2, Shown::SlowStorage, 0, 40)];
     assert_eq!(opens(&judged(beside, QUIET)), [slow(NODE)], "the slow disk explains it");
     let held_rows = judged(vec![sampled(1, WRITE, 0, 40), sampled(1, Shown::HeldRow, 0, 40)], QUIET);
@@ -225,7 +238,7 @@ fn a_saved_row_says_the_same_wait_again_and_nothing_that_the_rule_would_not_say(
         sampled(5, WRITE, 0, 19),
     ];
     for why in NotAsked::ALL {
-        let waits = judged(rows.clone(), OtherNodes::NotAsked(why));
+        let waits = judged(rows.clone(), OtherNodes::not_asked(why));
         assert_eq!(waits.len(), 5);
         for wait in waits {
             let point = wait.counters(FROM, UNTIL).unwrap();

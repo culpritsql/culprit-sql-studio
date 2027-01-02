@@ -135,6 +135,31 @@ async fn old_epochs_and_zero_reads_on_all_current_members_never_establish_histor
     );
 }
 
+/// With more than 10,000 indexes a scan used to say of none how often it was read.
+#[tokio::test]
+async fn an_index_without_room_in_the_list_leaves_the_others_their_counts() {
+    for (all, state, known) in [
+        ("1", SourceState::Partial, IndexPopulation::Unqualified),
+        ("12345", SourceState::Partial, IndexPopulation::ObservedMembers),
+    ] {
+        let mut indexes = indexes();
+        let mut reader = reader(&indexes);
+        let counted = ["schemaname", "relname", "indexrelname", "reads", "nodes", "contributors"];
+        let counted = counted.map(|name| (name.to_owned(), reader.replies[2][0].text(name)));
+        reader.replies[2][0] = Row::from_fields(counted.into_iter().chain([("all_rows".into(), Some(all.into()))]));
+        // The list doesn't have this one.
+        indexes.push(IndexStat { name: "orders_often_read_idx".into(), ..indexes[0].clone() });
+        let mut coverage = Coverage::default();
+        let (population, _) = read(&mut reader, &probe(true), &[], &mut indexes, &mut coverage).await;
+        assert_eq!(indexes.iter().map(|index| index.reads).collect::<Vec<_>>(), [Some(9264.0), None]);
+        assert_eq!(population, known, "{all}");
+        let outcomes = coverage.outcomes();
+        let outcome = outcomes.iter().find(|outcome| outcome.source == sources::INDEX_USAGE.name).unwrap();
+        assert_eq!(outcome.state, state);
+        assert_eq!(outcome.reason_text().is_some_and(|reason| reason.contains("12,345")), all == "12345");
+    }
+}
+
 #[tokio::test]
 async fn changed_contributors_epochs_or_partial_index_rows_withdraw_previous_global_scope() {
     for changed in ["inventory", "epoch", "warning", "index-contributors"] {

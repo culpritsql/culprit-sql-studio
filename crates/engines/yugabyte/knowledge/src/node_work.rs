@@ -31,7 +31,7 @@ mod sql;
 pub(crate) mod tests;
 
 pub use answer::NodeWorkAnswer;
-pub use sql::query;
+pub use sql::{AskedAt, OTHERS_WITH_NAMES, busiest_others, query};
 
 pub const NODE_WORK_SOURCE: &str = "ysql-node-work";
 /// Whoever did less than the sixteenth isn't what kept the node busy.
@@ -52,8 +52,15 @@ pub enum NodeTrouble {
     KilledProcess { query_id: Option<String> },
 }
 
-/// Which node it is about, and which minutes. Only the node itself is asked. It takes too long to get
-/// its samples through another one.
+impl NodeTrouble {
+    /// Whether another node can say who worked there. Only the node itself knows what it killed.
+    pub fn is_seen_by_all_nodes(&self) -> bool {
+        matches!(self, Self::SlowStorage { .. })
+    }
+}
+
+/// Which node it is about, and which minutes. It is asked itself if it is the one that Culprit reads, and otherwise through
+/// that one.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[serde(deny_unknown_fields)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
@@ -65,9 +72,8 @@ pub struct NodeWorkRequest {
 }
 
 impl NodeWorkRequest {
-    /// `None` also for the storage of a node that isn't the asked one. The wait itself says what helps then.
     pub fn of_wait(wait: &LongWait) -> Option<Self> {
-        let node = wait.slow_node().filter(|node| *node == wait.node)?.to_owned();
+        let node = wait.slow_node()?.to_owned();
         let trouble = NodeTrouble::SlowStorage { request_id: wait.request_id.clone() };
         let from = parse_utc_instant(&wait.first).ok()?;
         let earliest = parse_utc_instant(&wait.last).ok()? - TimeDelta::seconds(MOST_SECONDS);
@@ -157,7 +163,8 @@ pub struct NodeWorker {
     pub database: Option<String>,
     /// The database and the login, if they are known, as the statement counters of the node name them.
     pub query: NativeQueryIdentity,
-    /// What the session still ran when it was asked. `None` if it is gone or runs something else by now.
+    /// What the client still ran when the node was asked, also if only another of these sessions did. `None` if all of them
+    /// are gone or run something else by now.
     pub statement: Option<DefinitionPayload>,
     pub session: Option<String>,
     /// `None` if the session is gone.
@@ -301,10 +308,11 @@ impl NodeWork {
 
     /// Whether this capture is the read that it says it is.
     pub fn matches_read(&self, execution: &NativeReadContext) -> bool {
-        let asked = node_member(&self.request.node);
+        let SourcePartition::InstanceLocal { member: Some(asked), .. } = &execution.partition else { return false };
+        let is_itself = node_member(&self.request.node).is_some_and(|node| node == *asked);
         self.is_valid()
             && execution.target.engine() == crate::ID
-            && matches!(&execution.partition, SourcePartition::InstanceLocal { member, .. } if *member == asked)
+            && (is_itself || self.request.trouble.is_seen_by_all_nodes())
             && ObservationBounds::new(&execution.observed_from, &execution.observed_until)
                 .is_some_and(|read| read.contains(&self.observed_at))
     }

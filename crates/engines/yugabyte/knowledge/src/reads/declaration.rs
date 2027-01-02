@@ -4,10 +4,9 @@ use super::paged::Pages;
 use crate::family::scripted::Answers;
 use crate::{
     family::declared::Recipe,
-    own_node::UNNAMED,
     own_scans::NodeAnalysis,
     paged_capture::PageRow,
-    probe::{BACKEND_PID_SQL, Probe, identity_sql, probe_sql},
+    probe::{Identity, Probe, identity_sql, instruments_sql},
 };
 use culprit_model::{Result, error::SourceRefusal};
 use culprit_protocol::{
@@ -54,16 +53,17 @@ pub trait ListRead: DeclaredRecipe {
 
 /// What a list may ask, and who answers.
 pub struct Asked<'a> {
-    pub server: &'a Probe,
+    pub server: &'a Identity,
+    pub(super) node: &'a str,
     pub budget: &'a CollectionBudget,
     /// The most rows that the statement may bring.
     pub rows: usize,
 }
 
 impl Asked<'_> {
-    /// A list that is about one node never gets to [`UNNAMED`].
+    /// A list that is about one node never gets to [`UNNAMED`](crate::own_node::UNNAMED).
     pub fn node(&self) -> &str {
-        self.server.node.as_deref().unwrap_or(UNNAMED)
+        self.node
     }
 }
 
@@ -133,12 +133,12 @@ pub trait FormedRead: DeclaredRecipe {
     fn statements(limit: &CollectionBudget, server: &Probe) -> Result<Vec<String>>;
 }
 
-/// Each capture identifies the server and its own connection before and after it reads. A poll does it more cheaply.
+/// Each capture identifies the server and its own connection before and after it reads. Only a poll and a list need no more.
 pub(super) fn every_statement<Read: FormedRead>(limit: &CollectionBudget, server: &Probe) -> Result<Vec<String>> {
-    let mut statements = match Read::FORM {
-        Form::Activity => vec![identity_sql(server.own_node())],
-        _ => vec![probe_sql(), server.own_node().sql(), BACKEND_PID_SQL.into()],
-    };
+    let mut statements = vec![identity_sql(server.own_node())];
+    if !matches!(Read::FORM, Form::Activity | Form::Pages(Pages::List(_))) {
+        statements.push(instruments_sql());
+    }
     statements.extend(Read::statements(limit, server)?);
     Ok(statements)
 }

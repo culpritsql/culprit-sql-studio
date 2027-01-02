@@ -2,7 +2,7 @@
 import type { NodeTrouble } from "./NodeTrouble";
 
 /**
- * Which node it is about, and which minutes. Only the node itself is asked. It takes too long to get
- * its samples through another one.
+ * Which node it is about, and which minutes. It is asked itself if it is the one that Culprit reads, and otherwise through
+ * that one.
  */
 export type NodeWorkRequest = { node: string, from: string, until: string, trouble: NodeTrouble, };

@@ -123,7 +123,7 @@ pub fn retained_plans_sql(
 ) -> Result<String> {
     authorize_plan_history(restricted_role)?;
     Ok(format!(
-        "SELECT userid::text AS userid,dbid::text AS dbid,queryid::text AS queryid,planid::text AS planid,calls::text AS calls,avg_exec_time::text AS mean_ms,max_exec_time::text AS max_ms,{} AS first_used,{} AS last_used,pg_catalog.octet_length(plan)::text AS plan_bytes,CASE WHEN pg_catalog.octet_length(plan)<={maximum_bytes} THEN plan ELSE NULL END AS plan FROM {} WHERE dbid={database_oid} AND {ALL_STATS} LIMIT {limit}",
+        "SELECT userid::text AS userid,dbid::text AS dbid,queryid::text AS queryid,planid::text AS planid,calls::text AS calls,avg_exec_time::text AS mean_ms,max_exec_time::text AS max_ms,{} AS first_used,{} AS last_used,pg_catalog.octet_length(plan)::text AS plan_bytes,CASE WHEN pg_catalog.octet_length(plan)<={maximum_bytes} THEN plan ELSE NULL END AS plan FROM {} WHERE dbid={database_oid} AND {ALL_STATS} ORDER BY calls*avg_exec_time DESC NULLS LAST,queryid,planid,userid LIMIT {limit}",
         timestamp("first_used"),
         timestamp("last_used"),
         plan_relation(false)?,
@@ -241,5 +241,6 @@ mod tests {
         assert!(retained_plans_sql(16384, true, 10, 1024).is_err());
         let retained = retained_plans_sql(16384, false, 10, 1024).unwrap();
         assert!(retained.contains("pg_catalog.octet_length(plan)<=1024"));
+        assert!(retained.contains(" ORDER BY calls*avg_exec_time DESC "), "the plans that took the most time stay");
     }
 }

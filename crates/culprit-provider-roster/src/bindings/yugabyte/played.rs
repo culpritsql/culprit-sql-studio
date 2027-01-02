@@ -54,6 +54,8 @@ fn question(read: &Read, recording: usize, port: u16, release: &Release) -> Coll
 
 fn about_a_node(recording: usize, port: u16, release: &Release) -> CollectionRequest {
     let at = |second: &str| format!("2020-01-01T05:59:{second}Z");
+    // The last recording is about another node than the one that answers.
+    let in_trouble = if recording == 2 { "b".repeat(32) } else { recorded::NODE.into() };
     let wait = LongWait {
         node: recorded::NODE.into(),
         database_oid: recorded::DATABASE.parse().unwrap(),
@@ -64,11 +66,11 @@ fn about_a_node(recording: usize, port: u16, release: &Release) -> CollectionReq
         process: Some(42),
         first: at("10"),
         last: at("40"),
-        waited_for: WaitedFor::Storage { node: recorded::NODE.into(), slow_ms: 30_000 },
+        waited_for: WaitedFor::Storage { node: in_trouble, slow_ms: 30_000 },
     };
     let of_the_wait = NodeWorkRequest::of_wait(&wait).unwrap();
     let asked = match recording {
-        0 => of_the_wait,
+        0 | 2 => of_the_wait,
         1 => NodeWorkRequest { trouble: NodeTrouble::KilledProcess { query_id: Some("-42".into()) }, ..of_the_wait },
         _ => panic!("nobody has asked for this recording"),
     };

@@ -7,7 +7,7 @@ pub use blockers::{LastAnswer, Polled};
 #[cfg(any(test, feature = "native-test-support"))]
 use super::recorded;
 use super::{
-    MEASURED_BY_HAND, STATS_AND_CLUSTER,
+    STATS_AND_CLUSTER,
     approval::Approval,
     declaration::{DeclaredRecipe, Form, FormedRead, TELEMETRY},
     native::{self, metadata},
@@ -60,7 +60,11 @@ impl DeclaredRecipe for Activity {
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         repeats: Repeats::AsForEveryEngine,
-        approval: Approved::WithoutNumbers(Releases::Every, MEASURED_BY_HAND),
+        approval: Approved::WithoutNumbers(
+            Releases::Every,
+            "One statement took up to 770 ms on 2025.2 and 399 on 2026.1 beside work that kept 95 to 97 % of the \
+             processors busy, and never more than 150 otherwise. This question names who blocks whom.",
+        ),
         on_standby: OnStandby::Answers,
         sources: &[SOURCE],
         limit: LIMIT,
@@ -119,7 +123,7 @@ pub async fn capture<R: NoticeRead>(
     approval: Approval<'_>,
 ) -> Result<Polled> {
     approval.ensure_active()?;
-    let before = metadata::activity(reader, host, port).await?;
+    let before = metadata::identity(reader, host, port).await?;
     approval.admit(reader, &before)?;
     let notices = reader.notices();
     let sql = crate::activity::selected_query(before.probe.compatibility, budget.max_snapshot_rows as usize + 1);
@@ -131,7 +135,7 @@ pub async fn capture<R: NoticeRead>(
         |cap| async move { read_session.query(&sql, cap).await },
     )
     .await?;
-    let after = metadata::activity(reader, host, port).await?;
+    let after = metadata::identity(reader, host, port).await?;
     if !before.same_activity_source(&after) {
         return Err(CollectionStop::SourceChanged.error());
     }

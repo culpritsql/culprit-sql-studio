@@ -502,7 +502,9 @@ impl Node {
             let session = format!(r#"{{"backend":{backend},"recorded_at":"{now}","server":null}}"#);
             rows([vec![("session", some(session)), ("statement_timeout", some("0")), ("sending_timeout", some("0"))]])
         } else if has(" AS rpc_metrics") {
-            rows([self.identity().into_iter().chain(instruments(own_node)).collect()])
+            // A read that has asked who the node is asks only for the rest.
+            let asked = self.identity().into_iter().filter(|_| has(&probe::probe_sql()));
+            rows([asked.chain(instruments(own_node)).collect()])
         } else if has(&probe::identity_sql(own_node)) {
             rows([self.identity().into_iter().chain([("node", some(self.id)), ("backend", some(4_100))]).collect()])
         } else if has(&own_node.sql()) {
@@ -961,6 +963,7 @@ mod tests {
         const LIMIT: Duration = Duration::from_millis(300);
         const RESOURCES: &str = "yb_servers_metrics()";
         const WAITS: &str = "gv$yb_active_session_history\" WHERE";
+        const NODES: [&str; 2] = ["3d2d9e10555b4ae2a683a8402505e411", "3d2d9e10555b4ae2a683a8402505e412"];
         // If both would be late, only the first one is: after it nobody asks all nodes again.
         for (late, source) in [
             (&[RESOURCES][..], "yb_servers_metrics"),
@@ -978,8 +981,12 @@ mod tests {
                     rows([vec![("has_view", some("t")), ("is_on", some("f")), ("may_set", some("t"))]])
                 } else if sql.contains("set_config('yb_enable_global_views'") {
                     rows([vec![("all_nodes", some("on"))]])
+                } else if sql.contains("FROM pg_catalog.yb_servers()") {
+                    rows(NODES.map(|id| vec![("node", some(id))]))
+                } else if sql.contains(RESOURCES) {
+                    rows(NODES.map(|id| Node::healthy(at, VERSION, id).resources()))
                 } else {
-                    let node = Node { requests, ..Node::healthy(at, VERSION, "3d2d9e10555b4ae2a683a8402505e411") };
+                    let node = Node { requests, ..Node::healthy(at, VERSION, NODES[0]) };
                     node.answers(sql, asked_about).unwrap_or_else(|| panic!("no answer to {sql}"))
                 }
             };

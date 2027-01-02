@@ -1,6 +1,6 @@
 use super::*;
 use crate::family::session::actions::offered;
-use crate::reads::fixture::{BACKEND, NODE, NOW, OTHER_NODE, REQUEST, Reader, context, row};
+use crate::reads::fixture::{BACKEND, NODE, NOW, OTHER_NODE, REQUEST, Reader, instrumented, row};
 use crate::reads::fixture_owner;
 use culprit_protocol::CollectionStop;
 use culprit_protocol::text_query::Row;
@@ -32,8 +32,8 @@ fn native_actor(backend: Option<&str>, backend_type: &str, database_oid: u32) ->
     ActivityRow::decode(&row, &database_oid.to_string(), culprit_yugabyte_portable::PROFILE.grammar()).unwrap()
 }
 async fn original_target() -> SessionActionTarget {
-    let mut replies = context(NODE, "2020-01-01T05:00:00Z");
-    replies.extend(context(NODE, "2020-01-01T05:00:00Z"));
+    let mut replies = instrumented(NODE, "2020-01-01T05:00:00Z");
+    replies.extend(instrumented(NODE, "2020-01-01T05:00:00Z"));
     let mut reader = Reader { replies: replies.into(), ..Default::default() };
     let before = native::metadata::read(&mut reader, "fixture.invalid", 5433).await.unwrap();
     let after = native::metadata::read(&mut reader, "fixture.invalid", 5433).await.unwrap();
@@ -43,8 +43,8 @@ async fn original_target() -> SessionActionTarget {
     target(&observed, Some(&context), NODE).unwrap()
 }
 fn attempt(point: Row, after_node: &str, after_start: &str, signalled: bool) -> Reader {
-    let mut replies = context(NODE, "2020-01-01T05:00:00Z");
-    replies.extend(context(after_node, after_start));
+    let mut replies = instrumented(NODE, "2020-01-01T05:00:00Z");
+    replies.extend(instrumented(after_node, after_start));
     replies.push(Ok(vec![point]));
     replies.push(Ok(vec![row(&[("signalled", Some(if signalled { "t" } else { "f" }))])]));
     Reader { replies: replies.into(), ..Default::default() }
@@ -111,7 +111,7 @@ async fn termination_remains_session_scoped_and_native_false_is_failure() {
 #[tokio::test]
 async fn remote_and_pooled_rows_keep_native_identity_without_receiving_the_local_action_context() {
     let target = original_target().await;
-    let mut reader = Reader { replies: context(NODE, "2020-01-01T05:00:00Z").into(), ..Default::default() };
+    let mut reader = Reader { replies: instrumented(NODE, "2020-01-01T05:00:00Z").into(), ..Default::default() };
     let metadata = native::metadata::read(&mut reader, "fixture.invalid", 5433).await.unwrap();
     let actor = native_actor(Some(BACKEND), "client backend", metadata.probe.oid).unwrap();
     let observed = original(actor, OTHER_NODE).unwrap();

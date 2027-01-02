@@ -3,7 +3,9 @@ use super::{
     ScanDriver, Target, activity,
     approval::Approval,
     capture_plans,
-    fixture::{BACKEND, NODE, NOW, OTHER_NODE, REQUEST, Reader, context, probe as server_row, row, survey},
+    fixture::{
+        BACKEND, NODE, NOW, OTHER_NODE, REQUEST, Reader, identified, instrumented, probe as server_row, row, survey,
+    },
     fixture_owner,
     history::StoredPlan,
     lists::{indexes::Indexes, retained_plans::RetainedPlans, settings::Settings, tables::Tables},
@@ -50,9 +52,7 @@ fn scripted(replies: Vec<Result<Vec<Row>>>) -> Reader {
 }
 
 fn local_probe() -> Vec<Result<Vec<Row>>> {
-    let mut replies = context(NODE, STARTED);
-    replies.truncate(2);
-    replies
+    vec![Ok(vec![server_row(&[("started", Some(STARTED))])]), Ok(vec![row(&[("node", Some(NODE))])])]
 }
 
 #[tokio::test]
@@ -60,8 +60,8 @@ async fn page_header_and_settings_request_share_the_owner_budget_and_native_sour
     let owner = fixture_owner();
     let budget = CollectionBudget { max_snapshot_rows: 10, page_rows: 5, ..Default::default() };
     let mut capture = PageCapture::new(HOST.into(), PORT, owner, PageRead::of::<Settings>(), budget);
-    let mut replies = context(NODE, STARTED);
-    replies.extend(context(OTHER_NODE, STARTED));
+    let mut replies = identified(Some(NODE), STARTED);
+    replies.extend(identified(Some(OTHER_NODE), STARTED));
     let mut reader = scripted(replies);
     assert!(capture.request().is_err());
     assert!(capture.decode(&[], true).is_err());
@@ -71,7 +71,7 @@ async fn page_header_and_settings_request_share_the_owner_budget_and_native_sour
     assert_eq!(header.node, NODE);
     assert_eq!(header.owner.id(), owner.id());
     assert!(capture.describe(&mut reader, Approval::default()).await.is_err());
-    assert_eq!(reader.calls.len(), 3);
+    assert_eq!(reader.calls.len(), 1);
     let query = capture.request().unwrap();
     assert_eq!(query.limit, 11);
     assert!(query.sql.contains("$1"));
@@ -94,9 +94,9 @@ async fn a_list_of_tables_says_which_node_it_asked_and_belongs_to_the_whole_data
     for (list, counts_for_itself) in [(PageRead::of::<Tables>(), false), (PageRead::of::<Indexes>(), true)] {
         let budget = CollectionBudget::default();
         let mut capture = PageCapture::new(HOST.into(), PORT, fixture_owner(), list, budget);
-        let mut replies = context(NODE, STARTED);
+        let mut replies = identified(Some(NODE), STARTED);
         replies.extend(counts_for_itself.then(|| Ok(vec![member(NODE, "here")])));
-        replies.extend(context(NODE, STARTED));
+        replies.extend(identified(Some(NODE), STARTED));
         let mut reader = scripted(replies);
         let header = capture.describe(&mut reader, Approval::default()).await.unwrap();
         assert!(header.execution().unwrap().names_its_server(false));
@@ -106,13 +106,48 @@ async fn a_list_of_tables_says_which_node_it_asked_and_belongs_to_the_whole_data
     }
 }
 
+/// Only a read of the statements depends on the extension that counts them.
+#[tokio::test]
+async fn a_read_is_dropped_if_its_login_or_its_extension_changed_meanwhile() {
+    let before = [("started", Some(STARTED)), ("node", Some(NODE)), ("backend", Some("777"))];
+    let before = [&before[..], &[("all_stats", Some("t")), ("statement_schema", Some("public"))]].concat();
+    for (about_statements, changed, unchanged) in [
+        (false, None, true),
+        (false, Some(("all_stats", Some("f"))), false),
+        (true, None, true),
+        (true, Some(("all_stats", Some("f"))), false),
+        (true, Some(("statement_schema", Some("moved"))), false),
+        (true, Some(("statement_schema", None)), false),
+    ] {
+        let read = if about_statements { PageRead::of::<StatementCounters>() } else { PageRead::of::<Tables>() };
+        let answers = |change: Option<(&'static str, Option<&'static str>)>| {
+            let fields: Vec<_> =
+                before.iter().copied().filter(|(name, _)| change.is_none_or(|it| it.0 != *name)).collect();
+            let server = server_row(&[&fields[..], change.as_slice()].concat());
+            vec![Ok(vec![server]); if about_statements { 2 } else { 1 }]
+        };
+        let mut replies = answers(None);
+        if about_statements {
+            replies.push(Ok(vec![row(&[("trusted", Some("t"))])]));
+            replies.push(Ok(known_columns().iter().map(|name| row(&[("attname", Some(name))])).collect()));
+            replies.push(Ok(vec![survey("2")]));
+        }
+        replies.extend(answers(changed));
+        let mut reader = scripted(replies);
+        let mut capture = PageCapture::new(HOST.into(), PORT, fixture_owner(), read, CollectionBudget::default());
+        capture.describe(&mut reader, Approval::default()).await.unwrap();
+        let check = capture.recheck(&mut reader, Approval::default()).await.unwrap();
+        assert_eq!(check.unchanged, unchanged, "{changed:?}");
+        assert!(reader.replies.is_empty(), "{changed:?}");
+    }
+}
+
 /// An older release doesn't always show it. The tables are the same on every node, and what a node counts is not.
 #[tokio::test]
 async fn a_node_without_a_name_still_lists_the_tables_and_says_why_it_counts_nothing() {
     let nameless = || {
-        let mut replies = context(NODE, STARTED);
-        replies[1] = Ok(vec![row(&[("node", None)])]);
-        scripted([replies, { context(NODE, STARTED) }].into_iter().flatten().collect())
+        let answers = [None, Some(NODE)].map(|node| identified(node, STARTED));
+        scripted(answers.into_iter().flatten().collect())
     };
     let of = |read| PageCapture::new(HOST.into(), PORT, fixture_owner(), read, CollectionBudget::default());
     let mut reader = nameless();
@@ -137,8 +172,8 @@ async fn a_server_that_keeps_no_plans_is_named_as_the_reason_for_an_empty_list()
             PageRead::of::<RetainedPlans>(),
             CollectionBudget::default(),
         );
-        let mut replies = context(NODE, STARTED);
-        replies.extend(context(NODE, STARTED));
+        let mut replies = identified(Some(NODE), STARTED);
+        replies.extend(identified(Some(NODE), STARTED));
         replies.push(Ok(vec![row(&[("track", Some(track))])]));
         let mut reader = scripted(replies);
         capture.describe(&mut reader, Approval::default()).await.unwrap();
@@ -164,9 +199,9 @@ async fn a_list_of_indexes_names_the_nodes_that_count_for_themselves() {
     let read = |answer: Result<Vec<Row>>| async move {
         let list = PageRead::of::<Indexes>();
         let mut capture = PageCapture::new(HOST.into(), PORT, fixture_owner(), list, CollectionBudget::default());
-        let mut replies = context(NODE, STARTED);
+        let mut replies = identified(Some(NODE), STARTED);
         replies.push(answer);
-        replies.extend(context(NODE, STARTED));
+        replies.extend(identified(Some(NODE), STARTED));
         let mut reader = scripted(replies);
         capture.describe(&mut reader, Approval::default()).await?;
         let check = capture.recheck(&mut reader, Approval::default()).await?;
@@ -246,25 +281,19 @@ async fn counted(
     told: Told<'_>,
     earlier: Option<&Arc<EarlierStatements>>,
 ) -> (usize, Option<String>, Option<Arc<EarlierStatements>>) {
-    let context = |backend| {
+    let server = |backend| {
         let info = Some(if told.reset.is_some() { "t" } else { "f" });
-        let started = Some(told.started);
-        let mut replies = context(told.node, told.started);
-        replies[0] = Ok(vec![super::fixture::probe(&[
-            ("started", started),
-            ("statement_schema", Some("public")),
-            ("statement_info", info),
-        ])]);
-        replies[2] = Ok(vec![row(&[("backend", Some(backend))])]);
-        replies
+        let who = [("started", Some(told.started)), ("node", Some(told.node)), ("backend", Some(backend))];
+        let instruments = [("statement_schema", Some("public")), ("statement_info", info)];
+        [server_row(&who), server_row(&instruments)].map(|answer| Ok(vec![answer]))
     };
-    let mut replies = context(told.backends[0]);
+    let mut replies = Vec::from(server(told.backends[0]));
     replies.push(Ok(vec![row(&[("trusted", Some("t"))])]));
     let columns = known_columns();
     let columns = columns.iter().filter(|name| *name != told.without);
     replies.push(Ok(columns.map(|name| row(&[("attname", Some(name))])).collect()));
     replies.push(Ok(vec![survey(if told.full { "1" } else { "2" })]));
-    replies.extend(context(told.backends[1]));
+    replies.extend(server(told.backends[1]));
     let mut reader = scripted(replies);
     let budget = match told.full {
         true => CollectionBudget { page_rows: 1, max_snapshot_rows: 3, ..Default::default() },
@@ -345,9 +374,7 @@ async fn a_node_with_more_statements_than_a_read_lists_gives_the_most_expensive_
         let budget = CollectionBudget::default();
         let mut capture =
             PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::of::<StatementCounters>(), budget);
-        let mut replies = context(NODE, STARTED);
-        replies[0] =
-            Ok(vec![super::fixture::probe(&[("started", Some(STARTED)), ("statement_schema", Some("public"))])]);
+        let mut replies = instrumented(NODE, STARTED);
         replies.push(Ok(vec![row(&[("trusted", Some("t"))])]));
         replies.push(Ok(known_columns().iter().map(|name| row(&[("attname", Some(name))])).collect()));
         replies.push(Ok(vec![survey(statements)]));
@@ -405,12 +432,6 @@ impl SeenStatements for Sessions {
 
 #[tokio::test]
 async fn a_read_of_a_node_brings_the_sql_that_sessions_have_shown_of_its_statements() {
-    let meta = || {
-        let probe = super::fixture::probe(&[("started", Some(STARTED)), ("statement_schema", Some("public"))]);
-        let mut replies = context(NODE, STARTED);
-        replies[0] = Ok(vec![probe]);
-        replies
-    };
     for is_broken in [false, true] {
         let mut capture = PageCapture::new(
             HOST.into(),
@@ -419,11 +440,11 @@ async fn a_read_of_a_node_brings_the_sql_that_sessions_have_shown_of_its_stateme
             PageRead::of::<StatementCounters>(),
             CollectionBudget::default(),
         );
-        let mut replies = meta();
+        let mut replies = instrumented(NODE, STARTED);
         replies.push(Ok(vec![row(&[("trusted", Some("t"))])]));
         replies.push(Ok(known_columns().iter().map(|name| row(&[("attname", Some(name))])).collect()));
         replies.push(Ok(vec![survey("2")]));
-        replies.extend(meta());
+        replies.extend(instrumented(NODE, STARTED));
         let mut reader = scripted(replies);
         let mut header = capture.describe(&mut reader, Approval::default()).await.unwrap();
         let rows = ["7", "8"].map(|id| statement(id, super::fixture::NOW, "41", &[]));
@@ -462,9 +483,7 @@ async fn a_read_of_a_node_brings_the_sql_that_sessions_have_shown_of_its_stateme
 /// It has just started, or somebody has reset its statistics.
 #[tokio::test]
 async fn a_node_that_has_no_statement_yet_is_read_in_full() {
-    let probe = super::fixture::probe(&[("started", Some(STARTED)), ("statement_schema", Some("public"))]);
-    let mut replies = context(NODE, STARTED);
-    replies[0] = Ok(vec![probe]);
+    let mut replies = instrumented(NODE, STARTED);
     replies.push(Ok(vec![row(&[("trusted", Some("t"))])]));
     replies.push(Ok(known_columns().iter().map(|name| row(&[("attname", Some(name))])).collect()));
     let sums = ["w0", "w1", "w2", "w3", "w4", "calls", "rows", "total_exec_time"].map(|sum| (sum, None));
@@ -482,7 +501,7 @@ async fn a_node_that_has_no_statement_yet_is_read_in_full() {
 
 #[tokio::test]
 async fn operational_cancellation_stops_before_another_native_read_and_exposes_no_partial_batch() {
-    let mut replies = context(NODE, STARTED);
+    let mut replies = instrumented(NODE, STARTED);
     replies.push(Err(CollectionStop::Cancelled.error()));
     let mut reader = scripted(replies);
     let mut capture = OperationalCapture::new(HOST.into(), PORT, CollectionBudget::default());
@@ -491,7 +510,7 @@ async fn operational_cancellation_stops_before_another_native_read_and_exposes_n
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::Cancelled);
     assert!(capture.take_rows().is_err());
     assert!(capture.recheck(&mut reader, Approval::default()).await.is_err());
-    assert_eq!(reader.calls.len(), 4);
+    assert_eq!(reader.calls.len(), 3);
 }
 
 /// The node has 700 sessions, and the poll takes one of them.
@@ -645,7 +664,7 @@ async fn catalog_estimates_keep_their_database_node_and_relation_type() {
     };
     let mut capture =
         PageCapture::new(HOST.into(), PORT, fixture_owner(), PageRead::of::<Tables>(), CollectionBudget::default());
-    let mut reader = scripted(context(NODE, STARTED));
+    let mut reader = scripted(identified(Some(NODE), STARTED));
     let header = capture.describe(&mut reader, Approval::default()).await.unwrap();
     let relation = |kind, db: &str, estimate| {
         PageRow::Relation(OriginalCatalogRow {
@@ -694,12 +713,14 @@ async fn a_node_with_more_tables_than_a_capture_takes_gives_the_first_ones() {
         let budget = CollectionBudget { max_snapshot_rows: 2, ..Default::default() };
         let recipe = PageRead::of::<Tables>();
         let mut capture = PageCapture::new(HOST.into(), PORT, fixture_owner(), recipe, budget);
-        let mut replies = context(NODE, STARTED);
-        replies.extend(context(NODE, STARTED));
+        let mut replies = identified(Some(NODE), STARTED);
+        replies.extend(identified(Some(NODE), STARTED));
         let mut reader = scripted(replies);
         capture.describe(&mut reader, Approval::default()).await.unwrap();
         let request = capture.request().unwrap();
-        assert!(request.sql.ends_with("ORDER BY c.oid LIMIT 3") && request.limit == 3, "{}", request.sql);
+        let largest_first = crate::family::catalog::largest_first("c");
+        assert!(request.sql.ends_with(&format!("ORDER BY {largest_first} LIMIT 3")), "{}", request.sql);
+        assert_eq!(request.limit, 3);
         let tables = (1..=rows).map(|oid| table(&oid.to_string(), all)).collect::<Vec<_>>();
         assert_eq!(capture.decode(&tables, true).unwrap().len(), rows);
         let scopes = capture.recheck(&mut reader, Approval::default()).await.unwrap().scopes;

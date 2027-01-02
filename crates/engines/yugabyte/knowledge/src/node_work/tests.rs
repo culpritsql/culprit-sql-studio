@@ -88,7 +88,7 @@ fn the_row_of_an_incident_says_which_node_and_which_minutes_it_is_about() {
         assert_eq!(of(FROM, here), Some(slow_storage(NODE)));
     }
     for elsewhere in [slow(OTHER), unknown(Some(OTHER))] {
-        assert_eq!(of(FROM, elsewhere), None, "only the node itself has its samples, and this one isn't asked");
+        assert_eq!(of(FROM, elsewhere), Some(slow_storage(OTHER)), "it is asked through this one");
     }
     for other in [unknown(None), WaitedFor::Row { waited_ms: 9_000 }] {
         assert_eq!(of(FROM, other), None, "nobody knows a node whose storage is slow");
@@ -209,7 +209,11 @@ fn a_sentence_says_how_large_the_part_was_or_that_nobody_had_one() {
     assert!(said.contains("used 1.0 GB of memory"), "{said}");
     for (session, started, why) in [
         (format!("{NODE}/4711"), None, "Its session had ended when Culprit asked"),
-        (format!("{OTHER}/4711"), None, "only that node knows the name of its application."),
+        (
+            format!("{OTHER}/4711"),
+            None,
+            "Only that node knows the name of its application, and only until the session ends.",
+        ),
         (format!("{NODE}/4711"), Some(FROM), "It gave its application no name."),
         (String::new(), None, "The samples don't say which application it was."),
     ] {
@@ -224,9 +228,40 @@ fn a_sentence_says_how_large_the_part_was_or_that_nobody_had_one() {
     }
 }
 
+/// Between two statements, a session shows the text of none that the samples know.
+#[test]
+fn a_client_whose_sessions_all_run_something_else_is_named_with_its_query() {
+    use culprit_model::plan::PayloadUnavailable;
+    let row = answered("import", "7", "71", "100", false);
+    let without_text = row.fields().map(|(column, value)| {
+        (column.to_owned(), value.filter(|_| !column.starts_with("statement")).map(str::to_owned))
+    });
+    let work = answer(slow_storage(NODE), &[Row::from_fields(without_text)]);
+    let [worker] = work.workers.as_slice() else { panic!("{work:?}") };
+    assert!(worker.statement.is_none() && worker.started_at.is_some(), "its session is still there: {worker:?}");
+    assert_eq!(worker.shown_statement(), DefinitionPayload::Unavailable { reason: PayloadUnavailable::SessionMovedOn });
+    assert_eq!(worker.counted_query().map(|query| query.query_id.as_str()), Some("7"), "the counters have its text");
+    let said = work.part_of(worker).render();
+    assert!(said.starts_with("import, batch@10.2.3.4 likely") && said.ends_with("were for query 7."), "{said}");
+}
+
+/// A pool has many sessions with the same query, and the busiest one can be between two statements.
+#[test]
+fn the_text_comes_from_any_session_of_the_client_that_shows_the_query() {
+    for trouble in [slow_storage(NODE).trouble, killed(None).trouble] {
+        for at in [AskedAt::TheNode, AskedAt::AnotherNode] {
+            let sql = query(&trouble, at);
+            assert!(sql.contains("showing AS (client ORDER BY statement_bytes IS NULL,amount DESC,"), "{sql}");
+            for column in ["statement", "statement_bytes", "statement_cut"] {
+                assert!(sql.contains(&format!("first_value({column}) OVER showing AS ")), "{column}: {sql}");
+            }
+        }
+    }
+}
+
 #[test]
 fn each_statement_reads_only_the_samples_and_the_sessions_of_its_node() {
-    let [storage, memory] = [slow_storage(NODE), killed(None)].map(|request| query(&request.trouble));
+    let [storage, memory] = [slow_storage(NODE), killed(None)].map(|one| query(&one.trouble, AskedAt::TheNode));
     assert!(storage.contains("<interval '5 seconds'"), "a call that waited is no work");
     assert!(memory.contains("pss_mem_bytes>0") && !memory.contains("TServer"), "{memory}");
     for sql in [&storage, &memory] {
@@ -235,6 +270,23 @@ fn each_statement_reads_only_the_samples_and_the_sessions_of_its_node() {
         assert!(sql.contains("$1::text[]") && !sql.contains(REQUEST) && sql.ends_with("LIMIT 17"), "{sql}");
         assert!(sql.contains("pg_catalog.octet_length(a.query)<=4096"), "a longer text stays on the server: {sql}");
     }
+}
+
+/// The server asks only the nodes that a condition on the view itself names, and one in a join is none.
+#[test]
+fn through_another_node_only_those_that_matter_are_asked() {
+    let names = query(&slow_storage(NODE).trouble, AskedAt::AnotherNode);
+    let busiest = busiest_others();
+    for sql in [&names, &busiest] {
+        assert!(
+            sql.contains("\"gv$yb_active_session_history\" WHERE server_uuid=(($1::text[])[3])::uuid AND"),
+            "{sql}"
+        );
+        assert!(!sql.contains("yb_active_session_history("), "{sql}");
+    }
+    assert!(busiest.contains("top_level_node_id<>server_uuid") && busiest.ends_with("LIMIT 3"), "{busiest}");
+    assert!(names.contains("\"gv$pg_stat_activity\"\n                WHERE server_uuid=ANY("), "{names}");
+    assert!(names.contains("s.session_on=a.server_uuid AND a.pid=s.pid"), "{names}");
 }
 
 #[test]
@@ -302,7 +354,7 @@ fn an_answer_with_a_part_that_cannot_be_true_is_refused() {
 }
 
 #[test]
-fn an_answer_belongs_to_the_read_of_its_own_node_at_its_own_time() {
+fn an_answer_belongs_to_a_node_that_can_know_it_at_its_own_time() {
     let work = answer(slow_storage(NODE), &[answered("import", "7", "60", "100", false)]);
     let read = |engine, node, second: u32| NativeReadContext {
         target: culprit_model::DatabaseIdentity::server(engine, "shop", "db.example.test", 5433, None).into(),
@@ -312,8 +364,12 @@ fn an_answer_belongs_to_the_read_of_its_own_node_at_its_own_time() {
         database_writable: None,
     };
     let another = culprit_model::EngineId::from_static("another");
-    assert!(work.matches_read(&read(crate::ID, NODE, 0)));
-    for other in [read(another, NODE, 0), read(crate::ID, OTHER, 0), read(crate::ID, NODE, 10)] {
+    let memory = answer(killed(None), &[answered("import", "7", "60", "100", false)]);
+    assert!(work.matches_read(&read(crate::ID, NODE, 0)) && memory.matches_read(&read(crate::ID, NODE, 0)));
+    assert!(work.matches_read(&read(crate::ID, OTHER, 0)), "the views of all nodes show its samples");
+    assert!(!memory.matches_read(&read(crate::ID, OTHER, 0)), "only the node itself knows what it killed");
+    let nobody = NativeReadContext { partition: SourcePartition::Target, ..read(crate::ID, NODE, 0) };
+    for other in [read(another, NODE, 0), nobody, read(crate::ID, NODE, 10)] {
         assert!(!work.matches_read(&other), "{other:?}");
     }
 }

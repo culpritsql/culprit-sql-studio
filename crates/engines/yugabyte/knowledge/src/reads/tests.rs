@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     activity::local,
-    docdb::clock_sql,
+    docdb::{NodeId, clock_sql},
     family::{
         activity::ActivityRow, activity_point::BackendPoint, rights, scripted::row, session::statement_limit_sql,
     },
@@ -11,7 +11,7 @@ use crate::{
         NodeWorkRequest,
         tests::{killed, slow_storage},
     },
-    probe::{AshRequests, decode_probe, identity_sql, probe_sql},
+    probe::{AshRequests, decode_probe, identity_sql, instruments_sql, probe_sql},
     reads::{
         approval::Approval,
         operational::OperationalCapture,
@@ -210,8 +210,9 @@ async fn play(read: &'static Read, server: &Row, budget: &CollectionBudget) -> (
         // After the last recording the same server has time for another question.
         Form::Activity => polls(&mut session, server, [&recordings[..], &recordings[1..]].concat(), budget).await,
         Form::NodeWork => {
-            assert_eq!(recordings.len(), 2, "one for each trouble");
-            let asked = [slow_storage(NODE), killed(None)];
+            assert_eq!(recordings.len(), 3, "one for each trouble, and one about another node");
+            let another = NodeId::parse(&"b".repeat(32)).unwrap();
+            let asked = [(NODE, slow_storage(NODE)), (NODE, killed(None)), (another.as_str(), slow_storage(NODE))];
             questions(&mut session, server, recordings.iter().zip(asked), budget).await
         }
         _ => {
@@ -268,14 +269,14 @@ async fn progress_of(session: &mut Session, budget: &CollectionBudget) -> Result
 async fn questions(
     session: &mut Session,
     server: &Row,
-    asked: impl Iterator<Item = (&Answers, NodeWorkRequest)>,
+    asked: impl Iterator<Item = (&Answers, (&str, NodeWorkRequest))>,
     budget: &CollectionBudget,
 ) -> Result<()> {
     let grammar = culprit_yugabyte_portable::PROFILE.grammar();
-    for (recording, asked) in asked {
+    for (recording, (node, asked)) in asked {
         session.next(server, recording, budget);
         let asked = NodeWorkRequest {
-            node: NODE.into(),
+            node: node.into(),
             from: "2020-01-01T05:59:10Z".into(),
             until: "2020-01-01T05:59:40Z".into(),
             trouble: asked.trouble,
@@ -456,7 +457,8 @@ fn a_row_names_the_right_that_opens_what_its_statements_read() {
             let node = probe.own_node();
             let mut statements = read.statements(probe).unwrap_or_default();
             // It asks which views the server has and reads none of them. Every login may ask which node this is.
-            statements.retain(|sql| *sql != probe_sql() && *sql != identity_sql(node) && *sql != node.sql());
+            let about_server = [probe_sql(), instruments_sql(), identity_sql(node), node.sql()];
+            statements.retain(|sql| !about_server.contains(sql));
             sent.extend(statements.iter().map(|sql| sql.replace(&node.uuid(), "")));
         }
         let of_family = sent.iter().flat_map(|sql| rights::of_statement(sql).unwrap()).flatten();

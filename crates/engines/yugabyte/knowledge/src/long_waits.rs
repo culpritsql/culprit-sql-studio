@@ -153,10 +153,18 @@ impl NotAsked {
     }
 }
 
-/// What the samples of all nodes say about the requests whose calls this node didn't see.
-pub enum OtherNodes {
-    Asked(Vec<Sampled>),
-    NotAsked(NotAsked),
+/// What the samples of the other nodes say about the requests whose calls this node didn't see.
+#[derive(Default)]
+pub struct OtherNodes {
+    pub seen: Vec<Sampled>,
+    /// Why not all of them were asked, or not all of them answered.
+    pub why_not_all: Option<NotAsked>,
+}
+
+impl OtherNodes {
+    pub const fn not_asked(why: NotAsked) -> Self {
+        Self { seen: vec![], why_not_all: Some(why) }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -224,10 +232,7 @@ fn milliseconds(seconds: f64) -> u64 {
 
 /// Every request that waited long, the longest first, with the reason if a call shows it.
 pub fn long_waits(node: &NodeId, database_oid: u32, here: Vec<Sampled>, others: OtherNodes) -> Vec<LongWait> {
-    let (elsewhere, why) = match others {
-        OtherNodes::Asked(rows) => (rows, None),
-        OtherNodes::NotAsked(why) => (vec![], Some(why)),
-    };
+    let OtherNodes { seen: elsewhere, why_not_all: why } = others;
     // The node of its session tells of a wait for a row. Otherwise each of the two nodes would tell of it.
     let is_ours = |row: &Sampled| row.shown != Shown::HeldRow || row.session_on == *node;
     let mut slow = BTreeMap::<String, Vec<(f64, f64)>>::new();
@@ -479,8 +484,6 @@ impl LongWait {
             ],
         };
         said.extend(self.session_on.as_ref().map(|on| message!("incident.ysql.wait.session_on", node = on)));
-        let elsewhere = self.slow_node().filter(|node| *node != self.node);
-        said.extend(elsewhere.map(|node| message!("incident.ysql.storage.elsewhere", node = node, asked = &self.node)));
         Message::paragraph(said)
     }
 }

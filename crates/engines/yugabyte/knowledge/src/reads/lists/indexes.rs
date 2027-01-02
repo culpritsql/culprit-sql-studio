@@ -4,10 +4,7 @@ use crate::{
     catalog_scan::{OriginalCatalogRow, OriginalRelation},
     family::{declared::Recipe, rights::OPEN},
     own_scans::NodeAnalysis,
-    reads::{
-        MEASURED_BY_HAND,
-        declaration::{Asked, DeclaredRecipe, ListRead, Whose, WithoutRows},
-    },
+    reads::declaration::{Asked, DeclaredRecipe, ListRead, Whose, WithoutRows},
 };
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::{
@@ -28,18 +25,22 @@ use culprit_protocol::{
 
 /// How often a node read an index costs nothing that could be measured on a node of 2026.1 with 1,200 indexes. One more
 /// question than for the tables says which other nodes count for themselves.
-const LIMIT: CollectionBudget = CollectionBudget { max_queries: 9, ..CATALOG_LIMIT };
+const LIMIT: CollectionBudget = CollectionBudget { max_queries: 5, ..CATALOG_LIMIT };
 
 pub struct Indexes;
 
 impl DeclaredRecipe for Indexes {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("yugabyte.indexes"),
-        version: 3,
+        version: 4,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         repeats: Repeats::AsForEveryEngine,
-        approval: Approval::WithoutNumbers(Releases::Every, MEASURED_BY_HAND),
+        approval: Approval::WithoutNumbers(
+            Releases::Every,
+            "One statement took up to 894 ms on 2025.2 and 844 on 2026.1 beside work that kept 93 to 95 % of the \
+             processors busy, and never more than 167 otherwise.",
+        ),
         on_standby: OnStandby::Answers,
         sources: &["pg_index"],
         limit: LIMIT,

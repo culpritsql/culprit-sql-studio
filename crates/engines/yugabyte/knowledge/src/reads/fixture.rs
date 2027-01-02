@@ -12,6 +12,8 @@ pub(super) struct Reader {
     pub warns_with: Option<usize>,
     pub replies: VecDeque<Result<Vec<Row>>>,
     pub calls: Vec<String>,
+    /// What they bound, if they did.
+    pub values: Vec<ArrayParameter>,
     /// What the server said to the login.
     pub login: Option<String>,
     pub replace_after: Option<usize>,
@@ -31,7 +33,8 @@ impl QueryRead for Reader {
         self.replies.pop_front().expect("unexpected extra dispatch")
     }
 
-    async fn query_array_rows(&mut self, sql: &str, _: ArrayParameter, limit: usize) -> Result<Vec<Row>> {
+    async fn query_array_rows(&mut self, sql: &str, values: ArrayParameter, limit: usize) -> Result<Vec<Row>> {
+        self.values.push(values);
         self.query(sql, limit).await
     }
 }
@@ -58,10 +61,13 @@ pub(super) fn survey(statements: &str) -> Row {
         ("total_exec_time", Some("250.5")),
     ])
 }
-pub(super) fn context(node: &str, started: &str) -> Vec<Result<Vec<Row>>> {
-    vec![
-        Ok(vec![probe(&[("started", Some(started))])]),
-        Ok(vec![row(&[("node", Some(node))])]),
-        Ok(vec![row(&[("backend", Some("777"))])]),
-    ]
+/// A list asks in one question who the server is and which node answers.
+pub(super) fn identified(node: Option<&str>, started: &str) -> Vec<Result<Vec<Row>>> {
+    vec![Ok(vec![probe(&[("started", Some(started)), ("node", node), ("backend", Some("777"))])])]
+}
+/// Every other read asks for the instruments too.
+pub(super) fn instrumented(node: &str, started: &str) -> Vec<Result<Vec<Row>>> {
+    let mut replies = identified(Some(node), started);
+    replies.push(Ok(vec![probe(&[("statement_schema", Some("public"))])]));
+    replies
 }

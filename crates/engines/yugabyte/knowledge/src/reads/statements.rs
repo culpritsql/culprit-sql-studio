@@ -3,7 +3,7 @@
 #[cfg(any(test, feature = "native-test-support"))]
 use super::recorded;
 use super::{
-    MEASURED_BY_HAND, NOT_MEASURED,
+    NOT_MEASURED,
     declaration::{DeclaredRecipe, Form, FormedRead, PAGES, TELEMETRY},
     native::statements::Layout,
     paged::Pages,
@@ -27,22 +27,26 @@ use culprit_protocol::{
 use culprit_yugabyte_portable::PROFILE;
 
 /// Every node keeps its own statements, and only the most expensive ones of a full node fit into a capture. The session's
-/// own setup, two three-query identity bounds, the extension's form and columns, a survey and one read of the counters.
+/// own setup, two two-query identity bounds, the extension's form and columns, a survey and one read of the counters.
 ///
 /// On a node of 2026.1 with 4,800 statements, a read costs 0.5 s of CPU, and most of that is the new session. The longest of
 /// its statements took 0.22 s.
-const LIMIT: CollectionBudget = CollectionBudget { max_snapshot_rows: MAX_LISTED, max_queries: 11, ..TELEMETRY };
+const LIMIT: CollectionBudget = CollectionBudget { max_snapshot_rows: MAX_LISTED, max_queries: 9, ..TELEMETRY };
 
 pub struct StatementCounters;
 
 impl DeclaredRecipe for StatementCounters {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("yugabyte.statement-counters"),
-        version: 5,
+        version: 6,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         repeats: Repeats::AsForEveryEngine,
-        approval: Approval::WithoutNumbers(Releases::Every, MEASURED_BY_HAND),
+        approval: Approval::WithoutNumbers(
+            Releases::Every,
+            "One statement took up to 705 ms on 2025.2 and 443 on 2026.1 beside work that kept 95 to 97 % of the \
+             processors busy, and never more than 95 otherwise.",
+        ),
         on_standby: OnStandby::Answers,
         sources: &[SOURCE],
         limit: LIMIT,
@@ -90,7 +94,7 @@ pub struct StatementDefinitions;
 impl DeclaredRecipe for StatementDefinitions {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("yugabyte.statement-definitions"),
-        version: 1,
+        version: 2,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         repeats: Repeats::WhenAsked,

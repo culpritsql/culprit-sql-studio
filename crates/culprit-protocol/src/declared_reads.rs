@@ -82,7 +82,8 @@ impl Repeats {
 pub enum Approval<Servers> {
     /// The engine's `measured_cost` has the numbers of its statements on each of these servers.
     Measured(Servers),
-    /// It's approved on these servers, but nobody can look up what it costs there. With the reason.
+    /// It's approved on these servers, but nobody can look up what it costs there, or one of its statements can take longer
+    /// than it may. With the reason.
     WithoutNumbers(Servers, &'static str),
     /// Only somebody who asks for it gets it. With the reason.
     NotYet(&'static str),

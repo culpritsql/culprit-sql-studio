@@ -23,7 +23,7 @@ pub struct Partitions;
 impl DeclaredRecipe for Partitions {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("yugabyte.partitions"),
-        version: 2,
+        version: 3,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         repeats: Repeats::WhenAsked,

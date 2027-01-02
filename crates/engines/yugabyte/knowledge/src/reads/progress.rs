@@ -27,8 +27,8 @@ mod reader;
 pub use reader::{capture, validate_origin};
 pub const SOURCE: &str = "yugabyte-maintenance-progress";
 
-/// The session's own setup, two three-query identity bounds, two actor points and progress, within a short deadline.
-const LIMIT: CollectionBudget = CollectionBudget { max_snapshot_rows: 1, page_rows: 1, max_queries: 10, ..TELEMETRY };
+/// The session's own setup, two two-query identity bounds, two actor points and progress, within a short deadline.
+const LIMIT: CollectionBudget = CollectionBudget { max_snapshot_rows: 1, page_rows: 1, max_queries: 8, ..TELEMETRY };
 
 /// How far the backfill of an index is that somebody looks at.
 pub struct MaintenanceProgress;
@@ -36,7 +36,7 @@ pub struct MaintenanceProgress;
 impl DeclaredRecipe for MaintenanceProgress {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("yugabyte.maintenance-progress"),
-        version: 2,
+        version: 3,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         repeats: Repeats::WhenAsked,

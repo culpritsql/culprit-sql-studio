@@ -515,7 +515,7 @@ async fn live_cluster_skipped_node_withdraws_complete_counters_and_marks_native_
             coverage.outcomes().iter().any(|outcome| outcome.source == source && outcome.state == state)
         };
         assert_eq!(ended(&coverage, sources::WORKLOAD.name, SourceState::Partial), asked);
-        let mut indexes = native::read_indexes(&mut BorrowedQuery(monitor.fixture_client())).await?;
+        let mut indexes = native::read_indexes(&mut BorrowedQuery(monitor.fixture_client())).await?.rows;
         let (population, _) =
             native::read_index_usage(&mut BorrowedRead::new(&monitor), &p, &[], &mut indexes, &mut coverage).await;
         let (counted, state) = if asked {

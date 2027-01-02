@@ -67,8 +67,6 @@ const STATS_AND_CLUSTER: &[DeclaredRight] = &[DeclaredRight::everywhere("pg_read
 /// Why an operator has to approve a read before it repeats.
 const NOT_MEASURED: &str =
     "Nobody has measured what it costs on a busy server. An operator can approve and schedule it.";
-/// Why an approved read has no numbers in the files of the releases.
-const MEASURED_BY_HAND: &str = "Measured by hand on 2026.1, before the numbers of each read were kept in a file.";
 
 /// Every read of a node. Nothing else names one.
 macro_rules! every_read {

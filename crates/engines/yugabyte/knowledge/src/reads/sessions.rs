@@ -7,8 +7,15 @@ use crate::{
     activity::LiveRow,
     family::session::{parts::Parts, refused_only_this_statement},
     interactive::YsqlSessions,
+    own_node::{self, OwnNode},
 };
-use culprit_model::{Engine, Environment, Result, i18n::ReportText, message, plan::PayloadUnavailable, t};
+use culprit_model::{
+    Engine, Environment, Result,
+    i18n::{MessageValue, ReportText},
+    message,
+    plan::PayloadUnavailable,
+    t,
+};
 use culprit_protocol::{
     ActivityWaitOwner, NativeReadContext, Session, SessionStatementContext, TransactionWaitOwner,
     activity::{AnswerPart, LockWait},
@@ -23,7 +30,6 @@ pub mod actions;
 mod tests;
 
 const MAX_LOCK_ROWS: usize = 2000;
-const LOCK_READ_LIMIT: usize = MAX_LOCK_ROWS + 1;
 
 pub async fn read_live(
     observed: &mut impl NoticeRead,
@@ -32,7 +38,7 @@ pub async fn read_live(
     owner: Engine,
     environment: Environment,
 ) -> Result<YsqlSessions> {
-    let p = probe::read_from(observed).await?;
+    let p = named_probe(observed).await?;
     let source = if environment.is_production() {
         None
     } else {
@@ -81,6 +87,22 @@ pub async fn read_live(
             Some(t!("provider.yugabyte.sessions.actions_rules"))
         },
     })
+}
+
+/// Nobody can end a session without the name of its node. Before 2026.1 a node behind the connection manager shows it only in
+/// the samples of sessions that worked there, so a quiet one needs a session that works: this one. Its sample stays for the
+/// reads that follow.
+async fn named_probe(reader: &mut impl NoticeRead) -> Result<probe::Probe> {
+    let probe = probe::read_from(reader).await?;
+    if probe.node.is_some() || probe.own_node() != OwnNode::LookedUp {
+        return Ok(probe);
+    }
+    match reader.query(own_node::BE_SAMPLED, 1).await {
+        Ok(_) => probe::read_from(reader).await,
+        // The sessions are worth showing without the name too.
+        Err(error) if refused_only_this_statement(&error) => Ok(probe),
+        Err(error) => Err(error),
+    }
 }
 
 fn optional_context<T>(result: Result<T>) -> Result<Option<T>> {
@@ -237,12 +259,20 @@ impl SessionIndex {
         }
         notes.push(message!("provider.yugabyte.sessions.lock_limits").into());
         let count = observed.notices();
-        let (locks_sql, locks_params) = crate::activity::lock_query(database, None, LOCK_READ_LIMIT)?;
-        let rows = observed.query_array_rows(&locks_sql, ArrayParameter::Text(locks_params), LOCK_READ_LIMIT).await?;
-        if rows.len() > MAX_LOCK_ROWS || observed.notices() != count {
+        let (locks_sql, locks_params) = crate::activity::lock_query(database, None, MAX_LOCK_ROWS)?;
+        let rows = observed.query_array_rows(&locks_sql, ArrayParameter::Text(locks_params), MAX_LOCK_ROWS).await?;
+        if observed.notices() != count {
             notes.push(message!("provider.yugabyte.sessions.locks_partial").into());
         }
-        Ok(rows.into_iter().take(MAX_LOCK_ROWS).filter_map(|row| self.lock(row)).collect())
+        let all = rows.first().and_then(|row| row.string("all_rows").parse::<usize>().ok()).unwrap_or(rows.len());
+        if all > rows.len() {
+            // A rounded count could say that all of them are here.
+            let count = |waits: usize| MessageValue::Digits(waits.to_string());
+            let left_out =
+                message!("provider.yugabyte.sessions.waits_left_out", shown = count(rows.len()), all = count(all));
+            notes.push(left_out.into());
+        }
+        Ok(rows.into_iter().filter_map(|row| self.lock(row)).collect())
     }
 
     fn lock(&mut self, row: Row) -> Option<LockWait<Infallible>> {

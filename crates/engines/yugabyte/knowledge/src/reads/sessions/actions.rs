@@ -10,7 +10,7 @@ use culprit_protocol::{
     CollectionBudget, NativeReadContext, SessionActionOutcome, SessionActionTarget, SourcePartition,
 };
 
-pub const ACTION_QUERIES: u32 = 9; // Setup, three identity reads at each bound, one exact backend and one signal.
+pub const ACTION_QUERIES: u32 = 7; // Setup, two identity reads at each bound, one exact backend and one signal.
 
 pub async fn interrupt_from<R: QueryRead>(
     reader: &mut R,

@@ -1,4 +1,4 @@
-use crate::reads::{global, probe::Probe};
+use crate::reads::{catalog::FirstRows, global, probe::Probe};
 use culprit_model::{
     Capability, CountedFrom, CounterStart, Coverage, Result, SourceState, UtcInstant,
     catalog::{IndexStat, TableStat},
@@ -72,17 +72,10 @@ pub async fn read(
         return (IndexPopulation::Unqualified, None);
     }
     let before = epochs(session, probe).await;
-    let limit = culprit_model::limits::MAX_RESULT_ROWS - 1;
+    let limit = culprit_model::limits::MAX_RESULT_ROWS;
     let sql = index_usage_sql(true, limit as u32).expect("the global index view is available");
-    let rows = coverage.read_rows(
-        &DocdbRead::IndexUsage.source(),
-        session.query(&sql, limit + 1).await.and_then(|rows| {
-            if rows.len() > limit {
-                return Err(culprit_protocol::CollectionStop::RowLimit.error());
-            }
-            Ok(rows)
-        }),
-    );
+    let rows = session.query(&sql, limit).await.and_then(|rows| FirstRows::read(rows, Ok));
+    let usage = FirstRows::told(rows, &DocdbRead::IndexUsage.source(), coverage);
     let after = epochs(session, probe).await;
     let last_inventory = global::nodes_from(session).await;
     let complete = before
@@ -97,7 +90,7 @@ pub async fn read(
                 && a.iter().map(|epoch| epoch.node.as_str()).eq(expected.iter().map(String::as_str))
         })
         && session.notices() == notices;
-    let Some(rows) = rows.filter(|_| complete) else {
+    let Some(usage) = usage.filter(|_| complete) else {
         coverage.partial(
             &DocdbRead::IndexUsage.source(),
             culprit_model::message!("provider.yugabyte.coverage.index_usage_changed"),
@@ -120,7 +113,7 @@ pub async fn read(
         .map(|table| (table.schema.as_str(), table.name.as_str()))
         .collect();
     let is_counted = |index: &IndexStat| !partitioned.contains(&(index.schema.as_str(), index.table.as_str()));
-    let partial = apply_usage(rows, &nodes, indexes, reset, is_counted);
+    let partial = apply_usage(usage, &nodes, indexes, reset, is_counted);
     let population = if partial {
         coverage.partial(
             &DocdbRead::IndexUsage.source(),
@@ -153,9 +146,10 @@ pub async fn read(
 }
 
 /// Only a complete set of distinct native contributors can qualify this index. A repeated aggregate
-/// for the same catalog key is also ambiguous, regardless of which row arrived first.
+/// for the same catalog key is also ambiguous, regardless of which row arrived first. An index for which the list had no
+/// room has no count, and that says nothing against the others.
 fn apply_usage(
-    rows: Vec<culprit_protocol::text_query::Row>,
+    list: FirstRows<culprit_protocol::text_query::Row>,
     nodes: &BTreeSet<NodeId>,
     indexes: &mut [IndexStat],
     reset: Option<&str>,
@@ -164,7 +158,8 @@ fn apply_usage(
     use std::collections::btree_map::Entry;
     let mut usage = BTreeMap::new();
     let mut partial = false;
-    for native in rows {
+    let is_cut = list.is_cut();
+    for native in list.rows {
         let Ok(YugabyteRow::IndexUsage(row)) = DocdbRead::IndexUsage.decode(|name| native.value(name)) else {
             partial = true;
             continue;
@@ -185,9 +180,11 @@ fn apply_usage(
     }
     for index in indexes {
         let key = (index.schema.clone(), index.table.clone(), index.name.clone());
-        index.reads = usage.get(&key).copied().flatten().map(|count| count as f64);
+        let counted = usage.get(&key);
+        index.reads = counted.copied().flatten().map(|count| count as f64);
         index.counters_since = index.reads.and(reset).map(str::to_string);
-        partial |= index.reads.is_none() && is_counted(index);
+        let had_no_room = is_cut && counted.is_none();
+        partial |= index.reads.is_none() && is_counted(index) && !had_no_room;
     }
     partial
 }

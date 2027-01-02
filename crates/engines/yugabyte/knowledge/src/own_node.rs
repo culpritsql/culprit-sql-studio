@@ -27,6 +27,11 @@ fn sampled(period: &str) -> String {
     )
 }
 
+/// Lasts until the node has taken a sample of this very session, and the sample names the node. It takes one a second of the
+/// sessions that work then. The statement only waits, and it returns at once if the node takes none.
+pub const BE_SAMPLED: &str =
+    "SELECT pg_catalog.pg_sleep(1.5) WHERE pg_catalog.texteq(pg_catalog.current_setting('yb_enable_ash',true),'on')";
+
 /// The entry of the cluster's list with the address and the port that this very server listens on. No other server can
 /// listen there. The list comes from the master and can lack this node. Behind the connection manager it has the port of
 /// that one, and in Kubernetes it has a name that the server doesn't know. Then no entry fits.

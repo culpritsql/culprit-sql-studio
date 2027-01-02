@@ -79,14 +79,18 @@ async fn only_the_questions_to_all_nodes_may_take_longer_than_a_second() {
         sent.map(|(sql, _)| sql.as_str()).collect::<Vec<_>>()
     };
     let (whole_time, two_seconds) = (with(None), with(Some(2)));
-    assert_eq!(whole_time.len(), 9, "{whole_time:#?}");
+    assert_eq!(whole_time.len(), 8, "{whole_time:#?}");
     let last = statement_limit_sql(std::time::Duration::from_secs(1));
-    assert!(two_seconds[..5].iter().all(|sql| sql.contains("yb_active_session_history") || sql.contains("yb_enable")));
-    assert_eq!((two_seconds.len(), two_seconds[5]), (6, last.as_str()), "{two_seconds:#?}");
-    // Of the statements around the two questions, each one ends at its own limit.
+    let (ends, waits) = two_seconds.split_last().unwrap();
+    assert_eq!((waits.len(), *ends), (10, last.as_str()), "{two_seconds:#?}");
+    let about_waits = ["yb_active_session_history", "yb_enable", "yb_servers()"];
+    assert!(waits.iter().all(|sql| about_waits.iter().any(|name| sql.contains(name))), "{waits:#?}");
+    // Of the statements around the questions to other nodes, each one ends at its own limit.
     let end_late = session.sent.iter().zip(&session.answered_after).filter(|(_, after)| !after.is_zero());
-    let [resources, waits] = end_late.collect::<Vec<_>>()[..] else { panic!("only the two questions to all nodes") };
-    assert!(resources.0.contains("yb_servers_metrics()") && waits.0.contains("gv$yb_active_session_history\" WHERE"));
+    let end_late = end_late.map(|(sql, _)| sql).collect::<Vec<_>>();
+    let (resources, waits) = end_late.split_first().unwrap();
+    assert!(resources.contains("yb_servers_metrics()"));
+    assert!(waits.len() == 5 && waits.iter().all(|sql| sql.contains("gv$yb_active_session_history\" WHERE")));
 }
 
 /// One that says nothing about its memory, or says it only after two seconds, would cost the question to the samples of all

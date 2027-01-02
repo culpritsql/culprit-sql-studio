@@ -31,7 +31,7 @@ fn the_read_of_the_trial_could_be_merged() {
 #[test]
 fn the_read_of_the_trial_saves_what_it_says() {
     let server = decode_probe(&servers()[0], Some(NODE.into())).unwrap();
-    let asked = Asked { server: &server, budget: &declared().limit, rows: 3 };
+    let asked = Asked { server: &server, node: NODE, budget: &declared().limit, rows: 3 };
     let recording = LocalTablets::recordings().remove(0);
     let answer = recording.rows(&LocalTablets::sql(&asked).unwrap()).unwrap();
     let rows: Vec<_> = answer.iter().map(|row| LocalTablets::decode(row, &asked).unwrap()).collect();
