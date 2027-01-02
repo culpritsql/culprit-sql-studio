@@ -3,6 +3,7 @@ use crate::activity::ActivityRow;
 use culprit_model::identity::SessionLifecycle;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, Counter, GrammarProfile, NativeIdentity, Result,
+    coverage::{UnfitRow, UnfitRows},
     derived_diagnosis::{DerivedPartKind, DerivedUnseen, PreparedTransaction},
     identity::valid_activity_label,
     parse_utc_instant,
@@ -12,8 +13,9 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionStop,
     activity::{
-        ActivityBlockingStatus, ActivityCounters, ActivityPoint, ActivitySessionContext, ActivityWait,
+        ActivityBlockingStatus, ActivityCounters, ActivityLock, ActivityPoint, ActivitySessionContext, ActivityWait,
         ActivityWaitClass, BareSession, CountedSessions, CountedWaiters, NativeSessionDetails, RunKey, RunningRequest,
+        fitting_rows,
     },
     derived_diagnosis::responsibility::PartName,
 };
@@ -315,7 +317,38 @@ pub struct BackendBatch<R, L = std::convert::Infallible> {
     pub counted: CountedSessions,
     pub unread_lock_waits: Option<culprit_model::coverage::UnreadLockWaits>,
     pub limited: bool,
-    pub records: Vec<(R, Option<ActivityPoint<BackendSample, L>>)>,
+    /// The rows that can't be true. `records` lacks them.
+    pub unfit: Vec<UnfitRows>,
+    pub records: Vec<PointOf<R, L>>,
+}
+
+/// A row, and the session that it is about if it says enough.
+pub type PointOf<R, L> = (R, Option<ActivityPoint<BackendSample, L>>);
+
+/// The sessions that the rows are about. One that can't be true costs itself, and so does one whose number somebody else has by
+/// now. A row that names a session and nothing else stays.
+pub fn fitting_sessions<R, L: ActivityLock>(
+    rows: Vec<(R, Option<ActivityRow>)>,
+    unfit: &mut Vec<UnfitRows>,
+    point: impl Fn(&R, ActivityRow) -> Result<ActivityPoint<BackendSample, L>>,
+) -> Result<Vec<PointOf<R, L>>> {
+    let (mut records, mut wrong) = (Vec::with_capacity(rows.len()), None);
+    for (row, actor) in rows {
+        match actor.map(|actor| point(&row, actor)).transpose() {
+            Ok(point) => records.push((row, point)),
+            Err(error) => {
+                UnfitRows::record(unfit, UnfitRow::Impossible);
+                wrong.get_or_insert(error);
+            }
+        }
+    }
+    if let Some(error) = wrong.filter(|_| records.is_empty()) {
+        return Err(error);
+    }
+    // Each start has six digits behind the second and is in UTC, so the later one is the larger text.
+    let fitting = fitting_rows(records, |(_, point)| point.as_ref(), str::cmp)?;
+    fitting.unfit.into_iter().for_each(|rows| rows.add_to(unfit));
+    Ok(fitting.rows)
 }
 pub async fn acquire<R: culprit_protocol::NativeRow, F: std::future::Future<Output = Result<Vec<R>>>>(
     database_oid: &str,
@@ -327,7 +360,7 @@ pub async fn acquire<R: culprit_protocol::NativeRow, F: std::future::Future<Outp
 }
 pub async fn acquire_with_locks<
     R: culprit_protocol::NativeRow,
-    L: culprit_protocol::activity::ActivityLock,
+    L: ActivityLock,
     F: std::future::Future<Output = Result<Vec<R>>>,
 >(
     database_oid: &str,
@@ -336,18 +369,15 @@ pub async fn acquire_with_locks<
     query: impl FnOnce(usize) -> F,
 ) -> Result<BackendBatch<R, L>> {
     let read = crate::activity::acquire(database_oid, grammar, limit, query).await?;
-    let records = read
-        .rows
-        .into_iter()
-        .map(|(row, actor)| Ok((row, actor.map(ActivityRow::into_point_with_locks).transpose()?)))
-        .collect::<Result<Vec<_>>>()?;
-    culprit_protocol::activity::ActivityIndex::new(records.iter().filter_map(|(_, point)| point.as_ref()))?;
+    let mut unfit = read.unfit;
+    let records = fitting_sessions(read.rows, &mut unfit, |_, actor| actor.into_point_with_locks())?;
     Ok(BackendBatch {
         observed_at: read.observed_at,
         native_rows: read.native_rows,
         counted: read.counted,
         unread_lock_waits: read.unread_lock_waits,
         limited: read.limited,
+        unfit,
         records,
     })
 }

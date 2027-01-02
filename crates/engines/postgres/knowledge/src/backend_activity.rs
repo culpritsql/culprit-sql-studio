@@ -4,7 +4,8 @@ use crate::{
     transaction_metadata::{ActorWitness, TransactionActor},
 };
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, ClientName, GrammarProfile, Result, i18n::ReportText, plan::PayloadUnavailable,
+    ActivityKey, ActivityScopeBasis, ClientName, GrammarProfile, Result, coverage::UnfitRows, i18n::ReportText,
+    plan::PayloadUnavailable,
 };
 use culprit_postgres_portable::PROFILE;
 use culprit_protocol::{
@@ -87,6 +88,8 @@ pub struct ActivityFrame<R> {
     /// How many sessions the server had, and what they did as far as it says so. `records` can have fewer.
     pub native_rows: u32,
     pub counted: CountedSessions,
+    /// The rows that can't be true. `records` lacks them.
+    pub unfit: Vec<UnfitRows>,
     pub records: Vec<ActivityRecord<R>>,
     pub locks: Vec<LockWait<PostgresLockPoint>>,
 }
@@ -94,7 +97,14 @@ pub struct ActivityFrame<R> {
 impl<R: NativeRow> ActivityFrame<R> {
     /// A frame of all the sessions that a question was about.
     pub fn of(at: String, records: Vec<ActivityRecord<R>>) -> Self {
-        Self { at, native_rows: records.len() as u32, counted: CountedSessions::default(), records, locks: vec![] }
+        Self {
+            at,
+            native_rows: records.len() as u32,
+            counted: CountedSessions::default(),
+            unfit: vec![],
+            records,
+            locks: vec![],
+        }
     }
 
     /// None of the sessions that wait for a lock is missing. A server that hides sessions from this login doesn't say how
@@ -126,6 +136,7 @@ where
     Ok(ActivityFrame {
         native_rows: read.native_rows,
         counted: read.counted,
+        unfit: read.unfit,
         ..ActivityFrame::of(read.observed_at, records)
     })
 }

@@ -288,8 +288,10 @@ pub async fn name_prepared<R: QueryRead>(reader: &mut R, frame: &mut ActivityFra
 fn by_pid(frame: &ActivityFrame) -> Result<BTreeMap<u32, usize>> {
     let mut by_pid = BTreeMap::new();
     for (index, record) in frame.records.iter().enumerate() {
-        if by_pid.insert(pid(&record.row)?, index).is_some() {
-            return Err(invalid());
+        // A row that names a session and nothing else can have the number of one that the server shows.
+        let known = by_pid.entry(pid(&record.row)?).or_insert(index);
+        if frame.records[*known].facts.is_none() {
+            *known = index;
         }
     }
     Ok(by_pid)

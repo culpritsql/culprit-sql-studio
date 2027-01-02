@@ -197,6 +197,23 @@ async fn a_blocker_that_the_login_may_not_see_keeps_its_number() {
     assert_eq!(frame.records.len(), 1, "nothing is known of the other session, so it has no row");
 }
 
+/// A session can end while the server makes its list, and another one gets its number. Then the list can have both, and the
+/// login may see only one of them.
+#[tokio::test]
+async fn a_blocker_that_is_listed_twice_is_the_one_that_the_login_may_see() {
+    let seen = || metadata(900, "42", false);
+    for listed in [[seen(), hidden(900)], [hidden(900), seen()]] {
+        let mut server = Server { blocked_by: [(1, vec![900])].into(), ..Server::default() };
+        let sessions = [wait(1, "row 1", 9_000)].into_iter().chain(listed).collect();
+        let (walk, frame) = walk(&mut server, sessions).await;
+        assert_eq!((walk.status, walk.left_out), (BlockingClosureStatus::Observed, 0));
+        let blocker = facts_of(&frame, 900).key.session.clone();
+        let it = ActivityWaitOwner::Session { id: blocker.id, generation: Some(blocker.generation) };
+        assert_eq!(facts_of(&frame, 1).wait.as_ref().unwrap().owners, [it]);
+        assert!(unresolved_owners(&frame).is_empty());
+    }
+}
+
 #[tokio::test]
 async fn an_answer_about_a_session_that_nobody_asked_for_ends_the_read() {
     let owners_of = |pids: &[u32]| {

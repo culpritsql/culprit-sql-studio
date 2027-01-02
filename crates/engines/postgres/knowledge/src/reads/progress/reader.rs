@@ -240,6 +240,10 @@ async fn actor<R: QueryRead>(
     if frame.limited {
         return Err(CollectionStop::RowLimit.error());
     }
+    // If the answer says two things about this session, nobody knows which one it is.
+    if !frame.unfit.is_empty() {
+        return Err(native::invalid());
+    }
     let Some((row, facts)) = frame.records.into_iter().next() else { return Ok(None) };
     let facts =
         facts.ok_or_else(|| Error::new(ErrorCode::PermissionDenied, culprit_model::t!("collection.invalid_source")))?;

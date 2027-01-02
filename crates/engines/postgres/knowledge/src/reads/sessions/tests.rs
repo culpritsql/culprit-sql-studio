@@ -96,14 +96,7 @@ async fn original() -> SessionActionTarget {
     };
     let meta = native::metadata::activity(&mut reader, HOST, PORT).await.unwrap();
     let before = Context::observe(&mut reader, &meta).await.unwrap().unwrap();
-    let frame = native::activity::observe_rows(
-        &mut reader,
-        &native::activity::target_query(crate::backend_activity::view_columns(180_000), 42, "'client backend'", ""),
-        &meta.database_oid_string(),
-        &CollectionBudget::default(),
-    )
-    .await
-    .unwrap();
+    let frame = native::activity::observe_actor(&mut reader, &meta, 42, &CollectionBudget::default()).await.unwrap();
     let context = before.recheck(&mut reader, HOST, PORT).await.unwrap().unwrap();
     actions::target(&context, frame.records[0].facts.as_ref().unwrap()).unwrap()
 }
