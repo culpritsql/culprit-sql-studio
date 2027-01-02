@@ -99,6 +99,9 @@ fn a_cost_is_about_todays_statements_and_an_approval_without_one_says_why() {
     };
     let asked = |ms| mistakes(json!({"measured": entry(0, &NEW), "asked": taking(entry(1, &NEW), ms)}));
     assert_eq!((asked(500).len(), asked(501)), (1, vec![]), "a slow statement is a reason");
+    let slow = |ms| mistakes(json!({"measured": taking(entry(0, &NEW), ms)}));
+    let unexplained = ["measured has a statement of 501 ms at small on 2, and its approval doesn't say why"];
+    assert_eq!((slow(500), slow(501)), (vec![], unexplained.map(str::to_owned).to_vec()));
     let file = json!({"reads": {"asked": taking(entry(1, &NEW), 501), "measured": taking(entry(0, &NEW), 500)}});
     assert_eq!(too_slow(&[(NEW, file)]), [("asked", "a statement of 501 ms at small on 2".to_owned())]);
     let unknown = mistakes(json!({"measured": entry(0, &NEW), "gone": entry(0, &NEW)}));
