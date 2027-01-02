@@ -544,7 +544,7 @@ async fn a_login_that_sees_only_its_own_sessions_never_says_that_nobody_waits() 
     assert_eq!(
         live.unseen_sessions.as_ref().map(|note| note.as_str()),
         Some(
-            "Culprit's login \"Shop \"\"reader\"\"\" can't see what 2 sessions of other logins do, because it lacks the \
+            "Culprit's login \"Shop \"\"reader\"\"\" can't see what up to 2 sessions of other logins do, because it lacks the \
              right pg_read_all_stats. Somebody who waits can be missing here. An administrator can change that: GRANT \
              pg_read_all_stats TO \"Shop \"\"reader\"\"\";"
         )

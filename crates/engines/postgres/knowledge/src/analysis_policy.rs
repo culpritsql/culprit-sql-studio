@@ -2,7 +2,7 @@
 
 use culprit_check_kit::SharedCheck;
 use culprit_check_kit::engine_policy::{EngineAnalysisPolicy, PlanAnalysisPolicy};
-use culprit_check_kit::evidence::requirements::{EvidencePolicy, NeededBy, RoomForRequests};
+use culprit_check_kit::evidence::requirements::{EvidencePolicy, NeededBy, OwnAnswer, PostureMeasure, RoomForRequests};
 use culprit_postgres_portable as portable;
 
 pub static PLAN_ANALYSIS_POLICY: PlanAnalysisPolicy = PlanAnalysisPolicy {
@@ -78,8 +78,11 @@ pub const EVIDENCE_POLICY: EvidencePolicy = EvidencePolicy {
     declared: crate::scan_sources::ALL,
     settings_sources: &[(crate::scan_sources::ADVICE_SETTINGS.name, NeededBy::Every)],
     operational_sources: crate::scan_sources::OPERATIONAL_COUNTER_SOURCES,
-    room_for_requests: Some(RoomForRequests::ConnectionsNow),
+    room_for_requests: Some(RoomForRequests::ConnectionsNow { source: crate::scan_sources::CONNECTIONS.name }),
     per_node_index_usage_source: None,
     counts_cancelled_runs: false,
-    own_answers: &[],
+    own_answers: &[(
+        OwnAnswer::Posture(PostureMeasure::TransportEncryption),
+        crate::scan_sources::UNENCRYPTED_SESSIONS.name,
+    )],
 };

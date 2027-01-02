@@ -1,6 +1,7 @@
 //! Live, read by logins that may not see what the sessions of others do.
 use super::*;
-use culprit_core::LiveState;
+use culprit_core::{LiveState, WaitSample};
+use culprit_model::reports::dashboard::Tile;
 use culprit_protocol::blocking::HeadKind;
 use std::time::Duration;
 use tokio_postgres::Client;
@@ -23,6 +24,16 @@ async fn live_of(login: &str) -> LiveState {
     live
 }
 
+/// What `culprit waits --now` says to this login, and the dashboard about this moment.
+async fn sampled_by(login: &str) -> WaitSample {
+    let provider = YugabyteProvider::new(&ConnectionSpec { user: Some(login.into()), ..local_spec() }).unwrap();
+    provider.wait_sample(1).await.unwrap()
+}
+
+fn right_now(live: &LiveState) -> Tile {
+    culprit_core::analysis::dashboard::now(&culprit_yugabyte_portable::PROFILE, live)
+}
+
 /// The statements that Live shows somebody who can't see everything, as an administrator copies them.
 fn grants(live: &LiveState) -> Vec<String> {
     let notes = live.all_notes().map(|note| note.as_str());
@@ -42,6 +53,7 @@ async fn live_says_which_rights_are_missing_and_names_a_wait_between_two_others(
         admin.batch_execute(&tagged(&format!("CREATE ROLE {login} LOGIN"))).await.unwrap();
     }
     let before = live_of(sees_everything).await;
+    let sampled = sampled_by(sees_everything).await;
     let (printed, locks) = (grants(&before), grants(&live_of(sees_locks).await));
     let mut granted = vec![];
     for sql in printed.iter().chain(locks.iter().filter(|sql| sql.contains("yb_db_admin"))) {
@@ -64,6 +76,7 @@ async fn live_says_which_rights_are_missing_and_names_a_wait_between_two_others(
         named = live_of(sees_locks).await;
     }
     let (blind, everything) = (live_of(stranger).await, live_of(sees_everything).await);
+    let (busy, unseen) = (sampled_by(sees_everything).await, sampled_by(stranger).await);
     holder.batch_execute(&tagged("ROLLBACK")).await.unwrap();
     waiting.await.unwrap().unwrap();
     for login in &logins {
@@ -86,4 +99,20 @@ async fn live_says_which_rights_are_missing_and_names_a_wait_between_two_others(
     let chain = &everything.blocking.as_ref().expect("the server lists this wait").chains[0];
     assert_eq!(chain.head_kind, HeadKind::IdleInTransaction);
     assert_eq!(grants(&everything), Vec::<String>::new());
+
+    // A login that can't see who runs something never reads that nothing runs or that the database is idle.
+    let quiet = culprit_model::t!("view.dashboard.now.quiet");
+    for live in [&before, &blind] {
+        let now = right_now(live);
+        assert!(now.takeaway != quiet && now.detail.is_some_and(|detail| detail.contains("pg_read_all_stats")));
+    }
+    assert!(right_now(&everything).detail.is_some_and(|detail| !detail.contains("GRANT")));
+    let notes = |sample: &WaitSample| sample.notes.iter().map(|note| note.as_str()).collect::<Vec<_>>().join(" ");
+    for hidden in [&sampled, &unseen] {
+        assert!(
+            hidden.active_sessions.is_none() && notes(hidden).contains("GRANT pg_read_all_stats TO"),
+            "{hidden:#?}"
+        );
+    }
+    assert!(busy.active_sessions.is_some_and(|busy| busy > 0.0) && !notes(&busy).contains("GRANT"), "{busy:#?}");
 }

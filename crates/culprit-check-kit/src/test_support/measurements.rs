@@ -80,7 +80,7 @@ pub fn signals_asked<'a>(requires: &[Requirement<'a>], policy: &EvidencePolicy) 
         Requirement::RoomForRequests => match policy.room_for_requests {
             Some(RoomForRequests::Queue { waiting, waited }) => vec![waiting, waited],
             Some(RoomForRequests::MostConnections) => vec![signal_id::CONNECTIONS, signal_id::MAX_USED_CONNECTIONS],
-            Some(RoomForRequests::ConnectionsNow) => vec![signal_id::CONNECTIONS],
+            Some(RoomForRequests::ConnectionsNow { .. }) => vec![signal_id::CONNECTIONS],
             None => Vec::new(),
         },
         Requirement::Separate(questions) => signals_asked(questions, policy),

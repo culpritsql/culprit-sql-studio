@@ -155,7 +155,11 @@ mod tests {
         let unknown = row(&[("state", None), ("hidden", Some("f")), ("n", Some("1"))]);
         let partial = t!("provider.yugabyte.waits.partial");
         for (rows, busy, said) in [
-            (vec![active(), hidden], None, Some("Culprit's login reader can't see what 3 sessions of other logins do")),
+            (
+                vec![active(), hidden],
+                None,
+                Some("Culprit's login reader can't see what up to 3 sessions of other logins do"),
+            ),
             (vec![active(), unknown], None, Some(partial.as_str())),
             (vec![active()], Some(1.0), None),
         ] {

@@ -425,6 +425,8 @@ fn the_share_of_connections_in_use_leads_when_nothing_else_can() {
     assert_eq!(count.items.len(), 1);
 
     let rate = signal(signal_id::NEW_CONNECTIONS, 3.0, SignalUnit::PerSecond);
+    let why = connections_tile(std::slice::from_ref(&rate), &[]).detail;
+    assert_eq!((why.as_deref(), share.detail), (Some("A note."), None), "only a share that is missing has a reason");
     let both = connections_tile(&[rate, used(SignalUnit::Percent)], &[]);
     assert!(both.takeaway.contains("3 new connections a second"));
     assert_eq!(both.items.len(), 1);

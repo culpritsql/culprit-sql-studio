@@ -48,8 +48,8 @@ pub enum RoomForRequests {
     Queue { waiting: &'static str, waited: &'static str },
     /// It keeps how many connections were open at once.
     MostConnections,
-    /// It says how many connections are open now, and nothing about the time before.
-    ConnectionsNow,
+    /// It says how many connections are open now, and nothing about the time before. `source` counts them.
+    ConnectionsNow { source: &'static str },
 }
 
 /// What an engine declares about its own evidence for the portable rules.
@@ -1027,10 +1027,13 @@ impl Requirement<'_> {
                 Some(RoomForRequests::MostConnections) => {
                     whole_server(s.pressure(), &[signal_id::CONNECTIONS, signal_id::MAX_USED_CONNECTIONS])
                 }
-                Some(RoomForRequests::ConnectionsNow) => {
+                Some(RoomForRequests::ConnectionsNow { source }) => {
                     match s.pressure().map(|pressure| pressure_signal(pressure, signal_id::CONNECTIONS)) {
                         None => Unavailable(message!("evidence.pressure_missing").into()),
-                        Some(None) => insufficient(message!("evidence.pressure_signal_missing")),
+                        Some(None) => match source_gap(s.sources(), &[source]) {
+                            Some(reason) => Unavailable(reason),
+                            None => insufficient(message!("evidence.pressure_signal_missing")),
+                        },
                         Some(Some(_)) => insufficient(message!("evidence.connections_now")),
                     }
                 }

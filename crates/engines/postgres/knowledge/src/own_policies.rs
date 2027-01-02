@@ -61,7 +61,7 @@ pub static ENGINE: OwnEngine = OwnEngine {
         requests: Some(request_policy::REQUEST_POLICY),
         dashboard: Some(DashboardPolicy {
             pressure_source: Some(scan_sources::DATABASE_STATS.name),
-            connection_source: None,
+            connection_source: Some(scan_sources::CONNECTIONS.name),
             no_replication: NoReplication {
                 status: TileStatus::Good,
                 words: culprit_model::key!("view.dashboard.replication.none_postgres"),

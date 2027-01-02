@@ -1,8 +1,16 @@
 //! Live, read by a login that may not see what the sessions of others do.
 use super::{ConnectionSpec, inspection, wait_until_blocked};
-use crate::{QuerySession as _, postgres::PostgresBinding};
-use culprit_core::{BlockingChain, LiveState};
-use culprit_model::derived_diagnosis::DerivedParticipantRole;
+use crate::{ProviderReads as _, QuerySession as _, ScanSource as _, postgres::PostgresBinding};
+use culprit_core::{BlockingChain, LiveState, Report, ResolvedReport, analysis};
+use culprit_model::{
+    CheckStatus,
+    derived_diagnosis::DerivedParticipantRole,
+    reports::dashboard::{Tile, TileKey},
+    resources::signal_id,
+    snapshot_options::SnapshotOptions,
+    t,
+    waits::WaitSample,
+};
 use culprit_protocol::{blocking::HeadKind, derived_diagnosis::participants::DerivedParticipant};
 use tokio_postgres::Client;
 
@@ -120,22 +128,94 @@ async fn live_shows_a_wait_between_two_sessions_that_this_login_may_not_see() {
     assert!(live.finished.unseen_sessions.is_some() && live.blocking_incomplete());
 }
 
-/// The sentence has the statement that an administrator copies, so this test runs it as it is printed.
+/// What Culprit says to a login about a moment, in the app, in the CLI and to agents.
+struct Told {
+    live: LiveState,
+    waits: WaitSample,
+    now: Tile,
+    connections: Tile,
+    report: Report,
+}
+
+async fn told_to(reader: &ConnectionSpec) -> Told {
+    let binding = PostgresBinding::new(reader).unwrap();
+    let (roster, owner) = (inspection::roster(), inspection::owner());
+    let options = SnapshotOptions { plans: 0, ..Default::default() };
+    let scan = binding.acquire("fixture", &options).await.unwrap().compose(owner, &roster).unwrap();
+    let report = analysis::analyze_admitted(scan, &[], &roster, owner).unwrap();
+    let connections = analysis::dashboard_in(&ResolvedReport::resolve(&report, &roster).unwrap());
+    let connections = connections.tile(TileKey::Connections).unwrap().clone();
+    let live = live_of(reader).await;
+    let now = analysis::dashboard::now(owner.spec(), &live);
+    Told { waits: binding.wait_sample(1).await.unwrap(), live, now, connections, report }
+}
+
+impl Told {
+    fn assessed(&self, check: &str) -> (CheckStatus, &str) {
+        let one = self.report.assessments.iter().find(|one| one.check.as_str() == check).unwrap();
+        (one.status, one.reason.as_ref().map_or("", |reason| reason.text()))
+    }
+
+    /// Agents read only this.
+    fn is_incomplete_for_agents(&self) -> serde_json::Value {
+        serde_json::to_value(&self.live).unwrap()["blocking_incomplete"].clone()
+    }
+}
+
+/// The server shows this login the sessions of others without what they do, and each of these answers was an all-clear:
+/// nobody waits, nothing runs, the database is idle, no connection is in use. The sentence has the statement that an
+/// administrator copies, so this test runs it as it is printed.
 #[tokio::test]
 #[ignore = "requires the owned loopback PostgreSQL provider fixture"]
-async fn live_does_not_say_that_nobody_waits_until_somebody_ran_the_statement_that_it_shows() {
+async fn a_login_gets_no_all_clear_until_somebody_ran_the_statement_that_live_shows() {
     const READER: &str = "Live \"reader\" 7";
     let (admin, _) = connect(&administrator(), "prepares").await;
     let (quoted, password) = (READER.replace('"', "\"\""), env("CULPRIT_SMOKE_LIMITED_PASSWORD").replace('\'', "''"));
     admin.batch_execute(&format!("CREATE ROLE \"{quoted}\" LOGIN PASSWORD '{password}'")).await.unwrap();
+    let (busy, busy_pid) = connect(&administrator(), "reports").await;
+    let running = tokio::spawn(async move { busy.batch_execute("SELECT pg_catalog.pg_sleep(300)").await });
+
     let reader = login(READER, "CULPRIT_SMOKE_LIMITED_PASSWORD");
-    let before = live_of(&reader).await;
-    let said = before.finished.unseen_sessions.as_ref().map(|note| note.as_str().to_owned()).unwrap_or_default();
+    let before = told_to(&reader).await;
+    let said = before.live.finished.unseen_sessions.as_ref().map(|note| note.as_str().to_owned()).unwrap_or_default();
     let grant = said.find("GRANT ").map(|at| said[at..].to_owned()).unwrap_or_default();
     let granted = admin.batch_execute(&grant).await;
-    let after = live_of(&reader).await;
+    let after = told_to(&reader).await;
+    admin.query_one("SELECT pg_catalog.pg_terminate_backend($1)", &[&busy_pid]).await.unwrap();
+    assert!(running.await.unwrap().is_err(), "it ran all the time");
     admin.batch_execute(&format!("DROP ROLE \"{quoted}\"")).await.unwrap();
     assert!(granted.is_ok() && !grant.is_empty(), "{said}: {granted:?}");
-    assert!(before.blocking_incomplete() && before.all_notes().any(|note| note.as_str() == said));
-    assert!(after.finished.unseen_sessions.is_none() && !after.blocking_incomplete(), "{:#?}", after.notes);
+
+    assert!(before.live.all_notes().any(|note| note.as_str() == said));
+    assert_eq!((before.is_incomplete_for_agents(), after.is_incomplete_for_agents()), (true.into(), false.into()));
+    assert!(after.live.finished.unseen_sessions.is_none(), "{:#?}", after.live.notes);
+
+    let quiet = t!("view.dashboard.now.quiet");
+    assert!(before.now.takeaway != quiet && after.now.takeaway != quiet, "{:#?}", before.now);
+    assert!(before.now.detail.as_ref().is_some_and(|detail| detail.ends_with(&said)), "{:#?}", before.now);
+    assert!(after.now.detail.as_ref().is_some_and(|detail| !detail.contains("GRANT")), "{:#?}", after.now);
+
+    let idle = t!("provider.postgres.sample.idle");
+    let notes = |told: &Told| told.waits.notes.iter().map(|note| note.as_str().to_owned()).collect::<Vec<_>>();
+    assert_eq!((before.waits.active_sessions, notes(&before)), (None, vec![said]));
+    assert!(after.waits.active_sessions.is_some_and(|busy| busy >= 1.0), "{:#?}", after.waits);
+    assert!(notes(&after).iter().all(|note| *note != idle && !note.contains("GRANT")), "{:#?}", after.waits);
+
+    let share = |told: &Told| {
+        let signals = &told.report.snapshot.pressure.as_ref().unwrap().signals;
+        signals.iter().find(|signal| signal.key == signal_id::CONNECTIONS).map(|signal| signal.value)
+    };
+    assert!(share(&before).is_none() && share(&after).is_some_and(|share| share > 0.0), "{:?}", share(&after));
+    let why = before.connections.detail.as_deref().unwrap_or_default();
+    assert!(why.contains("pg_read_all_stats") && after.connections.detail.is_none(), "{:#?}", before.connections);
+    for check in ["worker-pressure", "unencrypted-connections"] {
+        let (status, reason) = before.assessed(check);
+        assert!(
+            status != CheckStatus::Findings && reason.contains("pg_read_all_stats"),
+            "{check}: {status:?} {reason}"
+        );
+        let (_, reason) = after.assessed(check);
+        assert!(!reason.contains("pg_read_all_stats"), "{check}: {reason}");
+    }
+    assert_eq!(after.assessed("unencrypted-connections").0, CheckStatus::Findings);
 }

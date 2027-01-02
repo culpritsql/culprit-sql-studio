@@ -709,7 +709,8 @@ fn each_engine_shows_in_its_own_way_that_a_request_gets_a_worker_or_a_connection
         assess_with(&[Requirement::RoomForRequests], scan, owner, &engine, Beside::default())
     };
     let queue = Some(RoomForRequests::Queue { waiting: "waiting", waited: "waited" });
-    let (most, now) = (Some(RoomForRequests::MostConnections), Some(RoomForRequests::ConnectionsNow));
+    let now = Some(RoomForRequests::ConnectionsNow { source: "connection-use" });
+    let most = Some(RoomForRequests::MostConnections);
     let measured = scan(signals.clone());
     assert!(matches!(assess(queue, &measured), CheckEvidence::Available));
     assert!(matches!(assess(most, &measured), CheckEvidence::OfWholeServer(_)));
@@ -727,6 +728,10 @@ fn each_engine_shows_in_its_own_way_that_a_request_gets_a_worker_or_a_connection
         assert!(matches!(assess(room, &unread), CheckEvidence::Insufficient(reason) if reason.text() == missing));
         assert!(matches!(assess(room, &assemble(fields())), CheckEvidence::Unavailable(_)));
     }
+    // A login that may not count them says which right it lacks, and not only that a number is missing.
+    let sources = vec![outcome("connection-use", SourceState::Unavailable, Some("a right"))];
+    let refused = assemble(SnapshotBaseFields { pressure: Some(Pressure::default()), sources, ..fields() });
+    assert!(matches!(assess(now, &refused), CheckEvidence::Unavailable(reason) if reason.text() == "a right"));
 }
 
 #[test]

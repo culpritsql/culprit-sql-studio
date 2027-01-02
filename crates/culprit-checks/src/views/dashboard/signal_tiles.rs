@@ -393,6 +393,8 @@ pub(super) fn connections(input: ConnectionsTileInput<'_>) -> Tile {
         },
     };
     let mut tile = Tile::new(TileKey::Connections, status, takeaway);
+    // Whoever looks for room for more connections has to read why the share in use isn't here.
+    tile.detail = input.collector_note.filter(|_| used.is_none());
     if let Some(r) = rate {
         tile.metrics.push(if r.value >= 1.0 {
             TileMetric::measured(
