@@ -44,8 +44,8 @@ impl SystemRead for QueryFamilies {
         servers: Servers::Every,
         approval: Approval::WithoutNumbers(
             EveryRelease,
-            "on a large server its list of statements took 0.5 to 0.6 seconds alone and up to 1.5 beside load. A poll every \
-             five minutes needed 1.1 to 2.4 seconds of processor time there",
+            "on a large server its list of statements took 0.4 to 0.6 seconds alone and up to 1.5 beside load. A poll every \
+             five minutes needed 1.1 to 2.5 seconds of processor time there",
         ),
         turn: Turn::Kept,
         asks: whole_time,
