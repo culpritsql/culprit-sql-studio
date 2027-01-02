@@ -167,6 +167,14 @@ Culprit can now trace an incident to the statement behind it. For example, when 
 - **A collector that is behind.** It only compared its last capture of the settings with the one before, so nobody learned of a change in between. Now it compares each capture. If it had no room to keep the earlier one, the report says so.
 - **One changed table.** On SQL Server, a table that somebody changed between two reads of the collector silenced the checks of all indexes in the database, also after a new index or a rebuild. Now only this table is left out until the next reads.
 - **A cancelled connection test, preview or tool call of an agent.** Culprit now asks the server to stop and waits for its answer. Before, it dropped the connection without one, and you had to confirm that nothing runs any more before the next test. Now you only have to do that if the server doesn't answer.
+- **Indexes that nobody reads.** SQL Server only says when a table changed, and a nightly rebuild changes it too. So every index looked new, and no unread one was reported. Culprit now sees from its counters that it's still the same index.
+- **Waits for the log limit.** SQL Server also slows down the log if a replica doesn't keep up, if the copy in another region is smaller or if the log could run out of space. Each of these waits now opens an incident that says which one it was.
+- **The plan of a request that has ended.** If a long request on SQL Server ended before anybody looked, the collector refused the question about its plan. It now asks.
+- **The table of a page in another database.** After a poll of a whole SQL Server, an incident now names this table itself, and not only the command that finds it.
+- **A full `tempdb` and the statement that runs.** Culprit now still reads the text of a request. Only its plan is missing, and the report says why.
+- **Large query histories of SQL Server.** An hour with more plans than one read takes begins with those that did the most work. The report says what the others did together, and none of them counts as one that didn't run.
+- **Counters of indexes.** A SQL Server database with 2,000 tables and more never had them, because the question took too long. It's now asked in parts.
+- **A copy on Azure SQL Managed Instance.** If it's missing in its group, the advice no longer says to add it again, because there only Azure can do that.
 
 ### Before upgrading
 
