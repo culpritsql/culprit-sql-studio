@@ -1507,18 +1507,19 @@ and a read that the server had to answer from its disk counts too:
 | Read | Processor time | Time in all |
 |---|---|---|
 | `postgres.sequences` | 1.9 s | 4 s |
-| `postgres.timescale-jobs` | 0.8 s | 0.9 s |
+| `postgres.timescale-jobs` | 0.5 s | 0.7 s |
 | `postgres.cleanup` | 0.05 s | 0.3 s |
 | `postgres.replication` | 0.05 s | 0.2 s |
 | `postgres.operational` | 0.05 s | 0.2 s |
 | `postgres.instance-operational` | 0.05 s | 0.2 s |
 
 Only `postgres.sequences` needs that much because of the tables, and the collector reads it once an hour.
-`postgres.timescale-jobs` was measured with TimescaleDB 2.19.3 on PostgreSQL 14, 2.28.3 on 15, 2.32.3 on 16 and 18, and
-2.31.0 on 17. TimescaleDB has no version for PostgreSQL 19 yet. The most is PostgreSQL 14 with 300,000 finished runs. With as many, the other releases took 0.5 to 0.65 s,
-and with 10,000 runs of 50 jobs all of them took 0.15 s or less. The collector reads the jobs every five minutes, so even
-the most is 0.3% of one processor core. A longer period would save little and show a failed job later. On a server without
-TimescaleDB it sends only seven short statements and says that there are no jobs to read.
+`postgres.timescale-jobs` was measured with TimescaleDB 2.28.3 on PostgreSQL 15, 2.31.0 on 17, and 2.32.3 on 16 and 18.
+TimescaleDB has no version for PostgreSQL 19 yet, and PostgreSQL 14 gets the limits of 15 without a measurement of its own. The
+most is PostgreSQL 18 with 500 jobs and 100,000 finished runs. With 300,000 runs, each release took 0.3 s of processor time or
+less, because the read looks only through the newest ones. With 10,000 runs of 50 jobs, it was 0.15 s or less. The collector
+reads the jobs every five minutes, so even the most is 0.2% of one processor core. A longer period would save little and show a
+failed job later. On a server without TimescaleDB it sends only seven short statements and says that there are no jobs to read.
 
 Four reads are questions that an open incident asks about one session, so they have no schedule: `postgres.blocking`,
 `postgres.current-request-work`, `postgres.transaction-metadata` and `postgres.readable-secondary-recovery`. They were
