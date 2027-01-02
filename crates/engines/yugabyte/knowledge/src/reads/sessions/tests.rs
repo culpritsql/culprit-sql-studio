@@ -318,7 +318,7 @@ async fn a_login_that_may_not_see_others_reads_which_rights_it_lacks() {
 
     // Nobody else is there, so nobody is hidden.
     let mut replies = seen_by_a_limited_login(vec![backend("42", WAITING)], Ok(vec![lock()]));
-    replies.remove(4);
+    replies.remove(4).unwrap();
     let live = view(&mut Reader { replies: replies.into(), ..Default::default() }).await.unwrap();
     assert!(live.unseen_sessions.is_none() && live.notes.iter().all(|note| note.as_str() != locks), "{:?}", live.notes);
 }

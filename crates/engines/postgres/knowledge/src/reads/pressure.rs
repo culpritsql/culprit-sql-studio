@@ -270,7 +270,8 @@ mod tests {
         use culprit_model::coverage::{SourceState, source_outcome};
         let mut probe = crate::probe::decode_probe(&row(&[]), "db.invalid", crate::reads::fixture_owner()).probe;
         probe.version_num = 130_000;
-        for (hidden, used, state) in [("38", None, SourceState::Unavailable), ("0", Some(5.0), SourceState::Complete)] {
+        for (hidden, used, state) in [("38", None, SourceState::Unavailable), ("0", Some(5.0), SourceState::Collected)]
+        {
             let target =
                 culprit_model::DatabaseIdentity::server(culprit_postgres_portable::ID, "shop", "db.invalid", 1, None);
             let connections = row(&[("used", "2"), ("max", "40"), ("hidden", hidden)]);

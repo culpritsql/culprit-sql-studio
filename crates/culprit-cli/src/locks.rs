@@ -79,7 +79,7 @@ fn print_blocking(live: &LiveState, engine: Engine, active: usize, out: &Out) {
     }
     // Somebody who waits can be missing beside chains too.
     let notes: Vec<_> = live.all_notes().collect();
-    for note in &notes {
+    for note in notes.iter().copied() {
         out.line(t!("cli.live.limitation", note = note));
     }
     if !notes.is_empty() && !chains.is_empty() {

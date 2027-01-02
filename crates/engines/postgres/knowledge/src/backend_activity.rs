@@ -402,9 +402,11 @@ pub fn blocking_owner_context_sql(version: u32, owners: &std::collections::BTree
 }
 
 /// How long somebody has waited for the lock `w`.
-pub(crate) const LOCK_WAITED_MS: &str = "CASE WHEN stamp.at>=w.waitstart THEN floor(extract(epoch FROM stamp.at-w.waitstart)*1000)::text END";
+pub(crate) const LOCK_WAITED_MS: &str =
+    "CASE WHEN stamp.at>=w.waitstart THEN floor(extract(epoch FROM stamp.at-w.waitstart)*1000)::text END";
 /// The table that the lock `w` is on, if it's one of this database, and its index.
-pub(crate) const LOCK_OBJECT: &str = "n.nspname||'.'||o.relname AS object,CASE WHEN c.relkind IN ('i','I') THEN c.relname END AS index_name";
+pub(crate) const LOCK_OBJECT: &str =
+    "n.nspname||'.'||o.relname AS object,CASE WHEN c.relkind IN ('i','I') THEN c.relname END AS index_name";
 pub(crate) const LOCK_OBJECT_JOINS: &str = "LEFT JOIN pg_catalog.pg_class c ON c.oid=w.relation AND (w.database=0 OR w.database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()))
         LEFT JOIN pg_catalog.pg_index ix ON ix.indexrelid=c.oid LEFT JOIN pg_catalog.pg_class o ON o.oid=coalesce(ix.indrelid,c.oid)
         LEFT JOIN pg_catalog.pg_namespace n ON n.oid=o.relnamespace";

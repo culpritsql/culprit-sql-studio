@@ -1,7 +1,7 @@
 //! Live, read by logins that may not see what the sessions of others do.
 use super::*;
-use culprit_core::{LiveState, WaitSample};
-use culprit_model::reports::dashboard::Tile;
+use culprit_core::LiveState;
+use culprit_model::{reports::dashboard::Tile, waits::WaitSample};
 use culprit_protocol::blocking::HeadKind;
 use std::time::Duration;
 use tokio_postgres::Client;

@@ -1,7 +1,7 @@
 //! Live, read by a login that may not see what the sessions of others do.
 use super::{ConnectionSpec, inspection, wait_until_blocked};
 use crate::{ProviderReads as _, QuerySession as _, ScanSource as _, postgres::PostgresBinding};
-use culprit_core::{BlockingChain, LiveState, Report, ResolvedReport, analysis};
+use culprit_core::{BlockingChain, LiveState, Report, ResolvedReport, WaitSample, analysis};
 use culprit_model::{
     CheckStatus,
     derived_diagnosis::DerivedParticipantRole,
@@ -9,7 +9,6 @@ use culprit_model::{
     resources::signal_id,
     snapshot_options::SnapshotOptions,
     t,
-    waits::WaitSample,
 };
 use culprit_protocol::{blocking::HeadKind, derived_diagnosis::participants::DerivedParticipant};
 use tokio_postgres::Client;
@@ -100,7 +99,8 @@ async fn live_names_who_has_a_lock_and_says_that_it_may_not_see_what_that_sessio
     assert!(headline.contains("application orders-api and login postgres"), "{headline}");
     assert!(!headline.contains("running") && !headline.contains("idle"), "{headline}");
     assert!(advice.contains("what it does"), "{advice}");
-    let head = taking_part(chain, DerivedParticipantRole::HeadBlocker);
+    // Nobody read whether it waits itself.
+    let head = taking_part(chain, DerivedParticipantRole::LastKnownBlocker);
     assert_eq!(names(head), [Some("orders-api"), Some("postgres")]);
     let did = head.sightings.iter().map(|seen| (seen.state, seen.native_state.as_deref())).collect::<Vec<_>>();
     assert_eq!(did, [(None, None)], "{head:#?}");
