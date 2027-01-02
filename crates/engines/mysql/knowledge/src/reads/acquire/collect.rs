@@ -85,7 +85,7 @@ async fn acquire_with_event_validation(
     let db = probe.database.clone();
     // Metadata readers share one native owner. A scan does not multiply pressure with parallel source connections.
     let digest_status = if probe.performance_schema {
-        ServerDigestStatus::read(&mut reader).await
+        ServerDigestStatus::read(&mut reader, probe.flavor, &probe.version).await
     } else {
         ServerDigestStatus::default()
     };
@@ -139,7 +139,11 @@ async fn acquire_with_event_validation(
             if let Some(counters) = collected.statement_work {
                 statement_work = counters;
             }
-            coverage.completed(&sources::STATEMENTS, collected.workload.queries.len());
+            match &digest_status.prepared {
+                // Any statement can be one of these. So no check may say that one doesn't run any more.
+                Some(runs) => coverage.partial(&sources::STATEMENTS, runs.message()),
+                None => coverage.completed(&sources::STATEMENTS, collected.workload.queries.len()),
+            }
             source_waits = collected.waits;
             for (source, error) in collected.unread {
                 coverage.source_failed(&source, &error);

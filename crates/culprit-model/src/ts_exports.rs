@@ -119,6 +119,7 @@ fn write_typescript(directory: &std::path::Path) -> Result<(), ts_rs::ExportErro
     crate::coverage::FailureKindsPart::export(&config)?;
     crate::coverage::CallsWithoutEntry::export(&config)?;
     crate::coverage::SkippedEntries::export(&config)?;
+    crate::coverage::PreparedRuns::export(&config)?;
     crate::coverage::UnreadFiles::export(&config)?;
     crate::coverage::UnreadLog::export(&config)?;
     crate::coverage::UnreadAnswer::export(&config)?;

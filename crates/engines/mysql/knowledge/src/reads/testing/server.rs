@@ -7,7 +7,7 @@ use crate::{
     lock_capture::{LATEST_INNODB_STATUS_SQL, printed_time_sql, table_queues::test_support as table_queues},
     lost_read, member_log,
     native_failures::error_log,
-    operations,
+    operations, prepared_runs,
     reads::{
         Flavor,
         capture::progress::test_support::{STARTED_SECOND, UID, UUID},
@@ -243,6 +243,7 @@ impl Server {
                 vec![Rec::from_values(places.collect())]
             }
             _ if sql.contains(" AS counted_since_us") => vec![self.all_digests(at)],
+            _ if sql.contains(" AS with_digest") => vec![prepared_runs::row(&at.text(), [0; 4])],
             _ if sql.contains(" AS first_seen_us") => Digest::ALL.map(|digest| digest.row(self, at)).into(),
             _ if FINDS_NOTHING.iter().any(|part| sql.contains(part)) => vec![],
             _ => return super::super::recorded(sql, &at.text()),

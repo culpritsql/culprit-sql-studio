@@ -147,8 +147,7 @@ pub(super) async fn collect_workload(
         }
     }
     let queries = kept.into_iter().map(|d| d.stat).collect();
-    let untracked_time_ms = status.untracked_ms;
-    if let Some(ms) = untracked_time_ms.filter(|ms| *ms > 0.0) {
+    if let Some(ms) = status.untracked_ms.filter(|ms| *ms > 0.0) {
         notes.push(("workload", digests_full(ms)));
     }
     Ok(Some(CollectedWorkload {
@@ -175,7 +174,7 @@ pub(super) async fn collect_workload(
             contributors: None,
             queries,
             timeline: None,
-            untracked_time_ms,
+            untracked_time_ms: status.time_without_a_digest(),
             hourly_time_ms: None,
             min_logged_ms: None,
             log: None,

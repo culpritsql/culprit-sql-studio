@@ -61,6 +61,8 @@
   "collection.partial.unknown_copies": "The server doesn't say for every entry of {source} for which copies of the database it is.",
   "collection.partial.unknown_database": "The server doesn't say for every entry of {source} to which database it belongs.",
   "collection.partial.unknown_server": "Culprit doesn't know which server {source} is from. Another copy of the database can answer the next time.",
+  "collection.prepared_runs": "Clients ran prepared statements {runs, plural, one {# time} other {# times}}. The server keeps no text for them. They took {time}, {share} of the time of all statements that it has counted.",
+  "collection.prepared_runs.since": "Since {since}, clients ran prepared statements {runs, plural, one {# time} other {# times}}. The server keeps no text for them. They took {time}, {share} of the time of all statements.",
   "collection.question_rests": "Culprit didn't ask this time, because of how the question ended before. It asks again from {until} on.",
   "collection.read_by": "This read doesn't ask for {source}. {read} does.",
   "collection.read_refused.every_read": "The login may not read {view}, because it lacks the right {right}. Every read asks there first which database answers, so nothing can be collected here without it.",

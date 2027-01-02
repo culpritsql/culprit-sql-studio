@@ -15,6 +15,7 @@ use crate::{
     member_log::MemberLogRequest,
     operations::GROUP_LAYOUT,
     paged_capture::{MysqlSettingsFrame, MysqlSnapshotKind::StatementCounters},
+    prepared_runs,
     read_request::BlockingRequest,
     reads::{
         InstanceRead, InstanceVisitor, ReadKind,
@@ -299,6 +300,7 @@ impl Session {
                 actor::consumers(true).into_iter().chain([enabled("events_stages_current")]).collect()
             }
             _ if sql.contains(" AS took_us") => self.digests(),
+            _ if sql.contains(" AS with_digest") => vec![prepared_runs::row(&self.now(), [0, 0, 0, 7])],
             _ if sql == crate::galera::GaleraRead::Selected.query() => status_rows(),
             _ if sql == scheduler::layout_query() => scheduler::COLUMNS
                 .iter()

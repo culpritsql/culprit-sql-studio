@@ -3,7 +3,8 @@ use super::{Recipe, digest_texts::MAX_TEXT_BYTES, folded_tables::FoldedTables, t
 use crate::{
     catalog::{HeldTables, WARNINGS_SQL},
     digest_history::{DigestList, DigestOverview, LEADING_PLACES, LeastWork},
-    instance,
+    digest_text, instance,
+    prepared_runs::PreparedLook,
     reads::{
         SnapshotRead,
         capture::recipes::Server,
@@ -24,6 +25,9 @@ pub(in crate::reads::capture) fn statements<R: SnapshotRead>(server: Server<'_>)
         let columns = &layout.columns;
         statements.extend([workload::DIGEST_COLUMNS_QUERY, workload::STATEMENT_CONSUMERS_SQL].map(Into::into));
         statements.push(DigestOverview::sql(columns));
+        if *recipe == Recipe::Statements && !digest_text::has_what_clients_prepared(server.flavor, server.version) {
+            statements.push(PreparedLook::sql(server.flavor));
+        }
         let places = recipe.places(&budget);
         lists.push((DigestList::Every, places + 1));
         if server.flavor.has_window_functions(server.version) {

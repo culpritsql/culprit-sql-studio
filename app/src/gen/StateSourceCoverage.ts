@@ -9,6 +9,7 @@ import type { HiddenStart } from "./HiddenStart";
 import type { ListedTables } from "./ListedTables";
 import type { MissingRight } from "./MissingRight";
 import type { OtherMembers } from "./OtherMembers";
+import type { PreparedRuns } from "./PreparedRuns";
 import type { QueryMemoryGap } from "./QueryMemoryGap";
 import type { RefusedAnswer } from "./RefusedAnswer";
 import type { SourceState } from "./SourceState";
@@ -44,6 +45,10 @@ failure_kinds?: FailureKindsPart,
  * Set when the server's list of statements was full.
  */
 calls_without_entry?: CallsWithoutEntry, 
+/**
+ * Set when clients ran statements that they had prepared, and the server keeps no text for those.
+ */
+prepared_runs?: PreparedRuns, 
 /**
  * Set when the source answered, but with something that the reader couldn't use.
  */

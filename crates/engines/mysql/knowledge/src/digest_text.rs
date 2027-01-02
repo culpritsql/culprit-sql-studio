@@ -12,6 +12,8 @@
 //! Only the text of the digest has the word. The sample of a statement, the statements of a session, their history and the list
 //! of processes have the statement alone.
 
+use crate::reads::Flavor;
+
 /// How a statement begins. The server reserves each of these words, so none can be the name of a prepared statement, unless
 /// it's in quotes. The digest has a quoted name in quotes too.
 const BEGINNINGS: [&str; 15] = [
@@ -19,6 +21,11 @@ const BEGINNINGS: [&str; 15] = [
     "CREATE ", "ALTER ", "DROP ", "SHOW ",
 ];
 const RUN: &str = "EXECUTE ";
+
+/// Whether the server has a digest for what a client prepared.
+pub(crate) fn has_what_clients_prepared(flavor: Flavor, version: &str) -> bool {
+    flavor == Flavor::Mysql && flavor.version_at_least(version, [9, 7, 0])
+}
 
 fn statement_after<'t>(word: &str, text: &'t str) -> Option<&'t str> {
     text.strip_prefix(word).filter(|rest| BEGINNINGS.iter().any(|beginning| rest.starts_with(beginning)))

@@ -1,7 +1,11 @@
 //! What a client prepared. MySQL 9.7 counts it among the statements, with a word in front, and the releases before it and
 //! MariaDB count nothing of it. Culprit prepares its own reads with values too.
 use super::*;
-use culprit_model::snapshot_options::SnapshotOptions;
+use culprit_model::{
+    SourceState,
+    coverage::{PreparedRuns, SourcePart},
+    snapshot_options::SnapshotOptions,
+};
 use mysql_async::prelude::Queryable;
 
 const DATABASE: &str = "culprit_prepared";
@@ -106,4 +110,70 @@ async fn a_statement_that_a_client_prepared_counts_as_the_statement_it_is() {
         .collect();
     assert_eq!(definitions.iter().filter(|text| **text == READ).count(), 1 + usize::from(counted), "{definitions:?}");
     assert!(!definitions.iter().any(|text| text.starts_with("EXECUTE SELECT")), "{version}: {definitions:?}");
+}
+
+const APPLICATION: &str = "culprit_prepares";
+
+/// What the server says about its runs without a digest. None if all of them have one.
+async fn without_a_digest(provider: &crate::MysqlProvider) -> Option<PreparedRuns> {
+    let (_, read, _) = capture(provider, MysqlSnapshotKind::StatementCounters).await;
+    let [SnapshotScope::Available { part, .. }] = read.scopes.as_slice() else { panic!("the counters weren't read") };
+    match part {
+        Some(SourcePart::WithoutPrepared { runs, .. }) => Some((**runs).clone()),
+        _ => None,
+    }
+}
+
+/// The application has a login of its own, because Culprit doesn't count what its own login prepared.
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn what_a_client_prepared_is_missing_only_where_the_server_has_no_digest_for_it() {
+    let mut admin = fixture().connector.connect_unconfigured().await.unwrap();
+    let version: String = admin.query_first("SELECT VERSION()").await.unwrap().unwrap();
+    let has_digests = is_mysql_since(&version, [9, 7, 0]);
+    for sql in [
+        format!("DROP USER IF EXISTS '{APPLICATION}'@'%'"),
+        format!("CREATE USER '{APPLICATION}'@'%' IDENTIFIED BY '{APPLICATION}'"),
+        // Another test can have emptied one of them.
+        "TRUNCATE TABLE performance_schema.events_statements_summary_global_by_event_name".into(),
+        "TRUNCATE TABLE performance_schema.events_statements_summary_by_digest".into(),
+    ] {
+        admin.query_drop(sql).await.unwrap();
+    }
+    let provider = fixture();
+    let missing = async || without_a_digest(&provider).await.map_or(0, |missing| missing.runs);
+    let before = missing().await;
+    let _: Option<u8> = admin.exec_first("SELECT ?", (1,)).await.unwrap();
+    assert_eq!(missing().await, before, "{version}: Culprit's login has prepared all of these");
+
+    let application =
+        ConnectionSpec { user: Some(APPLICATION.into()), password: Some(APPLICATION.into()), ..fixture_spec() };
+    let application = crate::MysqlProvider::new(&ConnectionSpec { database: None, ..application }).unwrap();
+    let mut client = application.connector.connect_unconfigured().await.unwrap();
+    for _ in 0..30 {
+        let _: Option<(u8, u8)> = client.exec_first("SELECT ?, SLEEP(0.01)", (1,)).await.unwrap();
+    }
+    let expected = if has_digests { 0 } else { before + 30 };
+    assert_eq!(missing().await, expected, "{version}");
+
+    let acquired = provider
+        .acquire("prepared", &SnapshotOptions::default(), |_, _| unreachable!("no failures are asked for"))
+        .await
+        .unwrap();
+    client.disconnect().await.unwrap();
+    admin.query_drop(format!("DROP USER '{APPLICATION}'@'%'")).await.unwrap();
+    admin.disconnect().await.unwrap();
+    let scan = acquired.into_parts().0.into_fields();
+    let statements = scan.sources.iter().find(|source| source.source.as_str() == "workload").unwrap();
+    let reason = statements.reason_text().unwrap_or_default();
+    let beside = scan.workload.as_ref().and_then(|workload| workload.untracked_time_ms).unwrap_or(0.0);
+    if has_digests {
+        // The client chose no database, so the list of this one can be empty.
+        assert!(statements.state != SourceState::Partial && reason.is_empty(), "{version}: {reason}");
+        assert!(beside < 300.0, "{version}: {beside} ms");
+    } else {
+        assert_eq!(statements.state, SourceState::Partial, "{version}");
+        assert!(reason.starts_with("Clients ran prepared statements "), "{version}: {reason}");
+        assert!(beside >= 300.0, "{version}: {beside} ms, and nobody has emptied one of the two tables");
+    }
 }

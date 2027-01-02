@@ -5,8 +5,13 @@ use crate::{
         CountedDigests, DigestEntry, DigestList, DigestOverview, LIMITS, LeastWork, counting_since, took_until_the_last,
     },
     paged_capture::MysqlSnapshotRow,
+    prepared_runs::PreparedLook,
     reads::{
-        native::{self, metadata::Metadata, statements::Layout},
+        native::{
+            self,
+            metadata::{ConnectionContext, Metadata},
+            statements::Layout,
+        },
         session::{QueryRead, Rec},
     },
 };
@@ -27,6 +32,8 @@ pub struct EarlierDigests {
     digests: Arc<StatementMemory<DigestEntry>>,
     /// The calls without an entry before it listed its digests.
     calls: u64,
+    /// What clients ran prepared until it ended, on a server without a digest for that.
+    prepared: Option<PreparedLook>,
     /// The amounts of the last full list, if the server took long to find them.
     kept: Option<LeastWork>,
 }
@@ -56,6 +63,8 @@ pub(super) struct DigestRead {
     /// Only for the counters.
     counters: Option<StatementRead<CountedDigests>>,
     calls_before: Option<u64>,
+    prepared_before: Option<PreparedLook>,
+    prepared: Option<PreparedLook>,
     pub(super) texts: DigestTexts,
 }
 
@@ -93,6 +102,8 @@ impl DigestRead {
         let before = earlier.map(|earlier| Arc::clone(&earlier.digests));
         Ok(Self {
             calls_before: earlier.map(|earlier| earlier.calls),
+            prepared_before: earlier.and_then(|earlier| earlier.prepared.clone()),
+            prepared: None,
             counters: counts.then(|| StatementRead::new(CountedDigests, MeasurementScope::Database, before, surveyed)),
             opening,
             list,
@@ -157,6 +168,21 @@ impl DigestRead {
             .collect())
     }
 
+    /// What the server says about all digests once it has listed them, and what it ran without one. That belongs to the
+    /// counters.
+    pub(super) async fn last_look(
+        &mut self,
+        reader: &mut impl QueryRead,
+        layout: &Layout,
+        connection: &ConnectionContext,
+    ) -> Result<DigestOverview> {
+        let closing = layout.overview(reader, connection.names().of_statements()?).await?;
+        if self.counters.is_some() {
+            self.prepared = PreparedLook::read(reader, connection.flavor, &connection.version).await?;
+        }
+        Ok(closing)
+    }
+
     /// The server has said the same as before the list, or somebody has emptied the table in between.
     pub(super) fn close(&mut self, closing: &DigestOverview) -> bool {
         self.took += self.listing + closing.took;
@@ -174,9 +200,14 @@ impl DigestRead {
             // The server has counted on, so a lower number is from another time.
             since_read_before: self.calls_before.and_then(|before| closing.calls_without_entry.checked_sub(before)),
         });
-        match calls {
+        let rest = match calls {
             Some(calls) => Some(SourcePart::FullList { calls, costliest }),
             None => costliest.map(SourcePart::Costliest),
+        };
+        let prepared = self.prepared.as_ref().and_then(|now| now.runs(self.prepared_before.as_ref()));
+        match prepared {
+            Some(runs) => Some(SourcePart::WithoutPrepared { runs: Box::new(runs), rest: rest.map(Box::new) }),
+            None => rest,
         }
     }
 
@@ -188,7 +219,8 @@ impl DigestRead {
             _ => None,
         };
         let digests = Arc::new(self.counters?.remembered()?);
-        Some(EarlierDigests { metadata, digests, calls: self.opening.calls_without_entry, kept })
+        let calls = self.opening.calls_without_entry;
+        Some(EarlierDigests { metadata, digests, calls, prepared: self.prepared, kept })
     }
 }
 

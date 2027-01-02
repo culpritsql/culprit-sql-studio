@@ -53,13 +53,6 @@ impl ServerDigestLoss {
             .map(|count| count as f64);
         let untracked_ms = status(crate::settings::UNTRACKED_MS)
             .and_then(|value| value.parse::<f64>().ok())
-            .or_else(|| {
-                base.fields()
-                    .workload
-                    .as_ref()
-                    .filter(|workload| workload.kind() == Some(WorkloadKind::PerformanceSchema))?
-                    .untracked_time_ms
-            })
             .filter(|ms| ms.is_finite() && *ms >= 0.0);
         (lost.is_some_and(|count| count > 0.0) || untracked_ms.is_some_and(|ms| ms > 0.0))
             .then_some(Self { lost, untracked_ms })

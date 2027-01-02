@@ -3600,6 +3600,8 @@ keys = [
   "collection.partial.unknown_copies",
   "collection.partial.unknown_database",
   "collection.partial.unknown_server",
+  "collection.prepared_runs",
+  "collection.prepared_runs.since",
   "collection.question_rests",
   "collection.read_by",
   "collection.refused_column",

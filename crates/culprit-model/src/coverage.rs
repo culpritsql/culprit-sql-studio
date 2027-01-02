@@ -908,6 +908,57 @@ impl CallsWithoutEntry {
     }
 }
 
+/// What a server ran and keeps no text for, because a client had prepared it. Each statement that the server lists is
+/// counted in full, so its numbers can still be compared.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = crate)]
+pub struct PreparedRuns {
+    #[ts(type = "number")]
+    pub runs: u64,
+    #[ts(type = "number")]
+    pub time_us: u64,
+    /// The time of everything else that ran, from the same counters.
+    #[ts(type = "number")]
+    pub other_time_us: u64,
+    /// When the read before ended, if these are the runs since then. Without it, they are all that the server counted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "string")]
+    pub since: Option<UtcInstant>,
+}
+
+impl PreparedRuns {
+    /// What came since an earlier look. None if the server has begun to count again in between.
+    pub fn since_then(&self, earlier: &Self, at: UtcInstant) -> Option<Self> {
+        let other_time_us = self.other_time_us.checked_sub(earlier.other_time_us)?;
+        // Without the runs of Culprit itself, which the server adds up a moment later, the others can go back a little.
+        let (runs, time_us) = (self.runs.saturating_sub(earlier.runs), self.time_us.saturating_sub(earlier.time_us));
+        Some(Self { runs, time_us, other_time_us, since: Some(at) })
+    }
+
+    fn is_valid(&self) -> bool {
+        self.runs > 0
+    }
+
+    pub fn message(&self) -> crate::i18n::Message {
+        use crate::i18n::MessageValue::{Count, Duration, Percent, Timestamp};
+        let time = Duration(self.time_us as f64 / 1000.0);
+        let share = Percent(self.time_us as f64 / (self.time_us as f64 + self.other_time_us as f64).max(1.0));
+        match &self.since {
+            Some(since) => crate::message!(
+                "collection.prepared_runs.since",
+                runs = Count(self.runs as f64),
+                time = time,
+                share = share,
+                since = Timestamp(since.as_str().to_owned())
+            ),
+            None => {
+                crate::message!("collection.prepared_runs", runs = Count(self.runs as f64), time = time, share = share)
+            }
+        }
+    }
+}
+
 /// Why a capture that ended in good order doesn't have all rows of a source.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SourcePart {
@@ -948,6 +999,12 @@ pub enum SourcePart {
     FullList {
         calls: CallsWithoutEntry,
         costliest: Option<CostliestPart>,
+    },
+    /// The server keeps no text for what clients had prepared, so the list says nothing about it. `rest` is what the list
+    /// lacks besides.
+    WithoutPrepared {
+        runs: Box<PreparedRuns>,
+        rest: Option<Box<SourcePart>>,
     },
     /// Every row is there, and some lack a value that the server has.
     WithoutValue(UnreadValues),
@@ -1281,6 +1338,8 @@ impl SourcePart {
             | Self::WithoutValue(_)
             | Self::Because(_) => true,
             Self::FullList { calls, costliest } => costliest.is_some() || calls.leaves_something_out(),
+            // Every statement that the server lists is there.
+            Self::WithoutPrepared { rest, .. } => rest.as_deref().is_some_and(Self::leaves_something_out),
         }
     }
 }
@@ -1702,6 +1761,10 @@ pub struct StateSourceCoverage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub calls_without_entry: Option<CallsWithoutEntry>,
+    /// Set when clients ran statements that they had prepared, and the server keeps no text for those.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub prepared_runs: Option<Box<PreparedRuns>>,
     /// Set when the source answered, but with something that the reader couldn't use.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -2021,6 +2084,7 @@ impl StateSourceCoverage {
         };
         (self.all_rows, self.chosen_by, self.tables) = (None, None, None);
         (self.unopened_tables, self.unmatched_tables, self.unread_values) = (None, None, None);
+        self.prepared_runs = None;
         (self.costliest, self.calls_without_entry) = match part {
             Some(SourcePart::Costliest(part)) => (Some(part), None),
             Some(SourcePart::CostliestOfMore(part)) => {
@@ -2061,6 +2125,11 @@ impl StateSourceCoverage {
                 self = self.with_part(rest.map(|rest| *rest));
                 (self.state, self.complete_scope) = (SourceState::Partial, false);
                 self.unmatched_tables = Some(tables);
+                return self;
+            }
+            Some(SourcePart::WithoutPrepared { runs, rest }) => {
+                self = self.with_part(rest.map(|rest| *rest));
+                self.prepared_runs = Some(runs);
                 return self;
             }
             Some(SourcePart::WithoutValue(values)) => {
@@ -2108,6 +2177,7 @@ impl StateSourceCoverage {
         let unopened = self.unopened_tables.as_ref().map(|tables| tables.message(&self.source));
         let unmatched = self.unmatched_tables.as_ref().map(|tables| tables.message(&self.source));
         let without_entry = self.calls_without_entry.map(|calls| calls.message(&self.source));
+        let prepared = self.prepared_runs.as_ref().map(|runs| runs.message());
         let log = self.unread_log.as_ref().map(|log| log.message(&self.source));
         let refused = self.refused.as_ref().map(RefusedAnswer::message);
         let waits = self.unread_lock_waits.as_ref().map(UnreadLockWaits::message);
@@ -2142,6 +2212,7 @@ impl StateSourceCoverage {
             unopened,
             unmatched,
             without_entry,
+            prepared,
             log,
             counts,
             values,
@@ -2267,6 +2338,7 @@ impl StateSourceCoverage {
             costliest: None,
             failure_kinds: None,
             calls_without_entry: None,
+            prepared_runs: None,
             refused: None,
             unread_log: None,
             unread_lock_waits: None,
@@ -2354,6 +2426,7 @@ impl StateSourceCoverage {
             && self.calls_without_entry.is_none_or(|calls| {
                 calls.is_valid() && (self.state == SourceState::Partial || !calls.leaves_something_out())
             })
+            && self.prepared_runs.as_ref().is_none_or(|runs| self.state != SourceState::Unavailable && runs.is_valid())
             && (self.refused.is_none() || self.state == SourceState::Unavailable)
             && self.unread_log.as_ref().is_none_or(|log| self.state == SourceState::Partial && log.is_valid())
             && self
@@ -3536,6 +3609,49 @@ mod tests {
         let mut hidden = read(7, Some(3), None);
         (hidden.state, hidden.complete_scope) = (SourceState::Collected, true);
         assert!(!hidden.is_valid(), "a list that lacks something isn't complete");
+    }
+
+    #[test]
+    fn a_list_stays_whole_although_the_server_keeps_no_text_for_what_clients_had_prepared() {
+        let prepared = |runs, time_us, since, rest| {
+            let runs = Box::new(PreparedRuns { runs, time_us, other_time_us: 1_000_000, since });
+            StateSourceCoverage::collected("digests".into(), 2)
+                .with_part(Some(SourcePart::WithoutPrepared { runs, rest }))
+        };
+        let said = |source: &StateSourceCoverage| source.missing_rows_message().unwrap().render();
+        let source = prepared(1_200, 3_000_000, None, None);
+        assert!(source.is_valid() && source.fully_observed() && !source.lacks_rows_without_a_reason());
+        let words = "Clients ran prepared statements 1,200 times. The server keeps no text for them. They took 3.0 s, 75% of \
+                     the time of all statements that it has counted.";
+        assert_eq!(said(&source), words);
+        assert_eq!(read_outcome(&source, 2, true).unwrap().state, SourceState::Collected);
+        let at = UtcInstant::parse("2026-12-01T10:00:00Z").unwrap();
+        let later = said(&prepared(1_200, 3_000_000, Some(at), None));
+        assert!(
+            later.starts_with("Since 2026-12-01T10:00:00Z, clients ran prepared statements 1,200 times."),
+            "{later}"
+        );
+        let costliest = SourcePart::Costliest(CostliestPart { read: 2, of: 9 });
+        let source = prepared(1_200, 3_000_000, None, Some(Box::new(costliest)));
+        assert!(source.is_valid() && !source.fully_observed());
+        assert!(said(&source).starts_with("Culprit read 2 of the 9 entries") && said(&source).ends_with(words));
+        assert!(!prepared(0, 0, None, None).is_valid(), "without a run nothing is missing");
+        let mut unread = prepared(5, 7, None, None);
+        (unread.state, unread.records, unread.complete_scope) = (SourceState::Unavailable, 0, false);
+        assert!(!unread.is_valid(), "nobody knows what is missing from a list that nobody read");
+        let wire = serde_json::to_value(StateSourceCoverage::collected("digests".into(), 2)).unwrap();
+        assert!(wire.get("prepared_runs").is_none());
+    }
+
+    #[test]
+    fn prepared_runs_since_an_earlier_look_need_counters_that_went_on() {
+        let runs = |runs, time_us, other_time_us| PreparedRuns { runs, time_us, other_time_us, since: None };
+        let at = UtcInstant::parse("2026-12-01T10:00:00Z").unwrap();
+        let (earlier, since) = (runs(10, 300, 900), Some(at.clone()));
+        let later = |now: PreparedRuns| now.since_then(&earlier, at.clone());
+        assert_eq!(later(runs(14, 700, 1_900)), Some(PreparedRuns { since: since.clone(), ..runs(4, 400, 1_000) }));
+        assert_eq!(later(runs(9, 299, 900)), Some(PreparedRuns { since, ..runs(0, 0, 0) }));
+        assert_eq!(later(runs(14, 700, 899)), None, "somebody has emptied the counters");
     }
 
     #[test]

@@ -60,6 +60,7 @@ mod own_session;
 pub mod paged_capture;
 mod plan_catalog;
 pub mod plan_labels;
+mod prepared_runs;
 pub mod probe;
 mod questions;
 pub mod read_request;

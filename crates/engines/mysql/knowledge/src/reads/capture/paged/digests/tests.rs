@@ -1,9 +1,10 @@
 use super::*;
-use crate::digest_history::DigestDefinition;
 use crate::reads::{
     Flavor, capture::paged::Statement, native::activity::test_support, session::Value, testing::complete,
 };
+use crate::{digest_history::DigestDefinition, prepared_runs};
 use culprit_check_kit::statement_changes::places;
+use culprit_model::coverage::PreparedRuns;
 use culprit_model::{
     DatabaseIdentity,
     runtime_measurement::{MeasurementValue, RuntimeMetricUnit},
@@ -33,6 +34,8 @@ struct Server {
     digests: Vec<[u64; COLUMNS.len()]>,
     began: u64,
     calls_without_entry: u64,
+    /// The runs of what clients prepared, their time, the time of the rest and its runs.
+    prepared: [u64; 4],
     took: Duration,
     at: &'static str,
     version: &'static str,
@@ -48,6 +51,7 @@ impl Server {
             digests: (1..=digests).map(|work| [work; COLUMNS.len()]).collect(),
             began: BEGAN,
             calls_without_entry: 0,
+            prepared: [0; 4],
             took: Duration::from_millis(1),
             at: "2020-01-01T06:00:00Z",
             version: "8.4.0",
@@ -142,9 +146,13 @@ impl QueryRead for Server {
         None
     }
     async fn read(&mut self, sql: &str, parameters: Vec<Value>, limit: usize) -> Result<Vec<Rec>> {
-        assert_eq!(parameters, [Value::from("shop")], "every query names the schema once");
         assert_eq!(limit, 2);
         self.sent.push(sql.into());
+        if sql.contains("statement/com/Execute") {
+            assert_eq!(parameters, [], "the server counts these runs for all schemas together");
+            return Ok(vec![prepared_runs::row(self.at, self.prepared)]);
+        }
+        assert_eq!(parameters, [Value::from("shop")], "every other query names the schema once");
         Ok(vec![if sql.contains("AS statements") { self.overview() } else { self.ranks(sql) }])
     }
     async fn explain(&mut self, _: &str) -> Result<Option<Rec>> {
@@ -223,7 +231,8 @@ fn read_while(
         }
     }
     between(server);
-    let closing = complete(layout.overview(server, "shop")).unwrap();
+    let connection = metadata(server).connection;
+    let closing = complete(read.last_look(server, &layout, &connection)).unwrap();
     let (unchanged, part) = (read.close(&closing), read.part(&closing));
     let ranked = server.sent.iter().any(|sql| sql.contains("ROW_NUMBER"));
     let list = read.list().clone();
@@ -428,6 +437,33 @@ fn a_full_table_says_how_many_calls_it_has_missed_since_the_read_before() {
     assert_eq!(calls(&third), (41, Some(0)));
     server.calls_without_entry = 3;
     assert_eq!(calls(&read(&mut server, third.memory.as_ref())), (3, None), "a lower number is from another time");
+}
+
+/// The numbers of the digests stay whole, so the next read can still be compared with this one.
+#[test]
+fn a_read_says_how_much_clients_ran_prepared_since_the_read_before() {
+    let mut server = Server { prepared: [7, 3_000, 1_000, 40], ..Server::with(5) };
+    let without = |part: Option<SourcePart>| match part {
+        Some(SourcePart::WithoutPrepared { runs, rest }) => (*runs, rest.map(|rest| *rest)),
+        other => panic!("{other:?}"),
+    };
+    let first = read(&mut server, None);
+    assert!(!first.part.as_ref().unwrap().leaves_something_out() && first.unchanged);
+    let all = PreparedRuns { runs: 7, time_us: 3_000, other_time_us: 1_000, since: None };
+    assert_eq!(without(first.part), (all, None));
+    (server.prepared, server.at) = ([9, 3_500, 2_000, 50], "2020-01-01T06:05:00Z");
+    server.calls_without_entry = 3;
+    let second = read(&mut server, first.memory.as_ref());
+    let since = UtcInstant::parse("2020-01-01T06:00:00Z").ok();
+    let calls = CallsWithoutEntry { calls: 3, since_read_before: Some(3) };
+    let (runs, rest) = without(second.part);
+    assert_eq!(runs, PreparedRuns { runs: 2, time_us: 500, other_time_us: 1_000, since });
+    assert_eq!(rest, Some(SourcePart::FullList { calls, costliest: None }));
+    server.calls_without_entry = 0;
+    assert_eq!(read(&mut server, second.memory.as_ref()).part, None, "no client ran any more of them");
+    server = Server { version: "9.7.1", ..server };
+    assert_eq!(read(&mut server, None).part, None);
+    assert!(!server.sent.iter().any(|sql| sql.contains("statement/com/Execute")), "the digests have them");
 }
 
 /// MySQL keeps 10,000 statements at most by default. Half of them are listed, and the sums are those of all.

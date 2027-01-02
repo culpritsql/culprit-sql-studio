@@ -77,6 +77,8 @@ Culprit never modifies `setup_consumers`, `setup_instruments` or global variable
 
 MySQL 9.7 counts what an application prepares as well: the preparing, each run and the forgetting of a statement, each as a digest of its own. MySQL 8.4 and MariaDB count nothing of it, so after an upgrade a workload shows statements that were always there. Culprit shows each run as the statement that it is. Its digest differs from that of the same statement sent as text, so both have a row. The server keeps no value of a prepared statement, so a read among them gets its plan from a run in the slow log table, if there is one. MySQL shows no plan of it while it runs.
 
+Before 9.7 MySQL counts such a run without saying of which statement, and so does MariaDB. Culprit says how many of them clients ran and how much of the time of all statements they took: in a scan since the server began to count, and in the collector's reports since the read before. In a scan, no check then says that a statement has stopped, because the application can have prepared it since. Culprit prepares its own reads, so the runs of its own login don't count. The one exception is a MariaDB that knows more than 200 logins, where leaving them out would take too long.
+
 Digest quantiles, native latency histograms and `slow_log` samples keep their own independent sample counts and reset epochs. Internal temporary table counts, on-disk temporary table counts and sort-merge passes are projected directly from the digest summary without guessing spilled byte volumes or sizing `tmp_table_size`.
 
 `mysql.slow_log` has each run by the clock of the session that ran it. Culprit converts it by the server's `time_zone`, so a run of a session that chose another zone is off by the difference.
