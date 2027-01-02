@@ -38,4 +38,17 @@ fn what_was_read_after_all_is_no_longer_missing() {
         let left: Vec<_> = server.missing.iter().map(|missing| missing.capability).collect();
         assert_eq!(left, [Capability::PlanCache], "nothing was read for the other one");
     }
+    // It was there, and a later read shows that it's missing after all. The newest reason is the one that counts.
+    server.capabilities.push(Capability::TableStats);
+    for reason in ["switched off", "not granted any more"] {
+        server.lose(MissingCapability::new(Capability::StatementStats, reason.into()));
+        assert_eq!(server.capabilities, [Capability::TableStats]);
+        let left: Vec<_> = server.missing.iter().map(|one| (one.capability, one.reason.text())).collect();
+        assert_eq!(left, [(Capability::PlanCache, "not granted"), (Capability::StatementStats, reason)]);
+    }
+    // A start after the read is a clock that is wrong, and then nobody knows how long the totals have run.
+    server.started_at = Some("2030-05-06T04:00:00Z".into());
+    let up = |at: &str| server.hours_up(at);
+    assert_eq!((up("2030-05-06T05:30:00Z"), up("2030-05-06T04:00:00Z")), (Some(1.5), Some(0.0)));
+    assert_eq!(up("2030-05-06T03:59:00Z"), None);
 }
