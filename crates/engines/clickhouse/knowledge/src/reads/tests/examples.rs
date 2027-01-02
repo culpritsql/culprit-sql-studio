@@ -12,7 +12,7 @@ use crate::reads::{
     query_metrics::QueryMetrics,
     validation::Description,
 };
-use culprit_model::redact::HiddenValues;
+use culprit_model::{ids::valid_evidence_key as valid_key, redact::HiddenValues};
 use culprit_protocol::{
     DefinitionFields,
     declared_reads::test_support::{Decisions, PlayedRow, Promises},
@@ -345,6 +345,65 @@ pub(super) fn columns(sql: &str) -> (BTreeSet<String>, bool) {
         name.rsplit('.').next().unwrap().to_owned()
     };
     (found.into_iter().map(named).collect(), has_pattern)
+}
+
+/// The ID of each request in it. An example begins with its ID.
+fn request_ids<'a>(value: &'a Value, found: &mut BTreeSet<&'a str>) {
+    match value {
+        Value::Object(fields) => {
+            found.extend(fields.iter().filter_map(|(name, value)| match value {
+                Value::Array(example) if name.ends_with("example") => example[0].as_str(),
+                value => name.ends_with("query_id").then(|| value.as_str())?,
+            }));
+            fields.values().for_each(|field| request_ids(field, found));
+        }
+        Value::Array(items) => items.iter().for_each(|item| request_ids(item, found)),
+        _ => {}
+    }
+}
+
+/// Clients choose the IDs of their requests. One that no report can show costs neither the other rows nor its own.
+#[test]
+fn a_request_whose_id_no_report_can_show_keeps_its_row() {
+    let (owner, mut with_ids) = (fixture(), 0);
+    let window = Window::ending(owner.clock().unwrap(), HISTORY_MINUTES).unwrap();
+    let focus =
+        ClickHouseInvestigation { earlier_request: Some(request_at(1_767_322_800_000_000)), ..recorded_insert() };
+    for Example { saved, rows, .. } in examples() {
+        let text = serde_json::json!({ "data": rows }).to_string();
+        let found = captures().into_iter().flat_map(|(_, capture)| capture.records).collect::<Vec<_>>();
+        let asked = Asked {
+            records: &found,
+            recorded: Some(Recorded { focus: &focus, execution: None }),
+            ..Asked::about(&owner, &window, "")
+        };
+        // A read that asks for a request by its ID gets the same ID back. Without the run that it compares, one of them can't
+        // even say what it asks.
+        let Ok(bound) = saved.parameters(&asked, &window, 1) else { continue };
+        if bound.iter().any(|(_, value)| *value == focus.request.query_id) {
+            continue;
+        }
+        let play = |text: &str| {
+            let played = saved.rows(text.as_bytes(), &asked, &window, saved.read.row_limit);
+            let rows = played.unwrap_or_else(|error| panic!("{}: {error:?}: {text}", saved.read.source.name)).rows;
+            serde_json::to_value(rows).unwrap()
+        };
+        let rows = play(&text);
+        let mut ids = BTreeSet::new();
+        request_ids(&rows, &mut ids);
+        with_ids += usize::from(!ids.is_empty());
+        for odd in ["x".repeat(513), "two\\nlines".to_owned()] {
+            let sent =
+                ids.iter().fold(text.clone(), |text, id| text.replace(&format!("\"{id}\""), &format!("\"{id}{odd}\"")));
+            let played = play(&sent);
+            assert_eq!(played.as_array().unwrap().len(), rows.as_array().unwrap().len(), "{}", saved.read.source.name);
+            let mut shown = BTreeSet::new();
+            request_ids(&played, &mut shown);
+            assert_eq!(shown.len(), ids.len(), "{}: each has its own", saved.read.source.name);
+            assert!(shown.iter().all(|id| valid_key(id)), "{}: {shown:?}", saved.read.source.name);
+        }
+    }
+    assert!(with_ids >= 8, "{with_ids} reads were played with other IDs");
 }
 
 /// A misspelled name of a column would only be a value that is always missing.

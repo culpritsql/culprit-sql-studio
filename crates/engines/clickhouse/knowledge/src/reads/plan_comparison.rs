@@ -118,6 +118,7 @@ impl SystemRow for ClickHousePlanComparison {
         focus.request == row.recent && focus.earlier_request.as_ref() == Some(&row.earlier)
     });
     const SHOWN: &'static [&'static str] = &[];
+    const REQUEST_IDS: fn(&mut Self) -> Vec<&mut String> = |_| vec![];
 
     fn identity(&self) -> NativeIdentity {
         NativeIdentity::new("clickhouse-recorded-plan-comparison-v1")

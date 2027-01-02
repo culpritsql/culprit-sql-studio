@@ -9,8 +9,4 @@ export type ClickHouseSendingStop = { node: string,
 /**
  * The one of the table.
  */
-database: string, table: string, 
-/**
- * The client chooses it. Absent if it's nothing that a report can show.
- */
-query_id?: string, started_us: bigint, ended_us: bigint, family: string, client: ActivityClient, sample: DefinitionPayload, };
+database: string, table: string, query_id: string, started_us: bigint, ended_us: bigint, family: string, client: ActivityClient, sample: DefinitionPayload, };

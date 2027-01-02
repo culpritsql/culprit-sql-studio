@@ -18,7 +18,9 @@ use culprit_model::{
     workload::Workload,
 };
 
-use crate::evidence::{ClickHouseIncident, ClickHouseObservation, ClickHousePartsMinute, ClickHouseReplicationTask};
+use crate::evidence::{
+    ClickHouseIncident, ClickHouseObservation, ClickHousePartsMinute, ClickHouseReplicationTask, plain_name,
+};
 
 static OWNERS: &[EngineId] = &[culprit_clickhouse_portable::ID];
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
@@ -122,7 +124,7 @@ fn select_context<P, C, V, W>(
     let label = |key: &str| identity.qualifiers.get(key).map(String::as_str).unwrap_or_default();
     let (kind, subject_name) = match (point.query(), point) {
         (Some(query), _) => (SubjectKind::Query, query.query_id),
-        (None, ClickHouseObservation::ViewEvent(row)) => (SubjectKind::Table, row.view_name.clone()),
+        (None, ClickHouseObservation::ViewEvent(row)) => (SubjectKind::Table, plain_name(&row.view_name)),
         _ => (SubjectKind::Table, format!("{}.{}", label("database"), label("table"))),
     };
     let query = if kind == SubjectKind::Query {
@@ -166,11 +168,11 @@ impl Case {
     /// The tables this case is about, so a copy without the scan can still name them.
     fn relations(&self) -> Vec<CatalogObjectRef> {
         let written = match &self.point {
-            ClickHouseObservation::ViewEvent(row) => Some(row.view_target.as_str()),
+            ClickHouseObservation::ViewEvent(row) => Some(plain_name(&row.view_target)),
             _ => None,
         };
         let subject = (self.subject.kind == SubjectKind::Table).then_some(self.subject.name.as_str());
-        let named = subject.into_iter().chain(written).filter_map(|name| name.split_once('.'));
+        let named = subject.into_iter().chain(written.as_deref()).filter_map(|name| name.split_once('.'));
         named.map(|(schema, table)| CatalogObjectRef::Table { schema: schema.into(), table: table.into() }).collect()
     }
 }

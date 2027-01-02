@@ -111,11 +111,6 @@ fn incidents_are_looked_for_in_every_poll_that_shows_them_first() {
     assert!(turned_away.is_empty(), "nobody looks for incidents in {turned_away:#?}");
 }
 
-/// The reads whose cut lists can still lose the rows in trouble, and what repairs them. The other reads of the same engine
-/// have no excuse.
-const LOSES_TROUBLE: &[(&str, &str, &str)] =
-    &[("clickhouse", "clickhouse.operational", "ClickHouse's cut lists have a pull request of their own.")];
-
 /// Whichever rows a list has to leave out when it is cut, they aren't those that would open a case.
 #[test]
 fn a_cut_list_still_has_the_rows_that_open_a_case() {
@@ -125,15 +120,6 @@ fn a_cut_list_still_has_the_rows_that_open_a_case() {
         let found = registration.questions().lists_that_lose_trouble().unwrap();
         if !found.is_empty() {
             mistakes.insert(owner.id().to_string(), found);
-        }
-    }
-    for (engine, read, reason) in LOSES_TROUBLE {
-        let of_the_engine = mistakes.remove(*engine).unwrap_or_default();
-        let (excused, others): (Vec<_>, Vec<_>) =
-            of_the_engine.into_iter().partition(|mistake| mistake.starts_with(&format!("{read}: ")));
-        assert!(!excused.is_empty(), "{read} is repaired. Take it off the list: {reason}");
-        if !others.is_empty() {
-            mistakes.insert((*engine).to_owned(), others);
         }
     }
     assert!(

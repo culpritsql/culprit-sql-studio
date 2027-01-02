@@ -5,7 +5,7 @@ use super::{
         HEALTH, MEASURED, ReadBy, Recipe, RowTime, Servers, Statement, SystemRead, SystemRow, Turn, whole_time,
     },
 };
-use crate::evidence::{CLICKHOUSE_SLOW_VIEW_MS, project_relation};
+use crate::evidence::{CLICKHOUSE_SLOW_VIEW_MS, plain_name, project_relation};
 use culprit_model::{
     NativeIdentity, catalog_key, hide_secrets, ids::valid_evidence_key as valid_key, redact::HiddenValues,
 };
@@ -80,6 +80,7 @@ impl SystemRow for ClickHouseViewEvent {
     const TEXTS: Texts<Self> = Texts::None;
     const TIME: RowTime<Self> = RowTime::AtTheCapture;
     const SHOWN: &'static [&'static str] = &[];
+    const REQUEST_IDS: fn(&mut Self) -> Vec<&mut String> = |row| vec![&mut row.initial_query_id];
 
     fn identity(&self) -> NativeIdentity {
         NativeIdentity::new("clickhouse-view-event-v1")
@@ -94,7 +95,7 @@ impl SystemRow for ClickHouseViewEvent {
         self.ended_us > 0
             && valid_key(&self.view_name)
             && valid_key(&self.initial_query_id)
-            && self.view_name.starts_with(&format!("{}.", self.database))
+            && plain_name(&self.view_name).starts_with(&format!("{}.", self.database))
             && match self.outcome.as_str() {
                 "QueryFinish" => self.exception_code == 0 && self.view_duration_ms >= CLICKHOUSE_SLOW_VIEW_MS,
                 "ExceptionBeforeStart" | "ExceptionWhileProcessing" => self.exception_code > 0,
@@ -105,7 +106,6 @@ impl SystemRow for ClickHouseViewEvent {
     fn hide(&mut self, _: &mut HiddenValues) {
         project_relation(&mut self.view_name, &self.database);
         project_relation(&mut self.view_target, &self.database);
-        hide_secrets([&mut self.initial_query_id]);
         hide_secrets([&mut self.node, &mut self.database]);
     }
 }

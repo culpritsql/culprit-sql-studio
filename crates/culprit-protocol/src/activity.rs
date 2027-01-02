@@ -302,19 +302,6 @@ impl ActivityPopulation {
     ) -> impl Serialize + 'a {
         (epoch, self, scope, identity)
     }
-
-    /// Whether a session ID means one session at a time, so that two generations of it in one poll are a mistake. In a list of
-    /// queries each query counts as a session of its own, and all those of one user have the name of that user as their ID.
-    pub(crate) fn names_each_session(self) -> bool {
-        match self {
-            Self::InitialQueriesInCurrentDatabase => false,
-            Self::ClientBackends
-            | Self::ActiveRequestsOpenTransactionsAndBlockers
-            | Self::UserSessionsCurrentRequestsAndBlockers
-            | Self::DefaultDatabaseConnections
-            | Self::NodeClientBackendsAndConnectionWorkers => true,
-        }
-    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

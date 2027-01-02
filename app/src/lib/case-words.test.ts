@@ -258,6 +258,15 @@ function expectResolvedWords(text: string, label: string): void {
   expect(text, label).not.toMatch(/^(?:view\.case|collection|core|check|model)\.[a-z0-9_.]+$/);
 }
 
+test("a server that lists queries and no sessions has its queries named", () => {
+  const entry = structuredClone(warehouseIncidentCase().report.incidents[0]!.case.participants.entries[0]!);
+  const identity = { id: "3f1d2a7e", generation: "75000000" };
+  const named = (request: typeof identity | null) => participantName({ ...entry, actor: { kind: "activity", data: { session: identity, request, transaction: null } } });
+  expect(named(identity)).toBe("Query 3f1d2a7e");
+  expect(named({ id: "1", generation: "75000000" })).toBe("Session 3f1d2a7e");
+  expect(named(null)).toBe("Session 3f1d2a7e");
+});
+
 test("caseInShort, claimWords and confidenceWords cover every claim kind, confidence level and part combination", () => {
   const incidentCase = structuredClone(warehouseIncidentCase().report.incidents[0]!.case);
   const localized = (text: string) => ({ text, source: { kind: "text" as const, text } });

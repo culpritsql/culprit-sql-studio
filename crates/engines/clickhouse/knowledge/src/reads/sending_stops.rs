@@ -10,7 +10,7 @@ use super::{
     invalid_response,
     logged::{logged_client, text_without_values},
 };
-use crate::evidence::{ClickHouseIncident, ClickHouseObservation};
+use crate::evidence::{ClickHouseIncident, ClickHouseObservation, readable_id};
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_model::{
     NativeIdentity, Result, catalog_key,
@@ -80,10 +80,7 @@ pub struct ClickHouseSendingStop {
     /// The one of the table.
     pub database: String,
     pub table: String,
-    /// The client chooses it. Absent if it's nothing that a report can show.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub query_id: Option<String>,
+    pub query_id: String,
     pub started_us: i64,
     pub ended_us: i64,
     pub family: String,
@@ -124,6 +121,7 @@ impl SystemRow for ClickHouseSendingStop {
         culprit_model::parse_utc_instant(from).is_ok_and(|clock| row.ended_us < clock.timestamp_micros())
     });
     const SHOWN: &'static [&'static str] = &["table"];
+    const REQUEST_IDS: fn(&mut Self) -> Vec<&mut String> = |row| vec![&mut row.query_id];
 
     fn identity(&self) -> NativeIdentity {
         NativeIdentity::new("clickhouse-sending-stop-v1")
@@ -136,7 +134,7 @@ impl SystemRow for ClickHouseSendingStop {
 
     fn is_valid(&self) -> bool {
         valid_key(&self.table)
-            && self.query_id.as_deref().is_none_or(valid_key)
+            && valid_key(&self.query_id)
             && self.started_us > 0
             && self.ended_us >= self.started_us
             && DateTime::<Utc>::from_timestamp_micros(self.ended_us).is_some()
@@ -148,7 +146,6 @@ impl SystemRow for ClickHouseSendingStop {
     fn hide(&mut self, _: &mut HiddenValues) {
         self.sample.redact_for_grammar(culprit_clickhouse_portable::PROFILE.grammar);
         self.client.hide_secrets();
-        hide_secrets(self.query_id.as_mut());
         hide_secrets([&mut self.node, &mut self.database]);
     }
 }
@@ -186,8 +183,7 @@ impl SendingStopRow {
             node: self.node.clone(),
             database: database.into(),
             table: table.into(),
-            // The client chooses it, so it can be anything.
-            query_id: Some(self.query_id.clone()).filter(|id| valid_key(id)),
+            query_id: readable_id(&self.query_id),
             started_us: self.started_us,
             ended_us: self.ended_us,
             family: self.family.clone(),
@@ -236,9 +232,8 @@ mod tests {
     fn a_stop_with_one_wrong_part_is_refused_whichever_it_is() {
         let ClickHouseObservation::SendingStop(row) = sending_stop("events", "ops") else { unreachable!() };
         assert!(is_valid(&row));
-        assert!(is_valid(&ClickHouseSendingStop { query_id: None, ..row.clone() }), "it still says who it was");
         let wrong: [fn(&mut ClickHouseSendingStop); 8] = [
-            |row| row.query_id = Some(String::new()),
+            |row| row.query_id.clear(),
             |row| row.node.clear(),
             |row| row.started_us = 0,
             |row| row.ended_us = row.started_us - 1,

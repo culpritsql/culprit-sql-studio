@@ -74,6 +74,7 @@ impl SystemRow for ClickHouseRunningStatement {
     }]);
     const TIME: RowTime<Self> = RowTime::OfTheNode(|row, from, until| row.0.fits_capture(from, until));
     const SHOWN: &'static [&'static str] = <ClickHouseNodeStatement as SystemRow>::SHOWN;
+    const REQUEST_IDS: fn(&mut Self) -> Vec<&mut String> = |_| vec![];
 
     fn identity(&self) -> NativeIdentity {
         self.0.identity_as("clickhouse-running-statement-v1")

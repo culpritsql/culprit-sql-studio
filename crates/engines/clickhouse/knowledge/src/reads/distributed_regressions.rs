@@ -91,6 +91,10 @@ impl SystemRow for ClickHouseDistributedRegression {
         culprit_model::parse_utc_instant(from).is_ok_and(|clock| clock.timestamp_micros() == row.until_us)
     });
     const SHOWN: &'static [&'static str] = &[];
+    const REQUEST_IDS: fn(&mut Self) -> Vec<&mut String> = |row| {
+        let earlier = row.earlier_example.as_mut().map(|(id, ..)| id);
+        std::iter::once(&mut row.example.0).chain(earlier).collect()
+    };
 
     fn identity(&self) -> NativeIdentity {
         NativeIdentity::new("clickhouse-distributed-regression-v1")
@@ -121,10 +125,6 @@ impl SystemRow for ClickHouseDistributedRegression {
     }
 
     fn hide(&mut self, _: &mut HiddenValues) {
-        hide_secrets([&mut self.example.0]);
-        if let Some((id, ..)) = &mut self.earlier_example {
-            hide_secrets([id]);
-        }
         hide_secrets([&mut self.node, &mut self.database]);
     }
 }

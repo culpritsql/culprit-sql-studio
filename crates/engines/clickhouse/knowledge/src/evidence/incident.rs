@@ -4,9 +4,11 @@ use super::{async_failures::AsyncInsertStatus, execution_pressure, pressure, wor
 use culprit_check_kit::{declared_incident::DeclaredIncident, incident_limit::Extent};
 use culprit_model::{
     NativeQueryIdentity, Severity,
+    dialect::is_valid_quoted_identifier_content,
     finding::QueryPart,
     i18n::{Message, MessageValue},
     message,
+    sql::redact_identifier_chain_for_grammar,
     workload::family::FamilyBasis,
 };
 use culprit_protocol::{
@@ -163,20 +165,19 @@ impl ClickHouseFailure {
 /// The system table already supplies one decoded name. Quote it as one component
 /// when embedding it into prose, including names with literal dots or spaces.
 pub(crate) fn table_argument(name: &str) -> MessageValue {
-    if culprit_model::dialect::is_valid_quoted_identifier_content(name)
-        && let Ok(label) = culprit_clickhouse_portable::PROFILE.grammar.render_identifier(name)
-    {
-        MessageValue::Text(label)
-    } else {
-        MessageValue::private_engine_text(name)
-    }
+    written_name(name).map_or_else(|| MessageValue::private_engine_text(name), MessageValue::Text)
+}
+
+fn written_name(name: &str) -> Option<String> {
+    let grammar = culprit_clickhouse_portable::PROFILE.grammar;
+    is_valid_quoted_identifier_content(name).then(|| grammar.render_identifier(name).ok()).flatten()
 }
 
 impl ClickHouseReplica {
     /// What it reported. `source` is the replica that its oldest task comes from, if the capture has that task.
     pub(crate) fn summary_message(&self, source: Option<&str>) -> Message {
         let node = self.node.as_str();
-        let table = relation_label(&format!("{}.{}", self.database, self.table));
+        let table = relation_label(&self.database, &self.table);
         let (replica, tasks) = (self.replica_name.as_str(), self.queue_size);
         let lag = MessageValue::Duration(self.absolute_delay as f64 * 1000.);
         match source {
@@ -219,7 +220,7 @@ impl ClickHouseReplicationTask {
         message!(
             "provider.clickhouse.task_summary",
             node = self.node.as_str(),
-            table = relation_label(&format!("{}.{}", self.database, self.table)),
+            table = relation_label(&self.database, &self.table),
             replica = self.replica_name.as_str(),
             task = self.node_name.as_str(),
             tries = self.num_tries,
@@ -228,15 +229,19 @@ impl ClickHouseReplicationTask {
     }
 }
 
-fn relation_label(name: &str) -> MessageValue {
-    let grammar = culprit_clickhouse_portable::PROFILE.grammar;
-    if name
-        .split_once('.')
-        .is_some_and(|(schema, table)| grammar.is_regular_identifier(schema) && grammar.is_regular_identifier(table))
-    {
-        MessageValue::Text(name.to_owned())
-    } else {
-        MessageValue::private_engine_text(name)
+/// Both names as a statement has to write them.
+fn relation_label(database: &str, table: &str) -> MessageValue {
+    match (written_name(database), written_name(table)) {
+        (Some(database), Some(table)) => MessageValue::Text(format!("{database}.{table}")),
+        _ => MessageValue::private_engine_text(format!("{database}.{table}")),
+    }
+}
+
+/// A log has them in this form already.
+fn logged_label(name: &str) -> MessageValue {
+    match redact_identifier_chain_for_grammar(name, culprit_clickhouse_portable::PROFILE.grammar) {
+        Some(written) if written == name => MessageValue::Text(written),
+        _ => MessageValue::private_engine_text(name),
     }
 }
 
@@ -244,8 +249,8 @@ impl ClickHouseViewEvent {
     fn summary_message(&self) -> Message {
         let request = self.initial_query_id.as_str();
         let duration = MessageValue::Duration(self.view_duration_ms as f64);
-        let view = relation_label(&self.view_name);
-        let destination = relation_label(&self.view_target);
+        let view = logged_label(&self.view_name);
+        let destination = logged_label(&self.view_target);
         if self.exception_code == 0 {
             culprit_model::message!(
                 "provider.clickhouse.view_duration",
@@ -316,7 +321,7 @@ impl ClickHouseObservation {
             Self::Failure(failure) => {
                 let table = match failure.tables.as_slice() {
                     [table] if failure.total_tables == 1 => {
-                        table.strip_prefix(&format!("{}.", target.database)).map(str::to_owned)
+                        plain_name(table).strip_prefix(&format!("{}.", target.database)).map(str::to_owned)
                     }
                     _ => None,
                 };
@@ -332,7 +337,9 @@ impl ClickHouseObservation {
         };
         let mentioned = self.says_about_its_run();
         let lookup = ClickHouseInvestigation { target: target.clone(), request, mentioned, table, earlier_request };
-        lookup.is_valid().then_some(lookup)
+        let asked = [Some(&lookup.request), lookup.earlier_request.as_ref()];
+        let can_be_asked = asked.into_iter().flatten().all(ClickHouseRequestIdentity::has_its_own_id);
+        (lookup.is_valid() && can_be_asked).then_some(lookup)
     }
 
     /// Recurring faults share a subject while the original execution or queue entry keeps its own identity.
@@ -375,7 +382,7 @@ impl ClickHouseObservation {
         let end = failure.ended_us / 1_000_000;
         failure.node == minute.node
             && failure.database == minute.database
-            && failure.tables.contains(&format!("{}.{}", minute.database, minute.table))
+            && names_table(&failure.tables, &minute.database, &minute.table)
             && (end - CLICKHOUSE_PART_CONTEXT_US / 1_000_000..=end - 60).contains(&minute.minute)
     }
     /// Compare only the last complete shared node minute with the time of this specific memory error.

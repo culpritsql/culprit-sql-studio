@@ -352,9 +352,7 @@ pub fn troubles() -> Vec<Trouble> {
 fn long_requests(queries: &'static [LongQuery]) -> Trouble {
     Trouble {
         title: "Long-running request observation",
-        who: &["Session shop"],
-        // The process list has its text, and no read asks for it yet.
-        left_out: Some(node::SQL),
+        who: &["Query 3f1d2a7e-52c4-4b1e-9f0a-51e0c7a9d204", QUERY, BY],
         asks: &["clickhouse.current-request-work"],
         // It can come back within an hour.
         stages: [6 * MINUTE, 6 * MINUTE, 66 * MINUTE],

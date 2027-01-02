@@ -222,6 +222,7 @@ where
         scope: row.scope,
         idle: point.idle,
         title: match &point.key.request {
+            Some(query) if point.key.is_a_query() => t!("view.case.who.query", id = &query.id),
             Some(request) => {
                 t!("view.session_census.entry.request", session = &point.key.session.id, request = &request.id)
             }

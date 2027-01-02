@@ -402,6 +402,16 @@ pub struct ActivityKey {
     pub transaction: Option<String>,
 }
 impl ActivityKey {
+    /// A query on a server that lists its queries and no sessions. It stands for its session too.
+    pub fn of_a_query(query: NativeActivityIdentity) -> Self {
+        Self { session: query.clone(), request: Some(query), transaction: None }
+    }
+
+    /// Whether the server lists queries and no sessions, so that the ID is the one of the query.
+    pub fn is_a_query(&self) -> bool {
+        self.request.as_ref() == Some(&self.session)
+    }
+
     pub fn is_valid(&self) -> bool {
         self.session.is_valid()
             && self.request.as_ref().is_none_or(NativeActivityIdentity::is_valid)
@@ -565,6 +575,16 @@ impl BaselineReference {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_query_that_stands_for_its_session_is_a_query() {
+        let named = |id: &str| NativeActivityIdentity { id: id.into(), generation: "1".into() };
+        let query = ActivityKey::of_a_query(named("query"));
+        assert!(query.is_valid() && query.is_a_query());
+        for request in [None, Some(named("another"))] {
+            assert!(!ActivityKey { request, ..query.clone() }.is_a_query());
+        }
+    }
 
     #[test]
     fn capture_identity_requires_positive_canonical_epoch_and_sequence() {

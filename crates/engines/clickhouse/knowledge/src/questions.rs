@@ -9,12 +9,22 @@ use culprit_protocol::recipes::{Asks, CaseReads, First, Opener, Questions, SentB
 pub(crate) const RECORDED_EXECUTION: Asks = Asks::Reads(&["clickhouse.recorded-execution"]);
 
 pub(crate) const NODE_HEALTH: &[Opener] = &[Opener::Read("clickhouse.node-health", First::Sorted("minute DESC"))];
-pub(crate) const OPERATIONAL: &[Opener] = &[Opener::Read(
-    "clickhouse.operational",
-    First::Anywhere(
-        "The oldest mutations and the oldest entries of the replication queue come first, so a newer one that fails can be missing.",
-    ),
-)];
+
+/// The read of a database's system tables has a list for each of these, and each list begins with what is in trouble.
+const fn operational(order: &'static str) -> Opener {
+    Opener::Read("clickhouse.operational", First::Sorted(order))
+}
+pub(crate) const MUTATIONS: &[Opener] = &[operational("notEmpty(latest_failed_part) DESC")];
+pub(crate) const REPLICAS: &[Opener] = &[operational("is_readonly DESC, absolute_delay DESC")];
+pub(crate) const REPLICATION_TASKS: &[Opener] = &[operational("has_exception DESC")];
+pub(crate) const DISTRIBUTED_QUEUES: &[Opener] = &[operational("is_blocked DESC")];
+pub(crate) const ASYNC_INSERTS: &[Opener] = &[operational("status != 'Ok' DESC")];
+pub(crate) const VIEWS: &[Opener] = &[operational("exception_code != 0 DESC, view_duration_ms DESC")];
+pub(crate) const SLOWER_QUERIES: &[Opener] =
+    &[operational("(recent_ms / recent_runs - earlier_ms / earlier_runs) * recent_runs DESC")];
+pub(crate) const FAILED_QUERIES: &[Opener] = &[operational("place, enough DESC, failures DESC")];
+pub(crate) const WAITING_QUERIES: &[Opener] = &[operational("query_duration_ms DESC")];
+const HEAVY_STATEMENTS: &[Opener] = &[operational("least( row_number() OVER (ORDER BY elapsed_ms DESC, hash)")];
 const IN_THE_QUERY_LOG: &[Opener] =
     &[Opener::Nothing { reason: "ClickHouse's query log says for each kind of failure which runs had it." }];
 
@@ -39,7 +49,7 @@ pub const QUESTIONS: Questions = Questions {
                 reason: "ClickHouse says in its query log which query failed, and Culprit reads no other log.",
             },
         },
-        SharedTrigger::HeavyStatement => CaseReads { opened_by: OPERATIONAL, asks: Asks::OwnReport },
+        SharedTrigger::HeavyStatement => CaseReads { opened_by: HEAVY_STATEMENTS, asks: Asks::OwnReport },
         SharedTrigger::FailingStatement => CaseReads {
             opened_by: IN_THE_QUERY_LOG,
             asks: Asks::Nothing {

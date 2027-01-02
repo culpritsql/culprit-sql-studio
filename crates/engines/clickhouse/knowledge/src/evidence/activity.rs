@@ -1,10 +1,14 @@
 //! Lifetime proofs and exact request counters for ClickHouse process-list reads.
 use super::*;
-use crate::reads::{Activity, DeclaredRead, Identity, current_work::ProcessRow};
+use crate::reads::{
+    Activity, DeclaredRead, Identity,
+    current_work::ProcessRow,
+    logged::{logged_client, saved_text},
+};
 use culprit_check_kit::request_work::{OwnRequestWork, RequestWorkGuidance};
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, Counter, MaintenanceKind, NativeActivityIdentity, UtcInstant,
-    identity::FocusedRequestBinding, plan::PayloadUnavailable,
+    identity::FocusedRequestBinding, plan::ActivityClient,
 };
 use culprit_protocol::{
     activity::{ActivityWait, ActivityWaitClass},
@@ -48,30 +52,24 @@ impl OwnRequestWork for ClickhouseFact {
     }
 }
 
-pub fn clickhouse_running_actor(user: &str, query_id: &str, witness: &str) -> Result<ActivityKey> {
-    let generation = identity_key(&NativeIdentity::new(query_id).qualified("witness_us", witness))?;
-    Ok(ActivityKey {
-        session: NativeActivityIdentity { id: user.into(), generation },
-        request: Some(NativeActivityIdentity { id: query_id.into(), generation: witness.into() }),
-        transaction: None,
-    })
+/// ClickHouse lists queries and no sessions. It runs no two with the same ID at a time, not even for two users.
+pub fn clickhouse_running_actor(query_id: &str, witness: &str) -> ActivityKey {
+    ActivityKey::of_a_query(NativeActivityIdentity { id: query_id.into(), generation: witness.into() })
 }
 
 pub fn clickhouse_running_statement(actor: &ActivityKey) -> Option<NativeIdentity> {
-    let request = actor.request.as_ref()?;
-    if !actor.is_valid()
-        || actor.transaction.is_some()
-        || !request.generation.parse::<u64>().is_ok_and(|at| at > 0 && at.to_string() == request.generation)
-        || clickhouse_running_actor(&actor.session.id, &request.id, &request.generation).ok().as_ref() != Some(actor)
-    {
-        return None;
-    }
-    Some(
+    let (session, request) = (&actor.session, actor.request.as_ref()?);
+    let is_known = culprit_clickhouse_portable::PROFILE.has_established_session_generation(
+        &session.id,
+        &session.generation,
+        Some((&request.id, &request.generation)),
+        actor.transaction.as_deref(),
+    );
+    is_known.then(|| {
         NativeIdentity::new("clickhouse-running-query")
-            .qualified("user", &actor.session.id)
             .qualified("query_id", &request.id)
-            .qualified("witness_us", &request.generation),
-    )
+            .qualified("witness_us", &request.generation)
+    })
 }
 
 const SECOND: i64 = 1_000_000;
@@ -240,8 +238,7 @@ impl From<RequestWorkScope> for ActivityScopeBasis {
     }
 }
 
-/// A typed native projection for both activity and current request work. The native process-list
-/// statement projection is intentionally unavailable.
+/// A typed native projection for both activity and current request work.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
 #[serde(deny_unknown_fields)]
@@ -254,6 +251,7 @@ pub struct CurrentRequestWork {
     pub scope: RequestWorkScope,
     pub statement_identity: NativeIdentity,
     pub statement: DefinitionPayload,
+    pub client: ActivityClient,
     #[ts(inline)]
     pub work: RequestCounters,
     /// When it began, by the clock of its server.
@@ -279,6 +277,7 @@ impl CurrentRequestWork {
     pub fn is_valid(&self) -> bool {
         valid_request_work_fields(&self.observed_at, &self.actor, &self.database, self.scope.into(), &self.statement)
             && CURRENT_REQUEST_WORK.matches_identity(&self.actor, self.scope.into(), &self.statement_identity)
+            && self.client.is_valid()
             && self.actor.request.as_ref().is_some_and(|request| {
                 let ran = i64::try_from(self.work.elapsed_us.get()).ok();
                 let ran = ran.and_then(|elapsed_us| Lifetime::new(self.started_us, elapsed_us));
@@ -323,7 +322,7 @@ impl CurrentRequestWork {
             }),
             wait: pause,
             query_hash: None,
-            client: None,
+            client: Some(self.client),
             statement: self.statement,
             previous: None,
             statement_maintenance: None,
@@ -335,21 +334,28 @@ impl CurrentRequestWork {
     }
 
     pub(super) fn redact_statement(&mut self) {
-        let Self { observed_at, actor, database, scope, statement_identity, statement, work, started_us } = self;
-        culprit_model::redact::public((observed_at, actor, database, scope, statement_identity, work, started_us));
+        let Self { observed_at, actor, database, scope, statement_identity, statement, client, work, started_us } =
+            self;
+        culprit_model::redact::public((
+            observed_at,
+            actor,
+            database,
+            scope,
+            statement_identity,
+            client,
+            work,
+            started_us,
+        ));
         statement.redact_for_grammar(culprit_clickhouse_portable::PROFILE.grammar);
     }
 
     pub fn redact_for_sharing(&mut self) -> Result<()> {
         let request = self.actor.request.as_ref().ok_or_else(|| CollectionStop::InvalidPage.error())?;
-        let actor = clickhouse_running_actor(
-            &culprit_model::without_secrets(&self.actor.session.id),
-            &culprit_model::without_secrets(&request.id),
-            &request.generation,
-        )?;
+        let actor = clickhouse_running_actor(&culprit_model::without_secrets(&request.id), &request.generation);
         let statement_identity =
             clickhouse_running_statement(&actor).ok_or_else(|| CollectionStop::InvalidPage.error())?;
         culprit_model::hide_secrets([&mut self.database]);
+        self.client.hide_secrets();
         self.actor = actor;
         self.statement_identity = statement_identity;
         self.redact_statement();
@@ -378,7 +384,8 @@ impl ProcessRow {
             actor,
             database: self.database.clone(),
             scope: RequestWorkScope::SessionDatabase,
-            statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+            statement: saved_text(&self.statement, self.statement_complete, 1),
+            client: logged_client(&self.user, &self.application, &self.host),
             work: RequestCounters {
                 elapsed_us: Counter::new(u64::try_from(self.elapsed_us).ok()?),
                 read_rows: Counter::new(self.read_rows),
@@ -410,8 +417,8 @@ impl ProcessRow {
     ) -> std::result::Result<CurrentRequestWork, Unnamed> {
         let ran = Lifetime::new(self.started_us, self.elapsed_us).filter(|ran| clocks.boot.earliest <= ran.from);
         let mark = ran.ok_or(Unnamed::Unusable)?.mark().ok_or(Unnamed::JustBegun)?;
-        let actor = clickhouse_running_actor(&self.user, &self.query_id, &mark.to_string()).ok();
-        actor.and_then(|actor| self.work(actor, observed_at)).ok_or(Unnamed::Unusable)
+        let actor = clickhouse_running_actor(&self.query_id, &mark.to_string());
+        self.work(actor, observed_at).ok_or(Unnamed::Unusable)
     }
 
     pub fn focused(
@@ -421,7 +428,7 @@ impl ProcessRow {
     ) -> Result<(FocusedRequestBinding, Option<CurrentRequestWork>)> {
         let invalid = || CollectionStop::InvalidPage.error();
         let request = original.request.as_ref().ok_or_else(invalid)?;
-        if self.user != original.session.id || self.query_id != request.id {
+        if self.query_id != request.id {
             return Err(CollectionStop::SourceChanged.error());
         }
         let mark = request.generation.parse().ok().filter(|mark| *mark > 0).ok_or_else(invalid)?;

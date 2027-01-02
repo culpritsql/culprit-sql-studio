@@ -1,3 +1,4 @@
+import type { ActivityKey } from "../gen/ActivityKey";
 import type { AnsweredStatementKind } from "../gen/AnsweredStatementKind";
 import type { DerivedCase } from "../gen/DerivedCase";
 import type { DerivedClaim } from "../gen/DerivedClaim";
@@ -289,12 +290,16 @@ function shareWords({
 export const participantName = ({ actor, client }: DerivedParticipant): string =>
   actor == null && client != null ? t("view.case.who.recorded_run") : actorName(actor);
 
+/** A server that lists queries and no sessions: the query stands for its session too. */
+const isAQuery = ({ session, request }: ActivityKey): boolean =>
+  request != null && request.id === session.id && request.generation === session.generation;
+
 function actorName(actor: DerivedParticipant["actor"]): string {
   switch (actor?.kind) {
     case undefined:
       return t("view.case.who.measured");
     case "activity":
-      return t("view.case.who.session", { id: name(actor.data.session.id) });
+      return t(isAQuery(actor.data) ? "view.case.who.query" : "view.case.who.session", { id: name(actor.data.session.id) });
     case "shared":
       return t("view.case.who.shared", { id: name(actor.data.key.session.id) });
     case "wait-owner":

@@ -70,6 +70,7 @@ impl SystemRow for ClickHouseDetachedParts {
     const TEXTS: Texts<Self> = Texts::None;
     const TIME: RowTime<Self> = RowTime::AtTheCapture;
     const SHOWN: &'static [&'static str] = &["table", "reason"];
+    const REQUEST_IDS: fn(&mut Self) -> Vec<&mut String> = |_| vec![];
 
     fn identity(&self) -> NativeIdentity {
         let table = NativeIdentity::new("clickhouse-detached-parts-v1")

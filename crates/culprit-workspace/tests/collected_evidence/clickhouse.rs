@@ -131,7 +131,12 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
         })
         .unwrap();
     let explanation = original_observation_in(&original, position, &roster).unwrap();
-    let [(DerivedClaimKind::Observed, message)] = &explanation.claims[..] else { panic!("{:?}", explanation.claims) };
+    let [(DerivedClaimKind::Observed, message), (DerivedClaimKind::Observed, writer)] = &explanation.claims[..] else {
+        panic!("{:?}", explanation.claims)
+    };
+    let made = "Runs of statement 941122 that wrote to this table: 2. Each one made at least one part, \
+                unless the server collected small inserts first.";
+    assert_eq!(writer.render(), made, "the table has too many parts");
     let mechanism = message.render();
     assert!(mechanism.contains("TOO_MANY_PARTS"));
     assert!(message.is_translatable());

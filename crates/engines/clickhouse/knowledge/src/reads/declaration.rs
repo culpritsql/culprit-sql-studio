@@ -5,13 +5,14 @@
 //! while it takes no writes.
 use crate::{
     ClickhouseCheck,
-    evidence::{CapturedFact, ClickHouseInvestigation, ClickHouseObservation, SCAN_OBSERVATION_SOURCE},
+    evidence::{CapturedFact, ClickHouseInvestigation, ClickHouseObservation, SCAN_OBSERVATION_SOURCE, readable_id},
 };
 use culprit_model::{
     Capability, Error, MeasurementScope, NativeIdentity, Result, Source,
     coverage::{SourcePart, WhyPartial},
     derived_diagnosis::EvidenceUse,
     error::{DatabaseCode, DeclaredRight, ErrorDiagnostic},
+    hide_secrets,
     i18n::CatalogKey,
     message,
     redact::HiddenValues,
@@ -251,6 +252,9 @@ pub trait SystemRow: Sized + 'static {
     /// Its names, IDs and states that a shared report shows letter by letter, even with a password in one. The report shows
     /// every other text without it, or a label instead.
     const SHOWN: &'static [&'static str];
+    /// The IDs that clients chose for their requests. The server can send one that no report can show, and then something
+    /// stands for it.
+    const REQUEST_IDS: fn(&mut Self) -> Vec<&mut String>;
     /// With the node, and with the database if the row is about one. A report finds the same thing by it in another capture.
     fn identity(&self) -> NativeIdentity;
     /// Its identity is already checked.
@@ -317,6 +321,7 @@ pub fn share<Row: SystemRow>(row: &mut dyn Any, hidden: &mut HiddenValues) -> Fa
         // A placeholder cannot turn a malformed original into admissible evidence.
         is_valid(row).then_some(()).ok_or(())?;
         hidden.try_share(|hidden| {
+            hide_secrets((Row::REQUEST_IDS)(row));
             row.hide(hidden);
             is_valid(row).then_some(()).ok_or(())
         })
@@ -494,7 +499,10 @@ where
     <R::Sent as SentRow>::Row: Into<ClickHouseObservation>,
 {
     let of_a_node = matches!(<R::Sent as SentRow>::Row::TIME, RowTime::OfTheNode(_));
-    let Answer { rows, part, kinds } = R::Sent::rows(decode_response(answer)?, asked, time)?;
+    let Answer { mut rows, part, kinds } = R::Sent::rows(decode_response(answer)?, asked, time)?;
+    for id in rows.iter_mut().flat_map(<R::Sent as SentRow>::Row::REQUEST_IDS) {
+        *id = readable_id(id);
+    }
     let is_own = |row: &<R::Sent as SentRow>::Row| {
         let identity = row.identity();
         is_valid(row)

@@ -96,12 +96,12 @@ Schema inspection reads `system.databases`, `system.tables` and `system.columns`
 
 | Source | What an investigator can establish |
 |---|---|
-| `system.query_log` | Recorded execution failures on the observed node—distinguishing memory limits, concurrency caps, timeouts, disk-space errors, Keeper errors and `TOO_MANY_PARTS` from benign cancellations |
+| `system.query_log` | Recorded execution failures on the observed node—distinguishing memory limits, concurrency caps, timeouts, disk-space errors, Keeper errors and `TOO_MANY_PARTS` from benign cancellations. An incident about too many parts also names the statements that wrote to the table most often, with their user and client |
 | `system.parts` & `system.merges` | Active part counts per partition and in-flight background merges to contextualize insert/merge write pressure |
 | `system.parts`, `system.tables`, `system.merge_tree_settings` & `system.replicated_merge_tree_settings` | Tables with so many active parts in one partition that ClickHouse makes inserts wait (`parts_to_delay_insert`) or soon refuses them (`parts_to_throw_insert`), with the limits of the table itself. With saved days before it, also a table that gets there within a week. The statements that write to the table most often are named |
 | `system.mutations` | Unfinished `ALTER TABLE ... UPDATE / DELETE` mutations with a recorded failed part and failure timestamp |
 | `system.replicas` & `system.replication_queue` | Read-only replicas and replicas whose Keeper/ZooKeeper session expired, queues delayed `>= 5` minutes, and tasks failing with retry exceptions. A late replica names the replica that its oldest task comes from. If that is the replica itself, the incident also names the statements that wrote the most to the table, with their user and client and how much they wrote |
-| `system.distribution_queue` | Blocked `Distributed` table send queues with pending on-disk batch files (exported with an opaque queue identity). While such a queue is stopped, the background read also looks through `system.query_log` for the newest `SYSTEM STOP DISTRIBUTED SENDS` of the last seven days that is about the table or about all tables, and the incident names who ran it. If a newer statement about such sends can't be read, it names nobody and says so. ClickHouse forgets a stop when it restarts, so the read goes no further back than that |
+| `system.distribution_queue` | Blocked `Distributed` table send queues with pending on-disk batch files (exported with an opaque queue identity). While such a queue is stopped, the background read also looks through `system.query_log` for the newest `SYSTEM STOP DISTRIBUTED SENDS` of the last seven days that is about the table or about all tables, and the incident names who ran it. With `ON CLUSTER`, only the server where somebody ran it has logged who that was. The incident of any other server shows the statement without a user. If a newer statement about such sends can't be read, it names nobody and says so. ClickHouse forgets a stop when it restarts, so the read goes no further back than that |
 | `system.disks` | Local disks that are 80% full. From 95% on somebody has to act. With saved days before it, also a disk that will be full within a month at the speed of these days. Inserts fail on a full disk, and large merges stop earlier. The report names the statements that wrote the most in this database. Other databases can use the disk too |
 | `system.metric_log` | What the node did in each closed minute of the last hour, and how long its local disks took to answer the reads that the operating system's cache couldn't. From 1,000 such reads and 20 ms each on, `slow-storage` says that the storage is slow. A server that is short of CPU can make these reads look longer. Reads from object storage aren't in it |
 | `system.asynchronous_insert_log` | Parsing and flush errors (`FlushError`) for asynchronous inserts |
@@ -124,15 +124,15 @@ Schema inspection reads `system.databases`, `system.tables` and `system.columns`
 
 | Read | How often | Small server | Medium server | Large server |
 |---|---|---|---|---|
-| `clickhouse.activity` | every minute | 28 ms, slowest 26 | 34 ms, slowest 36 | 36 ms, slowest 65 |
-| `clickhouse.node-health` | every 5 minutes | 134 ms, slowest 97 | 200 ms, slowest 165 | 303 ms, slowest 191 |
-| `clickhouse.operational` | every 5 minutes | 672 ms, slowest 215 | 1,153 ms, slowest 1,039 | 2,536 ms, slowest 1,513 |
-| `clickhouse.recorded-execution` | once for an incident | 69 ms, slowest 32 | – | – |
-| `clickhouse.current-request-work` | once for an incident | 31 ms, slowest 22 | – | – |
+| `clickhouse.activity` | every minute | 26 ms, slowest 26 | 28 ms, slowest 19 | 47 ms, slowest 82 |
+| `clickhouse.node-health` | every 5 minutes | 119 ms, slowest 129 | 145 ms, slowest 121 | 375 ms, slowest 432 |
+| `clickhouse.operational` | every 5 minutes | 635 ms, slowest 208 | 838 ms, slowest 476 | 2,511 ms, slowest 1,327 |
+| `clickhouse.recorded-execution` | once for an incident | 53 ms, slowest 18 | – | – |
+| `clickhouse.current-request-work` | once for an incident | 31 ms, slowest 20 | – | – |
 
 The small server has 100 tables and logs 10 statements a second, the medium one 1,000 and 100, and the large one 5,000 and 500. The last two reads ask about one run, so only the small server was measured.
 
-No statement should take longer than 500 ms, and `clickhouse.operational` doesn't keep to that on the medium and the large server. Its list of statements took up to 1 second beside load on the medium one. On the large one it took 0.5 to 0.7 seconds alone and 0.7 to 1.5 beside load. Beside load, the read of distributed families that got slower took up to 0.6 seconds too. The collector stops a statement after 1.5 seconds and asks again for a shorter time, which happened in 1 of 26 polls. A poll that needs 2.5 seconds of processor time every 5 minutes takes 0.8% of one core. With 29 million rows in the log, the search for who stopped a distributed table took 0.5 to 0.7 seconds.
+No statement should take longer than 500 ms, and `clickhouse.operational` doesn't keep to that on the large server. Its list of statements took 0.4 to 0.6 seconds alone and 0.8 to 1.3 beside load. Beside load, the read of distributed families that got slower took up to 1.3 seconds too, and the failures 0.7. The same measurement on other machines had slower runs: the list took up to 1 second on the medium server as well, and on the large one it reached 1.5. The collector stops a statement after 1.5 seconds and asks again for a shorter time. A poll that needs 2.5 seconds of processor time every 5 minutes takes 0.8% of one core. With 29 million rows in the log, the search for who stopped a distributed table took up to 1.1 seconds.
 
 26.8 doesn't record the plans of its queries, so these numbers don't include reading two plans of a query that got slower.
 

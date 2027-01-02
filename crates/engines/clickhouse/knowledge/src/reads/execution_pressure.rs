@@ -81,6 +81,7 @@ impl SystemRow for ClickHouseExecutionPressure {
         })
     });
     const SHOWN: &'static [&'static str] = &[];
+    const REQUEST_IDS: fn(&mut Self) -> Vec<&mut String> = |row| vec![&mut row.request.query_id];
 
     fn identity(&self) -> NativeIdentity {
         self.request.identity().qualified("profile_event", self.event.native_name())

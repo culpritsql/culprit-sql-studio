@@ -1,4 +1,5 @@
-//! Node-local ClickHouse system table records. Source queries omit raw SQL, users and free-form errors.
+//! Node-local ClickHouse system table records. The text of a statement is saved without its values, and no row has the
+//! free text of an error.
 use crate::reads::{self, DeclaredRead, SystemRow, declaration, every_read};
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_model::{
@@ -44,6 +45,7 @@ pub use async_failures::ClickHouseInsertFailures;
 pub use pressure::{ClickHouseNodePressure, ClickHousePressureMetric};
 pub use worker_pool::CLICKHOUSE_WORKER_POOL_MINUTES;
 mod incident;
+mod logged_table;
 mod node_work;
 mod performance;
 mod plan_comparison;
@@ -58,6 +60,7 @@ pub use workload::{CapturedWorkload, ClickHouseLoggedWork, ClickHousePopulation,
 mod sharing;
 pub(crate) use incident::table_argument;
 pub use incident::{CLICKHOUSE_INCIDENT_SOURCES, ClickHouseIncident, ClickHouseKind, InClickHouse, ItsOwnWork};
+pub(crate) use logged_table::{names_table, plain_name};
 pub(crate) use sharing::project_relation;
 
 pub use crate::reads::{
@@ -224,6 +227,21 @@ impl ClickHouseRequestIdentity {
             && DateTime::<Utc>::from_timestamp_micros(self.ended_us).is_some()
     }
 }
+/// A client chooses the ID of its request, so one can be too long for a report, have a line break in it or be empty. This
+/// begins what stands for such an ID. It's the same wherever a log has the ID.
+const STANDS_FOR_AN_ID: &str = "unreadable-id-";
+
+pub(crate) fn readable_id(id: &str) -> String {
+    if valid_key(id) { id.into() } else { format!("{STANDS_FOR_AN_ID}{}", digest(id.as_bytes())) }
+}
+
+impl ClickHouseRequestIdentity {
+    /// Whether the server can be asked for it by this ID.
+    pub(crate) fn has_its_own_id(&self) -> bool {
+        !self.query_id.starts_with(STANDS_FOR_AN_ID)
+    }
+}
+
 /// What the row that leads to a run says about it.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

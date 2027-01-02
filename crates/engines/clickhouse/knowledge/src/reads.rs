@@ -18,7 +18,7 @@ pub mod failures;
 mod health;
 mod identity;
 pub mod live;
-mod logged;
+pub(crate) mod logged;
 pub mod merges;
 pub mod mutations;
 pub mod node_minutes;

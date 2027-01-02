@@ -109,18 +109,22 @@ class Server:
 def server(image, http, *, cpus="2", settings_xml=""):
     ports = [f"-p=127.0.0.1::{port}" for port in [8123, *OTHER_PORTS]]
     network = ports if http else ["--network", "none"]
+    # Newer images let nobody in from outside without a password, unless the users are our own. The port is only open to this machine.
     container = subprocess.check_output(
-        ["docker", "create", "-e", "CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1", *network, "--memory", "2g", "--cpus", cpus, image], text=True,
+        ["docker", "create", "-e", "CLICKHOUSE_SKIP_USER_SETUP=1", *network, "--memory", "2g", "--cpus", cpus, image], text=True,
     ).strip()
     try:
         # Older releases grant implicit system-table access unless this server policy is enabled.
-        with tempfile.NamedTemporaryFile("w", suffix=".xml") as settings:
-            settings.write("<clickhouse><access_control_improvements>"
-                           "<select_from_system_db_requires_grant>true</select_from_system_db_requires_grant>"
-                           f"</access_control_improvements>{settings_xml}</clickhouse>")
-            settings.flush()
-            os.chmod(settings.name, 0o644)
-            subprocess.run(["docker", "cp", settings.name, container + ":/etc/clickhouse-server/config.d/source-access.xml"], check=True)
+        for place, settings in {
+            "config.d/source-access.xml": "<access_control_improvements><select_from_system_db_requires_grant>true</select_from_system_db_requires_grant>"
+                                          f"</access_control_improvements>{settings_xml}",
+            "users.d/default-access.xml": "<users><default><access_management>1</access_management></default></users>",
+        }.items():
+            with tempfile.NamedTemporaryFile("w", suffix=".xml") as file:
+                file.write(f"<clickhouse>{settings}</clickhouse>")
+                file.flush()
+                os.chmod(file.name, 0o644)
+                subprocess.run(["docker", "cp", file.name, f"{container}:/etc/clickhouse-server/{place}"], check=True)
         subprocess.run(["docker", "start", container], check=True, stdout=subprocess.DEVNULL)
         db = Server(container, published_port(container) if http else None)
         for _ in range(60):
@@ -156,12 +160,22 @@ def verify_cli(cli, port, password, db):
         run("collect","outbox","init",str(workspace / "outbox"))
         capture = run("collect","once","source","--collection","operational","--outbox",str(workspace / "outbox"))
         assert "clickhouse-system-tables-v3" in capture or "operational" in capture, capture[:300]
+        # One refused insert can happen to anybody. Five runs of the same statement open an incident.
+        for _ in range(5):
+            assert "TOO_MANY_PARTS" in db.refused("INSERT INTO orders.events VALUES (7)")
+        db.write_logs()
         verify_fleet_pair(run, workspace, {"kind": "snapshot", "dataset": "operational"}, "clickhouse.recorded-execution")
         verify_live_followup(db, password, run, workspace)
         verify_node_capture(run, workspace)
         if db.ask("SELECT count() FROM system.columns WHERE database='system' AND table='query_log' "
                   "AND name='query_plan' AND type='JSON'") == "1":
             verify_archived_plan_pair(db, run, workspace, json.loads(capture)["description"]["target"]["identity"])
+
+
+def captured_facts(capture):
+    """What ClickHouse's rows of a capture say."""
+    rows = [json.loads(line)["record"]["data"] for line in (capture / "operations.ndjson").read_text().splitlines()]
+    return [row["body"]["data"]["fact"]["data"] for row in rows if row["body"]["kind"] == "engine"]
 
 
 def verify_archived_plan_pair(db, run, workspace, target):
@@ -182,10 +196,10 @@ def verify_archived_plan_pair(db, run, workspace, target):
     def followup(recent):
         focus = {"target": target, "table": None, "request": requests[recent], "earlier_request": requests["plan-before"]}
         selection = workspace / "plan-pair.json"
-        selection.write_text(json.dumps({"kind": "click-house-investigation", "focus": focus}))
+        asked = {"engine": "clickhouse", "fact": {"kind": "click-house-investigation-scope", "data": {"focus": focus}}}
+        selection.write_text(json.dumps({"kind": "snapshot", "dataset": "operational", "input": {"kind": "target", "data": asked}}))
         capture = json.loads(run("collect", "once", "source", "--selection", str(selection), "--outbox", str(workspace / "outbox")))
-        original = workspace / "outbox" / "captures" / capture["capture"]["observation_id"] / "operations.ndjson"
-        facts = [json.loads(line)["record"]["data"]["fact"]["data"] for line in original.read_text().splitlines()]
+        facts = captured_facts(workspace / "outbox" / "captures" / capture["capture"]["observation_id"])
         assert any(f["kind"] == "execution" and f["observation"]["focus"] == requests[recent] for f in facts), facts
         return [f["observation"] for f in facts if f["kind"] == "plan-comparison"]
 
@@ -197,27 +211,31 @@ def verify_archived_plan_pair(db, run, workspace, target):
     print("Sealed two native terminal plans with a changed sort and retained the execution with a missing plan.", flush=True)
 
 
-def verify_fleet_pair(run, workspace, collection, expected):
+def verify_fleet_pair(run, workspace, collection, expected, polls=1):
     inventory = workspace / "fleet.json"
-    schedule = {"id": "baseline", "every_seconds": 3600, "jitter_seconds": 0, "collection": collection}
+    schedule = {"id": "baseline", "every_seconds": 3600 if polls == 1 else 60, "jitter_seconds": 0, "collection": collection}
     target = {"id": "orders", "connection": "source", "subject": {"kind": "database"}, "shard": "one",
               "admission_group": "node", "schedules": [schedule]}
     inventory.write_text(json.dumps({"targets": [target]}))
     output = run("collect", "fleet", "--inventory", str(inventory), "--shard", "one",
                  "--state", str(workspace / expected), "--outbox", str(workspace / "outbox"),
-                 "--max-work", "2", timeout=120)
+                 "--max-work", str(polls + 1), timeout=180)
     events = [json.loads(line) for line in output.splitlines()]
-    assert [event["schedule"] for event in events] == ["baseline", expected], events
+    assert [event["schedule"] for event in events] == ["baseline"] * polls + [expected], events
     assert all(event["capture"] and not event["error_code"] for event in events), events
     return workspace / "outbox" / "captures" / events[-1]["capture"]["observation_id"]
 
 
+# Both run for longer than a check looks at them. ClickHouse counts how long a query sleeps, and that is a pause and no work.
+PAUSES = "SELECT sleepEachRow(0.25) FROM numbers(600) SETTINGS max_block_size=1 FORMAT Null"
+WORKS = "SELECT sum(sipHash64(number)) FROM numbers(1000000000000) SETTINGS max_threads=1 FORMAT Null"
+
+
 @contextmanager
-def running_query(db, password, age_seconds, query_id="smoke-running"):
+def running_query(db, password, age_seconds, query_id="smoke-running", statement=PAUSES):
     client = subprocess.Popen(
         ["docker", "exec", db.container, "clickhouse-client", "--user=source_reader", f"--password={password}",
-         "--database=orders", f"--query_id={query_id}", "--query",
-         "SELECT sleepEachRow(0.25) FROM numbers(600) SETTINGS max_block_size=1 FORMAT Null"],
+         "--database=orders", f"--query_id={query_id}", "--query", statement],
         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
     )
     try:
@@ -263,22 +281,21 @@ def verify_poll_of_a_busy_server(db, provider_test, env, password):
 
 def verify_live_followup(db, password, run, workspace):
     selection = workspace / "focus.json"
-    with running_query(db, password, 31) as query_id:
+    with running_query(db, password, 31, statement=WORKS) as query_id:
         activity = {"kind": "activity", "policy": {"running_after_ms": 1000, "blocked_after_ms": 1000}}
-        capture = verify_fleet_pair(run, workspace, activity, "clickhouse.current-request-work")
-        rows = [json.loads(line) for line in (capture / "operations.ndjson").read_text().splitlines()]
-        assert len(rows) == 1
-        point = rows[0]["record"]["data"]["fact"]["data"]
-        assert point["actor"]["request"]["id"] == query_id and int(point["native"]["work"]["read_rows"]) > 0
+        # A request can work in rounds, and one poll can't tell. So only the second one that sees it opens an incident.
+        capture = verify_fleet_pair(run, workspace, activity, "clickhouse.current-request-work", polls=2)
+        point, = captured_facts(capture)
+        assert point["actor"]["request"]["id"] == query_id and int(point["work"]["read_rows"]) > 0
         manifest = json.loads((capture / "manifest.json").read_text())
         selection.write_text(json.dumps(manifest["request"]["selection"]))
 
     def binding():
         result = json.loads(run("collect", "once", "source", "--selection", str(selection), "--outbox", str(workspace / "outbox")))
-        return result["description"]["observation"]["data"]["result"]["binding"]
+        return result["description"]["observation"]["data"]["header"]["data"]["result"]["binding"]
 
     assert binding() == "participant-missing"
-    with running_query(db, password, 0):
+    with running_query(db, password, 0, statement=WORKS):
         assert binding() == "participant-changed"
 
 
@@ -536,7 +553,8 @@ def verify_part_cleanup_observation(db):
         # Removing this fixture-only partition also makes the cleaner inspect the old parts held by the reader.
         db.ask(f"ALTER TABLE {table} DROP PARTITION 1")
         retained = db.observe("part_retention", table="retention_probe", node=node, row_limit=17)
-        held = [part for part in retained if part["removal_state"] == "Part ownership is not unique"]
+        # The dropped part can still have an owner for a moment too. The reader only holds those of the other partition.
+        held = [part for part in retained if part["removal_state"] == "Part ownership is not unique" and part["part_name"].startswith("0_")]
         assert len(held) == 2 and all(part["table"] == "retention_probe" and int(part["bytes_on_disk"]) > 0
                                       and 0 < int(part["attempted_s"]) <= int(part["observed_us"]) // 1000000
                                       for part in held), retained
@@ -740,11 +758,12 @@ def verify_table_functions(db):
         return {"only-here": f"INSERT INTO orders.loaded {rows}", "also-elsewhere": f"INSERT INTO orders.loaded {rows} WHERE number NOT IN (SELECT n FROM elsewhere.copies)",
                 "nowhere": rows}
 
+    # Without the setting, 26.12 hands a small insert over to its queue, and the log then has a second statement that writes it.
     for name, query in loads("throwIf(number = 5)").items():
         for number in range(5):
-            db.refused(query, query_id=f"fails-{name}-{number}")
+            db.refused(query, query_id=f"fails-{name}-{number}", async_insert=0)
     with ThreadPoolExecutor() as workers:
-        for run in [workers.submit(db.ask, query, query_id=f"slow-{name}") for name, query in loads("sleepEachRow(0.13)").items()]:
+        for run in [workers.submit(db.ask, query, query_id=f"slow-{name}", async_insert=0) for name, query in loads("sleepEachRow(0.13)").items()]:
             run.result()
     # The server that answers a part of it knows whose tables these are, and the one that asks doesn't.
     db.ask("SELECT count() FROM cluster('default', orders.events) WHERE n IN (SELECT number FROM numbers(10))", query_id="sent-away", prefer_localhost_replica=0)
@@ -773,16 +792,20 @@ def verify_who_was_at_work(db):
     db.ask("CREATE TABLE orders.slow_rows(n UInt64) ENGINE=Memory")
     db.ask("INSERT INTO orders.slow_rows SELECT number FROM numbers(40) "
            "SETTINGS max_block_size=1,min_insert_block_size_rows=1,min_insert_block_size_bytes=1")
-    jobs = {"night_import": "INSERT ON orders.small_batches", "night_count": "SELECT ON orders.slow_rows"}
+    functions = "CREATE TEMPORARY TABLE ON *.*"
+    jobs = {"night_import": f"INSERT ON orders.small_batches, {functions}", "night_count": "SELECT ON orders.slow_rows", "night_numbers": functions}
     for user, right in jobs.items():
         db.ask(f"CREATE USER {user} IDENTIFIED BY '{password}'")
         db.ask(f"GRANT {right} TO {user}")
     # Each block of one row takes a tenth of a second.
     count = "SELECT sum(sleepEachRow(0.1)) FROM orders.slow_rows WHERE n < 25 SETTINGS max_threads=1"
-    at_work = lambda source, since: {row["by_user"]: row for row in db.observe(source, since=since, until=db.utc_now(), row_limit=8, text_bytes=4096)}
+    # For each user the statement that did the most. 26.12 runs a small INSERT ... SELECT as an asynchronous one: it only hands over
+    # its rows, and a second statement of the same user, the flush, makes the parts.
+    at_work = lambda source, since: {row["by_user"]: row for row in reversed(db.observe(source, since=since, until=db.utc_now(), row_limit=8, text_bytes=4096))}
     since = db.utc_now()
     for value in range(5):
-        db.ask(f"INSERT INTO orders.small_batches VALUES ({value})", user="night_import", password=password, database="orders", async_insert=0)
+        db.ask(f"INSERT INTO orders.small_batches SELECT {value} FROM numbers(1)", user="night_import", password=password, database="default")
+    db.ask("SELECT sum(sleepEachRow(0.1)) FROM numbers(10)", user="night_numbers", password=password, database="orders")
     with ThreadPoolExecutor() as workers:
         counting = workers.submit(db.ask, count, user="night_count", password=password, database="orders")
         await_fixture_state(db, counting, "SELECT count() FROM system.processes WHERE user='night_count' AND elapsed >= 0.5", "the slow count")
@@ -796,6 +819,8 @@ def verify_who_was_at_work(db):
     writer, reader = ended["night_import"], ended["night_count"]
     assert int(writer["runs"]) == int(writer["new_parts"]) == 5 and 5 <= int(writer["all_new_parts"]), ended
     assert int(reader["runs"]) == 1 and 2_500 <= int(reader["threads_ms"]) <= int(reader["all_threads_ms"]), ended
+    # The log counts a table function as a database of its own. Nobody would find a statement there.
+    assert {row["used_database"] for row in (writer, reader, ended["night_numbers"])} == {"orders"}, ended
     assert reader["family"] == row["family"] and reader["host"] and "?" in reader["statement"] and "25" not in reader["statement"], (row, reader)
     assert "night_count" not in at_work("running_statements", since), "it has ended"
     # Of a run that began before, only the part within the time counts.
@@ -861,6 +886,18 @@ def verify_who_stopped_the_sending(db):
         assert row_of_it["query_id"] == f"cluster-{number}", (rest, row_of_it)
         assert (int(row_of_it["is_read"]), row_of_it["of_table"]) == (int(table is not None), table or ""), (rest, row_of_it)
         assert bool(row_of_it["statement"]) == (table is not None), (rest, row_of_it)
+    # With ON CLUSTER each server runs the statement as nobody. The one where somebody sent it has that row too.
+    for number, sender in enumerate(["operator", ""]):
+        for query_id, is_own, user, text in [(f"sent-{number}", 1, sender, f"{start} ON CLUSTER everywhere orders.sent"),
+                                             (f"worker-{number}", 0, "", f"/* ddl_entry=query-0 */ {start} orders.sent")][not sender:]:
+            db.ask("INSERT INTO system.query_log (type, query_kind, event_time_microseconds, event_time, event_date, query_start_time_microseconds, "
+                   "query_start_time, query_id, initial_query_id, is_initial_query, current_database, user, initial_user, client_hostname, query) "
+                   "SELECT 'QueryFinish', 'System', now64(6) AS at, toDateTime(at), toDate(at), at, toDateTime(at), {id:String}, {sent:String}, "
+                   "{own:UInt8}, 'default', {user:String}, {user:String}, if({own:UInt8} = 1, 'desk', ''), {text:String}",
+                   param_id=query_id, param_sent=f"sent-{number}", param_own=is_own, param_user=user, param_text=text)
+        row_of_it = newest()[0][0]
+        found = (row_of_it["query_id"], row_of_it["by_user"], row_of_it["host"])
+        assert found[:2] == (f"worker-{number}", sender) and (found[2] == "desk") == bool(sender), row_of_it
     # Newer releases stop every table at once, from any database. An older one refuses that.
     for text, is_stop in [("SYSTEM STOP DISTRIBUTED SENDS", 1), ("SYSTEM START DISTRIBUTED SENDS -- all", 0)]:
         answered, reply = db.reply(text, user="operator", password=password, database="default")
@@ -975,10 +1012,10 @@ def record_investigation_inputs(db):
     assert failed.returncode
     db.ask("CREATE MATERIALIZED VIEW orders.slow_mv ENGINE=MergeTree ORDER BY tuple() AS SELECT v, sleepEachRow(1.1) AS delay FROM orders.view_input")
     db.run("INSERT INTO orders.view_input VALUES ('42')", "--query_id=view-slow", "--async_insert=0", "--log_query_views=1")
-    # This one has a table of its own, because it computes for as long as it takes. It compares each letter with each other one,
-    # which needs seconds and hardly any memory.
+    # The log has the name of this one in quotes. It has a table of its own, because it computes for as long as it takes. It
+    # compares each letter with each other one, which needs seconds and hardly any memory.
     db.ask("CREATE TABLE orders.busy_input(n UInt64) ENGINE=MergeTree ORDER BY tuple()")
-    db.ask("CREATE MATERIALIZED VIEW orders.busy_mv ENGINE=MergeTree ORDER BY tuple() AS "
+    db.ask("CREATE MATERIALIZED VIEW orders.`busy-mv` ENGINE=MergeTree ORDER BY tuple() AS "
            "SELECT editDistance(repeat('a', n), repeat('b', n)) AS far FROM orders.busy_input")
     db.run("INSERT INTO orders.busy_input VALUES (50000)", "--query_id=view-busy", "--async_insert=0", "--log_query_views=1")
     db.run("SELECT max(n) FROM remote('127.0.0.1', 'orders', 'events')", "--database=orders", "--prefer_localhost_replica=0", "--query_id=distributed-read")
@@ -998,6 +1035,8 @@ def verify(image, provider_test, question_test, cli):
             db.run(f"INSERT INTO orders.events VALUES ({value})", f"--query_id=insert-{value}")
         refused = db.run("INSERT INTO orders.events VALUES (7)", "--query_id=refused", check=False)
         assert "TOO_MANY_PARTS" in refused.stderr, refused.stderr
+        # The server creates the table of a log with its first rows. Until then, every release seems to save no plans.
+        db.write_logs()
         recorded_plans = db.ask("SELECT count() FROM system.columns WHERE database='system' "
                                 "AND table='query_log' AND name='query_plan' AND type='JSON'") == "1"
         record_plan = ["--log_query_plans=1"] if recorded_plans else []
@@ -1023,7 +1062,7 @@ def verify(image, provider_test, question_test, cli):
         assert any(row["view_name"] == "orders.slow_mv" and row["initial_query_id"] == "view-slow" and int(row["view_duration_ms"]) >= 1000 and row["outcome"] == "QueryFinish" for row in views), views
         # Only the one that computed did the work itself. The other one slept.
         computed = {row["view_name"]: int(row["cpu_us"] or 0) / 1000 >= int(row["view_duration_ms"]) / 2 for row in views if row["outcome"] == "QueryFinish"}
-        assert computed == {"orders.slow_mv": False, "orders.busy_mv": True}, views
+        assert computed == {"orders.slow_mv": False, "orders.`busy-mv`": True}, views
         workers = db.observe("worker_executions")
         initial = db.ask("SELECT toUnixTimestamp64Micro(query_start_time_microseconds) FROM system.query_log WHERE is_initial_query AND type='QueryFinish' AND query_id='distributed-read'")
         assert any(row["initial_query_id"] == "distributed-read" and int(row["initial_started_us"]) == int(initial) for row in workers), workers

@@ -643,31 +643,34 @@ fn statistics_advice(_: culprit_model::StatisticsAdviceInput<'_>) -> (Message, O
     (message!("core.engines.clickhouse.sort_key"), None)
 }
 
-/// ClickHouse `system.processes` has no persistent server session incarnation; its running-query
-/// capture derives `session.generation` as the SHA-256 digest of `NativeIdentity(query_id).qualified("witness_us", witness)`.
+/// ClickHouse lists queries and no sessions, so the key of a running query stands for its session too.
 fn has_established_session_generation(
     session_id: &str,
     session_generation: &str,
     request: Option<(&str, &str)>,
     has_transaction: bool,
 ) -> bool {
-    let Some((request_id, request_generation)) = request else {
-        return false;
-    };
-    if session_id.is_empty()
-        || request_id.is_empty()
-        || has_transaction
-        || !request_generation.parse::<u64>().is_ok_and(|at| at > 0 && at.to_string() == request_generation)
-    {
-        return false;
-    }
-    let identity = culprit_model::NativeIdentity::new(request_id).qualified("witness_us", request_generation);
-    serde_json::to_vec(&identity).is_ok_and(|bytes| culprit_model::plan::digest(&bytes) == session_generation)
+    request == Some((session_id, session_generation))
+        && !has_transaction
+        && session_generation.parse::<u64>().is_ok_and(|at| at > 0 && at.to_string() == session_generation)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_is_a_query_that_runs_since_a_known_moment() {
+        let known = |generation, request| has_established_session_generation("one", generation, request, false);
+        assert!(known("75000000", Some(("one", "75000000"))));
+        assert!(!has_established_session_generation("one", "75000000", Some(("one", "75000000")), true));
+        for request in [None, Some(("two", "75000000")), Some(("one", "75000001"))] {
+            assert!(!known("75000000", request), "{request:?}");
+        }
+        for no_moment in ["0", "075", "soon"] {
+            assert!(!known(no_moment, Some(("one", no_moment))), "{no_moment}");
+        }
+    }
 
     #[cfg(feature = "native-profile")]
     #[test]

@@ -10,12 +10,13 @@ WITH '(?:\\s|/[*](?:[^*/]|[*]+[^*/]|/+[^*/])*[*]+/|--[^\\n]*(?:\\n|$)|#[ !][^\\n
     normalizeQueryKeepNames(concat(query, '\n end_of_text')) AS without_values,
     endsWith(without_values, ' end_of_text') AS is_read_to_its_end,
     substring(without_values, 1, length(without_values) - length(' end_of_text')) AS normalized,
-    length(normalized) <= {text_bytes:UInt32} AND NOT is_cut AS is_whole
+    length(normalized) <= {text_bytes:UInt32} AND NOT is_cut AS is_whole,
+    (if(empty(initial_user), user, initial_user), if(notEmpty(client_name), client_name, http_user_agent),
+        if(notEmpty(client_hostname), client_hostname, toString(initial_address))) AS own,
+    if(notEmpty(own.1), own, argMaxIf(own, event_time_microseconds, is_initial_query = 1) OVER (PARTITION BY initial_query_id)) AS sender
 SELECT hostName() AS node, toUInt8(notEmpty(command)) AS is_read, of_table, toUInt8(upper(command[1]) = 'STOP') AS is_stop, query_id, toString(normalized_query_hash) AS family,
     toUnixTimestamp64Micro(query_start_time_microseconds) AS started_us, toUnixTimestamp64Micro(event_time_microseconds) AS ended_us,
-    if(empty(initial_user), user, initial_user) AS by_user,
-    if(notEmpty(client_name), client_name, http_user_agent) AS application,
-    if(notEmpty(client_hostname), client_hostname, toString(initial_address)) AS host,
+    sender.1 AS by_user, sender.2 AS application, sender.3 AS host,
     if(notEmpty(command) AND is_read_to_its_end AND is_whole, normalized, '') AS statement, toUInt8(is_whole) AS statement_complete,
     toUInt8(is_read_to_its_end) AS statement_closed
 FROM system.query_log

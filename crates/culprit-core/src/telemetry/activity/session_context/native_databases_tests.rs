@@ -185,7 +185,7 @@ fn session_generation_authority_refuses_absent_context_absent_native_unknown_eng
     const MSSQL_GEN: &str = "2020-01-01T07:00:00.1533333";
     const PG_GEN: &str = "2020-01-01T11:50:00.000001Z";
     const MYSQL_GEN: &str = "1001";
-    let clickhouse_key = clickhouse_running_actor("reader", "query-1", "75000000").unwrap();
+    let clickhouse_key = clickhouse_running_actor("query-1", "75000000");
     let clickhouse_gen = clickhouse_key.session.generation.as_str();
 
     let with_context = |mut row: ActivityObservation, lifecycle: SessionLifecycle| {
@@ -282,7 +282,8 @@ fn session_generation_authority_refuses_absent_context_absent_native_unknown_eng
                 request: Some(NativeActivityIdentity { id: "3".into(), generation: "4".into() }),
                 transaction: None,
             },
-            &["not-a-generation", "0", "01", "1900-01-01T00:00:00", MSSQL_GEN, PG_GEN, clickhouse_gen],
+            // ClickHouse's is a number like its own.
+            &["not-a-generation", "0", "01", "1900-01-01T00:00:00", MSSQL_GEN, PG_GEN],
         ),
         (
             culprit_portable_roster::engine_ids::CLICKHOUSE,

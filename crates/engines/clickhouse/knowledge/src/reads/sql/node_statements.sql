@@ -5,9 +5,10 @@ WITH (
         FROM (
             WITH toUnixTimestamp64Micro({since:DateTime64(6, 'UTC')}) AS since_us,
                 toUnixTimestamp64Micro(query_start_time_microseconds) AS started_us, toUnixTimestamp64Micro(event_time_microseconds) AS ended_us,
-                if(started_us >= since_us, 1., (ended_us - since_us) / (ended_us - started_us)) AS share
+                if(started_us >= since_us, 1., (ended_us - since_us) / (ended_us - started_us)) AS share,
+                arrayFilter(name -> name != '_table_function', databases) AS used
             SELECT normalized_query_hash AS hash, if(empty(initial_user), user, initial_user) AS by_user,
-                if(length(databases) = 1, databases[1], current_database) AS used_database, count() AS runs,
+                if(length(used) = 1, used[1], current_database) AS used_database, count() AS runs,
                 toUInt64(round(sum(ProfileEvents['RealTimeMicroseconds'] * share) / 1000)) AS threads_ms,
                 toUInt64(round(sum((ProfileEvents['InsertedWideParts'] + ProfileEvents['InsertedCompactParts']) * share))) AS new_parts,
                 min(started_us) AS from_us, max(ended_us) AS until_us,

@@ -13,7 +13,7 @@ WITH (
         FROM (
             WITH type = 'QueryFinish' AS successful, cityHash64(query_id, event_time_microseconds) AS run,
                 ProfileEvents['UserTimeMicroseconds'] + ProfileEvents['SystemTimeMicroseconds'] AS cpu_us,
-                empty(ProfileEvents) AND type != 'ExceptionBeforeStart' AS is_unmeasured,
+                ProfileEvents.size0 = 0 AND type != 'ExceptionBeforeStart' AS is_unmeasured,
                 intDiv(toUnixTimestamp64Micro(event_time_microseconds), 300000000) - {first_part:Int64} AS part
             SELECT normalized_query_hash AS hash, count() AS executions, countIf(NOT successful) AS failures,
                 sum(query_duration_ms) AS elapsed_ms, max(query_duration_ms) AS max_ms,
@@ -22,7 +22,7 @@ WITH (
                 max(memory_usage) AS max_memory_bytes, countIf(cpu_us > 0) AS cpu_samples, sum(cpu_us) AS total_cpu_us,
                 countIf(successful) AS latency_samples, quantileTDigestIf(0.95)(query_duration_ms, successful) AS p95,
                 stddevPop(query_duration_ms) AS stddev_ms,
-                if(countIf(notEmpty(ProfileEvents)) = count(),
+                if(countIf(ProfileEvents.size0 = 0) = 0,
                     sum(ProfileEvents['NetworkSendElapsedMicroseconds']), NULL) AS network_send_us,
                 argMaxIf(run, query_duration_ms, successful) AS slowest, argMaxIf(run, memory_usage, successful) AS largest,
                 argMax(run, event_time_microseconds) AS newest,

@@ -69,6 +69,7 @@ impl SystemRow for ClickHouseMerge {
     const TEXTS: Texts<Self> = Texts::None;
     const TIME: RowTime<Self> = RowTime::AtTheCapture;
     const SHOWN: &'static [&'static str] = &["table"];
+    const REQUEST_IDS: fn(&mut Self) -> Vec<&mut String> = |_| vec![];
 
     fn identity(&self) -> NativeIdentity {
         NativeIdentity::new("clickhouse-merge-v1")

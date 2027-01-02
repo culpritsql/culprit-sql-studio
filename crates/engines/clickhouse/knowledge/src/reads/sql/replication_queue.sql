@@ -16,5 +16,5 @@ FROM (
     WHERE database = currentDatabase()
 )
 WHERE num_tries > 0 OR num_postponed > 0 OR place = 1
-ORDER BY create_time, table, replica_name, node_name
+ORDER BY has_exception DESC, create_time, table, replica_name, node_name
 LIMIT {row_limit:UInt32}

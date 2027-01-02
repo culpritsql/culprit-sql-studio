@@ -1,7 +1,10 @@
 use super::*;
 use crate::reads::execution::tests::finished_run;
 use culprit_check_kit::incident_limit::Extent;
-use culprit_model::own_facts::ShareOwn;
+use culprit_model::{
+    i18n::{Message, MessageValue},
+    own_facts::ShareOwn,
+};
 
 pub(crate) fn failed_insert() -> ClickHouseFailure {
     serde_json::from_str(
@@ -118,6 +121,26 @@ fn failed_flush_reconciles_client_and_buffer_records_only_with_a_unique_executio
     assert!(!links.is_represented(&foreign));
     let ambiguous = ClickHouseInsertFailures::from_capture([&flush, &flush, &attempt].into_iter());
     assert!(!ambiguous.is_represented(&attempt));
+    let ClickHouseObservation::Failure(flush) = flush else { unreachable!() };
+    let another_table = ClickHouseFailure { tables: vec!["demo.other".into()], ..flush.clone() };
+    let another_time = ClickHouseFailure { started_us: flush.started_us - 9, ended_us: flush.started_us - 1, ..flush };
+    for other in [another_table, another_time].map(ClickHouseObservation::Failure) {
+        let links = ClickHouseInsertFailures::from_capture([&other, &attempt].into_iter());
+        assert!(!links.is_represented(&attempt), "{other:?}");
+    }
+}
+
+/// The server finds no run by what only stands for its ID, and one of another database is no answer about this one.
+#[test]
+fn a_run_is_looked_up_only_by_its_own_id_and_in_its_own_database() {
+    let failure = failed_insert();
+    let target = database(&failure.request());
+    let finds = |failure: &ClickHouseFailure, target: &DatabaseIdentity| {
+        ClickHouseObservation::Failure(failure.clone()).execution_lookup(target).is_some()
+    };
+    assert!(finds(&failure, &target));
+    assert!(!finds(&ClickHouseFailure { query_id: readable_id("two\nlines"), ..failure.clone() }, &target));
+    assert!(!finds(&failure, &DatabaseIdentity { database: "other".into(), ..target }));
 }
 
 pub(crate) fn database(request: &ClickHouseRequestIdentity) -> DatabaseIdentity {
@@ -176,6 +199,55 @@ fn a_run_that_another_log_names_is_the_one_of_its_id_that_was_there_then() {
     assert!(asked.is_about(&source.request()));
     for wrong in [run(at - 1, source.ended_us), run(at, source.ended_us - 1), run(at, source.ended_us + 1)] {
         assert!(!asked.is_about(&wrong), "its own log has both of its times: {wrong:?}");
+    }
+}
+
+/// Only the logs put such a name in quotes, and every sentence has it as a statement needs it.
+#[test]
+fn a_table_whose_name_needs_quotes_is_the_same_one_in_every_row_and_sentence() {
+    let mut failure = failed_insert();
+    failure.tables = vec!["demo.`my-events`".into()];
+    let target = database(&failure.request());
+    let minute = ClickHousePartsMinute {
+        node: failure.node.clone(),
+        database: failure.database.clone(),
+        minute: failure.ended_us / 60_000_000 * 60 - 60,
+        table: "my-events".into(),
+        new_parts: 300,
+        merged_parts: 1,
+        inserted_rows: 300,
+        merge_input_parts: 2,
+    };
+    let view: ClickHouseViewEvent = serde_json::from_value(serde_json::json!({
+        "node": "node", "database": "demo", "view_name": "demo.`my-days`", "view_target": "other.`my totals`",
+        "initial_query_id": "write", "ended_us": failure.ended_us, "view_duration_ms": 1_500, "exception_code": 6,
+        "outcome": "ExceptionWhileProcessing", "read_rows": 1, "written_rows": 0,
+    }))
+    .unwrap();
+    let view = ClickHouseObservation::ViewEvent(view);
+    assert!(view.is_valid());
+    let failure = ClickHouseObservation::Failure(failure);
+    assert_eq!(failure.execution_lookup(&target).unwrap().table.as_deref(), Some("my-events"));
+    assert!(failure.preceding_parts(&minute));
+    assert!(!failure.preceding_parts(&ClickHousePartsMinute { table: "my-event".into(), ..minute }));
+    let replica: ClickHouseReplica = serde_json::from_value(serde_json::json!({
+        "node": "node", "database": "demo", "table": "my-events", "replica_name": "r1", "is_readonly": 0,
+        "is_session_expired": 0, "queue_size": 3, "oldest_seconds": 9, "absolute_delay": 900, "read_seconds": 1_799_880_000,
+    }))
+    .unwrap();
+    let replica = replica.summary_message(None).render();
+    assert!(replica.contains("demo.`my-events`"), "{replica}");
+    for shares in 0..3 {
+        let mut shared = view.clone();
+        (0..shares).for_each(|_| shared.redact_for_sharing(&mut Default::default()).unwrap());
+        let message = shared.summary_message();
+        let said = message.render();
+        assert!(said.contains("demo.`my-days`") && said.contains("other.`my totals`"), "{said}");
+        let Message::Catalog { arguments, .. } = message else { panic!("{message:?}") };
+        assert!(
+            !arguments.values().any(|value| matches!(value, MessageValue::EngineError(_))),
+            "a shared copy hides one"
+        );
     }
 }
 

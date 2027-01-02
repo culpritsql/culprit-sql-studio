@@ -72,8 +72,8 @@
                   "kind": "activity",
                   "data": {
                     "session": {
-                      "id": "reader",
-                      "generation": "773b63d48afa0ee327b1af3de20962e6a00853c5e574f36fcb26d7aa4dd7a433"
+                      "id": "client-query",
+                      "generation": "75000000"
                     },
                     "request": {
                       "id": "client-query",
@@ -83,8 +83,8 @@
                   }
                 },
                 "batch_id": "0ae2fe228cb3da3b8ec7eae0e1b0fd74eba02717ebcee3fbb828a22bb7ce1102",
-                "record_id": "c29fb9895c042c4ca1243ce8c178f2a1fbca100e88d3777af76d62dba6138ca5",
-                "payload_sha256": "15d8bf6eca6178e141459f66ce6848e824763c39b169e933597afef505562299",
+                "record_id": "dbaf546493c116773a1e07c9023bbffbfedf5777afaa4a4387e291ce69a6e390",
+                "payload_sha256": "1f13971a83d591a97fb0bd0c3296845d9f002da1c184f40cecc275553943863d",
                 "representation_version": 8,
                 "row_ordinal": 0
               },
@@ -128,8 +128,8 @@
                 "waiting_on_lock": null,
                 "key": {
                   "session": {
-                    "id": "reader",
-                    "generation": "773b63d48afa0ee327b1af3de20962e6a00853c5e574f36fcb26d7aa4dd7a433"
+                    "id": "client-query",
+                    "generation": "75000000"
                   },
                   "request": {
                     "id": "client-query",
@@ -164,7 +164,6 @@
                   "id": "clickhouse-running-query",
                   "qualifiers": {
                     "query_id": "client-query",
-                    "user": "reader",
                     "witness_us": "75000000"
                   }
                 },
@@ -182,7 +181,6 @@
                 "id": "clickhouse-running-query",
                 "qualifiers": {
                   "query_id": "client-query",
-                  "user": "reader",
                   "witness_us": "75000000"
                 }
               }

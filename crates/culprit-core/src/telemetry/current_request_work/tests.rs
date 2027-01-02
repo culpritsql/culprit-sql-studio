@@ -626,6 +626,7 @@ fn clickhouse_snapshot() -> CurrentRequestWorkSnapshot {
         scope: RequestWorkScope::SessionDatabase,
         statement_identity: focus.statement_identity.clone().unwrap(),
         statement: focus.original.statement.clone(),
+        client: Default::default(),
         work: RequestCounters {
             elapsed_us: Counter::new(30_000_000),
             read_rows: Counter::new(32),

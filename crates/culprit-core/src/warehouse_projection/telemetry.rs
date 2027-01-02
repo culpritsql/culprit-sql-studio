@@ -131,11 +131,10 @@ pub(super) fn project(
             telemetry.resources.push(resources);
         }
 
-        if capture.families().contains(&EvidenceFamily::ActivityObservations)
-            && let Some(poll) = source.observation.activity()
+        if capture.families().contains(&EvidenceFamily::ActivityObservations) && source.observation.activity().is_some()
         {
             let rows = capture.records().iter().filter_map(|record| record.row().record.activity_observation());
-            let frame = ActivityIndex::of_population(rows, poll.population, |row| {
+            let frame = ActivityIndex::with_authority(rows, |row| {
                 row.has_session_generation_authority_for_profile(owner.spec())
             })?;
             telemetry.activity.push(culprit_evidence::original_projection::activity::window(

@@ -11,7 +11,9 @@ use super::{
     parse_utc,
 };
 use crate::{
-    evidence::{ClickHouseLoggedWork, ClickHousePopulation, ClickHouseQueryResources, ClickHouseRequestIdentity},
+    evidence::{
+        ClickHouseLoggedWork, ClickHousePopulation, ClickHouseQueryResources, ClickHouseRequestIdentity, readable_id,
+    },
     logged_hours::{full_parts, population_in_parts, work_in_parts},
 };
 use culprit_model::{
@@ -42,8 +44,8 @@ impl SystemRead for QueryFamilies {
         servers: Servers::Every,
         approval: Approval::WithoutNumbers(
             EveryRelease,
-            "on a large server its list of statements took 0.5 to 0.6 seconds alone and up to 1.5 beside load. A poll every \
-             five minutes needed 1.1 to 2.4 seconds of processor time there",
+            "on a large server its list of statements took 0.4 to 0.6 seconds alone and up to 1.5 beside load. A poll every \
+             five minutes needed 1.1 to 2.5 seconds of processor time there",
         ),
         turn: Turn::Kept,
         asks: whole_time,
@@ -132,7 +134,7 @@ impl ExampleRow {
             focus: ClickHouseRequestIdentity {
                 node: owner.node.clone(),
                 database: owner.database.clone(),
-                query_id: self.query_id.clone(),
+                query_id: readable_id(&self.query_id),
                 started_us: self.started_us,
                 ended_us: self.ended_us,
             },
@@ -207,6 +209,7 @@ impl SystemRow for ClickHouseQueryFamily {
     });
     const TIME: RowTime<Self> = RowTime::Before(|row, from| row.until == from);
     const SHOWN: &'static [&'static str] = &[];
+    const REQUEST_IDS: fn(&mut Self) -> Vec<&mut String> = |_| vec![];
 
     fn identity(&self) -> NativeIdentity {
         NativeIdentity::new("clickhouse-family-window-v1")

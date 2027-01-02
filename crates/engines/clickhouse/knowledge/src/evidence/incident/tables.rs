@@ -1,7 +1,11 @@
 //! What ClickHouse's tables say about a replica, a mutation, a queue, an asynchronous insert or a materialized view, and a
 //! distributed query that got slower.
 use super::*;
-use crate::{evidence::async_failures::AsyncInsertStatus, questions::RECORDED_EXECUTION, who};
+use crate::{
+    evidence::async_failures::AsyncInsertStatus,
+    questions::{self, RECORDED_EXECUTION},
+    who,
+};
 use culprit_check_kit::{incident_limit::IncidentLimit, named_parts::Names};
 use culprit_model::derived_diagnosis::DerivedPartKind;
 use culprit_protocol::{
@@ -19,7 +23,7 @@ fn seconds(from: u64, until: u64) -> Option<Duration> {
 
 pub const MUTATION_FAILURE: ClickHouseKind = ClickHouseKind {
     of: TroubleOf::Database,
-    opened_by: crate::questions::OPERATIONAL,
+    opened_by: questions::MUTATIONS,
     asks: Asks::OwnReport,
     // The server tries it again by itself.
     limit: IncidentLimit::STILL_FAILS,
@@ -48,7 +52,7 @@ pub const MUTATION_FAILURE: ClickHouseKind = ClickHouseKind {
 
 pub const REPLICA_SESSION_EXPIRED: ClickHouseKind = ClickHouseKind {
     of: TroubleOf::Database,
-    opened_by: crate::questions::OPERATIONAL,
+    opened_by: questions::REPLICAS,
     asks: Asks::OwnReport,
     // After a restart of Keeper, a replica needs a moment for its new session.
     limit: IncidentLimit::STILL_FAILS,
@@ -66,7 +70,7 @@ pub const REPLICA_SESSION_EXPIRED: ClickHouseKind = ClickHouseKind {
 
 pub const REPLICA_READ_ONLY: ClickHouseKind = ClickHouseKind {
     of: TroubleOf::Database,
-    opened_by: crate::questions::OPERATIONAL,
+    opened_by: questions::REPLICAS,
     asks: Asks::OwnReport,
     // After a restart of Keeper, a replica needs a moment for its new session.
     limit: IncidentLimit::STILL_FAILS,
@@ -84,7 +88,7 @@ pub const REPLICA_READ_ONLY: ClickHouseKind = ClickHouseKind {
 
 pub const REPLICA_DELAY: ClickHouseKind = ClickHouseKind {
     of: TroubleOf::Database,
-    opened_by: crate::questions::OPERATIONAL,
+    opened_by: questions::REPLICAS,
     asks: Asks::OwnReport,
     limit: IncidentLimit::Decided("the replica is behind by its own limit"),
     responsible: who::LATE_REPLICA,
@@ -112,7 +116,7 @@ fn replica(row: &ClickHouseObservation, is_in_trouble: fn(&ClickHouseReplica) ->
 
 pub const REPLICATION_RETRY: ClickHouseKind = ClickHouseKind {
     of: TroubleOf::Database,
-    opened_by: crate::questions::OPERATIONAL,
+    opened_by: questions::REPLICATION_TASKS,
     asks: Asks::OwnReport,
     // The server tries it again by itself.
     limit: IncidentLimit::STILL_FAILS,
@@ -141,7 +145,7 @@ pub const REPLICATION_RETRY: ClickHouseKind = ClickHouseKind {
 
 pub const DISTRIBUTED_SEND_BLOCKED: ClickHouseKind = ClickHouseKind {
     of: TroubleOf::Database,
-    opened_by: crate::questions::OPERATIONAL,
+    opened_by: questions::DISTRIBUTED_QUEUES,
     asks: Asks::OwnReport,
     limit: IncidentLimit::Once("rows don't reach the other nodes"),
     responsible: who::BLOCKED_SENDS,
@@ -164,7 +168,7 @@ pub const DISTRIBUTED_SEND_BLOCKED: ClickHouseKind = ClickHouseKind {
 
 pub const ASYNC_INSERT_FAILURE: ClickHouseKind = ClickHouseKind {
     of: TroubleOf::Database,
-    opened_by: crate::questions::OPERATIONAL,
+    opened_by: questions::ASYNC_INSERTS,
     asks: RECORDED_EXECUTION,
     limit: IncidentLimit::SAME_EVENT,
     responsible: who::FAILED_QUERY,
@@ -185,7 +189,7 @@ pub const ASYNC_INSERT_FAILURE: ClickHouseKind = ClickHouseKind {
 
 pub const MATERIALIZED_VIEW_FAILURE: ClickHouseKind = ClickHouseKind {
     of: TroubleOf::Database,
-    opened_by: crate::questions::OPERATIONAL,
+    opened_by: questions::VIEWS,
     asks: RECORDED_EXECUTION,
     limit: IncidentLimit::SAME_EVENT,
     responsible: who::FAILED_QUERY,
@@ -205,7 +209,7 @@ pub const MATERIALIZED_VIEW_FAILURE: ClickHouseKind = ClickHouseKind {
 
 pub const SLOW_MATERIALIZED_VIEW: ClickHouseKind = ClickHouseKind {
     of: TroubleOf::Database,
-    opened_by: crate::questions::OPERATIONAL,
+    opened_by: questions::VIEWS,
     asks: RECORDED_EXECUTION,
     limit: IncidentLimit::SAME_EVENT,
     responsible: who::SLOW_VIEW,
@@ -232,7 +236,7 @@ pub const SLOW_MATERIALIZED_VIEW: ClickHouseKind = ClickHouseKind {
 
 pub const DISTRIBUTED_QUERY_REGRESSION: ClickHouseKind = ClickHouseKind {
     of: TroubleOf::Database,
-    opened_by: crate::questions::OPERATIONAL,
+    opened_by: questions::SLOWER_QUERIES,
     asks: RECORDED_EXECUTION,
     limit: IncidentLimit::SLOWER,
     responsible: who::SLOWER_QUERY,

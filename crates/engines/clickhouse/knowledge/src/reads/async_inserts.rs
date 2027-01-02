@@ -67,6 +67,8 @@ impl SystemRow for ClickHouseAsyncInsert {
     const TEXTS: Texts<Self> = Texts::None;
     const TIME: RowTime<Self> = RowTime::AtTheCapture;
     const SHOWN: &'static [&'static str] = &["table"];
+    const REQUEST_IDS: fn(&mut Self) -> Vec<&mut String> =
+        |row| std::iter::once(&mut row.query_id).chain(row.flush_query_id.as_mut()).collect();
 
     fn identity(&self) -> NativeIdentity {
         let queued = NativeIdentity::new("clickhouse-asyncinsert-v1")
@@ -86,8 +88,7 @@ impl SystemRow for ClickHouseAsyncInsert {
     }
 
     fn hide(&mut self, _: &mut HiddenValues) {
-        hide_secrets([&mut self.status, &mut self.query_id]);
-        hide_secrets(&mut self.flush_query_id);
+        hide_secrets([&mut self.status]);
         hide_secrets([&mut self.node, &mut self.database]);
     }
 }

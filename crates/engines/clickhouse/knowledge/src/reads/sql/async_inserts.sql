@@ -7,5 +7,5 @@ PREWHERE event_date >= toDate({since:DateTime64(6, 'UTC')}, timezone()) AND even
     AND event_time >= toDateTime({since:DateTime64(6, 'UTC')}) AND event_time <= toDateTime({until:DateTime64(6, 'UTC')})
 WHERE database = currentDatabase() AND event_time_microseconds >= {since:DateTime64(6, 'UTC')}
     AND event_time_microseconds < {until:DateTime64(6, 'UTC')}
-ORDER BY event_time_microseconds DESC, query_id, flush_query_id
+ORDER BY status != 'Ok' DESC, event_time_microseconds DESC, query_id, flush_query_id
 LIMIT {row_limit:UInt32}

@@ -476,7 +476,7 @@ fn only_a_database_with_a_stopped_queue_is_asked_who_stopped_it() {
         let sent = session.statements.lock().unwrap().contains(SendingStops::READ.statements[0]);
         let coverage = read.sources.iter().find(|source| source.source == SendingStops::READ.source.name);
         let stops = read.records.iter().filter_map(|row| match row.observation()? {
-            ClickHouseObservation::SendingStop(stop) => Some((stop.table.clone(), stop.query_id.clone()?)),
+            ClickHouseObservation::SendingStop(stop) => Some((stop.table.clone(), stop.query_id.clone())),
             _ => None,
         });
         (sent, stops.collect::<Vec<_>>(), coverage.map(|source| source.stopped))
@@ -491,7 +491,7 @@ fn only_a_database_with_a_stopped_queue_is_asked_who_stopped_it() {
 }
 
 /// Which stopped tables name somebody, with the name of the run. The other text says why a table can lack one.
-fn who_stopped(stops: Vec<SendingStopRow>) -> (Vec<(String, Option<String>)>, Option<String>) {
+fn who_stopped(stops: Vec<SendingStopRow>) -> (Vec<(String, String)>, Option<String>) {
     let budget = recipes().find(|recipe| recipe.kind == RecipeKind::Operational).unwrap().budget;
     let session = Sent { stopped: vec!["events", "orders"], stops, ..Sent::on(VERSIONS[1]) };
     let selection = CaptureSelection::Operational(None);
@@ -512,10 +512,13 @@ fn who_stopped(stops: Vec<SendingStopRow>) -> (Vec<(String, Option<String>)>, Op
 #[test]
 fn a_stop_with_a_strange_name_of_its_run_still_says_who_it_was() {
     let good = sending("events", 1, 40);
-    let named = ("events".to_owned(), Some("run-40".to_owned()));
+    let named = ("events".to_owned(), "run-40".to_owned());
     for strange in [String::new(), "x".repeat(513), "a\nb".into()] {
         let row = SendingStopRow { query_id: strange, ..sending("orders", 1, 20) };
-        assert_eq!(who_stopped(vec![good.clone(), row]), (vec![named.clone(), ("orders".into(), None)], None));
+        let (stops, why) = who_stopped(vec![good.clone(), row]);
+        let [first, (table, stands_for_it)] = stops.as_slice() else { panic!("{stops:?}") };
+        assert_eq!((first, table.as_str(), why), (&named, "orders", None));
+        assert!(stands_for_it.starts_with("unreadable-id-"), "{stands_for_it}");
     }
     // A row that names nobody at all is left out alone, and the source says so.
     let unusable = SendingStopRow { family: "no number".into(), ..sending("orders", 1, 20) };
@@ -527,7 +530,7 @@ fn a_stop_with_a_strange_name_of_its_run_still_says_who_it_was() {
 /// The newest one counts, whether it names the table or not.
 #[test]
 fn a_statement_about_every_table_says_who_stopped_each_of_them() {
-    let named = |table: &str, at: i64| (table.to_owned(), Some(format!("run-{at}")));
+    let named = |table: &str, at: i64| (table.to_owned(), format!("run-{at}"));
     let stopped = |rows| {
         let (stops, why) = who_stopped(rows);
         assert_eq!(why, None);
@@ -559,7 +562,7 @@ fn a_stop_that_somebody_sent_to_another_node_names_no_person_and_no_host() {
 fn nobody_is_blamed_for_a_stop_that_a_later_statement_may_have_ended() {
     let unread = |at| SendingStopRow { is_read: 0, ..sending("", 0, at) };
     let rows = |not_understood| vec![sending("events", 1, 40), unread(not_understood), sending("orders", 1, 20)];
-    let named = |table: &str, at: i64| (table.to_owned(), Some(format!("run-{at}")));
+    let named = |table: &str, at: i64| (table.to_owned(), format!("run-{at}"));
     let (stops, why) = who_stopped(rows(30));
     assert_eq!(stops, [named("events", 40)], "that of this table is newer");
     assert!(why.unwrap().starts_with("Culprit couldn't read some entries"));
@@ -1016,7 +1019,8 @@ fn poll_reader(script: Script, most: u32) -> CaptureReader<Script> {
 
 fn processes_reply(running: &[ProcessRow]) -> ExpectedQuery {
     let limit = (running.len().max(1) + 1).to_string();
-    let parameters = vec![("focused", "0".into()), ("owner", "".into()), ("request", "".into()), ("row_limit", limit)];
+    let parameters =
+        vec![("focused", "0".into()), ("request", "".into()), ("text_bytes", "4096".into()), ("row_limit", limit)];
     ExpectedQuery::new(Activity::READ.statements[0], parameters, running.to_vec())
 }
 
@@ -1050,8 +1054,8 @@ fn a_question_about_one_request_counts_it_only_if_it_still_runs() {
         let request = asked.actor.request.as_ref().unwrap();
         let parameters = vec![
             ("focused", "1".into()),
-            ("owner", asked.actor.session.id.clone()),
             ("request", request.id.clone()),
+            ("text_bytes", "4096".into()),
             ("row_limit", "2".into()),
         ];
         let processes = ExpectedQuery::new(Activity::READ.statements[0], parameters, processes);
