@@ -33,6 +33,15 @@ impl WantedText {
 }
 
 pub(crate) fn query() -> String {
+    texts(changing_modules::name_in_this_database!("t.module"))
+}
+
+/// The same for a caller that doesn't show what a module is called. So nobody needs the right to see its name.
+pub(crate) fn query_without_names() -> String {
+    texts("CAST(NULL AS nvarchar(257))")
+}
+
+fn texts(name: &str) -> String {
     let records = (0..MAX_TEXTS).map(|at| format!("({at},@P{})", at + 1)).collect::<Vec<_>>().join(",");
     let number = |(at, name)| format!("CONVERT(int,SUBSTRING(wanted.record,{},{DIGITS})) AS {name}", at * DIGITS + 1);
     let numbers = NUMBERS.into_iter().enumerate().map(number).collect::<Vec<_>>().join(",");
@@ -51,7 +60,6 @@ WHERE wanted.record IS NOT NULL
 {NO_SPOOLS};
 SET LOCK_TIMEOUT {LOCK_WAIT_AFTER_A_GUARD_MS}"#,
         handle_begins = NUMBERS.len() * DIGITS + 1,
-        name = changing_modules::name_in_this_database!("t.module"),
         probe = changing_modules::probe_listed(&format!("@P{MODULES}")),
         readable = changing_modules::readable("t.handle"),
         why_not = changing_modules::why_not("t.handle"),
@@ -63,9 +71,22 @@ pub(crate) async fn texts_by_handle<R: SqlServerSession>(
     reader: &mut R,
     wanted: &[WantedText],
 ) -> Result<StatementTexts> {
+    answers(reader, wanted, &query()).await
+}
+
+/// One text alone. Its answer never names the module.
+pub(crate) async fn text_without_names<R: SqlServerSession>(
+    reader: &mut R,
+    wanted: WantedText,
+) -> Result<std::result::Result<String, PayloadUnavailable>> {
+    let read = answers(reader, &[wanted], &query_without_names()).await?;
+    Ok(read.texts.into_iter().next().ok_or_else(invalid_data)?.text)
+}
+
+async fn answers<R: SqlServerSession>(reader: &mut R, wanted: &[WantedText], sql: &str) -> Result<StatementTexts> {
     let asked = distinct(wanted);
     let mut remaining = MOST_QUERIES;
-    let read = ask(reader, &asked, &query(), one_for_each(&asked), &mut remaining).await?;
+    let read = ask(reader, &asked, sql, one_for_each(&asked), &mut remaining).await?;
     Ok(restore_order(wanted, &asked, read))
 }
 
@@ -120,5 +141,7 @@ mod tests {
                 && sql.contains("SUBSTRING(wanted.record,45,11)) AS module")
         );
         assert!(sql.contains(&format!("({},@P{MAX_TEXTS})", MAX_TEXTS - 1)), "{sql}");
+        let objects = |sql: &str| sql.contains("sys.objects");
+        assert_eq!((objects(&sql), objects(&query_without_names())), (true, false));
     }
 }

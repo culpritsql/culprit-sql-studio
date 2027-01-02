@@ -68,6 +68,20 @@ pub fn is_refusal(rows: &[NativeRow]) -> bool {
     rows.iter().any(|row| row.get(REFUSAL).is_some())
 }
 
+const FAILURE: &str = "the statement ends with this error";
+
+/// The answer to a statement that fails on this server, whoever asks.
+pub fn failing_with(number: u32) -> Vec<NativeRow> {
+    vec![NativeRow::of(&[(FAILURE, Val::Int(number.into()))])]
+}
+
+pub fn failure(rows: &[NativeRow]) -> Option<u32> {
+    rows.iter().find_map(|row| match row.get(FAILURE)? {
+        Val::Int(number) => u32::try_from(*number).ok(),
+        _ => None,
+    })
+}
+
 impl<Session: RequestSession, Lock: ActivityLock, Source, Row> MssqlFact<RequestPoint<Session, Lock>, Source, Row> {
     /// Whether a read of the table alone has such rows, so that they say themselves how they are told apart.
     pub fn is_of_a_read(&self) -> bool {

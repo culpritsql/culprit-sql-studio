@@ -24,7 +24,7 @@ pub use by_handle::BEFORE_THE_HANDLE;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) use by_handle::question as question_by_handle;
 mod participants;
-pub(crate) use by_handle::{query as query_by_handle, texts_by_handle};
+pub(crate) use by_handle::{query as query_by_handle, query_without_names, text_without_names, texts_by_handle};
 pub(crate) use participants::{client_query, client_texts, participant_texts};
 
 /// A scripted server can distinguish the preliminary read from the one that also resolves module names.

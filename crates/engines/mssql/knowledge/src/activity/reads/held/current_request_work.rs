@@ -23,8 +23,9 @@ use crate::request_work::original::{
 };
 use crate::row::NativeRow;
 use crate::row::{boolean, decode_row, integer, invalid_data, optional_code, optional_count, optional_number_id, text};
-use crate::session::{ReadError, SqlServerSession};
+use crate::session::{ReadError, SqlServerSession, is_out_of_tempdb};
 use crate::sql_parameter::SqlParameter;
+use crate::statement_texts::{WantedText, text_without_names};
 use culprit_model::coverage::{SourcePart, WhyPartial};
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
@@ -290,10 +291,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
     ) -> Result<(CacheReading, CacheReading)> {
         let left = self.current_work_cache(origin, plan, role).await?;
         // Failure, cancellation or unconfirmed work returns immediately; it never dispatches the second read.
-        if let CacheReading::Unavailable(reason) = left {
-            return Ok((CacheReading::Unavailable(reason), CacheReading::Unavailable(reason)));
-        }
-        let right = self.current_work_cache(origin, plan, role).await?;
+        let right = match left.reason() {
+            Some(reason) => CacheReading::Unavailable(reason),
+            None => self.current_work_cache(origin, plan, role).await?,
+        };
         Ok((left, right))
     }
     pub async fn current_work_cache(
@@ -302,8 +303,20 @@ impl<R: SqlServerSession> ActivityReader<R> {
         plan: &NativeIdentity,
         role: Option<bool>,
     ) -> Result<CacheReading> {
-        self.selected_cache(origin, plan, role, payloads::Kind::CurrentRequest).await
+        match self.selected_cache(origin, plan, role, payloads::Kind::CurrentRequest).await {
+            Err(error) if is_out_of_tempdb(&error) => self.text_without_tempdb(origin.recorded_statement()?).await,
+            read => read,
+        }
     }
+
+    /// Whoever looks for the request that fills tempdb needs its text most, and that needs no page there.
+    async fn text_without_tempdb(&mut self, statement: &NativeIdentity) -> Result<CacheReading> {
+        let largest = payload_allowance(&self.options.budget)?.0.try_into().unwrap_or(u32::MAX);
+        let wanted = WantedText::statement(statement, largest).ok_or_else(invalid_data)?;
+        let text = text_without_names(&mut self.io, wanted).await?;
+        Ok(CacheReading::TextAlone(text.map_or_else(Payload::Unavailable, Payload::Text)))
+    }
+
     pub async fn current_execution_cache(
         &mut self,
         origin: RequestOrigin<'_>,
@@ -364,7 +377,19 @@ impl<R: SqlServerSession> ActivityReader<R> {
 
 pub enum CacheReading {
     Observed(Box<CachePoint>),
+    /// Tempdb had no page for the question about the plan.
+    TextAlone(Payload),
     Unavailable(MssqlCurrentPlanUnavailable),
+}
+impl CacheReading {
+    /// Why it has no plan. Nobody looks a second time then.
+    fn reason(&self) -> Option<MssqlCurrentPlanUnavailable> {
+        match self {
+            Self::Observed(_) => None,
+            Self::TextAlone(_) => Some(MssqlCurrentPlanUnavailable::TempdbFull),
+            Self::Unavailable(reason) => Some(*reason),
+        }
+    }
 }
 /// The text and the plan of a request, and what the cache knows of its earlier runs.
 pub struct CachedWork {
@@ -412,8 +437,15 @@ impl SeenTwice {
         request_plan: Option<&NativeIdentity>,
         engine: culprit_model::Engine,
     ) -> Result<Self> {
+        let shown = |text| match text {
+            Payload::Text(raw) => DefinitionPayload::sql_with_grammar(&raw, engine.grammar()),
+            Payload::Unavailable(reason) => DefinitionPayload::Unavailable { reason },
+        };
         let (left, right) = match (left, right) {
             (CacheReading::Observed(left), CacheReading::Observed(right)) => (*left, *right),
+            (CacheReading::TextAlone(text), _) | (_, CacheReading::TextAlone(text)) => {
+                return Ok(Self { statement: shown(text), plan: Err(MssqlCurrentPlanUnavailable::TempdbFull) });
+            }
             (CacheReading::Unavailable(reason), _) | (_, CacheReading::Unavailable(reason)) => {
                 let statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
                 return Ok(Self { statement, plan: Err(reason) });
@@ -430,11 +462,7 @@ impl SeenTwice {
             Some(OriginalTexts { module: [first, last], statement, plan: left.bodies.plan.text()?.to_owned() })
         });
         let changed = || DefinitionPayload::Unavailable { reason: PayloadUnavailable::SourceUnavailable };
-        let statement = match left.bodies.statement {
-            _ if !same_text => changed(),
-            Payload::Text(raw) => DefinitionPayload::sql_with_grammar(&raw, engine.grammar()),
-            Payload::Unavailable(reason) => DefinitionPayload::Unavailable { reason },
-        };
+        let statement = if same_text { shown(left.bodies.statement) } else { changed() };
         let text = match (left.selected, right.selected) {
             (Err(reason), _) | (_, Err(reason)) => Err(reason),
             // Only its handle and its text say that it's still the same plan. Its generation comes later.

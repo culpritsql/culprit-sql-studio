@@ -57,7 +57,7 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.focused-shared-tempdb-page-wait", 10),
             ("mssql.focused-compiler-admission", 7),
             ("mssql.focused-shared-compiler-admission", 7),
-            ("mssql.current-request-work", 4),
+            ("mssql.current-request-work", 5),
             ("mssql.current-execution-profile", 6),
             ("mssql.current-request-memory", 10),
             ("mssql.focused-request-memory", 11),

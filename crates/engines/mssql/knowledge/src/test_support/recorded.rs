@@ -22,7 +22,7 @@ use crate::{
         reads::{catalog_sql::EDITION, history::state_fixture::pressure},
     },
     reads::{
-        Answers, Hidden, ONE_ROW_A_PAGE, PartWithRights, RECORDED_DATABASE, Tried, WITHOUT_RIGHT, is_refusal,
+        Answers, Hidden, ONE_ROW_A_PAGE, PartWithRights, RECORDED_DATABASE, Tried, WITHOUT_RIGHT, failure, is_refusal,
         recorded_version,
     },
     resources::reads::history::{
@@ -694,7 +694,8 @@ impl Recorded {
             asked.closed.extend(ends.into_iter().chain(costs));
         }
         let refused = results.iter().any(|rows| is_refusal(rows));
-        let withheld = lacks.filter(|_| !refused).and_then(|lacks| {
+        let failed = results.iter().find_map(|rows| failure(rows));
+        let withheld = lacks.filter(|_| !refused && failed.is_none()).and_then(|lacks| {
             let recorded = self.without_right(&question, lacks.right.name()).filter(|_| !proof);
             // An answer that names the right says itself where the server withholds something.
             if let Some((_, rows)) = recorded.filter(|(parts, _)| parts.contains(&lacks.right.name())) {
@@ -706,6 +707,9 @@ impl Recorded {
         asked.questions.push(question);
         if refused {
             return Err(refusal(ErrorCode::PermissionDenied, 300));
+        }
+        if let Some(number) = failed {
+            return Err(refusal(ErrorCode::QueryFailed, number));
         }
         asked.withheld |= withheld.is_some();
         let mut answer = withheld.unwrap_or(Ok(results));

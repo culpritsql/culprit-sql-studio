@@ -35,7 +35,8 @@ pub use declaration::{
 };
 #[cfg(any(test, feature = "native-test-support"))]
 pub use fixture::{
-    Answers, ONE_ROW_A_PAGE, RECORDED_DATABASE, Tried, WITHOUT_RIGHT, is_refusal, on_version, recorded_version, refused,
+    Answers, ONE_ROW_A_PAGE, RECORDED_DATABASE, Tried, WITHOUT_RIGHT, failing_with, failure, is_refusal, on_version,
+    recorded_version, refused,
 };
 pub use foreign_row::ForeignRow;
 pub use own::{Captures, CapturesOf, FillsDataset, OwnRead};

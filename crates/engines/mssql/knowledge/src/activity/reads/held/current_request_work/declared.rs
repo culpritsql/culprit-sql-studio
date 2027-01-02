@@ -17,6 +17,7 @@ use crate::{
     },
     rights,
     safety::{Admission, DeclaredSql},
+    statement_texts::query_without_names,
 };
 use culprit_model::{MeasurementScope, Result, SharedResourceKind};
 use culprit_protocol::{RecipePurpose, recipes::RecipeSubject};
@@ -35,7 +36,7 @@ pub struct CurrentRequestWork;
 impl DeclaredRecipe for CurrentRequestWork {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.current-request-work"),
-        version: 4,
+        version: 5,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[],
@@ -74,7 +75,12 @@ impl DeclaredRecipe for CurrentRequestWork {
 }
 
 fn statements() -> Vec<String> {
-    vec![point_sql(), payloads::query(payloads::Kind::CurrentRequest), payloads::finished_runs().to_owned()]
+    vec![
+        point_sql(),
+        payloads::query(payloads::Kind::CurrentRequest),
+        query_without_names(),
+        payloads::finished_runs().to_owned(),
+    ]
 }
 
 impl OwnRead for CurrentRequestWork {

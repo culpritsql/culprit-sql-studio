@@ -172,6 +172,12 @@ pub fn is_lock_timeout(error: &Error) -> bool {
     is_refusal(error, LOCK_TIMEOUT)
 }
 
+/// The statement needed a page of tempdb and got none. One that needs no page there still has an answer.
+pub fn is_out_of_tempdb(error: &Error) -> bool {
+    const NO_PAGE: [u32; 2] = [1101, 1105];
+    NO_PAGE.into_iter().any(|number| is_refusal(error, number))
+}
+
 fn is_refusal(error: &Error, number: u32) -> bool {
     let code = error.diagnostic().and_then(|diagnostic| diagnostic.native_code());
     code == Some(culprit_model::error::DatabaseCode::Number(number))

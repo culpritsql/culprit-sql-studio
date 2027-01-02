@@ -1,10 +1,10 @@
 use crate::activity::reads::{
-    held::fixture::{metadata as metadata_of_session, with_session},
+    held::fixture::{details, metadata as metadata_of_session, with_session},
     roster::fixture::poll,
 };
 use crate::instance::fixture::{epoch, metadata};
 use crate::local_source::Context;
-use crate::reads::{Answers, CUSTOMER_VALUE};
+use crate::reads::{Answers, CUSTOMER_VALUE, failing_with};
 use crate::request_work::mssql_request_statement_identity;
 use crate::row::{NativeRow, Val, replace};
 use crate::session::scripted::{FakeRead, refused_only_this_statement};
@@ -163,13 +163,15 @@ pub fn with_texts(cache: &NativeRow, sql: &str, xml: &str) -> NativeRow {
 pub fn recordings() -> Vec<Answers> {
     let ran = |text: &str| text.replace("private-current-request-secret", CUSTOMER_VALUE);
     let plan = with_texts(&text_of("2020-01-01T06:00:00Z"), &ran(SQL), &ran(XML));
-    [vec![], vec![finished_runs(4)]]
-        .map(|finished| {
+    let tempdb_is_full = || failing_with(1105);
+    [(vec![plan.clone()], vec![]), (vec![plan], vec![finished_runs(4)]), (tempdb_is_full(), vec![])]
+        .map(|(plan, finished)| {
             let mut answers = running("READ_WRITE");
             answers.extend([
                 (&["work_elapsed_ms"] as &[_], vec![point("2020-01-01T06:00:00Z")]),
-                (&["sys.dm_exec_text_query_plan"], vec![plan.clone()]),
+                (&["sys.dm_exec_text_query_plan"], plan),
                 (&["sys.dm_exec_query_stats"], finished),
+                (&["SUBSTRING(wanted.record"], vec![details(0, &ran(SQL))]),
             ]);
             answers
         })

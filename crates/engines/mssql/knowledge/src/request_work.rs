@@ -34,6 +34,8 @@ pub enum MssqlCurrentPlanUnavailable {
     PermissionDenied,
     Unsupported,
     NotCollected,
+    /// The question about the plan keeps it in a table, and tempdb had no page for that.
+    TempdbFull,
 }
 
 impl<Request, Source, Row> OwnRequestWork for MssqlFact<Request, Source, Row> {
@@ -131,6 +133,7 @@ impl culprit_check_kit::request_work::ExplainRequestWork for original::MssqlCurr
                     MssqlCurrentPlanUnavailable::PermissionDenied => "denied",
                     MssqlCurrentPlanUnavailable::Unsupported => "unsupported",
                     MssqlCurrentPlanUnavailable::NotCollected => "not-collected",
+                    MssqlCurrentPlanUnavailable::TempdbFull => "tempdb",
                 })
             )),
         }

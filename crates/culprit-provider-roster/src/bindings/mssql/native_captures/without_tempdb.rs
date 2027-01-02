@@ -8,9 +8,10 @@ use super::{
 };
 use crate::mssql::{EngineFact, MssqlFact, MssqlObservationBodyExt as _};
 use culprit_core::ObservationBody;
-use culprit_model::{MeasurementScope, SourceState, StateSourceCoverage};
+use culprit_model::{MeasurementScope, SourceState, StateSourceCoverage, plan::DefinitionPayload};
 use culprit_mssql::{
     activity::reads::sql::{NO_SPOOLS, WITHOUT_TEMPDB},
+    request_work::{MssqlCurrentPlanUnavailable, original::MssqlCurrentRequestPlan},
     test_support::recorded::PolledIn,
 };
 use culprit_mssql_provider::native_test_support::{
@@ -86,6 +87,7 @@ async fn who_has_all_of_tempdb_is_named_although_nobody_gets_a_page_there() {
         }
         answers.push((*id, answer));
     }
+    let runs = what_it_runs(&fixture, &server).await;
     let (still_full, owner) = (full.has_no_page().await, full.session);
     full.end().await;
 
@@ -109,6 +111,35 @@ async fn who_has_all_of_tempdb_is_named_although_nobody_gets_a_page_there() {
     let application = request.client.as_ref().and_then(|client| client.application.as_deref());
     assert_eq!(application, Some(FullTempdb::OWNER));
     assert!(kept.is_empty(), "the plans of these keep rows in tempdb: {kept:#?}");
+    let text = runs.unwrap_or_else(|error| panic!("nobody knows what the request runs: {error:?}"));
+    println!("the request that has all of tempdb runs {text}");
+}
+
+/// The text of the request that has all of tempdb, from the question about the work of one request. The plan has to wait until
+/// tempdb has pages again. The request goes from one statement to the next, so an answer can come after the one that the poll
+/// saw.
+async fn what_it_runs(fixture: &OwnedSourceFixture, server: &ThisServer) -> Result<String> {
+    let recipe = declared("mssql.current-request-work");
+    let mut others = Vec::new();
+    for _ in 0..MOST_ANSWERS {
+        let mut captures = OwnedCaptures::new(fixture.provider())?;
+        let (subject, selection) =
+            Box::pin(question(&mut captures, &recipe, Some(server), PolledIn::Database, &Value::Null)).await?;
+        let request = CollectionRequest { subject, selection, budget: as_a_collector_grants(&recipe) };
+        let answer = Box::pin(captures.capture_request(request, &CancellationToken::new())).await?;
+        let point = facts(&answer).find_map(|body| match body {
+            ObservationBody::Engine(EngineFact::Mssql(fact)) => fact.current_request_work(),
+            _ => None,
+        });
+        let Some(point) = point else { continue };
+        let reason = MssqlCurrentPlanUnavailable::TempdbFull;
+        let without_a_plan = point.work.current_plan == MssqlCurrentRequestPlan::Unavailable { reason };
+        match &point.statement {
+            DefinitionPayload::Available { text, .. } if without_a_plan => return Ok(text.clone()),
+            _ => others.push(format!("{:?}, {:?}", point.statement.is_available(), point.work.current_plan)),
+        }
+    }
+    Err(culprit_model::Error::invalid(format!("the answers were {others:#?}")))
 }
 
 /// What the plans of these statements keep, each as the read sends it. Some have no hint against it, because they read a

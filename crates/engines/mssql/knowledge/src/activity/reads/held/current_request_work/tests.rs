@@ -1,9 +1,10 @@
 use super::super::current_request_work_fixture::{
-    Io, MAX_REQUEST_CAPTURE_FUTURE_BYTES, authority, finished_runs, io, native_origin, origin_on, point, replies,
+    Io, MAX_REQUEST_CAPTURE_FUTURE_BYTES, SQL, authority, finished_runs, io, native_origin, origin_on, point, replies,
     text_of,
 };
 use super::super::*;
 use crate::activity::reads::held::database_context::fixture::epoch_fields;
+use crate::activity::reads::held::fixture::details;
 use crate::activity::reads::held::{IdentityDetail, ReadOptions, telemetry::statements::request_budget};
 use crate::instance::fixture::{azure_metadata, epoch, metadata};
 use crate::local_source::Context;
@@ -231,6 +232,36 @@ async fn a_refused_plan_cache_keeps_the_counters_of_the_request() {
         work(&read).current_plan,
         MssqlCurrentRequestPlan::Unavailable { reason: MssqlCurrentPlanUnavailable::PermissionDenied }
     );
+}
+
+/// The text and the plan are kept in a table on the way, and tempdb can have no page for it. The text has another way.
+#[tokio::test]
+async fn a_full_tempdb_costs_the_plan_but_not_the_text() {
+    let origin = native_origin().await;
+    let full = || Err(refusal(ErrorCode::QueryFailed, 1105));
+    let texts = || Ok(vec![details(0, SQL)]);
+    for (looks, most) in
+        [(vec![full(), texts()], 10), (vec![Ok(vec![text_of("2020-01-01T06:00:00.2Z")]), full(), texts()], 11)]
+    {
+        let mut native = replies();
+        let runs = native.remove(7);
+        assert!(runs.is_ok(), "nobody asks for the runs of a plan that isn't known");
+        native.splice(4..6, looks);
+        let (result, reader) = read_native(native, &origin).await;
+        let read = result.unwrap();
+        assert_eq!(reader.query_count(), most);
+        assert!(work_point(&read).is_valid() && work_point(&read).statement.is_available());
+        assert_eq!(work(&read).reads, Some(Counter::new(9_007_199_254_740_993)));
+        let reason = MssqlCurrentPlanUnavailable::TempdbFull;
+        assert_eq!(work(&read).current_plan, MssqlCurrentRequestPlan::Unavailable { reason });
+        assert!(!serde_json::to_string(work_point(&read)).unwrap().contains("private-current-request-secret"));
+    }
+
+    let mut native = replies();
+    native.splice(4..6, [full(), full()]);
+    assert!(native.remove(7).is_ok());
+    let read = read_native(native, &origin).await.0.unwrap();
+    assert!(!work_point(&read).statement.is_available() && work(&read).reads.is_some(), "the counters stay");
 }
 
 /// What each way to lose the finished runs says about them.
