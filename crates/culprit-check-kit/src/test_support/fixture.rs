@@ -25,7 +25,7 @@ use culprit_model::{
 use super::{counted_for, profile};
 use crate::{
     Contributed, Contributions, Scan, SharedCheck, captured::Captured, engine_policy::AnalysisPolicies,
-    outlook::EarlierLevels, statements_beside::StatementsBeside,
+    evidence::requirements::EvidencePolicy, outlook::EarlierLevels, statements_beside::StatementsBeside,
 };
 
 /// Where every table lives unless a test says otherwise.
@@ -418,7 +418,7 @@ impl FixtureScan {
 
     /// It's what a saved capture of this source brought.
     pub fn saved_from(mut self, source: &'static str) -> Self {
-        self.contributions.captured = Some(Captured::new(&[source], [], None));
+        self.contributions.captured = Some(Captured::new(&[source], [], &EvidencePolicy::default()));
         self
     }
 

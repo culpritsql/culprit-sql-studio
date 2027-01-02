@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use culprit_model::{
     EngineId, Error, ErrorCode, ObservationBounds, OwnerVisitor, OwnerWalkResult, Result, SharedResourceKind,
-    SourceState, StateSourceCoverage, UtcInstant, posture::UpkeepReading,
+    SourceState, StateSourceCoverage, UtcInstant, coverage::ChosenBy, posture::UpkeepReading,
 };
 use culprit_mssql_portable::ID;
 use culprit_protocol::{
@@ -30,7 +30,7 @@ mod render;
 pub use render::BackupHistoryRead;
 
 mod sql;
-pub use sql::{history_sql, metadata_sql};
+pub use sql::{history_sql, metadata_sql, newest_of_each_kind_sql};
 
 pub const SOURCE: &str = crate::read_sources::resources::BACKUP_HISTORY.id;
 pub const MAX_ROWS: u32 = 64;
@@ -396,14 +396,28 @@ pub fn backup_history_roster_is_unique<'a>(records: impl IntoIterator<Item = &'a
     records.into_iter().all(|record| keys.insert(record))
 }
 
+/// The order in which a capture shows the backups.
+pub fn newest_first(a: &MssqlBackupRecord, b: &MssqlBackupRecord) -> std::cmp::Ordering {
+    use MssqlBackupRecord::{AzureSqlDatabase, Msdb};
+    match (a, b) {
+        (Msdb(a), Msdb(b)) => b.backup_set_id.cmp(&a.backup_set_id),
+        (AzureSqlDatabase(a), AzureSqlDatabase(b)) => b
+            .finished_without_offset
+            .cmp(&a.finished_without_offset)
+            .then_with(|| a.backup_file_id.cmp(&b.backup_file_id)),
+        (Msdb(_), AzureSqlDatabase(_)) => std::cmp::Ordering::Less,
+        (AzureSqlDatabase(_), Msdb(_)) => std::cmp::Ordering::Greater,
+    }
+}
+
 #[derive(Default)]
-struct BackupKeys {
+pub(crate) struct BackupKeys {
     ids: BTreeSet<String>,
     msdb_sets: BTreeSet<u32>,
 }
 
 impl BackupKeys {
-    fn insert(&mut self, record: &MssqlBackupRecord) -> bool {
+    pub(crate) fn insert(&mut self, record: &MssqlBackupRecord) -> bool {
         self.ids.insert(record.native_id().to_ascii_lowercase())
             && match record {
                 MssqlBackupRecord::AzureSqlDatabase(_) => true,
@@ -522,6 +536,8 @@ pub fn source_outcome(report: &BackupHistoryReport) -> Result<culprit_model::Sou
     let coverage = &report.source;
     let reason = if report.source_state.has_read_gap(report.read_complete) {
         culprit_model::message!("view.backup_history.limit.partial")
+    } else if let Some(reason) = coverage.first_rows_message() {
+        reason
     } else if let Some(reason) = coverage.failure_message(|code| match code {
         ErrorCode::PermissionDenied => culprit_model::message!("view.backup_history.limit.permission"),
         _ if report.source_state == SourceState::Partial => {
@@ -542,7 +558,7 @@ pub fn source_outcome(report: &BackupHistoryReport) -> Result<culprit_model::Sou
     })
 }
 
-/// What a backup history that was read in full says about full backups.
+/// What a backup history says about full backups, if it has all of those that matter.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FullBackup<'a> {
     Recorded {
@@ -603,7 +619,9 @@ pub fn last_full_backup(report: &BackupHistoryReport) -> Option<FullBackup<'_>> 
         // Nothing says whether Azure lists its backups to a readable copy too.
         let is_azure_copy = report.scope.profile == MssqlBackupHistoryProfile::AzureSqlDatabase
             && report.context.database_writable != Some(true);
-        if report.source.stopped.is_some() || is_azure_copy {
+        // A list that was cut still has the newest usable backup of each kind, if the read looked for it.
+        let has_any = report.source.stopped.is_none() || report.source.chosen_by == Some(ChosenBy::NewestOfEachKind);
+        if !has_any || is_azure_copy {
             return None;
         }
         let created = report.scope.native_database.qualifiers.get("database_created_without_offset")?;

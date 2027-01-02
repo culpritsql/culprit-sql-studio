@@ -3,4 +3,4 @@
 /**
  * Why a list that is cut has these rows and no others.
  */
-export type ChosenBy = "closest-to-end" | "most-used";
+export type ChosenBy = "closest-to-end" | "most-used" | "newest-of-each-kind";

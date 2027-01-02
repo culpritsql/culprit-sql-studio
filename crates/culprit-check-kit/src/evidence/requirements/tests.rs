@@ -8,7 +8,7 @@ use culprit_model::identity::DatabaseIdentity;
 use culprit_model::plan::{
     DeadlockReport, NodeKind, PlanFacts, PlanKind, PlanNode, PlanNodeFacts, PlanNodeNames, PortablePlan,
 };
-use culprit_model::posture::PostureSnapshot;
+use culprit_model::posture::{POSTURE_SOURCE, PostureSnapshot};
 use culprit_model::resources::{FileIo, FileIoContext, Pressure, Signal, SignalStatus, SignalUnit, signal_id};
 use culprit_model::waits::{QueryWaitCoverage, WaitClass, WaitStat};
 use culprit_model::workload::{
@@ -24,9 +24,10 @@ use culprit_model::{
 };
 
 use super::{
-    Beside, EvidencePolicy, NeededBy, Observation, PostureMeasure, QueryMeasure, Requirement, RoomForRequests,
-    ScanEvidenceSource, TableMeasure, assess_in, assess_with, comparable_plans, index_catalog_for_table_with,
-    index_catalog_with, parameter_spread_is_measured, timeline_problem, variance_is_measured,
+    Beside, EvidencePolicy, NeededBy, Observation, OwnAnswer, PostureMeasure, QueryMeasure, Requirement,
+    RoomForRequests, ScanEvidenceSource, TableMeasure, assess_in, assess_with, comparable_plans,
+    index_catalog_for_table_with, index_catalog_with, parameter_spread_is_measured, timeline_problem,
+    variance_is_measured,
 };
 use crate::{
     PlansOfDay,
@@ -1090,8 +1091,8 @@ fn log_volume_needs_its_period_its_share_and_its_rows() {
 /// the statements were judged.
 #[test]
 fn the_plan_cache_is_judged_only_when_its_totals_were_read() {
-    let judged = |plan_cache_source, state: Option<SourceState>| {
-        let engine = EngineEvidence::declared(EvidencePolicy { plan_cache_source, ..Default::default() });
+    let judged = |own_answers, state: Option<SourceState>| {
+        let engine = EngineEvidence::declared(EvidencePolicy { own_answers, ..Default::default() });
         let mut f = fields();
         f.workload = Some(workload(vec![query("q1")]));
         f.sources.push(outcome(sources::QUERY_FAMILIES, SourceState::Empty, None));
@@ -1107,12 +1108,12 @@ fn the_plan_cache_is_judged_only_when_its_totals_were_read() {
             other => panic!("{other:?}"),
         }
     };
-    let cache = Some("cache totals");
+    let cache: &[_] = &[(OwnAnswer::PlanCache, "cache totals")];
     assert!(judged(cache, Some(SourceState::NotApplicable)));
     assert!(!judged(cache, Some(SourceState::Unavailable)));
     assert!(!judged(cache, Some(SourceState::Collected)), "this scan holds no totals");
     assert!(!judged(cache, None));
-    assert!(judged(None, None), "an engine without a plan cache has nothing else to read");
+    assert!(judged(&[], None), "an engine without a plan cache has nothing else to read");
 }
 
 /// A check that never compares these plans must not say that it looked.
@@ -1490,6 +1491,35 @@ fn an_unseen_audit_trail_says_why() {
     assert!(matches!(judged(None), CheckEvidence::Unavailable(reason) if reason.text() == "a right"));
     // The control plane of a cloud knows it without the login.
     assert!(matches!(judged(Some(false)), CheckEvidence::Available));
+}
+
+/// A saved list that was cut is no answer, and nobody may read from it that the question was never asked.
+#[test]
+fn a_list_that_could_not_answer_a_posture_question_says_why() {
+    const BACKUPS: &str = "backups";
+    const CUT: &str = "only the newest ones";
+    let own_answers = &[(OwnAnswer::Posture(PostureMeasure::BackupRetention), BACKUPS)];
+    let policy = EvidencePolicy { own_answers, ..Default::default() };
+    let judged = |measure, state, last_full_backup_days| {
+        let mut fields = fields();
+        // What a saved capture says of everything that it didn't bring.
+        fields.sources.push(outcome(POSTURE_SOURCE, SourceState::Unavailable, Some("not in this capture")));
+        fields.sources.push(outcome(BACKUPS, state, Some(CUT)));
+        let posture = PostureSnapshot { last_full_backup_days, ..Default::default() };
+        let scan = ScopedSource(assemble(fields), Some(posture));
+        let access = EngineAccess::admitted(profile::engine());
+        let own = EngineEvidence::declared(policy);
+        match assess_with(&[Requirement::Posture(measure)], &scan, access, &own, Beside::default()) {
+            CheckEvidence::Unavailable(reason) => Some(reason.text().to_owned()),
+            CheckEvidence::Available => None,
+            other => panic!("{other:?}"),
+        }
+    };
+    let said = |measure, state| judged(measure, state, None).unwrap();
+    assert_eq!(said(PostureMeasure::BackupRetention, SourceState::Partial), CUT);
+    assert_eq!(said(PostureMeasure::BackupRetention, SourceState::Unavailable), CUT);
+    assert_eq!(said(PostureMeasure::BackupRetention, SourceState::Collected), "not in this capture");
+    assert_eq!(said(PostureMeasure::IntegrityCheck, SourceState::Partial), "not in this capture", "another question");
 }
 
 #[test]

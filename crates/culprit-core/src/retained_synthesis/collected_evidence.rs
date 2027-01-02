@@ -422,7 +422,7 @@ fn described(source: &CollectionDescription, read: impl IntoIterator<Item = Sour
     let named = header.into_iter().flat_map(|header| &header.sources);
     let named = named.filter_map(|part| SourceId::parse(&part.source).ok()).chain(read);
     let rules = crate::own_policies(&source.target.engine()).evidence;
-    Captured::new(kind, named, rules.plan_cache_source)
+    Captured::new(kind, named, &rules)
 }
 
 fn finish_retained_report(

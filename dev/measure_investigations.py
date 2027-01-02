@@ -78,6 +78,8 @@ ALWAYS = ("sqlserver.rpc_completed", "sqlserver.sql_batch_completed", "sqlserver
           "sqlserver.transaction_log")
 # A showplan of each statement and each lock on a table cost too much to be there while the cost is measured.
 DETAIL = ("sqlserver.query_post_execution_showplan",)
+# A wait that says why a statement took long. There are few of these, so writing them down costs the measured statements nothing.
+LONG_WAIT = "sqlos.wait_completed({actions} WHERE duration > 50 AND {culprit})"
 LOCKS = " AND resource_type = 5 AND mode > 1 AND database_id = {database} AND object_id > 1000"
 # An event as one line of XML, without the plan inside it.
 READ_EVENTS = """SET NOCOUNT ON;
@@ -95,9 +97,9 @@ def parsed(line):
     """One event: its name, its numbers, who caused it and the start of its text."""
     line = re.sub(r"<!\[CDATA\[(.*?)\]\]>", lambda text: text[1].replace("<", "&lt;"), line)
     values = dict(re.findall(r'<(?:data|action) name="(\w+)"[^>]*><value>([^<]*)</value>', line))
-    mode = re.search(r'<data name="mode"><value>\d+</value><text>([^<]*)', line)
+    named = lambda what: next(iter(re.findall(rf'<data name="{what}"><value>\d+</value><text>([^<]*)', line)), None)
     return {"event": re.search(r'<event name="(\w+)"', line)[1], "sequence": int(values["event_sequence"]), "login": values.get("username", ""),
-            "query_hash": values.get("query_hash", "0"), "mode": mode[1] if mode else None, "text": (values.get("statement") or values.get("batch_text") or "").replace("&#10;", "\n"),
+            "query_hash": values.get("query_hash", "0"), "mode": named("mode"), "wait_type": named("wait_type"), "text": (values.get("statement") or values.get("batch_text") or "").replace("&#10;", "\n"),
             "error": f"{values['error_number']}: {values.get('message', '')}" if "error_number" in values else None,
             **{name: int(values.get(name) or 0) for name in NUMBERS}}
 
@@ -127,6 +129,23 @@ ROOM = """SET NOCOUNT ON; SET LOCK_TIMEOUT 2000; SELECT CONCAT(
 FROM sys.dm_os_sys_info i CROSS JOIN sys.dm_os_process_memory p CROSS JOIN sys.dm_os_sys_memory m OPTION (MAXDOP 1)"""
 # What the container has used of its memory. `anon` belongs to its programs, and `file` is the cache of its files.
 CONTAINER = "cd /sys/fs/cgroup && head -n 20 memory.max memory.current memory.peak memory.events pids.current pids.max && grep -E '^(anon|file) ' memory.stat"
+
+
+# Nobody gave the statement query memory in time.
+NO_QUERY_MEMORY = "Msg 8645,"
+
+
+def once_it_has_memory(ask, tries=10, pause=10):
+    """What the server answers as soon as it has query memory for the question. Some questions of this script need a little, and one that
+    fails on an overloaded server would take everything with it that was measured there."""
+    for _ in range(tries - 1):
+        try:
+            return ask()
+        except RuntimeError as refused:
+            if NO_QUERY_MEMORY not in str(refused):
+                raise
+            time.sleep(pause)
+    return ask()
 
 
 class Server(read_cost.Container):
@@ -192,7 +211,8 @@ class Server(read_cost.Container):
         return "\n".join(map(str.strip, told))
 
     def value(self, text, **options):
-        return self.sql(f"SET NOCOUNT ON; {text}", **options).strip()
+        """What one question of this script finds out. An overloaded server can lack the query memory for it for a while."""
+        return once_it_has_memory(lambda: self.sql(f"SET NOCOUNT ON; {text}", **options)).strip()
 
     def room(self):
         """What is left after a stage, as the server and its container say it."""
@@ -326,6 +346,7 @@ END;""")
         actions = "ACTION(package0.event_sequence, sqlserver.username, sqlserver.query_hash)"
         events = [f"ADD EVENT {event}({actions} WHERE {CULPRIT})" for event in ALWAYS + (DETAIL if detail else ())]
         events.append(f"ADD EVENT sqlserver.error_reported({actions} WHERE {CULPRIT} AND severity > 10)")
+        events.append("ADD EVENT " + LONG_WAIT.format(actions=actions, culprit=CULPRIT))
         if detail:
             locks = LOCKS.format(database=self.value("SELECT DB_ID(N'measured')"))
             events.append(f"ADD EVENT sqlserver.lock_acquired({actions} WHERE {CULPRIT}{locks})")
@@ -739,15 +760,35 @@ def work_per_statement(server, before):
     return {"statements": count, "cpu_us": round(cpu / max(count, 1), 1), "elapsed_us": round(elapsed / max(count, 1), 1)}
 
 
+SENT = ("rpc_completed", "sql_batch_completed")
+
+
 def used_by(events):
     """What one run of a read used, over all of its statements."""
-    sent = [event for event in events if event["event"] in ("rpc_completed", "sql_batch_completed")]
+    sent = [event for event in events if event["event"] in SENT]
     logged = lambda tempdb: sum(event["log_record_size"] for event in events
                                 if event["event"] == "transaction_log" and (event["database_id"] == TEMPDB) == tempdb)
     return {"statements": len(sent), **{field: sum(event[field] for event in sent)
                                         for field in ("cpu_time", "duration", "logical_reads", "physical_reads", "writes")},
             "slowest_us": max((event["duration"] for event in sent), default=0), "log_bytes": logged(False), "tempdb_log_bytes": logged(True),
             "failed": any(event["event"] == "attention" or event["error"] for event in events)}
+
+
+def start_of(text):
+    """The start of a statement as a person reads it: without its marks and without the call that it was sent in."""
+    return re.sub(r"\s+", " ", re.sub(r"/\*.*?\*/|exec sp_executesql stmt=N'", "", text))[:110]
+
+
+def long_waits(run):
+    """What a statement of this run waited for in one piece: which one it was, the start of its text, the wait and its milliseconds."""
+    told, waits, statement = [], [], 0
+    for event in run:
+        if event["event"] == "wait_completed":
+            waits.append([event["wait_type"], event["duration"]])
+        elif event["event"] in SENT:
+            told += [[statement, start_of(event["text"]), *wait] for wait in waits]
+            waits, statement = [], statement + 1
+    return told
 
 
 def each_statement(run):
@@ -757,9 +798,8 @@ def each_statement(run):
     for event in run:
         if event["event"] == "transaction_log" and event["database_id"] != TEMPDB:
             log += event["log_record_size"]
-        elif event["event"].endswith("_completed"):
-            text = re.sub(r"\s+", " ", re.sub(r"/\*.*?\*/|exec sp_executesql stmt=N'", "", event["text"]))[:110]
-            told.append([text, *(event[name] for name in ("cpu_time", "duration", "logical_reads", "row_count", "physical_reads")), log])
+        elif event["event"] in SENT:
+            told.append([start_of(event["text"]), *(event[name] for name in ("cpu_time", "duration", "logical_reads", "row_count", "physical_reads")), log])
             log = 0
     return told
 
@@ -796,6 +836,7 @@ def summary(events, answers, tables, kept):
             "plans": len(plans),
             "table_locks": sorted({(event["mode"], event["object_id"]) for event in locks}),
             "statements_of_worst": each_statement(worst), "statements_of_first": each_statement(next(iter(events), [])),
+            "long_waits": [long_waits(run) for run in events],
             "answers": [{**answer, "metrics": None, "bytes": sum(int(sent["charged_value_bytes"]) for sent in (answer.get("metrics") or {}).get("templates", []))}
                         for answer in answers]}
 
@@ -1115,14 +1156,20 @@ class Stages:
         print(f"  {name}: {sum(len(events[key]) for key in events)} events of {len(events)} runs, processors {busy['cpu_percent']} percent busy", flush=True)
         return events
 
-    def remember(self, events):
-        for (read, _), own in (events or {}).items():
-            self.sent[read] = [as_sent(event["text"]) for event in own if event["event"] == "rpc_completed"]
+    def remember(self, name, events):
+        """What a whole read sent in this stage, for a later stage that sends it once more. If its check of the load ended a read, it sent
+        only the first statements, and these say nothing about the others. So if no read was whole, an earlier stage counts."""
+        for (read, round), own in (events or {}).items():
+            if not why_not(self.found[read][name]["answers"][round]):
+                self.sent[read] = [as_sent(event["text"]) for event in own if event["event"] == "rpc_completed"]
 
     def refused(self, name):
         """The reads that their own check of the load stopped in this stage, and that can be sent again."""
-        return {read: True for read, stages in self.found.items()
-                if read in self.sent and any(map(was_refused, stages.get(name, {"answers": []})["answers"]))}
+        stopped = [read for read, stages in self.found.items() if any(map(was_refused, stages.get(name, {"answers": []})["answers"]))]
+        for read in stopped:
+            if read not in self.sent:
+                print(f"  {name}: {read}: no read was whole before, so nobody knows what a whole one costs here", flush=True)
+        return {read: True for read in stopped if read in self.sent}
 
 
 def measure(server, harness, program, size, reads, rounds, measured_rights, keep, polled="database"):
@@ -1134,11 +1181,11 @@ def measure(server, harness, program, size, reads, rounds, measured_rights, keep
         server.sql("""IF OBJECT_ID(N'other_1.dbo.hot') IS NULL
 BEGIN CREATE TABLE other_1.dbo.hot(id int PRIMARY KEY, changes int NOT NULL); INSERT other_1.dbo.hot SELECT id, changes FROM app.hot; END;""", database="measured")
     with Load(server, program, [("measured idle", size["sessions"], "idle", "SELECT 1")]):
-        stages.run("quiet", ordinary, rounds)
+        stages.remember("quiet", stages.run("quiet", ordinary, rounds))
         if measured_rights:
             stages.run("rights_quiet", ordinary, 1, login="reader")
         with Load(server, program, light(size)):
-            stages.remember(stages.run("beside", ordinary, rounds))
+            stages.remember("beside", stages.run("beside", ordinary, rounds))
         # Only one read lists the locks of such a chain. The others never have these sessions beside them.
         chains = {read: True for read in reads if read == "mssql.blocking"}
         if chains:
@@ -1198,7 +1245,7 @@ INSERT tempdb.dbo.measured_pace VALUES('00:00:00.999');""", database="measured")
                 with Watch(server, SHORT) as watch:
                     events = stages.run(state, chosen, rounds, read_back=state == "calm")
                     if state == "calm":
-                        stages.remember(events)
+                        stages.remember(state, events)
                     stages.run(f"{state}_past_the_check", stages.refused(state), rounds, past_the_check=True, read_back=False)
                     if state == "query_memory_full":
                         stages.run(state, about_memory, rounds, read_back=False)

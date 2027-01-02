@@ -94,21 +94,20 @@ ORDER BY fk.parent_object_id,fk.object_id {BY_NUMBER}
 ///
 /// The properties are read right after their name, so nothing else can get its number in between.
 ///
-/// `@listed` has the tables.
+/// `@listed` has the tables with their names.
 pub(crate) fn statistics(display_updated: &str) -> String {
     format!(
         r#"SELECT TOP (@P1) DB_ID() AS database_id,t.object_id,
  CONVERT(varchar(40),t.create_date,126) AS created_without_offset,
- s.name AS schema_name,t.name AS table_name,st.stats_id,st.name AS stats_name,
+ t.schema_name,t.name AS table_name,st.stats_id,st.name AS stats_name,
  st.auto_created,st.user_created,st.no_recompute,t.is_memory_optimized,
  CASE WHEN sp.stats_id IS NULL THEN 0 ELSE 1 END AS properties_available,
  CONVERT(varchar(40),sp.last_updated,126) AS last_updated_without_offset,
  {display_updated} AS display_updated_at,
  sp.rows,sp.rows_sampled,sp.steps,sp.unfiltered_rows,sp.modification_counter
-FROM @listed k JOIN sys.tables t ON t.object_id=k.object_id JOIN sys.schemas s ON s.schema_id=t.schema_id
-JOIN sys.stats st ON st.object_id=k.object_id AND st.is_temporary=0
+FROM @listed t JOIN sys.stats st ON st.object_id=t.object_id AND st.is_temporary=0
 OUTER APPLY sys.dm_db_stats_properties(st.object_id,st.stats_id) sp
-ORDER BY k.object_id {BY_NUMBER}"#
+ORDER BY t.object_id {BY_NUMBER}"#
     )
 }
 
@@ -367,9 +366,9 @@ pub(crate) fn indexes(window: CatalogWindow, asked: &IndexFields, display_utc: i
     let IndexFields { state, expression_limit, maximum_columns, fields, ordinals } = *asked;
     let sizes = set_aside::sizes(window, state != IndexState::CatalogSize);
     let measurable = if state != IndexState::CatalogSize {
-        "(o.type='V' OR native_table.is_memory_optimized=0)"
+        "(o.type='V' OR o.is_memory_optimized=0)"
     } else {
-        "(o.type='V' OR native_table.is_memory_optimized=0) AND i.type NOT IN (5,6)"
+        "(o.type='V' OR o.is_memory_optimized=0) AND i.type NOT IN (5,6)"
     };
     let filter = expression_projection("i.filter_definition", "filter", expression_limit);
     let (usage, usage_fields, usage_join) = if state == IndexState::Use {
@@ -391,8 +390,8 @@ pub(crate) fn indexes(window: CatalogWindow, asked: &IndexFields, display_utc: i
         r#"{sizes}{usage}SELECT TOP (@P1) DB_ID() AS database_id,o.object_id,
  CONVERT(varchar(40),o.create_date,126) AS created_without_offset,
  CONVERT(varchar(40),o.modify_date,126) AS modified_without_offset,
- s.name AS schema_name,o.name AS parent_name,i.name AS index_name,i.index_id,i.type,i.type_desc,
- RTRIM(o.type) AS parent_native_type,native_table.is_memory_optimized AS parent_memory_optimized,i.is_unique,i.is_primary_key,i.is_disabled,i.has_filter,{filter},
+ o.schema_name,o.name AS parent_name,i.name AS index_name,i.index_id,i.type,i.type_desc,
+ RTRIM(o.type) AS parent_native_type,o.is_memory_optimized AS parent_memory_optimized,i.is_unique,i.is_primary_key,i.is_disabled,i.has_filter,{filter},
  {fields},
  ISNULL((SELECT TOP({maximum_columns}) ic.index_column_id,c.column_id,c.name,ic.key_ordinal,
    ic.is_descending_key AS descending,ic.is_included_column AS included,{ordinals}
@@ -400,12 +399,10 @@ pub(crate) fn indexes(window: CatalogWindow, asked: &IndexFields, display_utc: i
   WHERE ic.object_id=i.object_id AND ic.index_id=i.index_id ORDER BY ic.index_column_id FOR JSON PATH,INCLUDE_NULL_VALUES),N'[]') AS index_columns,
  CASE WHEN {measurable} THEN CONVERT(varchar(40),p.reserved_bytes) END AS reserved_bytes,
  {usage_fields}
-FROM @listed k JOIN sys.objects o ON o.object_id=k.object_id JOIN sys.schemas s ON s.schema_id=o.schema_id
-JOIN sys.indexes i ON i.object_id=k.object_id AND i.type>0 AND i.is_hypothetical=0
-LEFT JOIN sys.tables native_table ON native_table.object_id=k.object_id
+FROM @listed o JOIN sys.indexes i ON i.object_id=o.object_id AND i.type>0 AND i.is_hypothetical=0
 {usage_join}
 OUTER APPLY(SELECT SUM(CONVERT(decimal(38,0),reserved_pages))*{PAGE_BYTES} AS reserved_bytes FROM @size WHERE object_id=i.object_id AND index_id=i.index_id) p
-ORDER BY k.object_id {BY_NUMBER}"#
+ORDER BY o.object_id {BY_NUMBER}"#
     )
 }
 

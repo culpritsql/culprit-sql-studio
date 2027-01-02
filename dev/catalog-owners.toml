@@ -3577,6 +3577,7 @@ keys = [
   "collection.costliest_part.at_least",
   "collection.invalid_source",
   "collection.more_rows",
+  "collection.more_rows.newest_of_each_kind",
   "collection.more_rows_of",
   "collection.more_rows_of.closest_to_end",
   "collection.more_rows_of.most_used",

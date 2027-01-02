@@ -61,7 +61,7 @@ static WITHOUT_CODE: OwnPolicies = OwnPolicies {
         room_for_requests: None,
         per_node_index_usage_source: None,
         counts_cancelled_runs: false,
-        plan_cache_source: None,
+        own_answers: &[],
     },
     sources: &ScanSources {
         described: &[],

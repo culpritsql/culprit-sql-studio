@@ -45,8 +45,8 @@ impl DeclaredRecipe for ForeignKeys {
         parts: &[],
         limit: CaptureLimit::List(limits::catalog_list),
         cost: Cost::ApprovedUnmeasured(
-            "in parts of 500 tables, on an overloaded server with 2017 and 10,000 of them, two of five reads ran into their limit of \
-             4 seconds. In parts of 200 nobody has measured it",
+            "on an overloaded server with 2025 and 2,000 tables none of five reads was whole. The question about the database that \
+             every read asks first took up to 1.9 seconds there, nearly all of it waiting while it was compiled",
         ),
         repeats: Repeats::AsForEveryEngine,
         on_standby: OnStandby::Answers,

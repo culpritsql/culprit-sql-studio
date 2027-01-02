@@ -67,7 +67,7 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.cleanup", 5),
             ("mssql.columnstore-rowgroups", 3),
             ("mssql.cdc", 3),
-            ("mssql.backup-history", 3),
+            ("mssql.backup-history", 4),
             ("mssql.operational", 16),
             ("mssql.shared-operational", 14),
             ("mssql.pool-operational", 4),
@@ -87,8 +87,8 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.tables", 12),
             ("mssql.foreign-keys", 5),
             ("mssql.columns", 4),
-            ("mssql.statistics", 5),
-            ("mssql.indexes", 9),
+            ("mssql.statistics", 6),
+            ("mssql.indexes", 10),
             ("mssql.check-constraints", 5),
             ("mssql.query-compilation", 9),
             ("mssql.cached-runtime", 4),
@@ -522,7 +522,7 @@ fn cdc_recipe_is_manual_unqualified_and_keeps_its_own_paid_native_roster() {
 fn backup_history_is_an_explicit_manual_profile_with_no_baseline_or_cost_approval() {
     let recipes = declarations();
     let recipe = recipes.iter().find(|recipe| recipe.id == "mssql.backup-history").unwrap();
-    assert_eq!(recipe.version, 3);
+    assert_eq!(recipe.version, 4);
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
     assert_eq!(recipe.subjects, vec![RecipeSubject::Database]);
@@ -532,7 +532,7 @@ fn backup_history_is_an_explicit_manual_profile_with_no_baseline_or_cost_approva
             MssqlDataset::BackupHistory
         ))))
     );
-    assert_eq!(recipe.budget.max_queries, 13, "twelve reader queries and one possible session SET batch");
+    assert_eq!(recipe.budget.max_queries, 14, "thirteen reader queries and one possible session SET batch");
     assert_eq!(recipe.budget.max_snapshot_rows, 64);
     assert_eq!(recipe.budget.page_rows, 16);
     assert_eq!(recipe.budget.page_bytes, 256 * 1024);

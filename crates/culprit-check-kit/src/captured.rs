@@ -3,7 +3,9 @@
 //! A capture is judged together with the tables, indexes and settings that were saved last. They explain what the checks
 //! find. A check that is only about them has nothing new to say, so it waits for the capture that brings them.
 
-use crate::evidence::requirements::{PostureMeasure, QueryMeasure, Requirement, TableMeasure};
+use crate::evidence::requirements::{
+    EvidencePolicy, OwnAnswer, PostureMeasure, QueryMeasure, Requirement, TableMeasure,
+};
 use culprit_model::{EngineOwners, SourceId, coverage::same_source, coverage::sources};
 
 /// What is saved beside other captures.
@@ -33,24 +35,22 @@ fn is_a_companion(source: &str) -> bool {
 pub struct Captured {
     sources: Vec<SourceId>,
     measured: bool,
-    /// Whether it brought the totals of the plan cache.
-    has_plan_cache: bool,
+    /// The questions for which it brought a source that only this engine has.
+    answers: Vec<OwnAnswer>,
 }
 
 impl Captured {
     /// `kind` are the sources that every capture of this kind has. What a capture of tables or settings names beside them
-    /// is a part of the same, such as one group of the settings, and no measurement. `plan_cache` is the source from which
-    /// this engine reads the totals of its plan cache, see `EvidencePolicy::plan_cache_source`.
-    pub fn new(
-        kind: &[&'static str],
-        named: impl IntoIterator<Item = SourceId>,
-        plan_cache: Option<&'static str>,
-    ) -> Self {
+    /// is a part of the same, such as one group of the settings, and no measurement. `policy` names the sources that only
+    /// this engine has for some of the questions.
+    pub fn new(kind: &[&'static str], named: impl IntoIterator<Item = SourceId>, policy: &EvidencePolicy) -> Self {
         let sources: Vec<_> = kind.iter().map(|name| SourceId::from_static(name)).chain(named).collect();
         let of_companions = !kind.is_empty() && kind.iter().all(|name| is_a_companion(name));
         let measured = !of_companions && sources.iter().any(|source| !is_a_companion(source));
-        let has_plan_cache = plan_cache.is_some_and(|name| sources.iter().any(|source| same_source(name, source)));
-        Self { sources, measured, has_plan_cache }
+        let brought = |name: &str| sources.iter().any(|source| same_source(name, source));
+        let answers = policy.own_answers.iter().filter(|(_, name)| brought(name)).map(|(question, _)| *question);
+        let answers = answers.collect();
+        Self { sources, measured, answers }
     }
 
     /// Whether a check with these requirements is about this capture. What only a companion can bring counts for a
@@ -91,7 +91,7 @@ impl Captured {
                 own(questions.iter().any(|question| self.is_for(std::slice::from_ref(question))))
             }
             Requirement::Query(QueryMeasure::FamiliesOrPlanCache) => {
-                own(self.has_plan_cache || named(&[sources::WORKLOAD]))
+                own(self.answers.contains(&OwnAnswer::PlanCache) || named(&[sources::WORKLOAD]))
             }
             Requirement::Query(_) => own(named(&[sources::WORKLOAD])),
             Requirement::Deadlocks => own(named(&[sources::DEADLOCKS])),
@@ -100,7 +100,10 @@ impl Captured {
                 culprit_model::posture::POSTURE_SOURCE,
                 culprit_model::posture::AUDIT_TRAIL_SOURCE,
             ])),
-            Requirement::Posture(_) => own(named(&[culprit_model::posture::POSTURE_SOURCE])),
+            Requirement::Posture(measure) => {
+                let own_list = self.answers.contains(&OwnAnswer::Posture(*measure));
+                own(own_list || named(&[culprit_model::posture::POSTURE_SOURCE]))
+            }
             Requirement::Observed(..)
             | Requirement::Additional(_)
             | Requirement::CurrentDatabaseQueue(_)
@@ -128,7 +131,8 @@ mod tests {
     use crate::evidence::requirements::Observation;
 
     fn is_for(brought: &[&'static str], requirements: &[Requirement<'_>]) -> bool {
-        Captured::new(&[], brought.iter().map(|name| SourceId::from_static(name)), None).is_for(requirements)
+        Captured::new(&[], brought.iter().map(|name| SourceId::from_static(name)), &EvidencePolicy::default())
+            .is_for(requirements)
     }
 
     #[test]
@@ -140,11 +144,11 @@ mod tests {
             for (kind, expected) in
                 [(&[sources::SETTINGS][..], false), (&[sources::SEQUENCE_CAPACITY], true), (&[], true)]
             {
-                let captured = Captured::new(kind, parts(), None);
+                let captured = Captured::new(kind, parts(), &EvidencePolicy::default());
                 assert_eq!(captured.is_for(&[requirement]), expected, "{kind:?} {requirement:?}");
             }
         }
-        let settings = Captured::new(&[sources::SETTINGS], parts(), None);
+        let settings = Captured::new(&[sources::SETTINGS], parts(), &EvidencePolicy::default());
         assert!(settings.is_for(&[Requirement::Settings]) && settings.is_for(&[Requirement::SettingsGroup("another")]));
         assert!(settings.is_for(&[Requirement::Source("another")]), "a check can still ask for a part");
     }
@@ -190,11 +194,28 @@ mod tests {
     fn the_totals_of_the_plan_cache_bring_the_check_that_judges_them_and_no_other() {
         let families = [Requirement::Query(QueryMeasure::FamiliesOrPlanCache)];
         let statements = [Requirement::Query(QueryMeasure::FilteredScans)];
-        let captured = |plan_cache| Captured::new(&[], [SourceId::from_static("cache totals")], plan_cache);
-        let of_cache = captured(Some("cache totals"));
+        let captured = |own_answers| {
+            let policy = EvidencePolicy { own_answers, ..Default::default() };
+            Captured::new(&[], [SourceId::from_static("cache totals")], &policy)
+        };
+        let of_cache = captured(&[(OwnAnswer::PlanCache, "cache totals")]);
         assert!(of_cache.is_for(&families) && !of_cache.is_for(&statements));
-        assert!(!captured(Some("another")).is_for(&families) && !captured(None).is_for(&families));
+        assert!(!captured(&[(OwnAnswer::PlanCache, "another")]).is_for(&families) && !captured(&[]).is_for(&families));
         assert!(is_for(&[sources::WORKLOAD], &families), "the statements bring it too");
+    }
+
+    /// Otherwise a list that couldn't answer it would be silent about it.
+    #[test]
+    fn an_engines_own_list_brings_the_question_that_it_was_read_for_and_no_other() {
+        let own_answers = &[(OwnAnswer::Posture(PostureMeasure::BackupRetention), "backups")];
+        let policy = EvidencePolicy { own_answers, ..Default::default() };
+        let brings = |source, measure| {
+            Captured::new(&[], [SourceId::from_static(source)], &policy).is_for(&[Requirement::Posture(measure)])
+        };
+        assert!(brings("backups", PostureMeasure::BackupRetention));
+        assert!(!brings("backups", PostureMeasure::IntegrityCheck) && !brings("backups", PostureMeasure::Auditing));
+        assert!(!brings("another list", PostureMeasure::BackupRetention));
+        assert!(brings(culprit_model::posture::POSTURE_SOURCE, PostureMeasure::BackupRetention));
     }
 
     #[test]

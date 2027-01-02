@@ -19,8 +19,8 @@ use culprit_model::workload::{
     TimelineSource, Workload, share::WorkMeasure,
 };
 use culprit_model::{
-    FindingId, LocalizedText, MeasurementScope, Profile, ServerInfo, SharedResourceIdentity, SnapshotBase, Source,
-    SourceOutcome, SourceState, format, message,
+    EngineOwners, FindingId, LocalizedText, MeasurementScope, Profile, ServerInfo, SharedResourceIdentity,
+    SnapshotBase, Source, SourceOutcome, SourceState, format, message,
 };
 
 use crate::{
@@ -69,8 +69,24 @@ pub struct EvidencePolicy {
     /// Statements count the runs a client cancelled apart from the ones that failed. Either count can then be missing
     /// alone, and the other doesn't say that every run finished.
     pub counts_cancelled_runs: bool,
-    /// The source of the plan cache's totals, on an engine that also judges those for `QueryMeasure::FamiliesOrPlanCache`.
-    pub plan_cache_source: Option<&'static str>,
+    /// What this engine answers from sources of its own, each with its source. Without an answer the source says why.
+    pub own_answers: &'static [(OwnAnswer, &'static str)],
+}
+
+/// A question of a shared check that an engine can answer from a source of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum OwnAnswer {
+    /// The plan cache's totals, on an engine that also judges those for `QueryMeasure::FamiliesOrPlanCache`.
+    PlanCache,
+    /// A question about security and upkeep that a saved read of this engine was made for.
+    Posture(PostureMeasure),
+}
+
+impl EvidencePolicy {
+    fn source_of(&self, question: OwnAnswer) -> Option<&'static str> {
+        self.own_answers.iter().find(|(answered, _)| *answered == question).map(|(_, source)| *source)
+    }
 }
 
 /// Facts a source can contribute, independent of any check's identifier.
@@ -137,7 +153,8 @@ pub enum TableMeasure {
     Capacity,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub enum PostureMeasure {
     PublicEndpoint,
     TransportEncryption,
@@ -1255,7 +1272,7 @@ fn query<S: ScanEvidenceSource + ?Sized>(
         return Insufficient(reason);
     }
     if matches!(measure, QueryMeasure::FamiliesOrPlanCache)
-        && let Some(source) = own.policy.plan_cache_source
+        && let Some(source) = own.policy.source_of(OwnAnswer::PlanCache)
     {
         let unread = match recorded_source(s, source) {
             Unavailable(reason) | Insufficient(reason) => Some(reason),
@@ -1340,6 +1357,14 @@ fn posture_evidence<S: ScanEvidenceSource + ?Sized>(
     policy: EvidencePolicy,
 ) -> CheckEvidence {
     use CheckEvidence::*;
+    let measured = s.posture().is_some_and(|posture| measures(posture, measure));
+    // A read that was asked this question says more than that nobody answered it.
+    if !measured
+        && let Some(source) = policy.source_of(OwnAnswer::Posture(measure))
+        && let Some(reason) = source_gap(s.sources(), &[source])
+    {
+        return Unavailable(reason);
+    }
     if let Some(evidence) = unread(s, policy, &[POSTURE_SOURCE]) {
         return evidence;
     }
@@ -1350,14 +1375,15 @@ fn posture_evidence<S: ScanEvidenceSource + ?Sized>(
     {
         return evidence;
     }
-    let Some(posture) = s.posture() else {
-        return Insufficient(message!("evidence.posture_unmeasured").into());
-    };
-    let measured = match measure {
+    if measured { Available } else { Insufficient(message!("evidence.posture_unmeasured").into()) }
+}
+
+fn measures(posture: &PostureSnapshot, measure: PostureMeasure) -> bool {
+    match measure {
         PostureMeasure::PublicEndpoint => posture.public_network_access.is_some(),
         PostureMeasure::TransportEncryption => posture.tls_enforced.is_some() || posture.unencrypted_sessions.is_some(),
         PostureMeasure::PasswordAuth => posture.password_auth_enabled.is_some(),
-        PostureMeasure::Auditing => is_audited.is_some(),
+        PostureMeasure::Auditing => posture.auditing_enabled.is_some(),
         PostureMeasure::BackupRetention => {
             posture.backup_retention_days.is_some()
                 || posture.last_full_backup_days.is_some()
@@ -1368,8 +1394,7 @@ fn posture_evidence<S: ScanEvidenceSource + ?Sized>(
                 || posture.days_without_integrity_check.is_some()
                 || posture.page_checksums.is_some()
         }
-    };
-    if measured { Available } else { Insufficient(message!("evidence.posture_unmeasured").into()) }
+    }
 }
 
 impl ScanEvidenceSource for SnapshotBase {

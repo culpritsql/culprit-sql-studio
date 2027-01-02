@@ -20,7 +20,7 @@ pub static ENGINE: OwnEngine = OwnEngine {
             operational_sources: &[],
             per_node_index_usage_source: None,
             counts_cancelled_runs: false,
-            plan_cache_source: None,
+            own_answers: &[],
             room_for_requests: None,
         },
         sources: &SCAN_SOURCES,

@@ -37,6 +37,24 @@ class MeasurementServer(unittest.TestCase):
             self.assertEqual(self.pause.call_count, 2)
         self.assertEqual(self.removed(), [server.name])
 
+    def test_an_overloaded_server_is_asked_again_until_it_has_memory_for_the_question(self):
+        full = RuntimeError("SQL failed: Msg 8645, Level 17, State 1\nA timeout occurred while waiting for memory resources")
+        answer = f"{'a' * 64} 0 0 0 0.5 0 1 SELECT 1\n"
+        self.sql.side_effect = ["", "clock speed 1.000\n", "", full, full, answer]
+        with costs.Server(None, costs.IMAGE) as server:
+            self.assertEqual(costs.kept_of_each(server), {"a" * 64: [["SELECT 1", 0.0, 0.0, 0.0, 0.5, 0.0, 1.0]]})
+            self.assertEqual(self.pause.call_count, 2)
+            # Each question of the script goes the same way, also the one about the tables that a read names.
+            self.sql.side_effect = [full, "42\n"]
+            self.assertEqual(server.value("SELECT 42"), "42")
+            # Nobody asks again for anything else, and not for ever.
+            for refused, asked in ((RuntimeError("SQL failed: Msg 208, Level 16"), 1), (full, 10)):
+                self.sql.reset_mock()
+                self.sql.side_effect = refused
+                with self.assertRaises(RuntimeError):
+                    server.value("SELECT 42")
+                self.assertEqual(self.sql.call_count, asked)
+
     def test_a_server_whose_clock_runs_too_fast_starts_again_before_anything_is_measured(self):
         self.sql.side_effect = ["", "clock speed 2.284\n", "", "clock speed 2.281\n", None, "", "clock speed 1.001\n", ""]
         with redirect_stdout(io.StringIO()), costs.Server(None, costs.IMAGE) as server:
@@ -180,6 +198,19 @@ class SchemaLocks(unittest.TestCase):
 
 
 class Statements(unittest.TestCase):
+    def test_a_long_wait_is_told_with_its_statement_and_counts_for_nothing_else(self):
+        def event(name, data):
+            return costs.parsed(f'<event name="{name}"><action name="event_sequence"><value>1</value></action>{data}</event>')
+
+        sent = ('<data name="cpu_time"><value>90000</value></data><data name="duration"><value>1026435</value></data>'
+                '<data name="statement"><value>/* culprit */ SELECT {}</value></data>')
+        waited = '<data name="wait_type"><value>66</value><text>PAGEIOLATCH_SH</text></data><data name="duration"><value>936</value></data>'
+        run = [event("rpc_completed", sent.format(1)), event("wait_completed", waited), event("rpc_completed", sent.format(2))]
+        self.assertEqual(costs.long_waits(run), [[1, " SELECT 2", "PAGEIOLATCH_SH", 936]])
+        alone = [one for one in run if one["event"] != "wait_completed"]
+        self.assertEqual(costs.long_waits(alone), [])
+        self.assertEqual((costs.used_by(run), costs.each_statement(run)), (costs.used_by(alone), costs.each_statement(alone)))
+
     def test_what_is_written_to_the_log_belongs_to_the_statement_that_ends_after_it(self):
         numbers = dict.fromkeys(costs.NUMBERS, 0)
         log = lambda size, database: {**numbers, "event": "transaction_log", "log_record_size": size, "database_id": database}
@@ -399,6 +430,23 @@ class Crowds(unittest.TestCase):
         self.assertEqual(self.missed(read, unsupported, unsupported), [])
         self.assertEqual(self.missed(read, unsupported, refused), [wanted])
         self.assertFalse(costs.isnt_there({"busy": {"answers": [{"not_asked": "no request waits"}]}}), "nobody asked it")
+
+    def test_only_a_whole_read_is_sent_again_past_its_check(self):
+        sent = lambda *texts: [{"event": "rpc_completed", "text": text} for text in texts]
+        cut = {"error": {"detail": {"collection-stopped": "pressure"}, "pressure": {"metric": "runnable_tasks", "value": 6}}}
+        stages = costs.Stages(None, None, None)
+        stages.found = {read: {"quiet": {"answers": [{"rows": 1}, {"rows": 1}]}, "beside": {"answers": [{"rows": 1}, cut]},
+                               "busy": {"answers": [cut, cut]}} for read in ("list", "point")}
+        stages.found["point"]["beside"] = {"answers": [cut, cut]}
+        stages.found["never"] = {name: {"answers": [cut, cut]} for name in ("quiet", "beside", "busy")}
+        for name, whole in (("quiet", "calm"), ("beside", "beside")):
+            stages.remember(name, {(read, round): sent(f"{whole} {round}", "the rest") if round == 0 else sent(f"{whole} {round}")
+                                   for read in stages.found for round in (0, 1)})
+        # The last whole read counts, also if it's from the stage before.
+        self.assertEqual(stages.sent, {"list": ["beside 0", "the rest"], "point": ["calm 1"]})
+        with redirect_stdout(io.StringIO()) as said:
+            self.assertEqual(stages.refused("busy"), {"list": True, "point": True})
+        self.assertIn("never: no read was whole before", said.getvalue())
 
     def test_a_running_plan_counts_its_rows_by_itself_since_sql_server_2019(self):
         read, tasks = "mssql.current-execution-profile", {"tasks": 4}

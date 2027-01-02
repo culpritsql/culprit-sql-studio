@@ -29,7 +29,7 @@ pub fn select_sql() -> String {
 
 pub(crate) fn window_sql(window: CatalogWindow) -> String {
     let statement = crate::catalog::sql::statistics(&crate::sql_time::utc_local_iso("sp.last_updated"));
-    [set_aside::objects(ObjectsOf::TABLES.types, window), statement].concat()
+    [set_aside::named_objects(ObjectsOf::TABLES.types, window), statement].concat()
 }
 
 pub struct StatisticsRead {
@@ -54,7 +54,7 @@ pub struct Statistics;
 impl DeclaredRecipe for Statistics {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.statistics"),
-        version: 5,
+        version: 6,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         editions: EDITIONS,

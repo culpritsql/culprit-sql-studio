@@ -75,7 +75,7 @@ pub(crate) fn window_sql(layout: &Layout, window: CatalogWindow) -> String {
         ordinals: &columnstore::ordinals(columns),
     };
     [
-        set_aside::objects(ObjectsOf::TABLES_AND_VIEWS.types, window),
+        set_aside::named_objects(ObjectsOf::TABLES_AND_VIEWS.types, window),
         configuration::partitions(true, window, columns),
         crate::catalog::sql::indexes(window, &asked, crate::sql_time::utc_local_iso),
     ]
@@ -255,7 +255,7 @@ pub struct Indexes;
 impl DeclaredRecipe for Indexes {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.indexes"),
-        version: 9,
+        version: 10,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         editions: EDITIONS,

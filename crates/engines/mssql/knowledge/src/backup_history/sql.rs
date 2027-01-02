@@ -87,32 +87,40 @@ const FRAME_COLUMNS: &str = r#"@culprit_backup_database_id AS selected_database_
  @culprit_backup_database_name AS selected_database_name,
  @culprit_backup_updateability AS updateability,@culprit_backup_observed_at AS observed_at"#;
 
-pub fn history_sql(profile: MssqlBackupHistoryProfile) -> String {
+/// The kinds of backups that a history can have, as `type` of `backupset` names them.
+const KINDS: [char; 7] = ['D', 'I', 'L', 'F', 'G', 'P', 'Q'];
+/// Azure SQL Database makes no others.
+const AZURE_KINDS: [char; 3] = ['D', 'I', 'L'];
+/// The rows that [`newest_of_each_kind_sql`] can bring.
+pub const MOST_OF_EACH_KIND: usize = KINDS.len();
+/// How far back it looks: five weeks of a log backup every five minutes. Each of them takes two or three pages.
+pub const MOST_LOOKED_AT: i64 = 10_000;
+
+/// What comes before the rows, and the columns of a row `b`.
+fn parts(profile: MssqlBackupHistoryProfile) -> (String, String) {
     match profile {
-        MssqlBackupHistoryProfile::AzureSqlDatabase => {
-            let azure_identity_batch = window_declaration(AZURE_SQL_DATABASE_EDITION);
+        MssqlBackupHistoryProfile::AzureSqlDatabase => (
+            format!("{FRAME}\n{}", window_declaration(AZURE_SQL_DATABASE_EDITION)),
             format!(
-                r#"{FRAME}
-{azure_identity_batch}
-SELECT TOP(@P1) /* culprit */ {FRAME_COLUMNS},
+                r#"{FRAME_COLUMNS},
  @culprit_identity_rows AS native_identity_rows,@culprit_logical_database_guid AS incarnation,
  @culprit_physical_database_guid AS physical_incarnation,
  CAST(5 AS int) AS engine_edition,@culprit_backup_database_name AS database_name,
  b.backup_file_id,b.logical_database_id,b.physical_database_name,b.logical_server_name,b.logical_database_name,
  CONVERT(varchar(33),b.backup_start_date,126) AS started_without_offset,
- CONVERT(varchar(33),b.backup_finish_date,126) AS finished_without_offset,b.backup_type,b.in_retention
-FROM sys.dm_database_backups b
-WHERE b.logical_database_id=CONVERT(uniqueidentifier,@P2)
-ORDER BY b.backup_finish_date DESC,b.backup_file_id ASC OPTION(MAXDOP 1)"#
-            )
-        }
-        MssqlBackupHistoryProfile::SqlServerMsdb | MssqlBackupHistoryProfile::ManagedInstanceMsdb => format!(
-            r#"{FRAME}
+ CONVERT(varchar(33),b.backup_finish_date,126) AS finished_without_offset,b.backup_type,b.in_retention"#
+            ),
+        ),
+        MssqlBackupHistoryProfile::SqlServerMsdb | MssqlBackupHistoryProfile::ManagedInstanceMsdb => (
+            format!(
+                r#"{FRAME}
 DECLARE /* culprit */ @culprit_backup_database_guid varchar(36),@culprit_backup_recovery_fork varchar(36);
 SELECT /* culprit */ @culprit_backup_database_guid=CONVERT(varchar(36),database_guid),
  @culprit_backup_recovery_fork=CONVERT(varchar(36),recovery_fork_guid)
-FROM sys.database_recovery_status WHERE database_id=@culprit_backup_database_id;
-SELECT TOP(@P1) /* culprit */ {FRAME_COLUMNS},
+FROM sys.database_recovery_status WHERE database_id=@culprit_backup_database_id;"#
+            ),
+            format!(
+                r#"{FRAME_COLUMNS},
  @culprit_backup_database_guid AS selected_database_guid,@culprit_backup_recovery_fork AS selected_recovery_fork_guid,
  b.backup_set_id,b.backup_set_uuid,b.database_guid,b.database_name,
  b.family_guid,b.first_recovery_fork_guid,b.last_recovery_fork_guid,
@@ -125,10 +133,59 @@ SELECT TOP(@P1) /* culprit */ {FRAME_COLUMNS},
  CONVERT(varchar(40),b.first_lsn) AS first_lsn,CONVERT(varchar(40),b.last_lsn) AS last_lsn,
  CONVERT(varchar(40),b.checkpoint_lsn) AS checkpoint_lsn,CONVERT(varchar(40),b.database_backup_lsn) AS database_backup_lsn,
  CONVERT(varchar(40),b.differential_base_lsn) AS differential_base_lsn,CONVERT(varchar(40),b.fork_point_lsn) AS fork_point_lsn,
- b.is_copy_only,b.is_snapshot,b.has_backup_checksums,b.is_damaged,b.begins_log_chain,b.has_incomplete_metadata
-FROM msdb.dbo.backupset b
+ b.is_copy_only,b.is_snapshot,b.has_backup_checksums,b.is_damaged,b.begins_log_chain,b.has_incomplete_metadata"#
+            ),
+        ),
+    }
+}
+
+pub fn history_sql(profile: MssqlBackupHistoryProfile) -> String {
+    let (before, columns) = parts(profile);
+    let rows = match profile {
+        MssqlBackupHistoryProfile::AzureSqlDatabase => {
+            r#"FROM sys.dm_database_backups b
+WHERE b.logical_database_id=CONVERT(uniqueidentifier,@P2)
+ORDER BY b.backup_finish_date DESC,b.backup_file_id ASC"#
+        }
+        MssqlBackupHistoryProfile::SqlServerMsdb | MssqlBackupHistoryProfile::ManagedInstanceMsdb => {
+            r#"FROM msdb.dbo.backupset b
 WHERE b.database_guid=CONVERT(uniqueidentifier,@P2) AND b.database_name=@P3
-ORDER BY b.backup_set_id DESC OPTION(MAXDOP 1)"#
+ORDER BY b.backup_set_id DESC"#
+        }
+    };
+    format!("{before}\nSELECT TOP(@P1) /* culprit */ {columns}\n{rows} OPTION(MAXDOP 1)")
+}
+
+/// The newest usable backup of each kind, for a list whose places all went to newer ones of another kind. `saw_all` says
+/// whether it looked at all that are older than the list, or at the [`MOST_LOOKED_AT`] newest of them. Only the rows know
+/// their kind, so it reads each one. It sorts nothing, because an overloaded server has no memory for that.
+pub fn newest_of_each_kind_sql(profile: MssqlBackupHistoryProfile) -> String {
+    let (before, columns) = parts(profile);
+    let each = |kinds: &[char], text: fn(&char) -> String| kinds.iter().map(text).collect::<Vec<_>>().join(",");
+    match profile {
+        MssqlBackupHistoryProfile::AzureSqlDatabase => format!(
+            r#"{before}
+SELECT /* culprit */ 1 AS saw_all,{columns}
+FROM (VALUES {kinds}) kind(type) OUTER APPLY(SELECT TOP(1) d.backup_file_id,d.logical_database_id,d.physical_database_name,
+ d.logical_server_name,d.logical_database_name,d.backup_start_date,d.backup_finish_date,d.backup_type,d.in_retention
+ FROM sys.dm_database_backups d WHERE d.logical_database_id=CONVERT(uniqueidentifier,@P1) AND d.backup_type=kind.type
+ ORDER BY d.backup_finish_date DESC,d.backup_file_id) b OPTION(MAXDOP 1)"#,
+            kinds = each(&AZURE_KINDS, |kind| format!("('{kind}')")),
+        ),
+        MssqlBackupHistoryProfile::SqlServerMsdb | MssqlBackupHistoryProfile::ManagedInstanceMsdb => format!(
+            r#"{before}
+DECLARE /* culprit */ @looked_at int,{declared};
+SELECT /* culprit */ @looked_at=COUNT(*),{newest}
+FROM (SELECT TOP(@P1) b.backup_set_id,b.type FROM msdb.dbo.backupset b
+ WHERE b.database_guid=CONVERT(uniqueidentifier,@P2) AND b.database_name=@P3 AND b.backup_set_id<@P4
+ AND b.backup_finish_date IS NOT NULL AND ISNULL(b.is_damaged,0)=0 ORDER BY b.backup_set_id DESC) older OPTION(MAXDOP 1);
+SELECT /* culprit */ CASE WHEN @looked_at<@P1 THEN 1 ELSE 0 END AS saw_all,{columns}
+FROM (VALUES {found}) newest(id) LEFT JOIN msdb.dbo.backupset b ON b.backup_set_id=newest.id OPTION(MAXDOP 1,LOOP JOIN)"#,
+            declared = each(&KINDS, |kind| format!("@newest_{kind} int")),
+            newest = each(&KINDS, |kind| {
+                format!("@newest_{kind}=MAX(CASE WHEN older.type='{kind}' THEN older.backup_set_id END)")
+            }),
+            found = each(&KINDS, |kind| format!("(@newest_{kind})")),
         ),
     }
 }

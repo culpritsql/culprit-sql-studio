@@ -1,6 +1,6 @@
 use super::*;
 use crate::authority::fixture::{BOXED_2022, FORK, GUID, local, point};
-use culprit_model::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity};
+use culprit_model::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, coverage::SourcePart};
 use culprit_mssql_portable::reports::backup::BackupHistoryEntry;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
@@ -198,39 +198,52 @@ fn an_azure_history_belongs_to_its_own_database_and_a_readable_copy_says_which_o
     assert!(!scope.matches_context(&recreated));
 }
 
-#[test]
-fn a_backup_age_needs_a_read_that_shows_every_backup() {
-    let finished = "2026-09-25T22:00:05.0000000";
-    let entry = BackupHistoryEntry {
+fn entry(native: MssqlBackupRecord) -> BackupHistoryEntry {
+    BackupHistoryEntry {
         observation_key: "backup".into(),
         observed_at: point(2).to_string(),
-        native: MssqlBackupRecord::AzureSqlDatabase(Box::new(MssqlAzureSqlBackup {
-            backup_file_id: FORK.into(),
-            logical_database_id: GUID.into(),
-            physical_database_name: "store".into(),
-            logical_server_name: "server".into(),
-            logical_database_name: "shop".into(),
-            started_without_offset: "2026-09-25T21:00:00.0000000".into(),
-            finished_without_offset: finished.into(),
-            backup_type: MssqlBackupType::Database,
-            in_retention: true,
-        })),
+        native,
         title: String::new(),
         explanation: String::new(),
         investigation: String::new(),
         verify: String::new(),
-    };
-    let report = BackupHistoryReport {
+    }
+}
+
+fn azure_report(entries: Vec<BackupHistoryEntry>) -> BackupHistoryReport {
+    BackupHistoryReport {
         context: azure_primary(),
         scope: azure_scope(),
-        source: StateSourceCoverage::observed(SOURCE.into(), 1, false),
+        source: StateSourceCoverage::observed(SOURCE.into(), entries.len() as u32, false),
         source_state: SourceState::Partial,
         read_complete: true,
         title: "".into(),
         summary: String::new(),
         limitations: Vec::new(),
-        entries: vec![entry],
-    };
+        entries,
+    }
+}
+
+/// Says since when the database exists.
+fn created(report: &mut BackupHistoryReport, time: &str) {
+    let qualifiers = &mut report.scope.native_database.qualifiers;
+    qualifiers.insert("database_created_without_offset".into(), time.into());
+}
+
+#[test]
+fn a_backup_age_needs_a_read_that_shows_every_backup() {
+    let finished = "2026-09-25T22:00:05.0000000";
+    let report = azure_report(vec![entry(MssqlBackupRecord::AzureSqlDatabase(Box::new(MssqlAzureSqlBackup {
+        backup_file_id: FORK.into(),
+        logical_database_id: GUID.into(),
+        physical_database_name: "store".into(),
+        logical_server_name: "server".into(),
+        logical_database_name: "shop".into(),
+        started_without_offset: "2026-09-25T21:00:00.0000000".into(),
+        finished_without_offset: finished.into(),
+        backup_type: MssqlBackupType::Database,
+        in_retention: true,
+    })))]);
     // The server's clock may run 14 hours ahead of UTC, so the backup is at least five days old.
     let age = FullBackup::Recorded { days: 5.0, observation_key: "backup" };
     assert_eq!(last_full_backup(&report), Some(age));
@@ -238,10 +251,6 @@ fn a_backup_age_needs_a_read_that_shows_every_backup() {
     // A history without a full backup says how old the database is, never that a backup is that old.
     let mut empty = report.clone();
     empty.entries.clear();
-    let created = |report: &mut BackupHistoryReport, time: &str| {
-        let qualifiers = &mut report.scope.native_database.qualifiers;
-        qualifiers.insert("database_created_without_offset".into(), time.into());
-    };
     created(&mut empty, "2026-09-05T22:00:05.0000000");
     assert_eq!(last_full_backup(&empty), Some(FullBackup::NotRecorded { database_days: 25.0 }));
     let mut of_copy = empty.clone();
@@ -263,4 +272,43 @@ fn a_backup_age_needs_a_read_that_shows_every_backup() {
     assert!(without(|report| report.scope.hyperscale = Some(true)));
     assert!(without(|report| report.scope.hyperscale = None));
     assert!(!without(|report| report.source.stopped = Some(CollectionStop::RowLimit)), "the newest rows are here");
+}
+
+/// However long the whole history is: the read looked for the newest usable backup of each kind.
+#[test]
+fn a_cut_list_proves_the_absence_of_a_full_backup_only_if_the_read_looked_for_one() {
+    let full = |damaged| {
+        let MssqlBackupRecord::Msdb(mut record) = row().record else { unreachable!() };
+        record.backup_type = Some(MssqlBackupType::Database);
+        record.finished_without_offset = Some("2026-09-25T22:00:05.0000000".into());
+        record.flags.damaged = Some(damaged);
+        entry(MssqlBackupRecord::Msdb(record))
+    };
+    let judged = |entries: Vec<BackupHistoryEntry>, part: SourcePart| {
+        let mut report = azure_report(entries);
+        report.source = report.source.with_part(Some(part));
+        created(&mut report, "2026-09-05T22:00:05.0000000");
+        last_full_backup(&report).map(|backup| backup.reading())
+    };
+    let none = Some(UpkeepReading::NoFullBackup { database_days: 25.0 });
+    let last = Some(UpkeepReading::LastFullBackup { days: 5.0 });
+    assert_eq!(judged(vec![], SourcePart::NewestOfEachKind), none);
+    assert_eq!(judged(vec![full(true)], SourcePart::NewestOfEachKind), none, "no other one is usable");
+    assert_eq!(judged(vec![full(true), full(false)], SourcePart::NewestOfEachKind), last);
+    for part in [SourcePart::FirstRows { of: None }, SourcePart::FirstBytes] {
+        assert_eq!(judged(vec![], part.clone()), None, "nobody knows what the rest of it has");
+        assert_eq!(judged(vec![full(false)], part), last, "the newest rows are here");
+    }
+}
+
+#[test]
+fn a_capture_shows_the_newest_backups_first_in_whatever_order_their_places_were_given() {
+    let backup = |id| {
+        let MssqlBackupRecord::Msdb(mut record) = row().record else { unreachable!() };
+        record.backup_set_id = id;
+        MssqlBackupRecord::Msdb(record)
+    };
+    let mut places = [3, 9, 5, 8].map(backup);
+    places.sort_by(newest_first);
+    assert_eq!(places, [9, 8, 5, 3].map(backup));
 }

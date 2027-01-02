@@ -28,7 +28,7 @@ pub const POLICY: EvidencePolicy = EvidencePolicy {
     room_for_requests: None,
     per_node_index_usage_source: Some(crate::DocdbRead::IndexUsage.source().name),
     counts_cancelled_runs: false,
-    plan_cache_source: None,
+    own_answers: &[],
 };
 
 impl<Scan> OwnGaps<Scan> for FactIn<RowOf<Scan>>
