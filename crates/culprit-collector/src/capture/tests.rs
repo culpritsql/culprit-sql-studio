@@ -1,5 +1,5 @@
 use super::{
-    scripted::{Script, sample, source},
+    scripted::{Samples, Script, sample, source},
     *,
 };
 use culprit_model::error::{ExpectedValue, FoundValue, RefusedAnswer};
@@ -12,7 +12,8 @@ async fn saved_by(script: Script) -> Value {
     let directory = root.path().join("capture");
     let request = CollectionBudget::default();
     // Its result says the same as its files, and only they outlive the collector.
-    let _ = collect_once(&SourceGate::default(), &script, request, &directory, &CancellationToken::new()).await;
+    let _ =
+        collect_once::<Samples>(&SourceGate::default(), &script, request, &directory, &CancellationToken::new()).await;
     serde_json::from_slice(&std::fs::read(directory.join("manifest.json")).unwrap()).unwrap()
 }
 fn complete() -> Script {

@@ -2,10 +2,10 @@
 use super::*;
 use async_trait::async_trait;
 use culprit_evidence::analytical::test_support::{FixtureRow, FixtureSource};
-use culprit_model::{Roster, error_detail::CollectionStop, plan::digest, test_support::profile};
+use culprit_model::{Roster, error::ReadInterval, plan::digest, test_support::profile};
 use culprit_protocol::{
-    CaptureFileDomain, CollectedFile, CollectionBudget, CollectionReadFields, ReadInterval, ReferenceCoverage,
-    SourceDomain, TelemetryStream,
+    CaptureFileDomain, CollectedFile, CollectionBudget, CollectionReadFields, ReferenceCoverage, SourceDomain,
+    TelemetryStream,
     collector_outbox::{CaptureReferences, RecordReferences},
 };
 use serde_json::json;

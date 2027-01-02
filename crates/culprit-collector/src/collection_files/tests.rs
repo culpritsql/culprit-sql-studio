@@ -17,7 +17,9 @@ fn rule<T>(result: Result<T>) -> Option<String> {
 }
 fn files(directory: &Path, request: CollectionBudget) -> CaptureFiles<Samples, NoReferences> {
     let capture = culprit_admission::observation_identity().unwrap();
-    let mut files = CaptureFiles::create_in(Arc::new(roster()), directory, request, capture, None, None).unwrap();
+    let mut files =
+        CaptureFiles::<Samples, NoReferences>::create_in(Arc::new(roster()), directory, request, capture, None, None)
+            .unwrap();
     files.describe(source()).unwrap();
     files
 }
