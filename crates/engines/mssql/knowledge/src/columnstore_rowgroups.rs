@@ -37,7 +37,7 @@ pub const SOURCE: &str = crate::read_sources::catalog::COLUMNSTORE_ROWGROUPS.id;
 pub const MAX_ROWS: u32 = 128;
 
 pub const fn available(version: SqlServerVersion) -> bool {
-    version.supports_catalog() && version.engine_edition().supports_current_type_schema(Some(version.major.get()))
+    version.supports_catalog()
 }
 
 pub use culprit_mssql_portable::reports::columnstore::MssqlColumnstoreTarget;

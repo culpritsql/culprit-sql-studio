@@ -1,8 +1,6 @@
 use crate::activity::reads::visibility::{DATABASE_STATE, SERVER_STATE};
 use crate::platform::PlatformCapabilities;
-pub use crate::platform::{
-    ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_MANAGED_INSTANCE, supports_current_type_schema,
-};
+pub use crate::platform::{ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_MANAGED_INSTANCE};
 use crate::probe::query_store_read_error;
 pub use crate::probe::{
     Probe, QueryStoreProbe, QueryStoreState, expected_capabilities, monitoring_grant, permission_unknown, server_info,
@@ -37,10 +35,7 @@ SELECT
 
 const START_TIME_SQL: &str = "SELECT CONVERT(varchar(19), DATEADD(minute, DATEDIFF(minute, GETDATE(), GETUTCDATE()), sqlserver_start_time), 126) + 'Z' AS started_at FROM sys.dm_os_sys_info";
 
-async fn read_query_store(client: &mut impl SqlServerSession, platform: PlatformCapabilities) -> QueryStoreProbe {
-    if !platform.query_store_catalog_possible() {
-        return QueryStoreProbe::UnsupportedVersion;
-    }
+async fn read_query_store(client: &mut impl SqlServerSession) -> QueryStoreProbe {
     match query_one(client, &crate::query_store::reads::catalog_sql::options()).await {
         Ok(options) => {
             QueryStoreProbe::Present(QueryStoreState { actual: options.string("actual_state_desc"), options })
@@ -53,7 +48,7 @@ pub async fn run(client: &mut impl SqlServerSession) -> culprit_model::Result<Pr
     let version = r.string("version");
     let capabilities = PlatformCapabilities::from_probe(&r, &version)?;
     let started_at = query(client, START_TIME_SQL).await.map(|rows| rows.first().and_then(|row| row.str("started_at")));
-    let query_store = read_query_store(client, capabilities).await;
+    let query_store = read_query_store(client).await;
     Ok(Probe {
         version,
         capabilities,

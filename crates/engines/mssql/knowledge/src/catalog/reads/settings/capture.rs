@@ -53,9 +53,7 @@ impl Capture {
             profile.check_release(edition, major)?;
         }
         if let Identity::LocalDatabase(local) = owner
-            && !(local.is_qualified()
-                && (edition == ENGINE_EDITION_MANAGED_INSTANCE
-                    || crate::platform::BOXED_EDITIONS.contains(&edition) && major >= 13))
+            && !local.is_qualified()
         {
             return Err(unsupported());
         }

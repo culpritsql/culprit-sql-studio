@@ -458,7 +458,8 @@ impl<'a> MssqlCpuHistoryPoint<'a> {
     pub fn process_percent(&self) -> Option<&'a str> {
         let major = native(&self.sample.properties["major"]).ok()?;
         match self.platform()? {
-            "Windows" if major >= 14 => (),
+            // Documented for SQL Server 2016 and older as well, not tried there.
+            "Windows" => (),
             "Linux" if major >= 15 => (),
             _ => return None,
         }

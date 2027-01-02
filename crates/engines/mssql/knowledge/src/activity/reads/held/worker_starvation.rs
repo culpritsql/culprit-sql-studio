@@ -71,7 +71,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         if owner.connection_generation().is_none_or(|generation| generation == 0) {
             return Err(CollectionStop::SourceUnavailable.error());
         }
-        if !owner.activity.version()?.supports_worker_starvation() {
+        if !owner.activity.version()?.supports_catalog() {
             return Err(Error::new(ErrorCode::Unsupported, t!("collection.unsupported")));
         }
         execution_context(&owner, &owner, expected)?;

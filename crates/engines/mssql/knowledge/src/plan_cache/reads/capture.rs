@@ -82,9 +82,6 @@ pub trait CacheRecipe: Send + Sync {
     type Row: Send;
     const SOURCE: &'static str;
     const AUTHORITY: CacheAuthority = CacheAuthority::StatementFrame;
-    fn require_platform(&self, _: &Context) -> Result<()> {
-        Ok(())
-    }
     async fn layout<R: SqlServerSession>(
         &self,
         reader: &mut R,
@@ -136,13 +133,6 @@ pub trait CacheRecipe: Send + Sync {
     async fn recheck<R: SqlServerSession>(&self, _: &mut R, _: &Self::Layout) -> Result<()> {
         Ok(())
     }
-}
-/// The texts and the types of the parameters are there from SQL Server 2016 on, and on every managed one.
-fn require_type_schema(context: &Context) -> Result<()> {
-    if crate::platform::supports_current_type_schema(context.activity.edition, context.activity.major) {
-        return Ok(());
-    }
-    Err(culprit_model::Error::new(culprit_model::ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")))
 }
 async fn admit(reader: &mut impl SqlServerSession, owner: &Context) -> Result<()> {
     if owner.activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
@@ -202,7 +192,6 @@ impl<D: CacheRecipe> crate::session::StreamDeclaration for CacheCapture<D> {
             Some(focus) => owner.require_source(&focus.owner)?,
             None => D::AUTHORITY.admit(&owner)?,
         }
-        self.recipe.require_platform(&owner)?;
         let scope = match &self.focus {
             Some(focus) => CensusScope::from_subject(&focus.owner.subject())?,
             None => CensusScope::Database,

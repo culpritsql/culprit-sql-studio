@@ -256,18 +256,14 @@ async fn missing_owner_and_unsupported_platform_never_read_settings() {
         assert_eq!(source.query_count(), 4);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
-    for (edition, major) in [(2, 12), (3, 12), (4, 12)] {
+    for (edition, major) in [(3, 10), (6, 16)] {
         let mut rows = replies();
         rows[0] = Ok(vec![Rec::of(&[("edition", Val::Int(edition))])]);
         rows[1] =
             Ok(vec![replace(&metadata(), &[("edition", Val::Int(edition)), ("major", Val::Text(major.to_string()))])]);
-        rows[3] = Ok(vec![replace(
-            &authority("2020-01-01T06:00:00Z"),
-            &[("edition", Val::Int(edition)), ("major", Val::Int(major))],
-        )]);
         let mut source = settings_source(rows, &budget());
         assert!(source.observe().await.is_err());
-        assert_eq!(source.query_count(), 4);
+        assert_eq!(source.query_count(), 2, "edition {edition}, version {major}");
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
     let mut source = fixture(FakeRead::new(replies()).without_generation(), &budget(), None);

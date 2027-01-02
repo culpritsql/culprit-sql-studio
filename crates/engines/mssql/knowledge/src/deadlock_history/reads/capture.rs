@@ -259,12 +259,6 @@ impl<R: SqlServerSession> EventRead<R> {
             }
             CollectionSubject::Shared { .. } => {
                 let (instance, initial_at) = crate::instance::read(&mut self.io).await?;
-                if !instance.supports_system_health() {
-                    return Err(culprit_model::Error::new(
-                        culprit_model::ErrorCode::Unsupported,
-                        culprit_model::t!("collection.unsupported"),
-                    ));
-                }
                 self.check_platform(instance.engine_edition(), instance.major)?;
                 let resource = CollectionTarget::Shared(instance.identity.clone());
                 if !self.request.subject.accepts(&resource) {

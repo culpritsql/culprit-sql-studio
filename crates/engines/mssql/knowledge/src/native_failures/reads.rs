@@ -468,9 +468,6 @@ impl crate::session::FrozenDeclaration for Capture {
         let mut frame = match &self.subject {
             CollectionSubject::Shared { .. } => {
                 let (instance, at) = instance::read(io).await?;
-                if !instance.supports_system_health() {
-                    return Err(unsupported());
-                }
                 let target_resource = CollectionTarget::Shared(instance.identity.clone());
                 if !self.subject.accepts(&target_resource) {
                     return Err(CollectionStop::SourceChanged.error());
@@ -697,9 +694,6 @@ pub async fn collect_staged<R: SqlServerSession>(
     }
     let before_instance = platform.context(io).await?.ok_or_else(unsupported)?;
     let observed_from = platform.observed_at;
-    if !before_instance.supports_system_health() {
-        return Err(unsupported());
-    }
     let before_target = SystemHealthEventTarget::read(io).await?;
     let batch = before_target.failures(io, room, &mut List::default()).await?;
     let after_target = SystemHealthEventTarget::read(io).await?;

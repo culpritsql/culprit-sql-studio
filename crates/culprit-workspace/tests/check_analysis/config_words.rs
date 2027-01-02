@@ -271,7 +271,7 @@ sql: ALTER DATABASE [culprit_demo] SET QUERY_STORE (QUERY_CAPTURE_MODE = AUTO);
 verify: Re-scan once the change has taken effect: this finding is gone."#,
     );
 
-    // RDS: server options in its parameter group; an old version with no per-database MAXDOP.
+    // RDS: server options in its parameter group, and the cap on processors for the database alone.
     let mut s = fixture("mssql-demo.json");
     {
         let server = &mut s.server;
@@ -279,19 +279,11 @@ verify: Re-scan once the change has taken effect: this finding is gone."#,
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(Platform::AmazonRds), owner).unwrap()
     };
-    s.server.version = "12.0.6024.0".into();
     s.pressure = Some(Pressure {
         base: culprit_model::resources::Pressure { cpus: Some(16.0), numa_nodes: Some(1.0), ..Default::default() },
         ..Default::default()
     });
     let mut all = only(&s, "config:cost-threshold-for-parallelism");
-    all.extend(only(&s, "config:maxdop"));
-    {
-        let server = &mut s.server;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
-        let owner = roster.require(&server.engine).unwrap();
-        server.set_platform_in(None, owner).unwrap()
-    };
     all.extend(only(&s, "config:maxdop"));
     pin(
         "config_mssql_server_options",
@@ -309,17 +301,8 @@ title: One query may use all 16 processors (MAXDOP 0)
 summary: With no limit on parallelism, a single large query can occupy all 16 schedulers and make everything else queue behind it. Microsoft's guidance is at most 8, and no more than the processors in one NUMA node.
 impact: Setting
 metric: Processors: 16 Count
-fix: Cap it for the server: this version has no per-database setting (SQL Server 2016 added it). Set max degree of parallelism to 8 in the instance's DB parameter group.
-verify: Re-scan once the change has taken effect: this finding is gone.
-
-id: config:maxdop · Low · Low · score 6.4 · share None
-title: One query may use all 16 processors (MAXDOP 0)
-summary: With no limit on parallelism, a single large query can occupy all 16 schedulers and make everything else queue behind it. Microsoft's guidance is at most 8, and no more than the processors in one NUMA node.
-impact: Setting
-metric: Processors: 16 Count
-fix: Cap it for the server: this version has no per-database setting (SQL Server 2016 added it). Set max degree of parallelism to 8.
-sql: EXEC sp_configure 'max degree of parallelism', 8;
-RECONFIGURE;
+fix: Cap it for this database (or for the whole server).
+sql: ALTER DATABASE SCOPED CONFIGURATION SET MAXDOP = 8;
 verify: Re-scan once the change has taken effect: this finding is gone."#,
     );
 }

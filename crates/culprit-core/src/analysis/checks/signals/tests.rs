@@ -1568,7 +1568,6 @@ fn a_copy_without_the_seconds_its_engine_measures_stays_low() {
     assert_eq!(late(POSTGRES, "17.2", ReplicaRole::Replica, None), Low);
     assert_eq!(late(POSTGRES, "17.2", ReplicaRole::ThisServer, None), Medium);
     assert_eq!(late(MSSQL, "16.0.4150.1", ReplicaRole::Replica, None), Low);
-    assert_eq!(late(MSSQL, "12.0.6024.0", ReplicaRole::Replica, None), Medium);
 }
 
 #[test]

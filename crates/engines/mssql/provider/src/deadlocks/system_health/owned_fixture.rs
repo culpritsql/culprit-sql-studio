@@ -204,9 +204,6 @@ impl Fixture {
             return Err(CollectionStop::CancellationUnconfirmed.error());
         }
         let (owner, until) = original?;
-        if !owner.supports_system_health() {
-            return Err(invalid_data());
-        }
         Ok((self.admitted.provider(), owner.identity, until))
     }
 

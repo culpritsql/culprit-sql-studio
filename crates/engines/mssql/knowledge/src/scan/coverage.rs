@@ -10,17 +10,6 @@ use culprit_model::{
 /// A readable options row allows the workload read to establish its own coverage.
 pub fn query_store_account(outcome: &mut Coverage, probe: &Probe) {
     match &probe.query_store {
-        QueryStoreProbe::UnsupportedVersion => {
-            outcome.not_applicable(
-                &sources::QUERY_STORE,
-                culprit_model::message!("provider.mssql.capability.query_store_requires"),
-            );
-            outcome.lacking(
-                Capability::IntervalHistory,
-                culprit_model::message!("provider.mssql.capability.query_store_missing"),
-                None,
-            );
-        }
         QueryStoreProbe::Failed(error) => {
             if error.code == culprit_model::ErrorCode::PermissionDenied {
                 outcome.source_failed_with_action(&sources::QUERY_STORE, error, Some(probe.monitoring_action()));

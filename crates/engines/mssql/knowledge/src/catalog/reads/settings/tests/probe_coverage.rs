@@ -19,8 +19,8 @@ async fn an_invalid_platform_stops_before_reading_any_optional_catalog() {
 }
 
 #[tokio::test]
-async fn a_zero_edition_cannot_stand_in_for_an_unknown_platform_on_an_older_server() {
-    let identity = identity(Some("12"), "", 0);
+async fn a_zero_edition_cannot_stand_in_for_an_unknown_platform() {
+    let identity = identity(Some("16"), "", 0);
     let mut reader = FakeRead::new(vec![Ok(vec![identity])]);
     assert!(crate::probe::reads::run(&mut reader).await.is_err());
     assert_eq!(reader.calls.len(), 1);
@@ -39,7 +39,7 @@ async fn a_malformed_major_does_not_fall_back_to_the_product_banner() {
 
 #[tokio::test]
 async fn native_permission_nulls_are_unknown_and_measured_zeroes_are_denials() {
-    let row = identity(Some("12"), "12.0.2000.8", 2);
+    let row = identity(Some("16"), "16.0.1000.6", 2);
     for (wire, expected) in [(Val::Null, None), (Val::Int(0), Some(false))] {
         let native_row = replace(
             &row,
@@ -50,7 +50,7 @@ async fn native_permission_nulls_are_unknown_and_measured_zeroes_are_denials() {
                 ("can_view_definition", wire),
             ],
         );
-        let mut native = FakeRead::new(vec![Ok(vec![native_row]), Ok(vec![])]);
+        let mut native = FakeRead::new(vec![Ok(vec![native_row]), Ok(vec![]), Ok(vec![])]);
         let probe = crate::probe::reads::run(&mut native).await.unwrap();
         assert_eq!(probe.can_view_database_state, expected);
         assert_eq!(probe.can_view_server_state, expected);
@@ -98,7 +98,7 @@ async fn a_start_time_that_could_not_be_read_is_a_gap_and_not_a_silent_blank() {
     for (reply, started_at, gap) in
         [(Ok(vec![started]), Some("2026-03-04T11:00:00Z"), false), (Ok(vec![]), None, false), (refused(), None, true)]
     {
-        let mut native = FakeRead::new(vec![Ok(vec![identity(Some("12"), "12.0.2000.8", 2)]), reply]);
+        let mut native = FakeRead::new(vec![Ok(vec![identity(Some("16"), "16.0.1000.6", 2)]), reply, Ok(vec![])]);
         let probe = crate::probe::reads::run(&mut native).await.unwrap();
         let mut coverage = Coverage::default();
         crate::scan::coverage::server_start(&mut coverage, &probe);
@@ -106,30 +106,6 @@ async fn a_start_time_that_could_not_be_read_is_a_gap_and_not_a_silent_blank() {
         let outcome = outcomes.iter().find(|outcome| outcome.source == sources::SERVER_START.name);
         assert_eq!(outcome.map(|outcome| outcome.state), gap.then_some(SourceState::Unavailable));
         assert_eq!(probe.started_at.unwrap_or_default().as_deref(), started_at);
-    }
-}
-
-#[tokio::test]
-async fn boxed_2014_has_no_query_store_source_or_settings() {
-    for major in [Some("12"), None] {
-        let (probe, coverage) = probe_coverage(major, "12.0.2000.8", 2, None).await;
-        assert_eq!(probe.can_view_server_state, None);
-        assert_eq!(probe.can_showplan, Some(false));
-        assert_eq!(probe.can_view_definition, None);
-        assert!(probe.can_read_dmvs());
-        assert_outcome(
-            &coverage,
-            &sources::QUERY_STORE,
-            SourceState::NotApplicable,
-            Some(&t!("provider.mssql.capability.query_store_requires")),
-        );
-        assert_outcome(
-            &coverage,
-            &sources::QUERY_STORE_SETTINGS,
-            SourceState::NotApplicable,
-            Some(&t!("provider.mssql.settings.not_applicable")),
-        );
-        assert!(coverage.finish().2.is_empty());
     }
 }
 

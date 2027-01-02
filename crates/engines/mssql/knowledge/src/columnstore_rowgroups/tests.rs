@@ -31,11 +31,10 @@ fn row() -> ColumnstoreRowgroup {
 }
 
 #[test]
-fn version_admission_selected_columnstore_requires_the_catalog_edition_and_grammar() {
+fn version_admission_selected_columnstore_requires_the_catalog_edition() {
     for (edition, major, selected) in [
         (1, 16, false),
-        (2, 12, false),
-        (2, 13, true),
+        (2, 14, true),
         (3, 16, true),
         (4, 16, true),
         (5, 12, true),

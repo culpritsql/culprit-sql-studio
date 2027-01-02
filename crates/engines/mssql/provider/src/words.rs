@@ -339,15 +339,6 @@ fn what_a_scan_notes() {
     };
     assert_eq!(
         account(&Probe {
-            query_store: QueryStoreProbe::UnsupportedVersion,
-            capabilities: crate::probe::observed(3, Some(12), false),
-            ..probe()
-        }),
-        "Query Store requires SQL Server 2016 or later and a user database.
-IntervalHistory: Query Store is not available here; it needs SQL Server 2016 or later and a user database. | -"
-    );
-    assert_eq!(
-        account(&Probe {
             query_store: QueryStoreProbe::Present(QueryStoreState {
                 actual: "OFF".into(),
                 options: Default::default()

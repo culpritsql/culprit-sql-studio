@@ -142,9 +142,6 @@ fn other_process_cpu_refuses_missing_unsupported_and_incompatible_inputs_without
         sample.properties.remove(missing);
         assert_eq!(MssqlCpuHistoryPoint::from_original(&sample, &context()).unwrap().other_process_percent(), None);
     }
-    let mut old = history("Windows", "10", "50");
-    old.properties.insert("major".into(), "13".into());
-    assert_eq!(MssqlCpuHistoryPoint::from_sample(&old).unwrap().other_process_percent(), None);
     assert!(
         MssqlCpuHistoryPoint::from_original(&pool(), &context()).is_err(),
         "pool totals are a different native population"

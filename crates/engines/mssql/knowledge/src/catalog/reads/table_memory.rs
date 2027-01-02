@@ -92,7 +92,7 @@ impl SelectedRead for TableMemory {
     type Found = Option<MssqlTableMemory>;
 
     fn supports(server: &ActivityContext) -> Result<bool> {
-        Ok(server.version()?.supports_table_memory())
+        Ok(server.version()?.supports_catalog())
     }
 
     async fn look<S: SqlServerSession>(

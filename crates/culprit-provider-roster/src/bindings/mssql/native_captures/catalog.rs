@@ -7,8 +7,7 @@ use super::OwnedCaptures;
 use crate::mssql::telemetry::*;
 use culprit_model::error::Result;
 use culprit_mssql_provider::native_test_support::{
-    FullTextFixture, OwnedSourceFixture, TableRetentionLayout, finish_case, receipt_directory, require_active,
-    save_cost_receipt,
+    FullTextFixture, OwnedSourceFixture, finish_case, receipt_directory, require_active, save_cost_receipt,
 };
 use culprit_protocol::{CollectionStatus, CollectionSubject};
 use futures_util::FutureExt;
@@ -102,7 +101,7 @@ async fn owned_tables_binding_round_trips_live_ordinary_and_temporal_telemetry_r
     let mut fixture = FullTextFixture::new(&owned);
     let body = AssertUnwindSafe(async {
         fixture.initialize(false).await?;
-        fixture.initialize_temporal(TableRetentionLayout::Available).await?;
+        fixture.initialize_temporal().await?;
         let [current_name, history_name] = fixture.temporal_names();
         let plain_name = fixture.plain_table();
         let indexed_name = fixture.indexed_table();

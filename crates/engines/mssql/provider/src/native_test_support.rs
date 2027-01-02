@@ -13,7 +13,7 @@ pub use crate::relational_inputs::native_tests::{
         probe::{CacheExpectation, IndexCoverage, Probe as ScalarProbe},
     },
 };
-pub use crate::tables::{FullTextFixture, TableRetentionLayout, run_full_text_catalog};
+pub use crate::tables::{FullTextFixture, run_full_text_catalog};
 pub use crate::test_support::OwnedSourceFixture;
 pub use crate::test_support::full_scan::FullScanFixture;
 pub use crate::test_support::idle_census::{

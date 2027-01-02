@@ -41,14 +41,11 @@ pub(crate) fn bind_resource_discovery(
     observed: Option<culprit_mssql::resources::DiscoveredResource>,
     registered: fn(&culprit_model::SharedResourceIdentity, i64) -> Vec<culprit_core::telemetry::TelemetryCollection>,
 ) -> culprit_model::error::Result<Vec<culprit_core::telemetry::CollectionResource>> {
-    use culprit_core::telemetry::{CollectionResource, TelemetryCollection};
+    use culprit_core::telemetry::CollectionResource;
     let resources = observed
         .into_iter()
         .map(|route| {
-            let collections = route
-                .filter_collections(registered(&route.identity, route.engine_edition), |collection| {
-                    *collection == TelemetryCollection::DeadlockHistory
-                });
+            let collections = registered(&route.identity, route.engine_edition);
             CollectionResource { identity: route.identity, observed_at: route.observed_at, collections }
         })
         .collect::<Vec<_>>();

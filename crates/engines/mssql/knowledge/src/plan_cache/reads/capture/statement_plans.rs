@@ -105,9 +105,6 @@ impl CacheRecipe for StatementPlans {
     type Layout = Layout;
     type Row = CacheRow;
     const SOURCE: &'static str = CacheRead::StatementDefinitions.source();
-    fn require_platform(&self, context: &crate::local_source::Context) -> Result<()> {
-        super::require_type_schema(context)
-    }
     async fn layout<R: SqlServerSession>(
         &self,
         reader: &mut R,

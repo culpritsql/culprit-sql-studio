@@ -46,11 +46,7 @@ pub static ENGINE: OwnEngine = OwnEngine {
             topology: Some(replication::samples::topology_coverage_valid),
             known_property: None,
             channel: None,
-            advice: LagAdvice {
-                stopped: None,
-                inspect_slot: None,
-                measures_seconds: Some(replication::measures_seconds),
-            },
+            advice: LagAdvice { stopped: None, inspect_slot: None, measures_seconds: Some(|_| true) },
             limitations: Some(replication::coverage_limitations),
             rows: None,
         }),

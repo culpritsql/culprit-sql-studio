@@ -1,5 +1,5 @@
 use super::*;
-use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
+use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown};
 #[derive(Clone, Copy)]
 enum Owner {
     Stable,
@@ -224,28 +224,6 @@ async fn every_cache_row_requires_the_original_native_database_id_before_proof_o
         refuses_foreign_row(DEFINITIONS, database.clone()).await;
         refuses_foreign_row(RETAINED, database).await;
     }
-}
-
-#[tokio::test]
-async fn cached_definition_json_prerequisite_is_independent_of_runtime_and_retained_feature_layout() {
-    let native = replace(&authority(3, Some(false)), &[("major", Val::Int(12))]);
-    let (mut definitions, trace) =
-        source(DEFINITIONS, 3, Owner::Stable, native.clone(), native, native_row(DEFINITIONS));
-    assert_eq!(definitions.describe().await.unwrap_err().code, culprit_model::error::ErrorCode::Unsupported);
-    assert_eq!(definitions.query_count(), 3);
-    assert_eq!(trace.stream_count(), 0);
-    assert_eq!(definitions.close().await, SourceShutdown::Quiescent);
-    for edition in [5, 8] {
-        assert!(culprit_mssql::platform::supports_current_type_schema(edition, 12));
-    }
-    assert!(!culprit_mssql::platform::supports_current_type_schema(3, 12));
-    let native = replace(&authority(3, Some(false)), &[("major", Val::Int(12))]);
-    let (mut runtime, trace) = source(RUNTIME, 3, Owner::Stable, native.clone(), native, native_row(RUNTIME));
-    let initial = runtime.describe().await.unwrap();
-    runtime.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
-    assert!(initial.completed(runtime.finish().await.unwrap()).unwrap().is_some());
-    assert!(trace.calls().iter().all(|call| !call.sql.contains("FOR JSON")));
-    assert_eq!(runtime.close().await, SourceShutdown::Quiescent);
 }
 
 async fn refuses_regressed_clock(recipe: Cache) {

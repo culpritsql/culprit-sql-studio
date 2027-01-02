@@ -27,7 +27,7 @@ caller limits; they are not measured production-cost claims.
 |---|---|---|
 | SQL Server / Managed Instance instance: `wait-counters` | Shared native waits, fenced to the instance/process and held connection; no database attribution or inferred reset | 8 |
 | SQL Server / Managed Instance database: `operational` | Selected-database files/filegroups, log space, file I/O, version store and persistent version store/ADR; unavailable families retain coverage gaps | 22 when all five families are available |
-| Verified writable SQL Server 2016+ / Managed Instance database: `settings` | Four native catalog families, including 21 public Query Store options with versioned NULLs and separate configuration/state/measurement meaning | 18 |
+| Verified writable SQL Server / Managed Instance database: `settings` | Four native catalog families, including 21 public Query Store options with versioned NULLs and separate configuration/state/measurement meaning | 18 |
 | Azure SQL elastic pool: `operational` | Native pool-scoped clerks, schedulers, performance counters, member file I/O and shared tempdb allocation; topology/compiler admission remain unavailable | 22 |
 
 Pool tempdb belongs to the observed pool replica, not the selected member database or query. Missing member,

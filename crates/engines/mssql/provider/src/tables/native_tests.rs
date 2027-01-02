@@ -22,8 +22,6 @@ mod temporal;
 use fixture::Fixture;
 #[cfg(any(test, feature = "native-test-support"))]
 pub use fixture::Fixture as FullTextFixture;
-#[cfg(any(test, feature = "native-test-support"))]
-pub use fixture::temporal::RetentionLayout as TableRetentionLayout;
 
 type Tables = BTreeMap<String, MssqlTableFullText>;
 

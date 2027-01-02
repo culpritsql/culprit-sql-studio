@@ -71,11 +71,12 @@ fn another_process_edition_or_version_is_not_the_same_server() {
 }
 
 #[tokio::test]
-async fn a_managed_instance_has_system_health_although_it_calls_itself_version_12() {
-    for (edition, major, expected) in [(3, 13, false), (3, 14, true), (2, 17, true), (8, 12, true), (8, 16, true)] {
+async fn a_managed_instance_is_an_instance_although_it_calls_itself_version_12() {
+    for (edition, major, expected) in [(5, 12, false), (3, 14, true), (2, 17, true), (8, 12, true), (8, 16, true)] {
         let server = replace(&metadata(), &[("edition", Val::Int(edition)), ("major", Val::Text(major.to_string()))]);
         let mut reader = FakeRead::new(vec![Ok(vec![server]), Ok(vec![epoch(100)])]);
-        let (instance, _) = read(&mut reader).await.unwrap();
-        assert_eq!(instance.supports_system_health(), expected, "edition {edition}, version {major}");
+        let refused = read(&mut reader).await.err().map(|error| error.code);
+        let unsupported = (!expected).then_some(ErrorCode::Unsupported);
+        assert_eq!(refused, unsupported, "edition {edition}, version {major}");
     }
 }

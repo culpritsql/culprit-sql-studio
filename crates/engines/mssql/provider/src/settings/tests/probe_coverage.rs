@@ -25,7 +25,7 @@ async fn timeout_cancellation_and_transient_errors_keep_their_safe_reasons() {
 
 #[tokio::test]
 async fn missing_options_on_a_potentially_supported_server_are_unavailable() {
-    for (major, edition) in [("13", 3), ("12", 5), ("", 3), ("12", 73)] {
+    for (major, edition) in [("14", 3), ("12", 5), ("", 3), ("12", 73)] {
         let unread = t!("provider.mssql.capability.query_store_options");
         let empty = format!("{unread} The server's answer couldn't be used. It should have 1 row, but none came.");
         let refused = crate::conn::server_error(208, "PRIVATE invalid object".into());

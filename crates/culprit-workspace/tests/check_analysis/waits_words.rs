@@ -164,9 +164,6 @@ fn sql_server_totals_say_why_they_are_not_per_query() {
     out.push(note(&s));
     set(&mut s, "query_store_options.actual_state_desc", "OFF");
     out.push(note(&s));
-    s.server.version = "13.0.6300.2".into();
-    s.server.product = "SQL Server 2016".into();
-    out.push(note(&s));
     same(
         &out.join("\n--\n"),
         r#"source: Server totals since SQL Server started
@@ -182,11 +179,6 @@ cpu: -
 source: Server totals since SQL Server started 13 days ago
 note: Recorded totals may accumulate across parallel workers; their per-execution averages are not elapsed run durations.
 note: These are server totals since startup and can't be tied to queries. Query Store is off; with it on (and recording waits, the default from SQL Server 2017), Culprit can tie waits to queries: ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE, WAIT_STATS_CAPTURE_MODE = ON);
-cpu: -
---
-source: Server totals since SQL Server started 13 days ago
-note: Recorded totals may accumulate across parallel workers; their per-execution averages are not elapsed run durations.
-note: These are server totals since startup and can't be tied to queries. Query Store on SQL Server 2016 doesn't record waits per query; SQL Server 2017 and later do.
 cpu: -"#,
     );
 }

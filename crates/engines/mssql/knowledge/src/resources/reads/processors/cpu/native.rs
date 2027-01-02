@@ -122,12 +122,6 @@ pub async fn read_history(
     expected: &instance::Context,
     limit: usize,
 ) -> Result<Vec<NativeCounterSet>> {
-    if expected.major < 14 {
-        return Err(culprit_model::Error::new(
-            culprit_model::ErrorCode::Unsupported,
-            culprit_model::t!("collection.unsupported"),
-        ));
-    }
     if limit < 1 {
         return Err(CollectionStop::RowLimit.error());
     }

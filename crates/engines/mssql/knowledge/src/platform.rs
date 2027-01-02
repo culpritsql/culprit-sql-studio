@@ -113,14 +113,6 @@ impl EngineEdition {
         self.supports_instance() || self.is_azure_database()
     }
 
-    pub const fn supports_current_type_schema(self, major: Option<u32>) -> bool {
-        match major {
-            Some(0) => false,
-            Some(13..) => self.supports_catalog(),
-            _ => self.is_managed(),
-        }
-    }
-
     pub fn from_native(value: i64) -> Result<Self> {
         NonZeroU32::new(crate::row::narrow(value)?).map(Self).ok_or_else(invalid_data)
     }
@@ -170,39 +162,9 @@ impl SqlServerVersion {
         self.engine_edition().supports_catalog() && self.major.get() >= 11
     }
 
-    pub const fn is_boxed_since(self, minimum_major: u32) -> bool {
-        self.engine_edition().is_boxed() && self.major.get() >= minimum_major
-    }
-
     /// Whether the counters of a database carry its name. In Azure they carry the ID that the service gave it.
     pub const fn supports_database_performance_counters(self) -> bool {
         self.engine_edition().is_boxed() && self.supports_catalog()
-    }
-
-    /// Whether a server has what came with this version of SQL Server. A managed instance always calls itself version 12, so
-    /// it counts as one that has it. Whoever asks this has to know from Microsoft's pages that it does.
-    const fn is_instance_since(self, minimum_major: u32) -> bool {
-        self.engine_edition().is_managed_instance() || self.is_boxed_since(minimum_major)
-    }
-
-    /// Whether `system_health` keeps its events in files that a query can read.
-    pub const fn supports_system_health(self) -> bool {
-        self.is_instance_since(14)
-    }
-
-    /// Whether a table can be memory-optimized.
-    pub const fn supports_table_memory(self) -> bool {
-        self.is_azure_database() || self.is_instance_since(12)
-    }
-
-    pub const fn supports_worker_starvation(self) -> bool {
-        self.is_azure_database() || self.is_instance_since(13)
-    }
-
-    /// The page names a managed instance, but not the right that it wants. On the other pages that is `VIEW SERVER STATE`:
-    /// https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-exec-query-optimizer-memory-gateways
-    pub const fn supports_optimizer_gateways(self) -> bool {
-        self.is_azure_database() || self.is_instance_since(13)
     }
 
     /// The product and its release, as a person knows them.
@@ -359,16 +321,6 @@ impl PlatformCapabilities {
         self.version().is_some_and(SqlServerVersion::is_local_instance)
     }
 
-    /// Missing or non-boxed version evidence leaves catalog probing available.
-    pub fn query_store_catalog_possible(self) -> bool {
-        let traditional = self.edition.is_boxed() || self.edition.code() == ENGINE_EDITION_PERSONAL;
-        !(traditional && self.major.is_some_and(|major| major < 13))
-    }
-
-    pub fn supports_current_type_schema(self) -> bool {
-        self.edition.supports_current_type_schema(self.major)
-    }
-
     /// Read-only is not by itself proof that this connection is on a readable replica.
     pub fn database_role(self, native_secondary: Option<bool>) -> ObservedDatabaseRole {
         database_role(self.database_writable, native_secondary)
@@ -392,10 +344,6 @@ pub fn database_role(database_writable: Option<bool>, native_secondary: Option<b
         (Some(false), Some(true)) => ObservedDatabaseRole::ReadableSecondary,
         _ => ObservedDatabaseRole::Unknown,
     }
-}
-
-pub fn supports_current_type_schema(edition: i64, major: u32) -> bool {
-    EngineEdition::from_native(edition).is_ok_and(|edition| edition.supports_current_type_schema(Some(major)))
 }
 
 #[cfg(test)]
@@ -438,30 +386,6 @@ mod tests {
     }
 
     #[test]
-    fn version_admission_current_schema_needs_a_qualified_platform() {
-        for (edition, major, allowed) in [
-            (0, 16, false),
-            (1, 16, false),
-            (2, 12, false),
-            (2, 13, true),
-            (3, 16, true),
-            (4, 17, true),
-            (5, 0, false),
-            (5, 12, true),
-            (6, 16, false),
-            (8, 0, false),
-            (8, 12, true),
-            (11, 16, false),
-            (73, 16, false),
-        ] {
-            assert_eq!(supports_current_type_schema(edition, major), allowed, "{edition}/{major}");
-        }
-        for edition in [ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_MANAGED_INSTANCE] {
-            assert!(EngineEdition::from_native(edition).unwrap().supports_current_type_schema(None));
-        }
-    }
-
-    #[test]
     fn missing_engine_edition_cannot_create_a_platform_or_enable_catalog_reads() {
         let row = NativeRow::of(&[
             ("engine_edition", Val::Null),
@@ -487,33 +411,28 @@ mod tests {
         assert_eq!(platform.deployment, Deployment::Unknown);
         assert_eq!(platform.version(), None);
         assert!(!platform.supports_instance());
-        assert!(!platform.supports_current_type_schema());
     }
 
     #[test]
     fn native_and_archived_capabilities_keep_the_same_qualified_boundaries() {
-        for (edition, major, catalog, table_memory, counters, workers, gateways) in [
-            (3, 10, false, false, false, false, false),
-            (3, 11, true, false, true, false, false),
-            (3, 12, true, true, true, false, false),
-            (3, 13, true, true, true, true, true),
-            (3, 16, true, true, true, true, true),
-            (4, 17, true, true, true, true, true),
-            (5, 11, true, true, false, true, true),
-            (5, 12, true, true, false, true, true),
-            (8, 12, true, true, false, true, true),
-            (8, 15, true, true, false, true, true),
-            (8, 16, true, true, false, true, true),
-            (8, 18, true, true, false, true, true),
-            (6, 16, false, false, false, false, false),
-            (73, 16, false, false, false, false, false),
+        for (edition, major, catalog, counters) in [
+            (3, 10, false, false),
+            (3, 14, true, true),
+            (2, 17, true, true),
+            (3, 16, true, true),
+            (4, 17, true, true),
+            (5, 11, true, false),
+            (5, 12, true, false),
+            (8, 12, true, false),
+            (8, 15, true, false),
+            (8, 16, true, false),
+            (8, 18, true, false),
+            (6, 16, false, false),
+            (73, 16, false, false),
         ] {
             let version = SqlServerVersion::from_native(edition, major).unwrap();
             assert_eq!(version.supports_catalog(), catalog, "{version:?}");
-            assert_eq!(version.supports_table_memory(), table_memory, "{version:?}");
             assert_eq!(version.supports_database_performance_counters(), counters, "{version:?}");
-            assert_eq!(version.supports_worker_starvation(), workers, "{version:?}");
-            assert_eq!(version.supports_optimizer_gateways(), gateways, "{version:?}");
             assert_eq!(version.is_local_instance(), crate::instance::supports_profile(edition, major));
             assert_eq!(version.engine_edition().supports_catalog(), CATALOG_EDITIONS.contains(&edition));
         }

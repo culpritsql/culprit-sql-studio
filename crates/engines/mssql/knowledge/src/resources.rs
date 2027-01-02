@@ -28,23 +28,6 @@ pub struct DiscoveredResource {
     pub identity: culprit_model::SharedResourceIdentity,
     pub observed_at: String,
     pub engine_edition: i64,
-    pub instance_system_health_supported: Option<bool>,
-}
-
-impl DiscoveredResource {
-    /// Deadlock history depends on the `system_health` Extended Events session; an explicit `false` withdraws it,
-    /// while `None` keeps registered discovery routes intact.
-    fn supports_deadlock_history(&self) -> bool {
-        self.instance_system_health_supported != Some(false)
-    }
-
-    /// Apply SQL Server's discovered capability limits to a registered collection list.
-    pub fn filter_collections<C>(&self, mut collections: Vec<C>, is_deadlock_history: impl Fn(&C) -> bool) -> Vec<C> {
-        if !self.supports_deadlock_history() {
-            collections.retain(|collection| !is_deadlock_history(collection));
-        }
-        collections
-    }
 }
 
 pub struct HistoryTable {
@@ -151,44 +134,3 @@ pub mod native_fields;
 pub mod schedulers;
 
 pub mod scan_pressure;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
-
-    fn discovered(system_health: Option<bool>) -> DiscoveredResource {
-        DiscoveredResource {
-            identity: SharedResourceIdentity {
-                engine: crate::ID,
-                kind: SharedResourceKind::Instance,
-                namespace: NativeIdentity::new("ns"),
-                native: NativeIdentity::new("inst"),
-            },
-            observed_at: "2026-01-01T00:00:00Z".into(),
-            engine_edition: 3,
-            instance_system_health_supported: system_health,
-        }
-    }
-
-    #[test]
-    fn discovered_resource_withdraws_deadlock_history_only_when_system_health_is_explicitly_unsupported() {
-        assert!(discovered(Some(true)).supports_deadlock_history());
-        assert!(discovered(None).supports_deadlock_history());
-        assert!(!discovered(Some(false)).supports_deadlock_history());
-
-        let registered = || vec!["waits", "deadlock_history", "resources"];
-        assert_eq!(
-            discovered(Some(true)).filter_collections(registered(), |&c| c == "deadlock_history"),
-            vec!["waits", "deadlock_history", "resources"]
-        );
-        assert_eq!(
-            discovered(None).filter_collections(registered(), |&c| c == "deadlock_history"),
-            vec!["waits", "deadlock_history", "resources"]
-        );
-        assert_eq!(
-            discovered(Some(false)).filter_collections(registered(), |&c| c == "deadlock_history"),
-            vec!["waits", "resources"]
-        );
-    }
-}

@@ -11,7 +11,7 @@ use culprit_check_kit::{
 use culprit_model::{
     Fix, MetricKey, Profile, Result, ServerInfo, SettingChange, Severity, SnapshotBase, Unit, catalog_key,
     finding::{Category, Confidence},
-    format, t, version_at_least,
+    format, t,
     waits::WaitClass,
     workload::{Cadence, QueryStat, Workload},
 };
@@ -83,13 +83,12 @@ pub enum Case<'s> {
     },
     CostThreshold,
     LegacyCardinalityEstimation,
-    /// MAXDOP 0 on more than 8 processors: the cap to set, and whether it can be set for this database alone.
+    /// MAXDOP 0 on more than 8 processors, and the cap to set.
     Maxdop {
         cpus: f64,
         nodes: f64,
         per_node: Option<f64>,
         cap: f64,
-        scoped: bool,
     },
 }
 
@@ -142,13 +141,12 @@ fn health(base: &SnapshotBase) -> Vec<Case<'_>> {
     let cpus = fields.pressure.as_ref().and_then(|p| p.cpus);
     let nodes = fields.pressure.as_ref().and_then(|p| p.numa_nodes).unwrap_or(1.0).max(1.0);
     let per_node = cpus.map(|c| (c / nodes).floor());
-    // Without a cap for each database, it's the server's. Where the database can have one that wasn't read, it may be there.
-    let scoped = has_scoped_configuration(&fields.server);
+    // A database whose own cap wasn't read may have one.
     if server_maxdop == Some(0.0)
-        && db_maxdop.map_or(!scoped, |v| v == 0.0)
+        && db_maxdop == Some(0.0)
         && let Some(cpus) = cpus.filter(|c| *c > 8.0)
     {
-        out.push(Case::Maxdop { cpus, nodes, per_node, cap: per_node.unwrap_or(8.0).clamp(1.0, 8.0), scoped });
+        out.push(Case::Maxdop { cpus, nodes, per_node, cap: per_node.unwrap_or(8.0).clamp(1.0, 8.0) });
     }
     out
 }
@@ -273,26 +271,14 @@ fn words(case: &Case<'_>, wording: &Wording<'_>, workload: Option<&Workload>, pr
                 cost: None,
             },
         ),
-        Case::Maxdop { cpus, nodes, per_node, cap, scoped } => {
+        Case::Maxdop { cpus, nodes, per_node, cap } => {
             let processors = format::count(cpus);
-            let fix = if scoped {
-                Fix {
-                    summary: t!("check.config.maxdop.fix_database"),
-                    sql: {
-                        let mut sql = AdviceSql::builder();
-                        sql.fragment(frag::SCOPED_MAXDOP).number(cap as i64).fragment(frag::SEMICOLON);
-                        Some(SuggestedSql::advice(sql.build()))
-                    },
-                    cost: None,
-                }
-            } else {
-                let change =
-                    setting_change(server, "max degree of parallelism", &SettingValue::number(cap as i64), profile);
-                Fix {
-                    summary: [t!("check.config.maxdop.fix_server"), change.how].join(" "),
-                    sql: change.sql.map(SuggestedSql::advice),
-                    cost: None,
-                }
+            let mut sql = AdviceSql::builder();
+            sql.fragment(frag::SCOPED_MAXDOP).number(cap as i64).fragment(frag::SEMICOLON);
+            let fix = Fix {
+                summary: t!("check.config.maxdop.fix_database"),
+                sql: Some(SuggestedSql::advice(sql.build())),
+                cost: None,
             };
             let mut words = setting_words(
                 t!("check.config.maxdop.title", count = &processors),
@@ -310,21 +296,16 @@ fn words(case: &Case<'_>, wording: &Wording<'_>, workload: Option<&Workload>, pr
     }
 }
 
-/// Database-scoped configuration came with SQL Server 2016. Azure SQL has it whatever version it reports.
-fn has_scoped_configuration(server: &ServerInfo) -> bool {
-    server.platform().is_some_and(|platform| platform.is_azure_sql()) || version_at_least(&server.version, [13, 0, 0])
-}
-
 /// Whether anything in this database can run in parallel. Nothing can on a single processor, under the database's own
-/// MAXDOP of 1, or where that defers (0) to a server MAXDOP of 1. None if the database can have a MAXDOP that wasn't read.
+/// MAXDOP of 1, or where that defers (0) to a server MAXDOP of 1. None if nobody read the MAXDOP of the database.
 fn runs_in_parallel(base: &SnapshotBase) -> Option<bool> {
     let fields = base.fields();
     if fields.pressure.as_ref().and_then(|pressure| pressure.cpus) == Some(1.0) {
         return Some(false);
     }
     let maxdop = match number(base, "MAXDOP") {
-        None if has_scoped_configuration(&fields.server) => return None,
-        None | Some(0.0) => number(base, "max degree of parallelism"),
+        None => return None,
+        Some(0.0) => number(base, "max degree of parallelism"),
         own => own,
     };
     Some(maxdop != Some(1.0))
@@ -645,19 +626,17 @@ mod tests {
     #[test]
     fn a_query_may_use_all_processors_only_where_the_database_is_known_to_have_no_limit() {
         // A server without a limit, and what was read of the database's own.
-        let uncapped = |version: &str, processors: f64, database: Option<&str>| {
+        let uncapped = |processors: f64, database: Option<&str>| {
             let fixture = ScanFixture::healthy()
                 .setting("max degree of parallelism", "0")
-                .pressure(|pressure| pressure.cpus = Some(processors))
-                .with(|fields| fields.server.version = version.into());
+                .pressure(|pressure| pressure.cpus = Some(processors));
             let fixture = database.into_iter().fold(fixture, |fixture, limit| fixture.setting("MAXDOP", limit)).admit();
             health(fixture.base()).iter().any(|case| matches!(case, Case::Maxdop { .. }))
         };
-        assert!(!uncapped("16.0.1000.6", 8.0, Some("0")));
-        assert!(uncapped("16.0.1000.6", 9.0, Some("0")));
-        assert!(!uncapped("16.0.1000.6", 9.0, Some("8")));
-        assert!(!uncapped("13.0.0.0", 9.0, None), "its own limit wasn't read");
-        assert!(uncapped("12.0.6024.0", 9.0, None), "before SQL Server 2016 there was none");
+        assert!(!uncapped(8.0, Some("0")));
+        assert!(uncapped(9.0, Some("0")));
+        assert!(!uncapped(9.0, Some("8")));
+        assert!(!uncapped(9.0, None), "its own limit wasn't read");
     }
 
     /// Whether the maximum is still unset can't be told without the number of processors. Every other setting can.
@@ -740,31 +719,26 @@ mod tests {
     /// A database that allows one processor has no parallel plans, whatever the threshold is.
     #[test]
     fn the_cost_threshold_waits_for_a_maxdop_of_the_database_that_nobody_read() {
-        let judged = |version: &str, cpus, own: Option<&str>, server: &str| {
+        let judged = |cpus, own: Option<&str>, server: &str| {
             let fixture = crate::tests::healthy()
                 .setting("cost threshold for parallelism", "5")
                 .setting("max degree of parallelism", server)
-                .pressure(|pressure| pressure.cpus = cpus)
-                .with(|fields| fields.server.version = version.into());
+                .pressure(|pressure| pressure.cpus = cpus);
             let fixture = own.into_iter().fold(fixture, |fixture, own| fixture.setting("MAXDOP", own)).admit();
             let found = settings(&fixture.scan()).iter().any(|case| matches!(case, Case::CostThreshold));
             (runs_in_parallel(fixture.base()), found)
         };
-        const SINCE_2016: &str = "16.0.1000.6";
-        const BEFORE: &str = "12.0.6024.0";
-        for (version, cpus, own, server, parallel) in [
-            (SINCE_2016, Some(16.0), None, "0", None),
-            (SINCE_2016, Some(16.0), None, "1", None),
-            (SINCE_2016, Some(1.0), None, "0", Some(false)),
-            (SINCE_2016, None, Some("1"), "0", Some(false)),
-            (SINCE_2016, None, Some("0"), "1", Some(false)),
-            (SINCE_2016, None, Some("0"), "0", Some(true)),
-            (SINCE_2016, None, Some("4"), "1", Some(true)),
-            (BEFORE, None, None, "0", Some(true)),
-            (BEFORE, None, None, "1", Some(false)),
+        for (cpus, own, server, parallel) in [
+            (Some(16.0), None, "0", None),
+            (Some(16.0), None, "1", None),
+            (Some(1.0), None, "0", Some(false)),
+            (None, Some("1"), "0", Some(false)),
+            (None, Some("0"), "1", Some(false)),
+            (None, Some("0"), "0", Some(true)),
+            (None, Some("4"), "1", Some(true)),
         ] {
             let expected = (parallel, parallel == Some(true));
-            assert_eq!(judged(version, cpus, own, server), expected, "{version} {cpus:?} {own:?} {server}");
+            assert_eq!(judged(cpus, own, server), expected, "{cpus:?} {own:?} {server}");
         }
     }
 

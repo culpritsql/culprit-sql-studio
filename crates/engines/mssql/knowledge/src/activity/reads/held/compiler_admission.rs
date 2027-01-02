@@ -32,7 +32,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let scope = CensusScope::of_request(&origin)?;
         let owner = database_context::initial(self).await?;
         owner.require_run()?;
-        if !owner.activity.version()?.supports_optimizer_gateways() {
+        if !owner.activity.version()?.supports_catalog() {
             return Err(Error::new(
                 ErrorCode::Unsupported,
                 culprit_model::t!("provider.mssql.compiler_gateways.unavailable_version"),

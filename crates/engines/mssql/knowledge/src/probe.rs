@@ -61,7 +61,6 @@ impl QueryStoreState {
 
 #[derive(Clone, Debug)]
 pub enum QueryStoreProbe {
-    UnsupportedVersion,
     Failed(Error),
     Present(QueryStoreState),
 }
@@ -214,12 +213,6 @@ impl Probe {
         }
     }
 
-    /// Current table-type projection uses JSON grammar introduced by SQL Server 2016. Managed Azure variants
-    /// expose that grammar independently of the boxed product major version. This says nothing about permissions.
-    pub fn supports_current_type_schema(&self) -> bool {
-        self.capabilities.supports_current_type_schema()
-    }
-
     /// The exact statement an administrator should run to unlock the monitoring views.
     pub fn grant_hint(&self) -> String {
         self.monitoring_action()
@@ -268,10 +261,6 @@ pub fn expected_capabilities(p: &Probe) -> (Vec<Capability>, Vec<MissingCapabili
             Capability::IntervalHistory,
             qs.unavailable_message(),
             AdviceSql::from_fragment(advice::ENABLE_CURRENT_QUERY_STORE),
-        )),
-        QueryStoreProbe::UnsupportedVersion => missing.push(MissingCapability::new(
-            Capability::IntervalHistory,
-            message!("provider.mssql.capability.query_store_missing"),
         )),
         QueryStoreProbe::Failed(error) => {
             missing.push(if error.is_about_a_right() {
@@ -365,7 +354,7 @@ pub(crate) mod tests {
             login: "reader".into(),
             user: "reader".into(),
             started_at: Ok(None),
-            query_store: QueryStoreProbe::UnsupportedVersion,
+            query_store: QueryStoreProbe::Failed(culprit_protocol::CollectionStop::TimedOut.error()),
         }
     }
 

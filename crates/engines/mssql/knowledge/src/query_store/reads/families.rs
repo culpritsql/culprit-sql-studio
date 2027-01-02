@@ -3,8 +3,7 @@ use culprit_check_kit::workload_family::FAMILIES_READ;
 
 /// A statement's text without the parameter declarations a parameterized one starts with
 /// (`(@p0 nvarchar(7),@p1 int)SELECT …` → `SELECT …`): the declarations end at the first `)` followed by neither `,`
-/// nor another `)`. `{text}` is the T-SQL expression of the text. Hashed on its first 4,000 characters (HASHBYTES takes
-/// 8,000 bytes before SQL Server 2016).
+/// nor another `)`. `{text}` is the T-SQL expression of the text. Hashed on its first 4,000 characters.
 pub fn body_sql(text: &str) -> String {
     format!(
         "CASE WHEN {text} LIKE N'(@%' AND PATINDEX(N'%)[^,)]%', {text}) > 0

@@ -22,7 +22,7 @@ struct Field {
     availability: Availability,
 }
 
-// Public catalog columns: SQL Server 2016+; wait capture is 2017+, CUSTOM policy is 2019+.
+// Public catalog columns. The CUSTOM policy came with SQL Server 2019.
 // Catalog presence, rather than a boxed major-version assumption, also supports Azure SQL and MI.
 // https://learn.microsoft.com/sql/relational-databases/system-catalog-views/sys-database-query-store-options-transact-sql
 const FIELDS: &[Field] = &[

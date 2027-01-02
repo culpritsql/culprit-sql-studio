@@ -53,13 +53,6 @@ fn query_store_notes(input: &WaitReportInput<'_>, totals: String) -> Vec<String>
         let reason = saved_reason(source).unwrap_or_else(|| t!("provider.mssql.capability.query_store_options"));
         return vec![totals, reason];
     }
-    const FIRST_WAIT_CAPTURE_MAJOR: u32 = 14;
-    let azure = input.server.platform().is_some_and(|p| p.is_azure_sql());
-    let major = input.server.version.split('.').next().and_then(|v| v.parse::<u32>().ok());
-    if !azure && major.is_some_and(|major| (1..FIRST_WAIT_CAPTURE_MAJOR).contains(&major)) {
-        return vec![totals, t!("view.waits.query_store.old_version", product = &input.server.product)];
-    }
-
     let state = input.setting(settings::ACTUAL_STATE).map(|s| s.value.as_str());
     match state.and_then(RecordedMode::from_setting) {
         Some(RecordedMode::Off) => {

@@ -130,7 +130,7 @@ pub(super) async fn collect_plan_cache(
     let plan_cache = workload::from_plan_cache(
         &mut client,
         options,
-        probe.supports_current_type_schema(),
+        probe.capabilities.edition.supports_catalog(),
         &crate::scan::application_budget(),
     )
     .await;

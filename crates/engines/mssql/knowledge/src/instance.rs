@@ -95,11 +95,6 @@ impl Observation {
     }
 }
 impl Context {
-    pub fn supports_system_health(&self) -> bool {
-        crate::SqlServerVersion::from_native(self.edition, self.major)
-            .is_ok_and(crate::SqlServerVersion::supports_system_health)
-    }
-
     pub fn engine_edition(&self) -> i64 {
         self.edition
     }

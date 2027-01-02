@@ -372,14 +372,12 @@ pub async fn discover<R: SqlServerSession>(
                 identity: pool.identity,
                 observed_at,
                 engine_edition: crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE,
-                instance_system_health_supported: None,
             }))
         }
         SharedResourceKind::Instance => {
             let (instance, observed_at) = crate::instance::read(reader).await?;
             Ok(Some(DiscoveredResource {
                 engine_edition: instance.engine_edition(),
-                instance_system_health_supported: Some(instance.supports_system_health()),
                 identity: instance.identity,
                 observed_at,
             }))

@@ -244,13 +244,11 @@ async fn a_path_from_an_unknown_folder_and_wrong_subject_never_trigger_runtime_t
 }
 
 #[tokio::test]
-async fn unsupported_native_file_timestamp_profiles_stop_before_configuration_or_file_dispatch() {
-    for major in ["11", "13"] {
+async fn a_server_that_nobody_can_read_is_not_asked_for_its_files() {
+    for (edition, major) in [(3, "10"), (6, "16")] {
+        let server = [("edition", Val::Int(edition)), ("major", Val::Text(major.into()))];
         let mut source = fixture(
-            FakeRead::new(vec![
-                Ok(vec![replace(&metadata(), &[("major", Val::Text(major.into()))])]),
-                Ok(vec![epoch(100)]),
-            ]),
+            FakeRead::new(vec![Ok(vec![replace(&metadata(), &server)])]),
             &subject(),
             FROM,
             UNTIL,
@@ -260,7 +258,7 @@ async fn unsupported_native_file_timestamp_profiles_stop_before_configuration_or
         )
         .unwrap();
         assert_eq!(source.observe().await.err().unwrap().code, ErrorCode::Unsupported);
-        assert_eq!(source.read.session().calls.len(), 2);
+        assert_eq!(source.read.session().calls.len(), 1);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }

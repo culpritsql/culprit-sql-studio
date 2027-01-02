@@ -87,7 +87,7 @@ mod tests {
             &options(),
             &[("actual_state", Val::Int(2)), ("actual_state_desc", Val::Text("READ_WRITE".into()))],
         );
-        let (probe, mut coverage) = probe_coverage(Some("13"), "13.0", 3, Some(Ok(vec![options_row]))).await;
+        let (probe, mut coverage) = probe_coverage(Some("14"), "14.0", 3, Some(Ok(vec![options_row]))).await;
         assert_outcome(&coverage, &sources::QUERY_STORE_SETTINGS, SourceState::Collected, None);
         assert!(coverage.outcomes().iter().all(|row| row.source != sources::QUERY_STORE.name));
 

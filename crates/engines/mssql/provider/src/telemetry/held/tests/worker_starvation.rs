@@ -46,17 +46,12 @@ async fn scope(edition: i64, shared: bool, writable: bool) -> WorkerReadScope {
     }
 }
 
-/// Azure SQL Database and a managed instance report version 12 for good. An installed server that old is refused.
+/// Azure SQL Database and a managed instance report version 12 for good.
 #[tokio::test]
-async fn azure_answers_with_version_12_and_an_installed_server_needs_13() {
-    for (server, admitted) in [
-        (Server::AzureDatabase(Availability::NotApplicable), true),
-        (Server::ManagedInstance(12), true),
-        (Server::Boxed(13), true),
-        (Server::Boxed(12), false),
-    ] {
+async fn azure_answers_although_it_reports_version_12() {
+    for server in [Server::AzureDatabase(Availability::NotApplicable), Server::ManagedInstance(12), Server::Boxed(14)] {
         let owner = owner(server).await;
-        assert!(owner.activity.major == 12 || matches!(server, Server::Boxed(13)), "{server:?}");
+        assert!(owner.activity.major == 12 || matches!(server, Server::Boxed(14)), "{server:?}");
         let expected = LocalResourceReadScope::from_context(&owner.completed(&owner).unwrap()).unwrap();
         let options = ReadOptions {
             budget: bounded_budget(&CollectionBudget::upper_limits()),
@@ -64,15 +59,9 @@ async fn azure_answers_with_version_12_and_an_installed_server_needs_13() {
         };
         let reader = ActivityReader::new(answering(server, &row(server.edition())), options, HOST.into(), PORT);
         let mut source = WorkerReader::new(reader, WorkerReadScope::Local(expected));
-        let observed = source.observe().await;
-        let asked = source.capture.session().sent.iter().any(|statement| statement.contains("sys.dm_os_workers"));
-        assert_eq!(asked, admitted, "{server:?}");
-        match observed {
-            Ok(read) => assert_eq!(read.point.tasks.len(), 1),
-            Err(error) => {
-                assert!(!admitted && error.code == culprit_model::ErrorCode::Unsupported, "{server:?}: {error:?}")
-            }
-        }
+        let observed = source.observe().await.unwrap();
+        assert!(source.capture.session().sent.iter().any(|statement| statement.contains("sys.dm_os_workers")));
+        assert_eq!(observed.point.tasks.len(), 1, "{server:?}");
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }

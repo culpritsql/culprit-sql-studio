@@ -41,9 +41,7 @@ pub async fn collect_with<R: SqlServerSession>(
     let mut series = crate::session::ReadSeries::default();
     let mut pending = Vec::with_capacity(Kind::ALL.len());
     for kind in Kind::ALL {
-        if kind == Kind::Server && azure_sql_database
-            || kind == Kind::QueryStore && matches!(options, QueryStoreProbe::UnsupportedVersion)
-        {
+        if kind == Kind::Server && azure_sql_database {
             pending.push((kind, None));
             continue;
         }

@@ -39,20 +39,6 @@ pub(crate) mod tests {
         }
     }
 
-    #[test]
-    fn table_type_catalog_grammar_follows_observed_native_support() {
-        for major in [0, 11, 12, 13, 16, 17] {
-            let mut boxed = probe(2, false);
-            boxed.capabilities.major = (major != 0).then_some(major);
-            assert_eq!(boxed.supports_current_type_schema(), major >= 13);
-            for edition in [ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_MANAGED_INSTANCE] {
-                let mut managed = probe(edition, false);
-                managed.capabilities.major = (major != 0).then_some(major);
-                assert!(managed.supports_current_type_schema());
-            }
-        }
-    }
-
     // RDS keeps its rdsadmin database; its settings live in a DB parameter group, so the cloud has to be known.
     #[test]
     fn rds_is_told_apart_from_a_server_you_manage() {

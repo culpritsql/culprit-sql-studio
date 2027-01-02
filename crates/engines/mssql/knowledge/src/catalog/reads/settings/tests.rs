@@ -12,6 +12,11 @@ use culprit_protocol::SourceShutdown;
 mod probe_coverage;
 mod query_store;
 
+/// Query Store didn't answer. The other families don't depend on it.
+fn no_query_store() -> QueryStoreProbe {
+    QueryStoreProbe::Failed(CollectionStop::TimedOut.error())
+}
+
 #[tokio::test]
 async fn configured_effective_secondary_and_native_defaults_keep_their_own_meaning() {
     let mut reader = FakeRead::new(vec![Ok(vec![scoped()]), Ok(vec![server()])]);
@@ -136,7 +141,7 @@ async fn a_readable_replica_works_by_its_own_value_of_a_scoped_setting() {
         let values = [("value_text", Val::Text("4".into())), ("secondary_value_text", for_replicas)];
         let rows = [replace(&database(), &role_here), replace(&scoped(), &values)];
         let mut reader = FakeRead::new(rows.map(|row| Ok(vec![row])).into());
-        let (probe, mut coverage) = (QueryStoreProbe::UnsupportedVersion, Coverage::default());
+        let (probe, mut coverage) = (no_query_store(), Coverage::default());
         let read = collect_with(&mut reader, target(), true, &probe, &mut coverage, "test grant").await;
         let found = read.settings.iter().find(|setting| setting.name == "MAXDOP").unwrap();
         assert_eq!(found.value, works_by, "{role}, is_read_only {set_to_read_only}");
@@ -148,9 +153,7 @@ async fn unconfirmed_close_discards_every_provisional_native_setting_and_its_cov
     let mut reader = FakeRead::new(vec![Ok(vec![database()]), Ok(vec![scoped()]), Ok(vec![server()])]);
     reader.shutdown = SourceShutdown::Unconfirmed;
     let mut coverage = Coverage::default();
-    let values =
-        collect_with(&mut reader, target(), false, &QueryStoreProbe::UnsupportedVersion, &mut coverage, "test grant")
-            .await;
+    let values = collect_with(&mut reader, target(), false, &no_query_store(), &mut coverage, "test grant").await;
     assert_eq!(reader.calls.len(), 3);
     assert_eq!(reader.closed, 1);
     assert!(values.settings.is_empty());
@@ -166,9 +169,7 @@ async fn uncertain_cancellation_blocks_further_native_reads_and_cannot_mark_the_
     let mut reader = FakeRead::new(vec![Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed))]);
     reader.shutdown = SourceShutdown::Unconfirmed;
     let mut coverage = Coverage::default();
-    let values =
-        collect_with(&mut reader, target(), false, &QueryStoreProbe::UnsupportedVersion, &mut coverage, "test grant")
-            .await;
+    let values = collect_with(&mut reader, target(), false, &no_query_store(), &mut coverage, "test grant").await;
     assert!(values.settings.is_empty());
     assert!(values.database_properties.as_ref().unwrap().observation.is_none());
     assert_eq!(reader.calls.len(), 1);
@@ -186,15 +187,7 @@ async fn terminal_settings_failures_preserve_the_actual_stop_and_do_not_dispatch
     {
         let mut reader = FakeRead::new(vec![Err(ReadError::Stopped(stop))]);
         let mut coverage = Coverage::default();
-        let values = collect_with(
-            &mut reader,
-            target(),
-            false,
-            &QueryStoreProbe::UnsupportedVersion,
-            &mut coverage,
-            "test grant",
-        )
-        .await;
+        let values = collect_with(&mut reader, target(), false, &no_query_store(), &mut coverage, "test grant").await;
         assert_eq!(reader.calls.len(), 1);
         assert_eq!(reader.closed, 1);
         assert!(values.settings.is_empty());
@@ -210,9 +203,7 @@ async fn a_foreign_selected_database_cannot_supply_property_values_for_the_confi
     let mut reader =
         FakeRead::new(vec![Ok(vec![replace(&database(), &[("database_name", Val::Text("foreign".into()))])])]);
     let mut coverage = Coverage::default();
-    let values =
-        collect_with(&mut reader, target(), false, &QueryStoreProbe::UnsupportedVersion, &mut coverage, "test grant")
-            .await;
+    let values = collect_with(&mut reader, target(), false, &no_query_store(), &mut coverage, "test grant").await;
     assert_eq!(reader.calls.len(), 1);
     assert_eq!(reader.closed, 1);
     assert!(values.database_properties.unwrap().observation.is_none());
@@ -339,7 +330,7 @@ async fn a_database_that_somebody_set_to_read_only_says_so_among_its_settings() 
     {
         let here = [("updateability", Val::Text(role.into())), ("is_read_only", Val::Int(set_to_read_only))];
         let mut reader = FakeRead::new([replace(&database(), &here), scoped()].map(|row| Ok(vec![row])).into());
-        let (probe, mut coverage) = (QueryStoreProbe::UnsupportedVersion, Coverage::default());
+        let (probe, mut coverage) = (no_query_store(), Coverage::default());
         let read = collect_with(&mut reader, target(), true, &probe, &mut coverage, "test grant").await;
         let said = read.settings.iter().find(|setting| setting.name == READ_ONLY_SETTING);
         assert_eq!(said.map(|setting| &*setting.value), says, "{role}, is_read_only {set_to_read_only}");

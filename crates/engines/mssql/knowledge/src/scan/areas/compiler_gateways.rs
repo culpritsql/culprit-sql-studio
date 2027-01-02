@@ -15,7 +15,7 @@ pub async fn collect(
     probe: &crate::probe::Probe,
     coverage: &mut Coverage,
 ) -> Option<CollectedGateways> {
-    if !probe.capabilities.version().is_some_and(crate::SqlServerVersion::supports_optimizer_gateways) {
+    if !probe.capabilities.version().is_some_and(crate::SqlServerVersion::supports_catalog) {
         coverage.not_applicable(
             &crate::sources::COMPILATION_GATEWAYS,
             culprit_model::message!("provider.mssql.compiler_gateways.unavailable_version"),

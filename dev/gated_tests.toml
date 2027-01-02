@@ -8,7 +8,6 @@
 "culprit-cli tests::saved_report_small_stack_fixture" = "Another test starts it as a process of its own"
 "culprit-cli tests::stalled_stack_fixture" = "Another test starts it as a process of its own"
 "culprit-mssql-provider read::native_tests::stops::a_stopped_read_says_how_it_ended" = "A person names its server"
-"culprit-mssql-provider tables::native_tests::temporal::owned_sql2016_temporal_retention_columns_remain_unsupported_without_erasing_native_roles" = "SQL Server 2016 has no container image"
 "culprit-mysql-knowledge reads::capture::recipes::tests::measured_cost::says_what_each_read_sends" = "dev/mysql_read_cost.py asks it for the statements of each read"
 "culprit-postgres-knowledge reads::tests::measured_cost::says_what_each_read_sends" = "dev/postgres_read_cost.py asks it for the statements of each read"
 "culprit-provider-roster bindings::mssql::native_captures::investigation_cost::every_declared_read_is_sent_through_its_installed_source" = "dev/measure_investigations.py runs it on a server of its own"

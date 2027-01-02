@@ -525,14 +525,6 @@ mod tests {
         assert!(note(&s).contains(&t!("common.query_store.primary_configuration")));
         set(&mut s, "query_store_options.actual_state_desc", "OFF");
         assert!(note(&s).contains("Query Store is off"), "{}", note(&s));
-        s.server.version = "13.0.6300.2".into();
-        s.server.product = "SQL Server 2016".into();
-        let text = note(&s);
-        assert!(
-            text.contains("SQL Server 2016 doesn't record waits per query")
-                && !text.contains("WAIT_STATS_CAPTURE_MODE"),
-            "{text}"
-        );
     }
 
     // C19: SQL Server's Memory category holds allocations as well as grants; worker admission is separate from CPU.

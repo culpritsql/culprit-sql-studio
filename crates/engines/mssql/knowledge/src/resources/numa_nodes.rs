@@ -124,7 +124,7 @@ impl<'a> MssqlNumaNodePoint<'a> {
         self.fields.field(field)
     }
     /// Processors: first the node whose schedulers have the most tasks. Memory: first the node that is closest to the
-    /// goal that the server set for it, then the one that uses the most. A server before 2016 tells no goal.
+    /// goal that the server set for it, then the one that uses the most.
     pub fn urgency(&self) -> Reverse<(Option<u64>, Option<u64>)> {
         let counted = |name| self.fields.counted(name);
         Reverse(match self.kind {
