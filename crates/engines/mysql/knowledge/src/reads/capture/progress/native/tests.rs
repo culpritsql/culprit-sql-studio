@@ -6,9 +6,11 @@ use crate::reads::{
 };
 use culprit_model::Counter;
 use culprit_model::{
+    DatabaseIdentity,
     plan::{DefinitionPayload, PayloadUnavailable},
     time::canonical_time,
 };
+use culprit_protocol::{SourcePartition, request_work::RequestOrigin};
 
 const SHOP: Names<'static> =
     Names { database: "shop", flavor: Flavor::Mysql, spelling: &crate::names::Spelling::Stored };
@@ -207,4 +209,50 @@ fn zero_native_statement_timer_origin_does_not_require_a_duration_or_become_a_ut
         );
         assert!(point.observation.is_valid());
     });
+}
+
+fn point_with(changes: &[(&str, Value)]) -> StatementPoint {
+    let grammar = culprit_mysql_portable::PROFILE.grammar();
+    let StatementRead::Observed(point) = decode(&statement_row(changes), "shop", true, 16 * 1024, grammar).unwrap()
+    else {
+        panic!("{changes:?}")
+    };
+    *point
+}
+
+/// The list of sessions can still have the statement before. An event has its own text.
+#[test]
+fn a_text_of_the_list_needs_an_earlier_look_at_the_same_statement() {
+    let listed = || point_with(&[("is_listed", 1u64.into())]);
+    let before = listed().observation;
+    let target = DatabaseIdentity::server(crate::ID, "shop", "fixture.invalid", 3306, None).into();
+    let look = RequestOrigin {
+        target: &target,
+        partition: &SourcePartition::Target,
+        database_writable: None,
+        observed_at: &before.observed_at,
+        actor: &before.actor,
+        statement_identity: Some(&before.statement_identity),
+        code: None,
+    };
+    for (mut point, earlier, is_shown) in
+        [(listed(), None, false), (listed(), Some(look), true), (point_with(&[]), None, true)]
+    {
+        point.comes_after(earlier);
+        assert_eq!((point.sql.is_some(), point.observation.statement.shown_text().is_some()), (is_shown, is_shown));
+    }
+}
+
+#[test]
+fn a_statement_that_just_ends_keeps_the_text_that_it_had() {
+    let no_text = [("sql_text", Value::Null), ("sql_text_bytes", Value::Null)];
+    let sql = "SELECT 7 FROM orders";
+    let other = [("sql_text", sql.into()), ("sql_text_bytes", (sql.len() as u64).into())];
+    let mut point = point_with(&[]);
+    let first = point.sql.clone();
+    point.seen_again(point_with(&no_text));
+    assert!(first.is_some() && point.sql == first && point.observation.statement.shown_text().is_some());
+    point.seen_again(point_with(&other));
+    assert_eq!(point.sql.as_deref(), Some(sql));
+    assert_eq!(point.observation.statement.shown_text().as_deref(), Some("SELECT ? FROM orders"));
 }

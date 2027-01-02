@@ -147,9 +147,7 @@ pub(super) async fn collect_workload(
         }
     }
     let queries = kept.into_iter().map(|d| d.stat).collect();
-    if let Some(ms) = status.untracked_ms.filter(|ms| *ms > 0.0) {
-        notes.push(("workload", digests_full(ms)));
-    }
+    notes.extend(digests_full(status.untracked_ms).map(|note| ("workload", note)));
     Ok(Some(CollectedWorkload {
         statement_work: Some(statement_work),
         waits: Vec::new(),
@@ -186,8 +184,9 @@ pub(super) async fn collect_workload(
 }
 
 /// The note on statement time (`ms`) performance_schema couldn't keep per digest.
-fn digests_full(ms: f64) -> Message {
-    culprit_model::message!("provider.mysql.workload.digests_full", time = MessageValue::Duration(ms))
+fn digests_full(untracked_ms: Option<f64>) -> Option<Message> {
+    let ms = untracked_ms.filter(|ms| *ms > 0.0)?;
+    Some(culprit_model::message!("provider.mysql.workload.digests_full", time = MessageValue::Duration(ms)))
 }
 
 /// Enabled instrumentation can measure zero. A missing row value makes the total unknown.
@@ -654,6 +653,12 @@ pub(super) mod tests {
         Rec::from_values(values)
     }
 
+    #[test]
+    fn a_table_of_digests_that_kept_everything_needs_no_note() {
+        assert!(digests_full(None).is_none() && digests_full(Some(0.0)).is_none());
+        assert!(digests_full(Some(0.5)).is_some());
+    }
+
     fn temporary_layout() -> crate::reads::native::statements::Layout {
         crate::reads::native::statements::Layout {
             columns: [
@@ -967,7 +972,7 @@ pub(super) mod tests {
             Some("Planned 2 queries; 1 could not be explained.")
         );
         assert_eq!(
-            digests_full(1_500.0).render(),
+            digests_full(Some(1_500.0)).unwrap().render(),
             "performance_schema's digest table is full (performance_schema_digests_size), so 1.5 s of statement time \
              across the server went into one catch-all row and isn't in these totals: shares are of the time it could \
              attribute."

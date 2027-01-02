@@ -10,6 +10,7 @@ use culprit_model::{
     Result,
     plan::{DefinitionPayload, PayloadUnavailable},
 };
+use culprit_protocol::request_work::RequestOrigin;
 
 pub(super) struct StatementPoint {
     pub observation: MysqlCurrentRequestWorkObservation,
@@ -20,8 +21,8 @@ pub(super) struct StatementPoint {
 impl StatementPoint {
     /// The server reads the list of sessions before the statement beside it. So only a look before this one can say whether
     /// the text is of this statement, or of the one that the session ran a moment earlier.
-    pub fn has_no_look_before(&mut self) {
-        if self.has_listed_text {
+    pub fn comes_after(&mut self, earlier_look: Option<RequestOrigin<'_>>) {
+        if earlier_look.is_none() && self.has_listed_text {
             self.sql = None;
             self.observation.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::SessionMovedOn };
         }

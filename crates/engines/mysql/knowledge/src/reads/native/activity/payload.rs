@@ -254,6 +254,9 @@ mod tests {
         // Nothing but the text itself says that it ends at a byte that is no letter.
         let image = read("UPDATE t SET image=_binary'Canary ", true, false);
         assert_eq!(image.masked.shown_text().as_deref(), Some("UPDATE t SET image=…"));
+        // An event without the dots is whole. If Culprit can't read such a text, nothing of it is its beginning.
+        let strange = read("UPDATE t SET image=_binary'Canary ", false, true);
+        assert!(!strange.is_cut && !format!("{:?}", strange.masked).contains("Canary"), "{:?}", strange.masked);
         for nothing_to_show in ["/* Canary", "'Canary"] {
             let hidden = DefinitionPayload::Unavailable { reason: PayloadUnavailable::RedactionFailed };
             assert_eq!(read(nothing_to_show, true, true).masked, hidden);

@@ -215,9 +215,7 @@ async fn capture_from<R: QueryRead>(
     }
     let mut plan = live::PlanEvidence::default();
     if let Some(current) = &mut point {
-        if origin.is_none() {
-            current.has_no_look_before();
-        }
+        current.comes_after(origin);
         let stage = read_stage(reader, &before, &current.observation.work).await?;
         current.observation.work.stage = stage;
         if let PlanRead::Live { with_plan } = plan_read {
