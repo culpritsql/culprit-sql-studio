@@ -122,6 +122,8 @@ Culprit can now trace an incident to the statement behind it. For example, when 
 
 ### Fixes
 
+- **Long and prepared statements of MySQL and MariaDB.** An incident has the SQL of a statement that is longer than the 1,024 bytes the server keeps: its beginning, marked as cut. It also has the SQL of a prepared statement while that runs. Until now, both were missing. MySQL 8.0 and 8.4 and MariaDB leave the numbers of prepared statements out of their statistics, so a scan and the collector now say how many runs are missing there and which share of the time they took.
+- **Queries with `LIMIT 10, 20` on MySQL and MariaDB.** The collector hid the whole text of a query with two values in `LIMIT`. Now only the values are hidden.
 - **Tables and query history of every SQL Server.** `culprit collect` read tables, columns, keys, indexes, statistics, partitions, triggers, missing indexes and the history of Query Store only from SQL Server 2022 and from Azure. SQL Server 2017, 2019 and 2025 were called unsupported, although they have all of it. Culprit now reads them from every release from 2017 on, also from later ones.
 - **MySQL schemas with many tables.** With about 2,000 tables, a scan ran out of time and then said nothing about the use of the indexes, because that read alone took 33 seconds. It now takes a fraction of a second, and so does the list of tables.
 - **MySQL and MariaDB outside UTC.** The age of a transaction, deadlocks and the slow log are right on servers with another time zone. A session that builds an index no longer makes the whole poll fail.
