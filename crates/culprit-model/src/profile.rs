@@ -1919,3 +1919,17 @@ pub fn no_wait_match(_: &str) -> bool {
 pub fn no_session_lock(_: Option<&str>, _: Option<&str>) -> bool {
     false
 }
+
+#[cfg(test)]
+mod tests {
+    use super::StatementMetricValues;
+
+    /// Only such a server can say how often a statement was compiled. The others would show an empty line for it.
+    #[test]
+    fn the_compilations_are_shown_if_the_server_keeps_a_history_of_every_statement() {
+        let without = crate::test_support::profile::reporting().statement_metrics;
+        assert!(without.statement_history.is_none() && !without.to_wire().compilation_history);
+        let with = StatementMetricValues { statement_history: Some(|_, _| None), ..without };
+        assert!(with.to_wire().compilation_history);
+    }
+}

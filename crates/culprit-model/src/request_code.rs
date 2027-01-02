@@ -214,6 +214,22 @@ mod tests {
         assert!(!contains(&NativeIdentity::new("AB")));
     }
 
+    /// A statement gets the name of a procedure only if that one ran it. What a session sent last, and a batch, say no more
+    /// than the statement itself.
+    #[test]
+    fn a_statement_runs_inside_a_procedure_only_if_that_one_is_running_now() {
+        let procedure = CodeContent::module(NativeIdentity::new("42"), None, None);
+        let batch = CodeContent::Batch { text: DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing } };
+        let mine = code("AB").0.qualified("start", "0");
+        let surrounds = |content: &CodeContent, phase: CodePhase, statement: &NativeIdentity| {
+            RequestCode { identity: code("AB"), content: content.clone(), phase }.surrounds(statement)
+        };
+        assert!(surrounds(&procedure, CodePhase::Running, &mine));
+        assert!(!surrounds(&procedure, CodePhase::Unknown, &mine));
+        assert!(!surrounds(&batch, CodePhase::Running, &mine));
+        assert!(!surrounds(&procedure, CodePhase::Running, &code("CD").0), "a statement of another one");
+    }
+
     #[test]
     fn a_batch_without_a_handle_goes_by_its_masked_text() {
         let sent = |text: &str| RequestCode::sent(DefinitionPayload::from_redacted_text(text.into())).unwrap();
@@ -264,5 +280,8 @@ mod tests {
         let text = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized };
         assert_eq!(content(CodeContent::Batch { text: text.clone() }).batch(), Some(&text));
         assert_eq!(content(CodeContent::module(object("42"), None, None)).batch(), None);
+        let is_known =
+            |name: Option<&str>| content(CodeContent::module(object("42"), name.map(Into::into), None)).is_known();
+        assert!(is_known(Some("dbo.load")) && !is_known(None), "without its name it's only a number");
     }
 }

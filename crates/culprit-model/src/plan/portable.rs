@@ -855,6 +855,9 @@ pub fn condition_count(filter: &str) -> usize {
 }
 
 #[cfg(test)]
+mod tests;
+
+#[cfg(test)]
 mod words {
     use super::*;
 

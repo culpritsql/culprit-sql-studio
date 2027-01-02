@@ -1568,6 +1568,38 @@ mod signal_tests {
         assert_eq!(read.program.as_deref(), Some("App=orders;Pwd=…"));
     }
 
+    /// What was counted for an unknown time has no rate. Nobody may see one that a wrong clock made up.
+    #[test]
+    fn a_total_counted_for_as_long_as_the_server_says_unless_its_clock_ran_backwards() {
+        let total = || Signal::new("reads", "Reads", 7.0, SignalUnit::Count, SignalScope::SinceStartup);
+        for hours in [0.0, 3.5] {
+            assert_eq!(total().counted_for(Some(hours)).counted_hours, Some(hours));
+        }
+        for never in [-1.0, f64::INFINITY, f64::NAN] {
+            assert_eq!(total().counted_for(Some(never)).counted_hours, None, "{never}");
+        }
+    }
+
+    /// The view says once since when all of its totals count, and only if that's true of each of them.
+    #[test]
+    fn the_totals_share_a_start_whatever_the_other_signals_say() {
+        let from = |at: &str| {
+            let at = crate::UtcInstant::parse(at).unwrap();
+            Some(crate::CountedFrom { at, proof: crate::CounterStart::ServerStart })
+        };
+        let (first, second) = (from("2026-08-01T00:00:00Z"), from("2026-08-02T00:00:00Z"));
+        let signal = |scope: SignalScope, counted_from: &Option<crate::CountedFrom>| Signal {
+            counted_from: counted_from.clone(),
+            ..Signal::new("reads", "Reads", 7.0, SignalUnit::Count, scope)
+        };
+        let shared = |signals: Vec<Signal>| Pressure { signals, ..Default::default() }.counted_from().cloned();
+        let total = |from: &Option<crate::CountedFrom>| signal(SignalScope::SinceStartup, from);
+        assert_eq!(shared(vec![signal(SignalScope::Now, &None), total(&first), total(&first)]), first);
+        assert_eq!(shared(vec![total(&first), total(&second)]), None);
+        assert_eq!(shared(vec![total(&first), total(&None)]), None);
+        assert_eq!(shared(vec![signal(SignalScope::Now, &first)]), None, "no total has a start");
+    }
+
     #[test]
     fn pressure_signal_looks_up_by_typed_metric_key() {
         let mut pressure = Pressure::default();

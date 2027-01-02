@@ -11,7 +11,7 @@ static OWNER: EngineId = EngineId::from_static("test-engine");
 const OTHER: EngineId = EngineId::from_static("excluded-engine");
 type TestPlan = PlanWire<NoNativePlanFacts>;
 
-fn fixture(depth: usize) -> PortablePlan {
+pub(in crate::plan) fn fixture(depth: usize) -> PortablePlan {
     let mut root = PlanNode {
         id: 1,
         names: PlanNodeNames::default(),
