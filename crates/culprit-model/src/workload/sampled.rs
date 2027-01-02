@@ -58,3 +58,6 @@ impl SampledHour {
         self.watched_seconds == HOUR_SECONDS
     }
 }
+
+#[cfg(test)]
+mod tests;

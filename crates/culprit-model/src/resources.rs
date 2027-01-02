@@ -1578,6 +1578,15 @@ mod signal_tests {
         for never in [-1.0, f64::INFINITY, f64::NAN] {
             assert_eq!(total().counted_for(Some(never)).counted_hours, None, "{never}");
         }
+        let from = crate::UtcInstant::parse("2026-08-01T04:00:00Z").unwrap();
+        let from = crate::CountedFrom { at: from, proof: crate::CounterStart::ServerStart };
+        let since = |taken_at: &str| {
+            let total = total().counted_since(Some(from.clone()), taken_at);
+            (total.counted_hours, total.hours_at_most(taken_at))
+        };
+        assert_eq!(since("2026-08-01T05:30:00Z"), (Some(1.5), Some(1.5)));
+        assert_eq!(since("2026-08-01T04:00:00Z"), (Some(0.0), Some(0.0)));
+        assert_eq!(since("2026-08-01T03:59:00Z"), (None, None));
     }
 
     /// The view says once since when all of its totals count, and only if that's true of each of them.

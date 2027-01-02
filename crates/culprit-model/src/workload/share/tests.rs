@@ -3,7 +3,7 @@ use crate::{
     TelemetryInterval,
     identity::NativeQueryIdentity,
     workload::{
-        RecordedTotals, RecordedWaits,
+        RecordedTotals, RecordedWaits, Workload,
         family::{FamilyBasis, FamilyMember, StatementId},
     },
 };
@@ -439,4 +439,27 @@ fn a_statement_needed_some_of_the_storage_and_no_more_than_all_together() {
     for (own, listed) in [(0.0, 2.0), (3.0, 2.0), (f64::NAN, 2.0), (1.0, f64::NAN), (1.0, f64::INFINITY)] {
         assert!(!is_valid(own, listed), "{own} of {listed}");
     }
+}
+
+/// With only one of the two, a statement with half of the work would seem to have done nothing.
+#[test]
+fn a_ranking_is_whole_only_together_with_queries_that_say_which_statement_they_are() {
+    let is_whole = |ranked: Option<RankedStatements>, statement: Option<StatementId>| {
+        let query = serde_json::json!({
+            "id": "7", "text": "UPDATE a SET n = ?", "executions": 1.0, "total_time_ms": 1.0, "mean_time_ms": 1.0,
+            "plans": [], "waits": [], "statement": statement,
+        });
+        let workload = serde_json::json!({
+            "source": "statement totals", "windowed": false, "window_hours": 1.0, "total_time_ms": 1.0,
+            "total_executions": 1.0, "query_count": 1.0, "queries": [query],
+        });
+        let workload: Workload = serde_json::from_value(workload).unwrap();
+        Workload { contributors: ranked, ..workload }.ranking_is_whole()
+    };
+    let ranked = || Some(hours(&HOURS[..1]));
+    let id = || Some(StatementId::HashOnly { hash: "F1".into(), schema: None });
+    assert!(is_whole(ranked(), id()) && !is_whole(ranked(), None));
+    assert!(is_whole(None, None) && !is_whole(None, id()));
+    let nothing_ran = RankedStatements { statements: vec![], ..hours(&HOURS[..1]) };
+    assert!(is_whole(Some(nothing_ran), None), "no statement can be missing");
 }
