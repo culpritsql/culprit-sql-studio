@@ -1,5 +1,8 @@
 use super::*;
+use crate::delivery::scripted::{Machine, NEVER, ScriptedStore, captures};
+use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::DeliveryTimes;
+use futures_util::future::{maybe_done, poll_immediate};
 
 const MIB: u64 = 1024 * 1024;
 
@@ -64,4 +67,85 @@ async fn a_range_that_is_too_large_for_any_company_runs_alone() {
     assert_eq!(name(&queue.take()), "none");
     drop(huge);
     assert_eq!(name(&queue.take()), "small 3");
+}
+
+/// What the queue has for a free place at this time. Its own pauses don't pass, because nobody moves the clock for them.
+async fn next(queue: &mut Queue, machine: &Machine, now: i64) -> Option<Place> {
+    queue.look(&machine.analytical, now).await.unwrap();
+    queue.take()
+}
+
+/// A retry after a wait, a step that ended without a write, and one that couldn't be saved. Nobody writes when their time
+/// comes, and each of them is handed out at the first turn after it, also while another range has a place.
+#[tokio::test(start_paused = true)]
+async fn what_becomes_due_by_time_alone_is_handed_out_without_a_write() {
+    let root = tempfile::tempdir().unwrap();
+    let (store, machine) = (ScriptedStore::new(), Machine::new(root.path()));
+    let ranges = captures(1..=2);
+    let [first, second] = [&ranges[0], &ranges[1]];
+    machine.holds(&store, &ranges).await;
+    machine.wait_until(first, 0).await;
+    machine.wait_until(second, 60_000).await;
+    let mut queue = Queue::default();
+
+    let written = machine.analytical.written();
+    let place = next(&mut queue, &machine, 0).await;
+    assert_eq!(name(&place), first.range_id);
+    for (now, handed_out) in [(0, "none"), (59_999, "none"), (60_000, &second.range_id)] {
+        assert_eq!(name(&next(&mut queue, &machine, now).await), handed_out, "{now}");
+    }
+    assert_eq!(machine.analytical.written(), written);
+
+    machine.wait_until(second, 600_000).await;
+    let written = machine.analytical.written();
+    assert_eq!(name(&next(&mut queue, &machine, 60_000).await), "none", "the first one still has its place");
+    drop(place);
+    assert_eq!(name(&next(&mut queue, &machine, 60_000).await), first.range_id);
+    queue.heed(&first.range_id, &Err(DeliveryProblem::Storage.error()), 60_000, DeliveryPolicy::default());
+    for (now, handed_out) in [(60_000, "none"), (64_999, "none"), (65_000, &first.range_id)] {
+        assert_eq!(name(&next(&mut queue, &machine, now).await), handed_out, "{now}");
+    }
+    assert_eq!(machine.analytical.written(), written);
+}
+
+/// No write wakes the queue. Each turn compares how often somebody has written, so one that comes too early isn't lost.
+#[tokio::test(start_paused = true)]
+async fn a_range_that_is_saved_during_a_look_is_handed_out_by_the_next_one() {
+    let root = tempfile::tempdir().unwrap();
+    let (store, machine) = (ScriptedStore::new(), Machine::new(root.path()));
+    let range = captures(1..=1).remove(0);
+    machine.holds(&store, std::slice::from_ref(&range)).await;
+    machine.wait_until(&range, NEVER).await;
+    let mut queue = Queue::default();
+    {
+        // It asks what is due, and after that when the next one is. The range is saved after both.
+        let mut look = std::pin::pin!(maybe_done(queue.look(&machine.analytical, 0)));
+        poll_immediate(look.as_mut()).await;
+        machine.analytical.next_due().await.unwrap();
+        poll_immediate(look.as_mut()).await;
+        machine.wait_until(&range, 0).await;
+        look.as_mut().await;
+        look.take_output().unwrap().unwrap();
+    }
+    assert_eq!(name(&queue.take()), "none");
+    assert_eq!(name(&next(&mut queue, &machine, 0).await), range.range_id);
+}
+
+/// `owner.lock` keeps a second process out, but not on every network drive.
+#[tokio::test(start_paused = true)]
+async fn what_another_process_has_written_is_found_after_five_seconds() {
+    let root = tempfile::tempdir().unwrap();
+    let (store, machine) = (ScriptedStore::new(), Machine::new(root.path()));
+    let range = captures(1..=1).remove(0);
+    machine.holds(&store, std::slice::from_ref(&range)).await;
+    machine.wait_until(&range, NEVER).await;
+    let mut queue = Queue::default();
+    assert_eq!(name(&next(&mut queue, &machine, 0).await), "none");
+    let file = root.path().join("analytical").join(crate::journal_open::DELIVERY_JOURNAL_FILENAME);
+    let other = rusqlite::Connection::open(file).unwrap();
+    other.execute("UPDATE deliveries SET state=json_set(state,'$.retry_at_ms',0)", []).unwrap();
+    tokio::time::advance(Duration::from_millis(4_999)).await;
+    assert_eq!(name(&next(&mut queue, &machine, 0).await), "none");
+    tokio::time::advance(Duration::from_millis(1)).await;
+    assert_eq!(name(&next(&mut queue, &machine, 0).await), range.range_id);
 }

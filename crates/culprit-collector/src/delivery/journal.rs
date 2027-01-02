@@ -1071,6 +1071,25 @@ mod health_tests {
         assert_eq!(journal.first_unknown(vec![oldest.clone()]).await.unwrap(), Some(oldest));
         assert_eq!(journal.first_unknown(vec![pending, quarantined, damaged, newer]).await.unwrap(), None);
     }
+
+    /// Another archive has none of the ranges that wait here, so all of them would count as lost.
+    #[tokio::test]
+    async fn a_queue_belongs_to_the_archive_that_it_was_first_used_with() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("journal");
+        let [own, other] = ["own", "other"].map(|name| digest(name.as_bytes()));
+        let refused = |error: culprit_model::Error| {
+            assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::DestinationChanged)));
+        };
+        let journal = DeliveryJournal::create(&path, contract()).unwrap();
+        for _ in 0..2 {
+            journal.bind_store(&own).await.unwrap();
+        }
+        refused(journal.bind_store(&other).await.unwrap_err());
+        drop(journal);
+        refused(DeliveryJournal::open_for_store(&path, contract(), &other).err().unwrap());
+        DeliveryJournal::open_for_store(&path, contract(), &own).unwrap();
+    }
 }
 
 #[cfg(test)]

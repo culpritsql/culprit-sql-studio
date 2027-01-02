@@ -369,6 +369,7 @@ pub async fn run_delivery<D: RangeDomain + PartialEq>(
 
 #[cfg(test)]
 mod tests {
+    use super::{GroupWait, OPERATOR_AFTER, WaitReason};
     use crate::lifecycle::with_background;
     use culprit_model::{
         Error,
@@ -376,6 +377,26 @@ mod tests {
     };
     use std::sync::atomic::{AtomicBool, Ordering};
     use tokio_util::sync::CancellationToken;
+
+    /// `group-needs-operator` makes the whole collector unready, so it's said only where waiting doesn't help.
+    #[test]
+    fn nobody_has_to_look_at_a_server_whose_wait_is_over_or_ends_by_itself() {
+        let answer = Some(culprit_protocol::lost_read::ReadEnd::Running);
+        let held = GroupWait {
+            group: "orders".into(),
+            connection: "orders".into(),
+            reason: WaitReason::MayStillRun { observation_id: "read".into(), answer, unreadable: None },
+            waited: OPERATOR_AFTER,
+            resumes: None,
+            next: Some(OPERATOR_AFTER),
+        };
+        assert!(held.needs_operator() && held.operator_step().is_some());
+        let over = GroupWait { next: None, ..held.clone() };
+        let ends_by_itself = GroupWait { resumes: Some(OPERATOR_AFTER), ..held };
+        for wait in [over, ends_by_itself] {
+            assert!(!wait.needs_operator() && wait.operator_step().is_none(), "{wait:?}");
+        }
+    }
 
     #[tokio::test]
     async fn fatal_delivery_waits_for_native_shutdown_and_preserves_unconfirmed_source_ownership() {

@@ -123,10 +123,10 @@ impl Queue {
         if self.nothing.as_mut().is_some_and(still_nothing) {
             return Ok(());
         }
-        let has_all = taken.is_empty();
         self.due = journal.due(now, WORK_PAGE, taken).await?.into();
         self.nothing = None;
-        if has_all && self.due.is_empty() {
+        // The next time is also that of a range with a place. As long as one is due, every turn asks again.
+        if self.due.is_empty() {
             self.nothing = Some(NothingDue { written, next: journal.next_due().await?, seen });
         }
         Ok(())

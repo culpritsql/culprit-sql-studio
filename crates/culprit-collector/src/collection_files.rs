@@ -518,3 +518,6 @@ fn file_error() -> Error {
     Error::internal(t!("collection.file_error"))
         .with_detail(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::StorageFailed))
 }
+
+#[cfg(test)]
+mod tests;

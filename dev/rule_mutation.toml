@@ -42,6 +42,10 @@ reason = "It needs a whole capture, and only Core has one. culprit-core's a_read
 rule = '''crates/engines/mssql/knowledge/src/event_files/walk.rs `65` to `196` in `const MOST_FILES: usize = 65;`'''
 reason = "No SQL Server keeps more than 64 old files, so a list with room for more is the same list"
 
+[[survivor]]
+rule = '''crates/culprit-collector/src/delivery/journal.rs `7` to `22` in `const JOURNAL_VERSION: i64 = 7;`'''
+reason = "It only has to differ from the number before it, and no test knows that one"
+
 # Answers of an engine that no test of Core notices when they stop, each with the reason. `rule_mutation.py --answers` fails
 # over every other one, and over an entry here that a test notices by now.
 

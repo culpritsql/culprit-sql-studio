@@ -1,8 +1,12 @@
 use crate::delivery::scripted::{
     Machine, NEVER, ScriptedOutbox, ScriptedStore, ScriptedWarehouse, TURN_MS, archive_all, captures, deliver,
 };
+use crate::ending::Ending;
+use culprit_evidence::delivery::recovery::RecoveryOrder;
+use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::{DeliveryPhase, DeliveryTimes};
 use std::{collections::BTreeMap, sync::atomic::Ordering};
+use tokio_util::sync::CancellationToken;
 
 #[tokio::test(start_paused = true)]
 async fn a_steady_stream_of_commits_never_holds_back_an_older_range() {
@@ -191,4 +195,69 @@ async fn archiving_a_capture_looks_for_it_in_the_store_once() {
     let mut worker = machine.worker(&outbox, &store, &warehouse);
     archive_all(&mut worker, &outbox, 0).await;
     assert_eq!(store.opened.load(Ordering::SeqCst), 1);
+}
+
+/// The list from one end can fail for hours, for example because of one damaged page.
+#[tokio::test(start_paused = true)]
+async fn a_scan_that_fails_leaves_the_other_one_its_turn() {
+    for failing in [RecoveryOrder::NewestFirst, RecoveryOrder::OldestFirst] {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = ScriptedStore::new();
+        store.failing_pages = vec![(failing, DeliveryProblem::Transport)];
+        let outbox = ScriptedOutbox::new(&store);
+        let warehouse = ScriptedWarehouse::arriving_after(NEVER);
+        let mut machine = Machine::new(root.path());
+        let range = captures(1..=1).remove(0);
+        store.commit_elsewhere(&range);
+        let mut worker = machine.worker(&outbox, &store, &warehouse);
+        for turn in 0..2 {
+            worker.delivery_turn(turn * TURN_MS, &CancellationToken::new()).await.unwrap_err();
+        }
+        assert_eq!(warehouse.sent(&range.range_id).len(), 1, "{failing:?} fails");
+    }
+}
+
+/// A collector that goes on after that reads the same databases as the one that has taken over.
+#[tokio::test(start_paused = true)]
+async fn a_scan_that_finds_another_owner_ends_the_collector_whatever_the_other_scan_met() {
+    use {DeliveryProblem::*, RecoveryOrder::*};
+    for failing_pages in [
+        vec![(NewestFirst, Fenced)],
+        vec![(OldestFirst, Fenced)],
+        vec![(NewestFirst, Transport), (OldestFirst, Fenced)],
+        vec![(NewestFirst, Fenced), (OldestFirst, Transport)],
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = ScriptedStore::new();
+        store.failing_pages = failing_pages;
+        let outbox = ScriptedOutbox::new(&store);
+        let warehouse = ScriptedWarehouse::arriving_after(NEVER);
+        let mut machine = Machine::new(root.path());
+        let mut worker = machine.worker(&outbox, &store, &warehouse);
+        let error = worker.delivery_turn(0, &CancellationToken::new()).await.unwrap_err();
+        assert_eq!(Ending::of(&error), Some(Ending::OwnerLost), "{:?}", store.failing_pages);
+    }
+}
+
+/// Otherwise the queue would grow with everything that the collector has ever sent, until its disk is full.
+#[tokio::test(start_paused = true)]
+async fn a_range_leaves_the_queue_once_the_warehouse_shows_it() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let warehouse = ScriptedWarehouse::arriving_after(0);
+    let mut machine = Machine::new(root.path());
+    let range = captures(1..=1).remove(0);
+    outbox.finish([range.clone()]);
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    archive_all(&mut worker, &outbox, 0).await;
+    for now in (0..=300_000).step_by(10_000) {
+        deliver(&mut worker, &warehouse, now).await;
+    }
+    drop(worker);
+    assert_eq!(
+        machine.analytical.first_unknown(vec![range.range_id.clone()]).await.unwrap(),
+        Some(range.range_id.clone())
+    );
+    assert_eq!((warehouse.sent(&range.range_id).len(), warehouse.markers(&range.range_id)), (1, 1));
 }
