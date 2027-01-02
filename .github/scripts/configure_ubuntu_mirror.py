@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep a runner's local Ubuntu archive and add independent HTTPS mirrors for failover."""
+"""Keep a runner's local Ubuntu archive, add independent HTTPS mirrors for failover and leave out all other sources."""
 
 from pathlib import Path
 import re
@@ -30,6 +30,27 @@ SAMPLE_SECONDS = 2
 DEFAULT_ARCHIVE = re.compile(
     r"https?://(?:azure\.archive|archive|security)\.ubuntu\.com/ubuntu/?(?=\s|$)"
 )
+
+
+# What an active source of Ubuntu names: an archive of its maker, one of the mirrors above, or the runner's list of them.
+UBUNTU_SOURCE = re.compile(
+    r"https?://(?:[\w-]+\.)*ubuntu\.com/|mirror\+file:/etc/apt/apt-mirrors\.txt(?=\s|$)|"
+    + "|".join(re.escape(url) + r"/?(?=\s|$)" for url in FALLBACK_MIRRORS)
+)
+
+
+def only_ubuntu(source: Path, original: str) -> str:
+    """GitHub's image also asks Microsoft's archive. No job installs anything from there, and `apt-get update` with
+    `APT::Update::Error-Mode=any` fails as soon as one source does."""
+    between = "\n\n" if source.suffix == ".sources" else "\n"
+    entries, kept = original.split(between), []
+    for entry in entries:
+        active = "\n".join(line for line in entry.splitlines() if not line.lstrip().startswith("#"))
+        if not active.strip() or UBUNTU_SOURCE.search(active):
+            kept.append(entry)
+        else:
+            print(f"Left out of {source.name}: {' '.join(active.split())}")
+    return original if kept == entries else "".join(entry.strip("\n") + between for entry in kept if entry.strip())
 
 
 def is_fast(url: str) -> bool:
@@ -81,7 +102,7 @@ def configure_mirror(apt_directory: Path, is_fast=is_fast) -> int:
         if source.suffix == ".txt":
             updated = runner_mirror_list(original, is_fast)
         else:
-            updated = DEFAULT_ARCHIVE.sub(INDEPENDENT_ARCHIVE, original)
+            updated = DEFAULT_ARCHIVE.sub(INDEPENDENT_ARCHIVE, only_ubuntu(source, original))
         if updated != original:
             source.write_text(updated)
             changed += 1
@@ -90,4 +111,4 @@ def configure_mirror(apt_directory: Path, is_fast=is_fast) -> int:
 
 if __name__ == "__main__":
     changed = configure_mirror(Path("/etc/apt"))
-    print(f"Updated {changed} Ubuntu archive files and retained the APT signature policy")
+    print(f"Updated {changed} files of APT's sources and retained the signature policy")

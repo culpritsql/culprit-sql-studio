@@ -1,5 +1,6 @@
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 from pathlib import Path
 import tempfile
 import threading
@@ -137,23 +138,44 @@ class UbuntuMirrorTests(unittest.TestCase):
             conf = (apt / "apt.conf.d" / "99culprit-network").read_text()
             self.assertIn('Acquire::Languages "none";', conf.splitlines())
 
-    def test_unrelated_repositories_remain_unchanged_and_reconfiguration_is_idempotent(self):
+    def test_only_sources_of_ubuntu_stay_and_a_second_run_changes_nothing(self):
+        microsoft = "https://packages.microsoft.com/ubuntu/26.04/prod"
+        ubuntu = "deb mirror+file:/etc/apt/apt-mirrors.txt resolute main\n"
+        stanza = "Types: deb\nURIs: {}\nSuites: resolute\nComponents: main\n"
+        runner = stanza.format("mirror+file:/etc/apt/apt-mirrors.txt")
+        for name, original, kept in [
+            ("microsoft-prod.list", f"deb [arch=amd64] {microsoft} resolute main\n", ""),
+            ("microsoft-prod.sources", stanza.format(microsoft), ""),
+            ("both.list", f"# Ours\n{ubuntu}deb {microsoft} resolute main\n", f"# Ours\n{ubuntu}"),
+            ("both.sources", f"{runner}\n# Microsoft\n{stanza.format(microsoft)}", f"{runner}\n"),
+            ("other-host.list", "deb https://ubuntu.com.example.net/ubuntu resolute main\n", ""),
+            ("ports.list", "deb http://ports.ubuntu.com/ubuntu-ports resolute main\n", "deb http://ports.ubuntu.com/ubuntu-ports resolute main\n"),
+            ("changed.list", f"deb {INDEPENDENT_ARCHIVE} jammy main\n", f"deb {INDEPENDENT_ARCHIVE} jammy main\n"),
+        ]:
+            with self.subTest(source=name), tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()) as said:
+                apt = Path(directory)
+                source = apt / "sources.list.d" / name
+                source.parent.mkdir()
+                source.write_text(original)
+                configure_mirror(apt)
+                self.assertEqual(source.read_text(), kept)
+                self.assertEqual(f"Left out of {name}: " in said.getvalue(), kept != original)
+                self.assertEqual(configure_mirror(apt), 0)
+                self.assertEqual((apt / "apt.conf.d" / "99culprit-network").read_text(), APT_NETWORK_CONF)
+
+    def test_no_workflow_asks_the_sources_before_they_are_configured(self):
+        steps = [step for workflow in (Path(__file__).parents[1] / "workflows").glob("*.yml") for step in workflow.read_text().split("run: ")]
+        asking = [step.split("apt-get update")[0] for step in steps if "apt-get update" in step]
+        self.assertTrue(asking)
+        for before in asking:
+            self.assertIn("configure_ubuntu_mirror.py", before)
+
+    def test_a_list_of_mirrors_for_something_else_stays_as_it_is(self):
         with tempfile.TemporaryDirectory() as directory:
-            apt = Path(directory)
-            source = apt / "sources.list"
-            original = "deb https://packages.microsoft.com/ubuntu/26.04/prod resolute main\n"
-            source.write_text(original)
-            unrelated_mirrors = apt / "custom-mirrors.txt"
-            unrelated_mirrors.write_text("https://packages.microsoft.com/ubuntu/26.04/prod\n")
-            self.assertEqual(configure_mirror(apt), 0)
-            self.assertEqual(source.read_text(), original)
-            self.assertEqual(unrelated_mirrors.read_text(), "https://packages.microsoft.com/ubuntu/26.04/prod\n")
-            source.write_text(f"deb {INDEPENDENT_ARCHIVE} jammy main\n")
-            self.assertEqual(configure_mirror(apt), 0)
-            self.assertEqual(
-                (apt / "apt.conf.d" / "99culprit-network").read_text(),
-                APT_NETWORK_CONF,
-            )
+            mirrors = Path(directory) / "custom-mirrors.txt"
+            mirrors.write_text("https://packages.microsoft.com/ubuntu/26.04/prod\n")
+            self.assertEqual(configure_mirror(Path(directory)), 0)
+            self.assertEqual(mirrors.read_text(), "https://packages.microsoft.com/ubuntu/26.04/prod\n")
 
 
 if __name__ == "__main__":
