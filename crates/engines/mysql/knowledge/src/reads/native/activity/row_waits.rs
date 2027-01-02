@@ -10,7 +10,7 @@ use crate::{
         status_holder::{LockingTransaction, StatusTransactions, WaitingTransaction},
     },
     reads::{
-        native::{self, locks::queues::Queues, metadata::Metadata},
+        native::{locks::queues::Queues, metadata::Metadata},
         session::{QueryRead, Rec},
     },
 };

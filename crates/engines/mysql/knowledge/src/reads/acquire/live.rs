@@ -368,6 +368,7 @@ mod tests {
             ],
             context: None,
             instrumented: false,
+            unshown: None,
         };
         let project = |lists_table_locks| {
             let blocking = BlockingEvidence { lists_table_locks, ..BlockingEvidence::default() };

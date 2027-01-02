@@ -54,6 +54,19 @@ fn a_reader_goes_on_without_the_lists_until_it_is_time_to_ask_again() {
 }
 
 #[test]
+fn a_refusal_names_the_session_if_somebody_knows_it() {
+    for is_cut in [false, true] {
+        for (session, named) in [(Some(75), "because session 75 was running"), (None, "because somebody was running")] {
+            let refusal = unshown(session, is_cut);
+            assert!(refusal.is_worded(), "{refusal:?}");
+            let said = refusal.message().render();
+            assert!(said.contains(named), "{said}");
+            assert_eq!(said.contains("1 MB"), is_cut, "{said}");
+        }
+    }
+}
+
+#[test]
 fn the_characters_that_the_server_could_not_show_stay_with_its_error() {
     let said = without_the_text(refused_with("Cannot convert string 'MARKED' from utf8mb4 to utf8mb3"));
     assert!(cannot_show_a_statement(&said) && !format!("{said:?} {said}").contains("MARKED"), "{said:?}");
