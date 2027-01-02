@@ -109,6 +109,7 @@ mod busy_tempdb;
 mod handles;
 mod held_row;
 mod held_statement;
+mod hidden_procedures;
 mod kept_rows;
 pub mod replica_script;
 pub use busy_compilers::{BusyCompilers, CompileLook, SeenRequest};
@@ -117,6 +118,7 @@ pub use busy_tempdb::{FullTempdb, HotPage};
 pub use handles::Handles;
 pub use held_row::{HeldRow, leave_a_failure};
 pub use held_statement::HeldStatement;
+pub use hidden_procedures::HiddenProcedures;
 pub use kept_rows::{KeptRows, kept_rows};
 
 /// Script rows at the native reader boundary of an isolated installed provider.
