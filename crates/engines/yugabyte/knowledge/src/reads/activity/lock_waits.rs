@@ -66,7 +66,7 @@ pub(super) struct Wait {
 pub(super) struct LockWaits {
     pub at: String,
     pub waits: Vec<Wait>,
-    /// The view had room for everybody.
+    /// The view had room for everybody, and every wait in it can be true.
     pub is_complete: bool,
     /// These hold so many locks in one tablet that the view can leave out that they wait there.
     pub too_many_locks: BTreeSet<String>,
@@ -171,8 +171,18 @@ pub(super) async fn read_lock_waits<R: QueryRead>(reader: &mut R, own: Vec<Strin
         && number::<usize>(first, "transactions")? < MAX_TRANSACTIONS;
     let large = first.text("too_many_locks").unwrap_or_default();
     let too_many_locks = large.split(',').filter(|id| !id.is_empty()).map(uuid).collect::<Result<_>>()?;
-    let waits = rows.iter().filter(|row| row.text("blocker").is_some()).map(Wait::decode).collect::<Result<_>>()?;
-    Ok(LockWaits { at: canonical_time(&text(first, "observed_at")?)?, waits, is_complete: has_room, too_many_locks })
+    let (mut waits, mut wrong) = (Vec::with_capacity(rows.len()), None);
+    for row in rows.iter().filter(|row| row.text("blocker").is_some()) {
+        match Wait::decode(row) {
+            Ok(wait) => waits.push(wait),
+            Err(error) => wrong = Some(error),
+        }
+    }
+    let is_complete = has_room && wrong.is_none();
+    if let Some(error) = wrong.filter(|_| waits.is_empty()) {
+        return Err(error);
+    }
+    Ok(LockWaits { at: canonical_time(&text(first, "observed_at")?)?, waits, is_complete, too_many_locks })
 }
 
 /// `None` if there were more than the read takes.
