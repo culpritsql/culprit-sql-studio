@@ -15,15 +15,21 @@ async fn writer() -> tokio_postgres::Client {
     client
 }
 
-/// The rows of an operational read of the first node, each with the name of its source.
-async fn read(budget: CollectionBudget) -> Vec<(String, NativeCounterSet)> {
+/// The rows of the second operational read of the first node, each with the name of its source. Without the name of a node that
+/// hangs, the first read can come to it before the others, and then it has no time for them. The second one asks it last.
+async fn second_read(budget: CollectionBudget) -> Vec<(String, NativeCounterSet)> {
     let provider = YugabyteProvider::new(&spec(Endpoint::First, "culprit_cluster_monitor")).unwrap();
+    let provider = YugabyteBinding::bind(provider);
+    read(&provider, budget.clone()).await;
+    read(&provider, budget).await
+}
+
+async fn read(provider: &dyn TelemetryProvider, budget: CollectionBudget) -> Vec<(String, NativeCounterSet)> {
     let request = CollectionRequest {
         subject: culprit_protocol::CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget,
     };
-    let provider = YugabyteBinding::bind(provider);
     let mut source = provider.telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
     source.describe().await.unwrap();
     let (mut rows, mut cursor) = (vec![], None);
@@ -90,11 +96,11 @@ async fn live_cluster_a_node_that_hangs_costs_only_its_own_answer() {
     tokio::time::sleep(Duration::from_secs(15)).await;
 
     let paused = pause_fixture_node();
-    // With six seconds, the first node says which one is silent, and with the limit of the shipped collector it can't.
-    let shipped = CollectionBudget { statement_timeout_ms: 1_500, ..Default::default() };
+    // With six seconds, the first node says which one is silent. A target without a budget gives it five, and then it can't.
+    let own = CollectionBudget { statement_timeout_ms: 6_000, ..Default::default() };
     let mut answers = vec![];
-    for (limit, budget) in [("its own limit", CollectionBudget::default()), ("the shipped limit", shipped)] {
-        answers.push((limit, read(budget).await));
+    for (limit, budget) in [("its own limit", own), ("no budget", CollectionBudget::default())] {
+        answers.push((limit, second_read(budget).await));
     }
     drop(paused);
     holder.batch_execute("ROLLBACK").await.unwrap();

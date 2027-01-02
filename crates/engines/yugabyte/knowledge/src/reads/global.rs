@@ -8,7 +8,7 @@ use std::{collections::BTreeSet, time::Duration};
 
 /// So long a node waits for one that hangs, for all of them at once. No setting of a session makes this shorter.
 /// <https://github.com/yugabyte/yugabyte-db/blob/2026.1/src/yb/tserver/pg_client_service.cc>
-const WAIT_FOR_A_NODE: Duration = Duration::from_secs(5);
+pub(crate) const WAIT_FOR_A_NODE: Duration = Duration::from_secs(5);
 
 /// While a node hangs, a question to it ends so much later than its limit, which is `pg_client_extra_timeout_ms`. A limit of
 /// one second took 2.1 to 3.1 on 2026.1, and one of two seconds 3.2 to 4.1.

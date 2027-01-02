@@ -12,7 +12,7 @@ use super::recorded;
 use super::{
     STATS_AND_CLUSTER,
     declaration::{DeclaredRecipe, Form, FormedRead, TELEMETRY},
-    global::MORE_THAN_ITS_LIMIT,
+    global::{MORE_THAN_ITS_LIMIT, WAIT_FOR_A_NODE},
 };
 use crate::docdb::{self, LongWaits, Population, Visibility, Window};
 #[cfg(any(test, feature = "native-test-support"))]
@@ -61,10 +61,15 @@ pub(super) const FOR_A_SOURCE: Duration = Duration::from_millis(TELEMETRY.statem
 /// The questions to all nodes leave so much of the whole time for the sources after them and for the end of the read.
 const FOR_THE_REST: Duration = Duration::from_millis(1_500);
 
+/// A limit that ends before the node says which other one hangs costs its time and names nobody. So such a limit isn't used
+/// up, and the questions after it have more time. Beside other work, the cluster of 18 nodes answered within 1.3 seconds.
+const WITHOUT_A_NAME: Duration = Duration::from_millis(1_500);
+
 /// A limit of the server can only get shorter in a session, so the sources come in this order. After a node that hangs there
 /// is no time for more than one second each.
 fn time_limit(kind: Kind, budget: &CollectionBudget, limits: &Limits) -> Duration {
     let all = Duration::from_millis(budget.statement_timeout_ms.into());
+    let all = if all > WAIT_FOR_A_NODE { all } else { all.min(WITHOUT_A_NAME) };
     match kind {
         Kind::Resources => all,
         Kind::LongWaits if limits.has_room_for(FOR_LONG_WAITS) => all.min(FOR_LONG_WAITS),
@@ -179,6 +184,7 @@ fn statements(limit: &CollectionBudget, server: &Probe) -> Result<Vec<String>> {
         docdb::clock_sql(),
         docdb::resources_sql(rows),
         statement_limit_sql(FOR_LONG_WAITS),
+        statement_limit_sql(WITHOUT_A_NAME),
         statement_limit_sql(FOR_A_SOURCE),
         docdb::activity_sql(Population::Local(None), visibility, server.oid, &window, rows).0,
         docdb::activity_bounds_sql(&window).0,

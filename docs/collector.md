@@ -1648,7 +1648,8 @@ a second: the server waits that long by itself before it says how busy its proce
 If a request waited and nobody on this node knows why, Culprit asks the other nodes. In a cluster of up to six nodes, each of
 them gets a question of its own, which has one second. A larger cluster gets five questions, each to four nodes or more.
 A node that hangs keeps its question waiting for two seconds more than its limit. Only its own answer is missing then, and
-the incident names it. If a question to several nodes has no answer, nobody knows which of them it was. So the next read
+the incident names it. If a statement may take more than five seconds, the server itself says which node hangs, and nobody
+asks that one. If a question to several nodes has no answer, nobody knows which of them it was. So the next read
 asks up to four of those one by one. A node that gave no answer in two reads in a row is left out of the next one, and the
 one after that asks it again. A node that is only busy answers in time: NOT MEASURED YET.
 If the node has no free processor for such a long time that a statement reaches its limit, the read can fail as a whole. The

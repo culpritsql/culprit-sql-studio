@@ -154,6 +154,19 @@ async fn a_node_that_does_not_say_how_busy_it_is_is_the_only_one_that_nobody_ask
     }
 }
 
+/// The server needs five seconds to say which node hangs. Until then it has nothing to say, so a limit below that only costs
+/// the time of the next questions.
+#[tokio::test]
+async fn a_limit_that_is_too_short_for_the_name_of_a_hanging_node_is_not_used_up() {
+    for (allowed, used) in [(6_000, None), (5_001, None), (5_000, Some(1_500)), (1_500, None), (1_200, None)] {
+        let budget = CollectionBudget { statement_timeout_ms: allowed, ..LIMIT.clone() };
+        let mut session = session(servers()[0].clone(), &budget);
+        capture(&mut session, budget).await.unwrap();
+        let asks_all = session.sent.iter().position(|sql| sql.contains("yb_servers_metrics()")).unwrap();
+        assert_eq!(session.shortened[asks_all], used.map(Duration::from_millis), "{allowed} ms are allowed");
+    }
+}
+
 /// The server waits five seconds for a node that hangs, and then the read has less time for the next questions.
 #[tokio::test]
 async fn a_slow_answer_of_all_nodes_leaves_less_time_for_the_next_question_to_them() {
@@ -252,14 +265,22 @@ async fn after_two_late_sources_the_read_asks_for_no_third_one() {
     }
 }
 
-/// Whichever of them run out of time, the question at the end has time as well. A collector without a setting of its own
-/// gives each statement 1.5 seconds, and a node that waits for another one ends its statement two seconds after the limit.
+/// Whichever of them run out of time, the question at the end has time as well. A target without a budget gives each statement
+/// five seconds, and a node that waits for another one ends its statement two seconds after the limit.
 #[tokio::test]
 async fn no_choice_of_late_statements_uses_up_the_time_of_the_read() {
     let own = LIMIT.clone();
-    let shipped = CollectionBudget { statement_timeout_ms: 1_500, ..own.clone() };
-    for (others, limit, expected) in [(21, &own, 7_700), (5, &own, 7_700), (21, &shipped, 8_800), (5, &shipped, 8_250)]
-    {
+    let without =
+        CollectionBudget { statement_timeout_ms: CollectionBudget::default().statement_timeout_ms, ..own.clone() };
+    let short = CollectionBudget { statement_timeout_ms: 1_500, ..own.clone() };
+    for (others, limit, expected) in [
+        (21, &own, 7_700),
+        (5, &own, 7_700),
+        (21, &without, 8_800),
+        (5, &without, 8_250),
+        (21, &short, 8_800),
+        (5, &short, 8_250),
+    ] {
         let longest = longest_with_late_statements(others, limit).await;
         assert_eq!(longest, Duration::from_millis(expected), "{others} others");
         assert!(expected < u64::from(limit.total_timeout_ms));
