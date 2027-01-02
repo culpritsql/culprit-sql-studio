@@ -49,13 +49,7 @@ async fn actor<R: QueryRead>(
     budget: &CollectionBudget,
 ) -> Result<native_activity::ActivityFrame> {
     let pid = original.actor.session.id.parse::<u32>().map_err(|_| native::invalid())?;
-    native_activity::observe_rows(
-        reader,
-        &native_activity::actor_query(meta.version, pid, ""),
-        &meta.database_oid_string(),
-        budget,
-    )
-    .await
+    native_activity::observe_actor(reader, meta, pid, budget).await
 }
 fn request_state(frame: &native_activity::ActivityFrame, original: RequestOrigin<'_>) -> Result<BlockingRequestState> {
     match frame.records.as_slice() {

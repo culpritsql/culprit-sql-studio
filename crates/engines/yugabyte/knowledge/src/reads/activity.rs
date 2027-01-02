@@ -164,6 +164,7 @@ pub async fn capture<R: NoticeRead>(
     let started_at = before.probe.started.as_deref().and_then(|at| UtcInstant::parse(at).ok());
     let mut coverage = StateSourceCoverage::collected(source.clone(), observations.len() as u32)
         .with_part(part)
+        .with_unfit_rows(read.unfit)
         .with_server_start(started_at);
     if before.probe.statement_role.is_some() || after.probe.statement_role.is_some() {
         coverage = coverage.with_failure(Some(SourceFailure::missing(ALL_STATS)));

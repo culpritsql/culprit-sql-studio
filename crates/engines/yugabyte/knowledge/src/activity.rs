@@ -8,7 +8,9 @@ use crate::family::{
 };
 use crate::own_node::{OwnNode, view};
 use culprit_model::{
-    ClientName, Counter, ErrorDetail, Result, message,
+    ClientName, Counter, ErrorDetail, Result,
+    coverage::UnfitRows,
+    message,
     plan::{ActivityClient, PayloadUnavailable},
 };
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeRow};
@@ -160,6 +162,8 @@ pub struct LiveActivity {
     pub rows: Vec<LiveRow>,
     /// How many sessions the server had. `rows` can have fewer.
     pub native_rows: u32,
+    /// The rows that can't be true. `rows` lacks them.
+    pub unfit: Vec<UnfitRows>,
 }
 
 pub async fn acquire_live<R, F>(
@@ -228,7 +232,7 @@ where
             })
         })
         .collect::<Result<_>>()?;
-    Ok(LiveActivity { at: read.observed_at, rows, native_rows: read.native_rows })
+    Ok(LiveActivity { at: read.observed_at, rows, native_rows: read.native_rows, unfit: read.unfit })
 }
 
 /// Only the native type/event establishes a category. A missing event is unknown, not measured CPU time.

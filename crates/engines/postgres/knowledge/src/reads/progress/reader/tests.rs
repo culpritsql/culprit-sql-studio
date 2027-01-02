@@ -1,5 +1,7 @@
 use super::*;
-use crate::reads::progress::test_support::{Reader, copy_progress, progress_reader, scripted_reader};
+use crate::reads::progress::test_support::{
+    BACKEND, REQUEST, Reader, actor, copy_progress, progress_reader, scripted_reader,
+};
 use culprit_postgres_portable::PROFILE;
 
 async fn selected(mut reader: Reader, mode: Mode) -> PostgresProgressFrame {
@@ -41,6 +43,18 @@ async fn maintenance_and_copy_membership_count_only_their_own_observation() {
         assert_eq!(coverage.records, u32::from(expected == Observed));
         assert_eq!(rows, coverage.records as usize);
     }
+}
+
+/// A list leaves out a session that it names twice. Here the whole question is about that one session.
+#[tokio::test]
+async fn a_session_that_the_server_names_twice_is_not_asked_about() {
+    let mut reader = scripted_reader();
+    reader.replies[2].as_mut().unwrap().push(actor(BACKEND, REQUEST));
+    let endpoint = ("fixture.invalid", 5432);
+    let budget = CollectionBudget::default();
+    let read = capture(&mut reader, endpoint, 42, None, &budget, Mode::Retained, PROFILE.grammar()).await;
+    assert_eq!(CollectionStop::from_error(&read.err().unwrap()), CollectionStop::InvalidPage);
+    assert_eq!(reader.calls.len(), 3);
 }
 
 /// Otherwise a report about a request says that it saw everything, or names a reason that isn't true.

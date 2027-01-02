@@ -161,7 +161,7 @@ pub async fn capture<R: culprit_protocol::text_query::MeteredQuery>(
     let observations = if membership == FocusedRequestMembership::Observed { frame.observations() } else { vec![] };
     let count = observations.len().try_into().map_err(|_| native::invalid())?;
     let why = if is_there { WhyPartial::OnlyAsked } else { WhyPartial::RequestsGone };
-    let mut coverage = StateSourceCoverage::partial(SOURCE.into(), count, why);
+    let mut coverage = StateSourceCoverage::partial(SOURCE.into(), count, why).with_unfit_rows(frame.unfit);
     if !completion.full_visibility {
         coverage = coverage.with_failure(Some(SourceFailure::missing(ALL_STATS)));
     }
@@ -239,13 +239,7 @@ async fn actor<R: QueryRead>(
     pid: u32,
     budget: &CollectionBudget,
 ) -> Result<native_activity::ActivityFrame> {
-    native_activity::observe_rows(
-        reader,
-        &native_activity::actor_query(meta.version, pid, ""),
-        &meta.database_oid_string(),
-        budget,
-    )
-    .await
+    native_activity::observe_actor(reader, meta, pid, budget).await
 }
 fn visible_actor(frame: &native_activity::ActivityFrame) -> Result<Option<&crate::backend_activity::BackendPoint>> {
     frame

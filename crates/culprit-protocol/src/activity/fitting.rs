@@ -23,18 +23,20 @@ pub struct FittingRows<T> {
 /// Leaves out each row that contradicts itself, the second row of one key, and every session whose number has gone to a later
 /// one. If rows came and none is left, the answer can't be used.
 ///
+/// A row without an entry says only that somebody is there. It stays.
+///
 /// `by_age` compares the generations of two sessions, because each engine writes them in its own way.
 pub fn fitting_rows<T, Row: ActivityFrameEntry>(
     rows: Vec<T>,
-    entry: impl Fn(&T) -> &Row,
+    entry: impl Fn(&T) -> Option<&Row>,
     by_age: impl Fn(&str, &str) -> Ordering,
 ) -> Result<FittingRows<T>> {
-    let latest = latest_sessions(rows.iter().map(&entry), by_age);
+    let latest = latest_sessions(rows.iter().filter_map(&entry), by_age);
     let came = !rows.is_empty();
     let (mut unfit, mut unknown_sessions, mut keys) = (Vec::new(), BTreeSet::new(), BTreeSet::new());
     let mut rows = rows;
     rows.retain(|row| {
-        let row = entry(row);
+        let Some(row) = entry(row) else { return true };
         let key = row.activity_key();
         let why = if !row.entry_is_valid() {
             unknown_sessions.insert(key.session.clone());
@@ -162,7 +164,7 @@ mod tests {
     }
 
     fn fitting(rows: Vec<Row>) -> Result<FittingRows<Row>> {
-        fitting_rows(rows, |row| row, str::cmp)
+        fitting_rows(rows, |row| Some(row), str::cmp)
     }
 
     #[test]

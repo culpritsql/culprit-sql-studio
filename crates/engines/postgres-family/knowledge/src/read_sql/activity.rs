@@ -3,7 +3,7 @@
 use super::{iso_micros, session_text::TextColumns, statements::NativeStatementText};
 use culprit_model::{
     ClientName, Counter, GrammarProfile, Result,
-    coverage::UnreadLockWaits,
+    coverage::{UnfitRow, UnfitRows, UnreadLockWaits},
     derived_diagnosis::DerivedUnseen,
     i18n::{MessageValue, ReportText},
     identity::{ActivityKey, NativeActivityIdentity, NativeIdentity},
@@ -15,6 +15,9 @@ use culprit_protocol::{
     CollectionBudget, CollectionStop, NativeRow,
     activity::{CountedSessions, FIRST_OF_EACH_KIND, MAX_ACTIVITY_NATIVE_ROWS, PreviousRequest},
 };
+
+/// The view with the sessions.
+pub const VIEW: &str = "pg_stat_activity";
 
 /// Whose session a row is about, if the server tells this login nothing else of it. `None` if the login may see what the
 /// session does. PostgreSQL 14 and 18 give everybody the number, the user, the application and the database of a session.
@@ -30,7 +33,7 @@ pub fn withheld(row: &impl NativeRow) -> Option<DerivedUnseen> {
 /// The caller validates native PID and generation facts; no SQL text or query hash establishes this token.
 pub fn statement_identity(pid: &str, backend_start: &str, query_start: &str) -> NativeIdentity {
     NativeIdentity::new(digest(format!("{pid}|{backend_start}|{query_start}").as_bytes()))
-        .qualified("source", "pg_stat_activity")
+        .qualified("source", VIEW)
         .qualified("basis", "backend-query-start")
 }
 
@@ -189,6 +192,8 @@ pub struct ActivityBatch<R> {
     /// Set when sessions wait for a lock, but the server can hold too many locks to look up since when.
     pub unread_lock_waits: Option<UnreadLockWaits>,
     pub limited: bool,
+    /// The rows that can't be read or can't be true. `rows` lacks them.
+    pub unfit: Vec<UnfitRows>,
 }
 
 /// The native clock is present even for a legitimately empty activity population.
@@ -214,30 +219,39 @@ where
     let counted = counted_sessions(first, all)?;
     let unread_lock_waits = optional_counter(first, POSSIBLE_LOCKS)?
         .map(|locks| UnreadLockWaits { possible_locks: locks.get(), limit: MAX_POSSIBLE_LOCKS });
-    let mut native_rows = 0;
-    let mut decoded = Vec::new();
+    let (mut native_rows, mut taken) = (0, 0);
+    let (mut decoded, mut unfit, mut wrong) = (Vec::new(), Vec::new(), None);
     for row in rows {
         if canonical_time(required(&row, "observed_at")?)? != observed_at {
             return Err(invalid());
         }
         if row.value("pid").flatten().is_some() {
             native_rows += 1;
-            if decoded.len() < limit {
-                let actor = ActivityRow::decode(&row, database_oid, grammar)?;
-                decoded.push((row, actor));
+            if taken < limit {
+                taken += 1;
+                match ActivityRow::decode(&row, database_oid, grammar) {
+                    Ok(actor) => decoded.push((row, actor)),
+                    Err(error) => {
+                        UnfitRows::record(&mut unfit, UnfitRow::Impossible);
+                        wrong.get_or_insert(error);
+                    }
+                }
             }
         }
+    }
+    if let Some(error) = wrong.filter(|_| decoded.is_empty()) {
+        return Err(error);
     }
     let came = u32::try_from(native_rows).map_err(|_| invalid())?;
     if all.is_some_and(|all| all < came) {
         return Err(invalid());
     }
     let limited = match all {
-        Some(all) => all as usize > decoded.len(),
+        Some(all) => all as usize > taken,
         None => is_cut_off(limit, native_rows),
     };
     let native_rows = all.unwrap_or(came);
-    Ok(ActivityBatch { observed_at, rows: decoded, native_rows, counted, unread_lock_waits, limited })
+    Ok(ActivityBatch { observed_at, rows: decoded, native_rows, counted, unread_lock_waits, limited, unfit })
 }
 
 /// Whether an answer without a count can lack sessions. One more than the limit says so. No answer has more rows than the
@@ -785,6 +799,39 @@ mod tests {
         let unread = UnreadLockWaits { possible_locks: 640_000, limit: MAX_POSSIBLE_LOCKS };
         assert_eq!(poll(Some("640000")).unwrap(), Some(unread));
         assert!(poll(Some("many")).is_err());
+    }
+
+    /// Another connection can begin with the number of one that ended while the server makes its list.
+    #[test]
+    fn one_session_that_cannot_be_true_costs_only_itself() {
+        const LATER: &str = "2026-01-17T10:12:06.000000Z";
+        let session = |pid, started, elapsed| {
+            let [at, id, state, _, query, oid, database, kind] = actor(NOW, Some(pid), "active").0;
+            Row([at, id, state, ("backend_start", Some(started)), query, oid, database, kind, ("elapsed_ms", elapsed)])
+        };
+        let poll = |sessions: Vec<Row<9>>| {
+            let all = sessions.len();
+            let grammar = culprit_yugabyte_portable::PROFILE.grammar();
+            let poll = ready(crate::activity_point::acquire("42", grammar, all, |_| std::future::ready(Ok(sessions))))?;
+            assert_eq!((poll.native_rows as usize, poll.limited), (all, false), "the server has that many");
+            let listed = poll.records.into_iter().filter_map(|(_, point)| point).map(|point| point.key.session);
+            let listed = listed.map(|session| (session.id, session.generation)).collect::<Vec<_>>();
+            Ok::<_, culprit_model::Error>((listed, poll.unfit))
+        };
+        let other = || session("8", START, None);
+        let one = |why| vec![UnfitRows { why, rows: 1 }];
+        let of = |pid: &str, started: &str| (pid.to_owned(), started.to_owned());
+        for (first, why) in [
+            (session("7", START, Some("-3")), UnfitRow::Impossible),
+            (session("8", START, None), UnfitRow::ListedTwice),
+        ] {
+            assert_eq!(poll(vec![first, other()]).unwrap(), (vec![of("8", START)], one(why)));
+        }
+        for sessions in [[START, LATER], [LATER, START]].map(|began| began.map(|began| session("8", began, None))) {
+            assert_eq!(poll(sessions.into()).unwrap(), (vec![of("8", LATER)], one(UnfitRow::EndedSession)));
+        }
+        let error = poll(vec![session("7", START, Some("-3"))]).err().unwrap();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage, "nothing is left to report");
     }
 
     #[test]

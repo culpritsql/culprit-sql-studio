@@ -203,7 +203,7 @@ impl ActivityBaseline {
         unfit_before: &[UnfitRows],
     ) -> Result<Self> {
         // The server writes each login time with seven digits, so the later one is the larger text.
-        let mut fitting = fitting_rows(records, |record| &record.facts, str::cmp)?;
+        let mut fitting = fitting_rows(records, |record| Some(&record.facts), str::cmp)?;
         unfit_before.iter().for_each(|rows| rows.add_to(&mut fitting.unfit));
         let unread_counts = crate::row::unread_counts(fitting.rows.iter().map(|record| &record.unread));
         let frame = ActivityFrame { context, records: fitting.rows };

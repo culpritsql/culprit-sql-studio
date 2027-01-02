@@ -4,13 +4,14 @@ use super::native::{self, local_context::Context};
 use crate::{
     backend_activity::LiveSessions,
     family::{
-        activity::left_out,
+        activity::{VIEW, left_out},
         session::{actions, parts::Parts},
     },
     prepared_transactions::put_names_into_ids,
 };
 use culprit_model::{
     Engine, Environment, Error, Result, SessionAction,
+    coverage::UnfitRows,
     derived_diagnosis::PreparedTransaction,
     i18n::{MessageValue, ReportText},
     message, session_number, t,
@@ -35,7 +36,9 @@ pub async fn live(
     let meta = native::metadata::read(reader, host, port).await?;
     let action_context = if environment.is_production() { None } else { Context::observe(reader, &meta).await? };
     let mut frame = native::activity::observe(reader, &meta, budget).await?;
-    let mut notes: Vec<_> = left_out(frame.records.len(), frame.native_rows).into_iter().collect();
+    let listed = frame.records.len() + UnfitRows::total(&frame.unfit);
+    let mut notes: Vec<_> = left_out(listed, frame.native_rows).into_iter().collect();
+    notes.extend(frame.unfit.iter().map(|rows| rows.message(VIEW).into()));
     let has_every_wait = frame.has_every_wait();
     // The sessions are there. Everything after them only adds a part.
     let mut parts = Parts::default();
@@ -142,18 +145,7 @@ pub async fn interrupt_from<R: QueryRead>(
     let metadata = native::metadata::activity(reader, host, port).await?;
     let generation = opening.or_else(|| reader.connection_generation());
     let before = Context::observe(reader, &metadata).await?.ok_or_else(SessionActionTarget::unavailable)?;
-    let frame = native::activity::observe_rows(
-        reader,
-        &native::activity::target_query(
-            crate::backend_activity::view_columns(metadata.version),
-            pid,
-            "'client backend'",
-            "",
-        ),
-        &metadata.database_oid_string(),
-        budget,
-    )
-    .await?;
+    let frame = native::activity::observe_actor(reader, &metadata, pid, budget).await?;
     let [record] = frame.records.as_slice() else {
         return Err(SessionActionTarget::changed());
     };

@@ -61,13 +61,7 @@ async fn actor<R: QueryRead>(
     pid: u32,
     budget: &CollectionBudget,
 ) -> Result<native_activity::ActivityFrame> {
-    let mut frame = native_activity::observe_rows(
-        reader,
-        &native_activity::actor_query(meta.version, pid, ""),
-        &meta.database_oid_string(),
-        budget,
-    )
-    .await?;
+    let mut frame = native_activity::observe_actor(reader, meta, pid, budget).await?;
     native_activity::transaction_metadata::classify(&mut frame);
     Ok(frame)
 }

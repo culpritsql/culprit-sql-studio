@@ -152,6 +152,7 @@ pub async fn capture<R: QueryRead>(
     let mut coverage = StateSourceCoverage::collected(SOURCE.into(), observations.len() as u32)
         .with_part(part)
         .with_unread_lock_waits(read.unread_lock_waits)
+        .with_unfit_rows(read.unfit)
         .with_server_start(UtcInstant::parse(&before.started_at).ok());
     if !completion.full_visibility {
         coverage = coverage.with_failure(Some(SourceFailure::missing(ALL_STATS)));

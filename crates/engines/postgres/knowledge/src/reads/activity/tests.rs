@@ -2,6 +2,7 @@ use super::*;
 use crate::fixtures::scripted::{
     AT, BACKEND, REQUEST, Reader, actor, actor_with_pid, member, metadata_with_visibility, row,
 };
+use culprit_model::coverage::{UnfitRow, UnfitRows};
 
 /// What is wrong with a poll of two sessions.
 #[derive(Clone, Copy, PartialEq)]
@@ -13,6 +14,8 @@ enum Fault {
     UnknownMember,
     /// It has one session more than the poll may take.
     TooMany,
+    /// It lists one session twice.
+    ListedTwice,
 }
 
 async fn poll(fault: Fault) -> StateSourceCoverage {
@@ -21,7 +24,8 @@ async fn poll(fault: Fault) -> StateSourceCoverage {
         Fault::UnknownMember => Err(Error::new(ErrorCode::PermissionDenied, String::new())),
         _ => Ok(vec![member("192.0.2.8")]),
     };
-    let sessions = vec![actor(BACKEND, REQUEST), actor_with_pid("43", BACKEND, REQUEST)];
+    let other = if fault == Fault::ListedTwice { "42" } else { "43" };
+    let sessions = vec![actor_with_pid("42", BACKEND, REQUEST), actor_with_pid(other, BACKEND, REQUEST)];
     let mut reader = Reader {
         replies: [Ok(vec![metadata()]), own_member(), Ok(sessions), Ok(vec![metadata()]), own_member()].into(),
         ..Default::default()
@@ -40,6 +44,9 @@ async fn a_poll_covers_everything_only_if_it_sees_all_sessions_of_a_known_server
     assert_eq!(told(poll(Fault::HiddenSessions).await), hidden);
     assert_eq!(told(poll(Fault::UnknownMember).await), (false, Some(CollectionStop::SourceUnavailable), None));
     assert_eq!(told(poll(Fault::TooMany).await), (false, Some(CollectionStop::RowLimit), None));
+    let twice = poll(Fault::ListedTwice).await;
+    assert_eq!(twice.unfit_rows, [UnfitRows { why: UnfitRow::ListedTwice, rows: 1 }]);
+    assert_eq!((told(twice.clone()), twice.records), ((false, None, None), 1), "the session stays once");
 }
 
 /// Without it only the time of the waiting statement is known, and that decides whether the poll asks who blocks.

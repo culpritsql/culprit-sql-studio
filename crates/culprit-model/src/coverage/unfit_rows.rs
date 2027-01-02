@@ -38,7 +38,12 @@ impl UnfitRows {
         }
     }
 
-    pub(super) fn message(self, source: &str) -> Message {
+    /// How many rows were left out for all the reasons together.
+    pub fn total(counts: &[Self]) -> usize {
+        counts.iter().map(|count| count.rows as usize).sum()
+    }
+
+    pub fn message(self, source: &str) -> Message {
         match self.why {
             UnfitRow::Impossible => {
                 crate::message!("collection.unfit_rows.impossible", rows = self.rows, source = source)

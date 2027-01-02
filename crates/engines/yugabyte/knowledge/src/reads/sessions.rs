@@ -65,6 +65,7 @@ pub async fn read_live(
     let partial = observed.notices() != count;
     let (mut live, mut notes) =
         SessionIndex::from_activity(&p, owner, activity.rows, activity.native_rows, partial, action_context.as_ref());
+    notes.extend(activity.unfit.iter().map(|rows| rows.message(crate::family::activity::VIEW).into()));
     // The sessions are there. The locks only add a part.
     let mut parts = Parts::default();
     let locks = live.read_locks(observed, p.oid, &mut notes);

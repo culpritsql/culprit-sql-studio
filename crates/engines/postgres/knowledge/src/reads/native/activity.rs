@@ -126,6 +126,19 @@ pub(crate) fn actor_query(version: u32, pid: u32, extra: &str) -> String {
     target_query(shared::view_columns(version), pid, "'client backend'", extra)
 }
 
+/// The one session with this number, for a question or an action about it. If the answer says two things about it, nobody
+/// knows which session it is, so the whole answer is refused.
+pub async fn observe_actor<R: QueryRead>(
+    reader: &mut R,
+    meta: &Metadata,
+    pid: u32,
+    budget: &CollectionBudget,
+) -> Result<ActivityFrame> {
+    let sql = actor_query(meta.version, pid, "");
+    let frame = observe_rows(reader, &sql, &meta.database_oid_string(), budget).await?;
+    if frame.unfit.is_empty() { Ok(frame) } else { Err(invalid()) }
+}
+
 pub fn query(version: u32, limit: usize) -> String {
     shared::poll_sql(version, limit)
 }
