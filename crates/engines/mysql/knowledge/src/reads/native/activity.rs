@@ -17,15 +17,15 @@ use crate::{
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, ClientName, Counter, ErrorCode, NativeActivityIdentity, StateSourceCoverage,
     UtcInstant,
-    coverage::{HiddenRows, SourcePart, UnreadAnswer, WhyPartial},
+    coverage::{HiddenRows, SourcePart, UnfitRow, UnfitRows, UnreadAnswer, WhyPartial},
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
     time::canonical_time,
 };
 use culprit_protocol::{
     CollectionBudget, CollectionStop,
     activity::{
-        ActivityBlockingStatus, ActivityCounters, ActivityIndex, ActivityWait, ActivityWaitClass, CountedSessions,
-        MAX_ACTIVITY_NATIVE_ROWS, PreviousRequest,
+        ActivityBlockingStatus, ActivityCounters, ActivityWait, ActivityWaitClass, CountedSessions,
+        MAX_ACTIVITY_NATIVE_ROWS, PreviousRequest, fitting_rows,
     },
 };
 use row_waits::{RowWaits, TooMany, Waiter};
@@ -119,9 +119,7 @@ pub async fn observe<R: QueryRead>(
         });
         UnlistedWaiters { stopped, ..UnlistedWaiters::default() }
     };
-    let mut observations = Vec::new();
-    let (mut waiters, mut of_tables) = (Vec::new(), Vec::new());
-    let mut fully_represented = true;
+    let (mut seen, mut unfit, mut wrong) = (Vec::new(), Vec::new(), None);
     for row in rows.iter().take(limit) {
         if row.native_text("db")?.as_deref() != Some(meta.connection.database_name.as_str())
             || row.native_text("thread_type")?.as_deref() != Some("FOREGROUND")
@@ -131,28 +129,44 @@ pub async fn observe<R: QueryRead>(
         if canonical_time(&text(row, "observed_at")?)? != at {
             return Err(invalid());
         }
-        if let Some(mut observation) = decode(row, &meta.connection.database_name, instrumented)? {
-            let unlisted = unlisted.threads.get(&integer(row, "thread_id")?);
-            if unlisted.is_some() {
-                wait_for_a_row(&mut observation);
+        match census_row(row, &meta.connection.database_name, instrumented, &at) {
+            Ok((session, transaction)) => seen.push((row, session, transaction)),
+            Err(error) => {
+                UnfitRows::record(&mut unfit, UnfitRow::Impossible);
+                wrong.get_or_insert(error);
             }
-            let listed = OpenTransaction::from_native(row)?.filter(|transaction| transaction.waits_for_a_row);
-            if unlisted.is_some() || listed.is_some() {
-                let listed = listed.and_then(|transaction| transaction.id?.parse().ok());
-                waiters.push(Waiter { at: observations.len(), transaction: unlisted.copied().or(listed) });
-            } else if observation.waiting_on_lock == Some(true) && waits_for_metadata(&observation.state) {
-                of_tables.push(observations.len());
-            }
-            validate_census_row(row, &observation, &meta.connection.database_name, &at)?;
-            fully_represented &= observation.idle
-                || observation.key.request.is_some()
-                || instrumented && has_just_ended(row, &observation)?;
-            observations.push(observation);
-        } else {
-            fully_represented = false;
         }
     }
-    ActivityIndex::new(&observations)?;
+    if let Some(error) = wrong.filter(|_| seen.is_empty()) {
+        return Err(error);
+    }
+    // Each thread has a higher number than those before it.
+    let by_age = |one: &str, other: &str| (one.len(), one).cmp(&(other.len(), other));
+    let fitting = fitting_rows(seen, |(_, session, _)| session.as_ref(), by_age)?;
+    fitting.unfit.into_iter().for_each(|rows| rows.add_to(&mut unfit));
+    let mut observations = Vec::new();
+    let (mut waiters, mut of_tables) = (Vec::new(), Vec::new());
+    let mut fully_represented = true;
+    for (row, session, transaction) in fitting.rows {
+        let Some(mut observation) = session else {
+            fully_represented = false;
+            continue;
+        };
+        let unlisted = unlisted.threads.get(&integer(row, "thread_id")?);
+        if unlisted.is_some() {
+            wait_for_a_row(&mut observation);
+        }
+        let listed = transaction.filter(|transaction| transaction.waits_for_a_row);
+        if unlisted.is_some() || listed.is_some() {
+            let listed = listed.and_then(|transaction| transaction.id?.parse().ok());
+            waiters.push(Waiter { at: observations.len(), transaction: unlisted.copied().or(listed) });
+        } else if observation.waiting_on_lock == Some(true) && waits_for_metadata(&observation.state) {
+            of_tables.push(observations.len());
+        }
+        fully_represented &=
+            observation.idle || observation.key.request.is_some() || instrumented && has_just_ended(row, &observation)?;
+        observations.push(observation);
+    }
     let surplus = rows.first().map(gaps::surplus).transpose()?.flatten();
     // MySQL 8 was asked about everybody whom its list can lack.
     let lists_everybody = surplus.is_some_and(|surplus| surplus == 0 || can_ask_threads && !unlisted.missing);
@@ -176,8 +190,10 @@ pub async fn observe<R: QueryRead>(
     } else {
         (!complete && sees_every_session).then_some(SourcePart::Because(WhyPartial::LeftOut))
     };
-    let mut coverage =
-        StateSourceCoverage::collected(SOURCE.into(), observations.len() as u32).with_part(part).without_hidden(hidden);
+    let mut coverage = StateSourceCoverage::collected(SOURCE.into(), observations.len() as u32)
+        .with_part(part)
+        .without_hidden(hidden)
+        .with_unfit_rows(unfit);
     if !limited {
         coverage.stopped = unlisted.stopped.or((!complete).then_some(CollectionStop::SourceUnavailable));
     }
@@ -300,6 +316,20 @@ fn counted(rows: &[Rec], column: &str) -> Result<Option<u32>> {
 fn native_rows(rows: &[Rec]) -> Result<u32> {
     let counted = counted(rows, SESSIONS)?.unwrap_or(0).min(MAX_ACTIVITY_NATIVE_ROWS);
     Ok(counted.max(rows.len() as u32))
+}
+
+/// The session that a row is about, if it says enough, and the transaction that it has open.
+fn census_row(
+    row: &Rec,
+    database: &str,
+    instrumented: bool,
+    at: &str,
+) -> Result<(Option<MysqlActivityPoint>, Option<OpenTransaction>)> {
+    let session = decode(row, database, instrumented)?;
+    if let Some(session) = &session {
+        validate_census_row(row, session, database, at)?;
+    }
+    Ok((session, OpenTransaction::from_native(row)?))
 }
 
 /// The census query has the name of its database and the thread generation. Selected participant reads use

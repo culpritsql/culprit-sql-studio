@@ -5,7 +5,7 @@ use crate::{
     grants::{Grants, test_support::login},
     reads::{Flavor, testing::Read},
 };
-use culprit_model::Error;
+use culprit_model::{Error, SourceState};
 use culprit_protocol::ActivityBlockingStatus;
 
 /// A poll that knows nothing of the ones before it.
@@ -292,6 +292,29 @@ fn poll(meta: &metadata::Metadata, max_rows: u32, rows: Vec<Rec>) -> (Frame, Str
         assert_eq!(reader.queries.len(), 2);
         (frame, reader.queries.pop().unwrap().0)
     })
+}
+
+/// The server never calls a client's session a daemon.
+#[test]
+fn one_session_that_cannot_be_true_costs_only_itself() {
+    let of = |rows: Vec<Rec>| {
+        let (frame, _) = poll(&metadata(), 5, rows);
+        let sessions = frame.observations.iter().map(|session| session.key.session.generation.clone());
+        assert_eq!((frame.coverage.state, frame.coverage.complete_scope), (SourceState::Partial, false));
+        (sessions.collect::<Vec<_>>(), frame.coverage.unfit_rows)
+    };
+    let of_thread = |thread: u64| row_with(1, "Sleep", false, &[("thread_id", thread.into())]);
+    let one = |why| vec![UnfitRows { why, rows: 1 }];
+    let listed = |thread: u64| vec![thread.to_string()];
+    assert_eq!(of(vec![row(2, "Daemon", false), of_thread(99)]), (listed(99), one(UnfitRow::Impossible)));
+    assert_eq!(of(vec![of_thread(99), of_thread(99)]), (listed(99), one(UnfitRow::ListedTwice)));
+    assert_eq!(of(vec![of_thread(100), of_thread(99)]), (listed(100), one(UnfitRow::EndedSession)));
+
+    let refused = crate::reads::testing::complete(async {
+        let mut reader = Read::with(vec![Ok(consumers(true)), Ok(vec![row(2, "Daemon", false)])]);
+        observe(&mut reader, &metadata(), &CollectionBudget::default()).await.err().unwrap()
+    });
+    assert_eq!(CollectionStop::from_error(&refused), CollectionStop::InvalidPage, "nothing is left to report");
 }
 
 #[test]

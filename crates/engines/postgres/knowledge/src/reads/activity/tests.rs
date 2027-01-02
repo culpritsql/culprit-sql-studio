@@ -1,7 +1,5 @@
 use super::*;
-use crate::fixtures::scripted::{
-    AT, BACKEND, REQUEST, Reader, actor, actor_with_pid, member, metadata_with_visibility, row,
-};
+use crate::fixtures::scripted::{AT, BACKEND, REQUEST, Reader, actor_with_pid, member, metadata_with_visibility, row};
 use culprit_model::coverage::{UnfitRow, UnfitRows};
 
 /// What is wrong with a poll of two sessions.
