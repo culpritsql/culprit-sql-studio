@@ -49,7 +49,7 @@ impl DeclaredCase for SuspendedCopy {
                 Some(PartName::new(reason).on(&case.database))
             },
         }],
-        // Only a person resumes it.
+        // On a server of your own only a person resumes it, and on Managed Instance Azure does. Only a complete list shows either.
         over: IncidentRecovery::CompleteScope(AfterRestart::GoesOn),
         shown_by: |case| {
             let names_its_copy = AvailabilityReplicaSample::valid_replica(&case.group, &case.database, &case.replica)

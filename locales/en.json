@@ -5880,7 +5880,7 @@
   "incident.mysql.replica_writers.read_only": "This replica doesn't let any client change rows now. Whether it did before isn't known.",
   "incident.mysql.replica_writers.without_answer": "Which logins have changed rows on this replica isn't known here, because the server's answer isn't used. {why}",
   "incident.mysql.source_unread": "The server gave no answer for {source}.",
-  "incident.native.ag.left_out": "This server no longer lists the database in its availability group, so this copy gets no more changes and doesn't protect the database. If nobody took it out on purpose, add it to the availability group again.",
+  "incident.native.ag.left_out": "This server no longer lists the database in its availability group, so this copy gets no more changes and doesn't protect the database. On a server of your own, add it to the availability group again, unless somebody took it out on purpose. In Azure SQL Managed Instance, Azure looks after the copies. Ask Azure support if this one doesn't come back.",
   "incident.native.ag.next": "Check the replica’s suspend reason and log send and redo queues. Verify data movement resumes on this database and replica.",
   "incident.native.ag.reason": "Data movement is suspended on local availability replica {replica}. SQL Server reported {reason}.",
   "incident.native.ag.suspended": "Data movement is suspended on local availability replica {replica}.",

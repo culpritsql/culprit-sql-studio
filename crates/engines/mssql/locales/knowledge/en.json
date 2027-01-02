@@ -875,7 +875,7 @@
   "incident.agent.step.unnamed": "Step {id} was the last recorded step in this run and failed.",
   "incident.mssql.damaged_pages.new": "New since this incident began: {pages}.",
   "incident.mssql.damaged_pages.title": "{database} has damaged pages",
-  "incident.native.ag.left_out": "This server no longer lists the database in its availability group, so this copy gets no more changes and doesn't protect the database. If nobody took it out on purpose, add it to the availability group again.",
+  "incident.native.ag.left_out": "This server no longer lists the database in its availability group, so this copy gets no more changes and doesn't protect the database. On a server of your own, add it to the availability group again, unless somebody took it out on purpose. In Azure SQL Managed Instance, Azure looks after the copies. Ask Azure support if this one doesn't come back.",
   "incident.native.ag.reason": "Data movement is suspended on local availability replica {replica}. SQL Server reported {reason}.",
   "incident.native.agent.failure": "SQL Server Agent job {job} failed in history record {run}.",
   "incident.unanswered.mssql.action.compilation": "Look for large queries that are compiled again and again. Send their values as parameters so that SQL Server can reuse the plan.",
