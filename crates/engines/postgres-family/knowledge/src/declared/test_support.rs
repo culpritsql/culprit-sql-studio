@@ -24,7 +24,7 @@ pub fn measured<Server>(product: &Product<Server>, files: &[(&str, &str)]) -> Ve
 const SLOWEST_MS: u64 = 500;
 
 /// The reads with a slower statement, and where each of them had it.
-pub fn too_slow(measured: &[Measured]) -> Vec<(&str, String)> {
+pub(super) fn too_slow(measured: &[Measured]) -> Vec<(&str, String)> {
     let mut slow = Vec::new();
     for (release, file) in measured {
         for (id, read) in file["reads"].as_object().expect("a file with the reads of an engine") {
@@ -39,7 +39,7 @@ pub fn too_slow(measured: &[Measured]) -> Vec<(&str, String)> {
 }
 
 /// Each approval that says something else about its numbers than the files, and each number that belongs to no read or doesn't
-/// say where it was measured. A read with a slow statement keeps the reason of its approval.
+/// say where it was measured. Whoever reads the approval of a read with a slow statement sees the reason there.
 pub fn mistaken_costs<Server>(
     product: &Product<Server>,
     reads: &[Declared<Server>],
@@ -63,6 +63,10 @@ pub fn mistaken_costs<Server>(
     }
     let excused: Vec<_> = excused.iter().map(|(reason, reads)| (*reason, reads.as_slice())).collect();
     let mut mistakes = mistaken_approvals(&guarded.collect::<Vec<_>>(), measured, &excused);
+    let gives_no_reason =
+        |id: &str| reads.iter().any(|read| read.id == id && matches!(read.approval, Approval::Measured(_)));
+    let unexplained = slow.iter().filter(|(id, _)| gives_no_reason(id));
+    mistakes.extend(unexplained.map(|(id, slow)| format!("{id} has {slow}, and its approval doesn't say why")));
     for (release, file) in measured {
         let origin = without_an_origin(file).into_iter();
         mistakes.extend(origin.map(|id| format!("{id} doesn't say where its numbers on {} are from", release.name)));
