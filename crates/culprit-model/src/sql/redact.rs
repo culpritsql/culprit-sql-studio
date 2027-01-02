@@ -3442,6 +3442,14 @@ mod tests {
         let (many, ten_times) = (shown(&values(MAX_REDACT_TOKENS)), shown(&values(10 * MAX_REDACT_TOKENS)));
         assert!(many.0.starts_with("SELECT a . b FROM t WHERE c IN (?, ?, ") && many.1);
         assert_eq!(many, ten_times);
+        assert!((16_000..=16_384).contains(&many.0.len()), "a page or two, and not {} bytes", many.0.len());
+    }
+
+    /// Without its first character, the rest of such a name would be a number and be hidden.
+    #[test]
+    fn a_name_that_begins_with_an_underscore_is_shown() {
+        let shown = redact_sql_for_grammar("SELECT _2026, _total FROM _7 WHERE _id = 7", &dual_mode_grammar());
+        assert_eq!(shown, "SELECT _2026, _total FROM _7 WHERE _id = ?");
     }
 
     #[test]
