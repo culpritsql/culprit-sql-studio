@@ -147,11 +147,11 @@ def changes(path, source, lines=None):
                 start = code.find(old, start + 1)
 
 
-def name_once(rules):
-    """Each change's name in the state file. Changes that read the same have none, so they are tried again."""
+def name_each(rules):
+    """Each change's name in the state file. Those that read the same have their line in it, which only holds for the same file."""
     names = [f"{change.rule} at {change.column}" for change in rules]
     counts = Counter(names)
-    return {change: name for change, name in zip(rules, names) if counts[name] == 1}
+    return {change: name if counts[name] == 1 else f"{name} in line {change.line}" for change, name in zip(rules, names)}
 
 
 def is_test(path):
@@ -484,31 +484,52 @@ def starting_point(since, packages=None):
     return first if before.returncode == 0 else git("rev-parse", "--verify", f"{since}^{{commit}}").strip()
 
 
-def check_changed(tree, since, packages, state, minutes):
-    """Whether a changed rule has no test and no reason. The state file keeps what is left for the next run."""
+def tried_elsewhere(lists, here):
+    """The rules of these that another run has settled while their file was the same, each with the Git hash of its file. Its list
+    is only data: what isn't one of these rules doesn't count. `.github/scripts/tried_rules.py` decides whose lists are here."""
+    taken = {}
+    for path in sorted(lists.rglob("*.json")) if lists else ():
+        try:
+            tried = json.loads(path.read_text(encoding="utf-8"))["done"].items()
+        except (AttributeError, KeyError, TypeError, ValueError):
+            tried = ()
+        fits = {rule: file for rule, file in tried if rule in here and here[rule] == file}
+        print(f"The list of run {path.parent.name}: {len(fits)} of its {len(tried)} rules count here.")
+        taken |= fits
+    return taken
+
+
+def check_changed(tree, since, packages, state, minutes, lists=None):
+    """Whether a changed rule has no test and no reason. The state file keeps what is left for the next run. In it a rule stays
+    settled if its file changes elsewhere, and also if somebody deletes the test that noticed it."""
     earlier = json.loads(state.read_text(encoding="utf-8")) if state and state.is_file() else {}
-    done, stays = set(earlier.get("done", ())), since is not None
+    # Each settled rule with the Git hash of its file at that time. Older lists only have the rules.
+    done, stays = earlier.get("done", {}), since is not None
+    done = done if isinstance(done, dict) else dict.fromkeys(done)
     since = starting_point(since or earlier.get("since"), packages)
     listed = {entry["rule"]: entry["reason"]
               for entry in tomllib.loads((ROOT / SURVIVORS).read_text(encoding="utf-8")).get("survivor", ())}
-    found, names, changed = {}, {}, candidates(since, packages)
+    found, changed = {}, candidates(since, packages)
     elsewhere = [package for package in ON_THEIR_OWN if not packages and changed.pop(package, ())]
+    names = {change: name for rules in changed.values() for change, name in name_each(rules).items()}
+    files = {line.split("\t")[1]: line.split()[1] for line in git("ls-files", "--stage", "crates").splitlines()}
+    here = {name: files[change.path] for change, name in names.items()}
+    done = {rule: file for rule, file in done.items() if here.get(rule) == file or not re.search(r" in line \d+$", rule)}
+    done |= tried_elsewhere(lists, here)
     for package, rules in changed.items():
-        names |= name_once(rules)
-        if left := [change for change in rules if names.get(change) not in done]:
+        if left := [change for change in rules if names[change] not in done]:
             found[package] = left
         else:
             publish([headline(package, (), rules)])
 
     def keep(**now):
         if state:
-            text = json.dumps({"since": since, "done": sorted(done)} | now, indent=1)
+            text = json.dumps({"since": since, "done": done} | now, indent=1, sort_keys=True)
             state.write_text(f"{text}\n", encoding="utf-8")
 
     def after_each(change, outcome):
-        settled = outcome == "didn't compile" or (outcome == "passed") == (change.rule in listed)
-        if settled and change in names:
-            done.add(names[change])
+        if outcome == "didn't compile" or (outcome == "passed") == (change.rule in listed):
+            done[names[change]] = files[change.path]
             keep()
 
     keep()
@@ -534,7 +555,7 @@ def check_changed(tree, since, packages, state, minutes):
         publish(bullets(f"A test notices these now. Take them out of {SURVIVORS}:", needless))
     if not missed and not needless and not waiting:
         if not stays:
-            keep(since=git("rev-parse", "HEAD").strip(), done=[])
+            keep(since=git("rev-parse", "HEAD").strip(), done={})
         publish([f"Every rule in this list that changed since {since[:10]} has a test that notices, or a reason."])
     if elsewhere:
         publish([f"The rules of {', '.join(elsewhere)} aren't in this result. They have a machine of their own."])
@@ -545,6 +566,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--since", metavar="COMMIT", help="check the rules on lines changed since this commit")
     parser.add_argument("--state", type=Path, metavar="FILE", help="check what this file says is left, and update it")
+    parser.add_argument("--lists", type=Path, metavar="FOLDER", help="lists of other runs, for rules in files that are still the same")
     parser.add_argument("--package", action="append", help="only this package (repeatable)")
     parser.add_argument("--answers", action="store_true", help="silence each engine's answers in Core, one at a time")
     parser.add_argument("--most", type=int, default=40, help="changes to try in a random sample (default 40)")
@@ -557,7 +579,7 @@ def main():
     with workplace(ROOT) as tree:
         try:
             if options.since or options.state:
-                failed = check_changed(tree, options.since, options.package, options.state, options.minutes)
+                failed = check_changed(tree, options.since, options.package, options.state, options.minutes, options.lists)
             elif options.package:
                 report_sample(tree, options.package, options.most, options.seed, options.minutes)
         except (Exception, SystemExit) as problem:  # The answers have nothing to do with it, so they are still asked.

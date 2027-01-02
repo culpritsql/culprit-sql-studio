@@ -1,9 +1,9 @@
 //! A shortage of the memory that SQL Server compiles with. A statement that joins this many tables needs so much of it that
 //! SQL Server lets only a few of them go on at a time.
 use crate::{
-    conn::{MsClient, SessionKind, map_error, query},
+    conn::{MsClient, map_error, query},
     read::{boolean, integer, optional_text, text},
-    test_support::{OwnedSourceFixture, batch, connect, until_requests},
+    test_support::{OwnedSourceFixture, batch, clean_up, connect_patiently, until_requests},
 };
 use culprit_model::{Error, ErrorCode, Result};
 use std::{collections::BTreeMap, time::Duration};
@@ -87,7 +87,7 @@ impl BusyCompilers {
             login
         };
         let of_admin = fixture.connection_config(fixture.database(), "culprit-busy-compilers");
-        let mut admin = connect(&of_admin, SessionKind::User).await?;
+        let mut admin = connect_patiently(&of_admin).await?;
         batch(&mut admin, &Self::drop_tables()).await;
         batch(
             &mut admin,
@@ -110,7 +110,7 @@ END"
         for (application, statement) in
             [(Self::READS, slow.to_owned()), (Self::WRITES, format!("INSERT dbo.culprit_joined_result(id) {slow}"))]
         {
-            let mut runs = connect(&login(application), SessionKind::User).await?;
+            let mut runs = connect_patiently(&login(application)).await?;
             busy.others.push(tokio::spawn(async move {
                 loop {
                     batch(&mut runs, &statement).await;
@@ -124,14 +124,14 @@ END"
         let processors = rows.first().map_or(Ok(1), |row| integer(row, "processors"))? as usize;
         // Every second one compiles a known statement, and the others a new one.
         for session in 0..(processors * PER_PROCESSOR).div_ceil(2) {
-            let mut again = connect(&login(Self::AGAIN), SessionKind::User).await?;
+            let mut again = connect_patiently(&login(Self::AGAIN)).await?;
             let known = format!("{text} OPTION(RECOMPILE,MAXDOP 1)");
             busy.compilers.push(tokio::spawn(async move {
                 loop {
                     batch(&mut again, &known).await;
                 }
             }));
-            let (mut new, text) = (connect(&login(Self::NEW), SessionKind::User).await?, text.clone());
+            let (mut new, text) = (connect_patiently(&login(Self::NEW)).await?, text.clone());
             busy.compilers.push(tokio::spawn(async move {
                 let mut round = 0u64;
                 loop {
@@ -140,7 +140,7 @@ END"
                 }
             }));
         }
-        let mut checks = connect(&login(Self::WITHOUT_A_PLAN), SessionKind::User).await?;
+        let mut checks = connect_patiently(&login(Self::WITHOUT_A_PLAN)).await?;
         busy.others.push(tokio::spawn(async move {
             loop {
                 batch(&mut checks, "DBCC CHECKDB WITH NO_INFOMSGS").await;
@@ -230,7 +230,7 @@ END"
         let mut failed = ended_by_itself(&mut self.compilers).await;
         failed.extend(ended_by_itself(&mut self.others).await);
         let ended = until_requests(&mut self.admin, &Self::own_sessions(), 0).await;
-        batch(&mut self.admin, &Self::drop_tables()).await;
+        clean_up(&mut self.admin, &Self::drop_tables()).await;
         self.admin.close().await.unwrap();
         ended.unwrap();
         assert!(failed.is_empty(), "a session of the case ended by itself: {failed:?}");

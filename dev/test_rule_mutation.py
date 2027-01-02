@@ -129,9 +129,9 @@ class ChangedRules(unittest.TestCase):
         self.switched_on = self.commit("const TESTED_OLD: u32 = 1;\nconst OLD: u32 = 2;\n")
 
     def own_tests(self, program, seconds, only=(), variables=None):
-        text = Path(program.environment["TREE"], "crates/culprit-checks/src/lib.rs").read_text()
-        tested = [line for line in self.rules.read_text().splitlines() if "TESTED" in line]
-        return ("passed" if all(line in text for line in tested) else "noticed"), ""
+        now = Path(program.environment["TREE"], "crates/culprit-checks/src/lib.rs")
+        then, now = ([line for line in file.read_text().splitlines() if "TESTED" in line] for file in (self.rules, now))
+        return ("passed" if now == then else "noticed"), ""
 
     def commit(self, rules):
         self.rules.write_text(rules)
@@ -145,8 +145,8 @@ class ChangedRules(unittest.TestCase):
             with mutation.workplace(self.root) as tree:
                 return what(tree, *arguments), output.getvalue()
 
-    def check(self, since=None, state=None, minutes=60, packages=None):
-        return self.run_in_a_copy(mutation.check_changed, since, packages, state, minutes)
+    def check(self, since=None, state=None, minutes=60, packages=None, lists=None):
+        return self.run_in_a_copy(mutation.check_changed, since, packages, state, minutes, lists)
 
     def allow(self, rule):
         self.list.write_text(f"[[survivor]]\nrule = '''{rule}'''\nreason = \"Only a hint\"\n")
@@ -198,7 +198,7 @@ class ChangedRules(unittest.TestCase):
             self.assertEqual(json.loads(self.state.read_text())["since"], self.switched_on)
         failed, output = self.check(state=self.state, minutes=0)
         self.assertNotIn("Not tried yet", output)
-        self.assertEqual(json.loads(self.state.read_text()), {"since": head, "done": []})
+        self.assertEqual(json.loads(self.state.read_text()), {"since": head, "done": {}})
 
     def test_a_branch_keeps_its_starting_point_and_goes_on_with_what_is_left(self):
         base = self.commit("const TESTED_A: u32 = 1;\n")
@@ -217,6 +217,32 @@ class ChangedRules(unittest.TestCase):
         self.assertTrue(failed)
         self.assertIn("noticed 0 of 1 rule changes", output)
 
+    def test_main_takes_over_a_rule_that_another_run_tried_in_the_same_file(self):
+        rules = "const TESTED_A: u32 = 1;\nconst TESTED_B: u32 = 2;\n"
+        self.commit(rules)
+        self.check(since="HEAD^", state=self.state)
+        tried, lists = self.state.read_text(), Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (lists / "17").mkdir()
+
+        def taken_over(text):
+            (lists / "17/state.json").write_text(text)
+            failed, output = self.check(lists=lists)
+            self.assertFalse(failed)
+            self.assertEqual("noticed 2 of 2 rule changes" in output, "17: 2 of" not in output, output)
+            return re.search(r"17: (.*) rules", output)[1]
+
+        self.assertEqual(taken_over(tried), "2 of its 2")
+        self.assertEqual(taken_over(tried.replace("TESTED_", "UNKNOWN_")), "0 of its 2")
+        self.assertEqual(taken_over(re.sub(r'": "[0-9a-f]{40}"', '": null', tried)), "0 of its 2")
+        for no_list in ("", "[]", "{}", '{"done": ["a rule without its file"]}'):
+            self.assertEqual(taken_over(no_list), "0 of its 0")
+        self.commit(rules + "// Something else in this file.\n")
+        self.assertEqual(taken_over(tried), "0 of its 2")
+        # Our own list keeps a rule, and the hash of the file in which it was tried.
+        self.state.write_text(tried)
+        self.assertIn("2 of 2 changed rules tried, 0 left", self.check(since="HEAD~2", state=self.state)[1])
+        self.assertEqual(json.loads(self.state.read_text())["done"], json.loads(tried)["done"])
+
     def test_a_package_with_a_machine_of_its_own_is_asked_for_there_and_only_there(self):
         (self.root / "dev/rule_mutation.py").write_text('ON_THEIR_OWN = ("culprit-checks",)\n')
         self.commit("const FREE: u32 = 5;\n")
@@ -229,10 +255,13 @@ class ChangedRules(unittest.TestCase):
                 failed, output = self.check(since=since, packages=["culprit-checks"])
                 self.assertEqual((failed, f"{count} of {count} changed rules tried, 0 left" in output), (True, True), output)
 
-    def test_two_changes_that_read_the_same_are_both_tried_again(self):
-        self.commit("const TESTED: u32 = 1;\nconst TESTED: u32 = 1;\n")
-        self.check(state=self.state, minutes=0)
-        self.assertEqual(json.loads(self.state.read_text())["done"], [])
+    def test_two_changes_that_read_the_same_are_both_tried_again_only_in_another_file(self):
+        same = "const TESTED: u32 = 1;\n" * 2
+        self.commit(same)
+        for so_far in (1, 2):
+            self.assertIn(f"{so_far} of 2 changed rules tried", self.check("HEAD^", self.state, minutes=0)[1])
+        self.commit(f"// Their lines have moved.\n{same}")
+        self.assertIn("1 of 2 changed rules tried", self.check("HEAD~2", self.state, minutes=0)[1])
 
     def test_a_real_build_judges_each_change_in_its_own_copy(self):
         (self.root / "Cargo.toml").write_text('[workspace]\nmembers = ["crates/culprit-checks"]\nresolver = "3"\n')

@@ -105,12 +105,21 @@ jobs:
               break
             fi
           done < "$RUNNER_TEMP/runs"
+      # A merge makes rules new for main that the pull request has tried already. And TRIALS has the numbers of runs on ci/ branches
+      # here that tried many rules at once, such as "123 456". Look at such a run before its number comes here.
+      - name: Take over what merged pull requests and trials have tried
+        if: ${{ !cancelled() && github.event_name == 'push' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LIST: ${{ matrix.list }}
+          TRIALS: ""
+        run: python3 -B .github/scripts/tried_rules.py "$RUNNER_TEMP/lists" "$LIST"
       # Together, so that both use one build of the packages below Core.
       - name: Change each edited rule and silence each engine answer, and run the owner's tests
         if: ${{ !cancelled() }}
         env:
           FROM: ${{ github.event_name == 'pull_request' && '--since=HEAD^1' || '' }}
-        run: python3 -B dev/rule_mutation.py ${FROM:+"$FROM"} --state=${{ matrix.list }}.json ${{ matrix.asks }}
+        run: python3 -B dev/rule_mutation.py ${FROM:+"$FROM"} --state=${{ matrix.list }}.json --lists "$RUNNER_TEMP/lists" ${{ matrix.asks }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() }}
         with:
