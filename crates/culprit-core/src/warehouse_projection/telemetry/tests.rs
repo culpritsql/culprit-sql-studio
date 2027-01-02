@@ -206,8 +206,12 @@ type Read = (CollectionDescription, Vec<TelemetryRecord>);
 
 /// What a window tells about one read, and how often it names the read as one that it can't explain.
 /// `refused` is set for a row that today's export no longer writes.
-async fn window((source, rows): Read, refused: Option<OriginalRefusal>) -> (crate::WindowTelemetry, usize) {
-    let (at, families) = ("2020-01-01T12:00:00Z", [EvidenceFamily::OperationalSamples]);
+async fn window(
+    (source, rows): Read,
+    family: EvidenceFamily,
+    refused: Option<OriginalRefusal>,
+) -> (crate::WindowTelemetry, usize) {
+    let (at, families) = ("2020-01-01T12:00:00Z", [family]);
     let capture = match refused {
         None => ReadOnlyFixture::capture_selected(source, rows, 980_001, at, &families).await,
         Some(refusal) => {
@@ -245,13 +249,22 @@ async fn a_window_names_the_read_that_it_cannot_explain() {
         (captures::memory_clerks, "/0/data/body/data/counters/1/native_object", "another-native-view", None, [0, 1, 0]),
         (captures::session_memory, "/0/data/body/data/fact/data/observed_at", late, clock, [0, 0, 1]),
     ] {
-        let (telemetry, gaps) = window(read(), None).await;
+        let (telemetry, gaps) = window(read(), EvidenceFamily::OperationalSamples, None).await;
         assert_eq!((told(&telemetry), gaps), (whole, 0), "a whole read is told, and none of the others is missed");
         let (source, rows) = read();
         let mut rows = serde_json::to_value(rows).unwrap();
         *rows.pointer_mut(path).unwrap() = value.into();
-        let (telemetry, gaps) = window((source, serde_json::from_value(rows).unwrap()), refused).await;
+        let damaged = (source, serde_json::from_value(rows).unwrap());
+        let (telemetry, gaps) = window(damaged, EvidenceFamily::OperationalSamples, refused).await;
         assert_eq!((told(&telemetry), gaps), ([0, 0, 0], 1), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_window_has_the_sessions_of_a_poll_if_somebody_asked_for_them() {
+    for (family, polls) in [(EvidenceFamily::ActivityObservations, 1), (EvidenceFamily::OperationalSamples, 0)] {
+        let (telemetry, gaps) = window(captures::activity(), family, None).await;
+        assert_eq!((telemetry.activity.len(), gaps), (polls, 0), "{family:?}");
     }
 }
 

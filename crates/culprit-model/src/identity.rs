@@ -577,6 +577,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_a_query_that_stands_for_its_session_is_a_query() {
+        let named = |id: &str| NativeActivityIdentity { id: id.into(), generation: "1".into() };
+        let query = ActivityKey::of_a_query(named("query"));
+        assert!(query.is_valid() && query.is_a_query());
+        for request in [None, Some(named("another"))] {
+            assert!(!ActivityKey { request, ..query.clone() }.is_a_query());
+        }
+    }
+
+    #[test]
     fn capture_identity_requires_positive_canonical_epoch_and_sequence() {
         let mut capture = CaptureIdentity {
             observation_id: "observation".into(),

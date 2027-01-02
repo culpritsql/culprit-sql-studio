@@ -233,6 +233,9 @@ mod tests {
         for (again, stop) in [("75000000", CollectionStop::InvalidPage), ("90000000", CollectionStop::SourceChanged)] {
             let twice = [query("one", "75000000"), query("one", again)];
             assert_eq!(CollectionStop::from_error(&ActivityIndex::new(&twice).err().unwrap()), stop);
+            let snapshot = super::super::tests::description(2, true);
+            let complete = |rows: &[Row]| crate::ActivityReferenceCoverage::for_rows(&snapshot, rows).complete;
+            assert!(complete(&rows) && !complete(&twice));
         }
         let mut of_a_session = query("one", "75000000").key;
         of_a_session.session.generation = "60000000".into();
