@@ -65,6 +65,15 @@ mod tests {
         ActivityClient { application: application.map(Into::into), user: user.map(Into::into), host: Some(host.into()) }
     }
 
+    /// Otherwise all statements without a hash would be runs of one and the same.
+    #[test]
+    fn a_hash_of_zeros_recognizes_nothing() {
+        assert_eq!(RunKey::of_statement(Some("0A")), Some(RunKey::Statement { hash: "0A".into() }));
+        for none in [None, Some(""), Some("0"), Some("0000000000000000")] {
+            assert_eq!(RunKey::of_statement(none), None, "{none:?}");
+        }
+    }
+
     #[test]
     fn a_part_recognizes_a_request_only_with_its_login_and_its_program() {
         let part = RunningPart::Statement("A1");
