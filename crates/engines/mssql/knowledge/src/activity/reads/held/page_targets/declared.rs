@@ -122,7 +122,7 @@ pub struct PageWaitTasks;
 impl DeclaredRecipe for PageWaitTasks {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.page-wait-tasks"),
-        version: 9,
+        version: 10,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[],
@@ -167,7 +167,7 @@ pub struct SharedTempdbPageWaitTargets;
 impl DeclaredRecipe for SharedTempdbPageWaitTargets {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.shared-tempdb-page-wait-targets"),
-        version: 8,
+        version: 9,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[],
@@ -242,7 +242,7 @@ pub struct FocusedSharedTempdbPageWait;
 impl DeclaredRecipe for FocusedSharedTempdbPageWait {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.focused-shared-tempdb-page-wait"),
-        version: 8,
+        version: 9,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[],

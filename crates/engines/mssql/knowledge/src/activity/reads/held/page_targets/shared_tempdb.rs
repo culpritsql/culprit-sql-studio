@@ -255,6 +255,13 @@ impl Context {
 /// The files of the pages that the read found, in one text parameter.
 const FILES: NumbersInAText<1> = NumbersInAText::new(MAX_PAGES, [("file_id", 5)]);
 
+// Each looked up by itself, like the database of the connection. One statement with both took up to 700 ms to compile while the
+// processors were busy.
+const TEMPDB: &str = "DECLARE @tempdb_created datetime,@tempdb_guid uniqueidentifier,@tempdb_fork uniqueidentifier;
+SELECT @tempdb_created=create_date FROM sys.databases WHERE database_id=2 AND name=N'tempdb' OPTION(MAXDOP 1);
+SELECT @tempdb_guid=database_guid,@tempdb_fork=recovery_fork_guid FROM sys.database_recovery_status WHERE database_id=2 OPTION(MAXDOP 1);
+";
+
 /// The proof of the server and the same facts about tempdb behind it.
 pub(crate) fn proof_sql() -> String {
     instance_batch::with_a_question(Detail::PageLookup, &facts("@P2"))
@@ -270,21 +277,19 @@ fn facts(files: &str) -> String {
     // on tempdb that is checked here, and the activity context has already checked it on the server.
     // https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-db-page-info-transact-sql
     format!(
-        r#"SELECT /* culprit */ CONVERT(varchar(40),@at,126)+'Z' AS observed_at,
- d.database_id AS tempdb_database_id,d.name AS tempdb_name,
- CONVERT(varchar(40),CAST(d.create_date AS datetime2),126) AS tempdb_created_without_offset,
- CONVERT(varchar(36),rs.database_guid) AS tempdb_database_guid,
- CONVERT(varchar(36),rs.recovery_fork_guid) AS tempdb_recovery_fork_guid,
+        r#"{TEMPDB}SELECT /* culprit */ CONVERT(varchar(40),@at,126)+'Z' AS observed_at,
+ CONVERT(int,DB_ID(N'tempdb')) AS tempdb_database_id,DB_NAME(2) AS tempdb_name,
+ CONVERT(varchar(40),CAST(@tempdb_created AS datetime2),126) AS tempdb_created_without_offset,
+ CONVERT(varchar(36),@tempdb_guid) AS tempdb_database_guid,
+ CONVERT(varchar(36),@tempdb_fork) AS tempdb_recovery_fork_guid,
  CASE WHEN CAST(PARSENAME(CONVERT(varchar(128),SERVERPROPERTY('ProductVersion')),4) AS int)>=16
   THEN CASE WHEN HAS_PERMS_BY_NAME('tempdb','DATABASE','VIEW DATABASE PERFORMANCE STATE')=1 THEN 1 ELSE 0 END
   ELSE CASE WHEN HAS_PERMS_BY_NAME('tempdb','DATABASE','VIEW DATABASE STATE')=1 THEN 1 ELSE 0 END END AS tempdb_page_permission,
  selected.file_id AS selected_file_id,CONVERT(varchar(36),f.file_guid) AS file_guid,
  CONVERT(varchar(30),f.create_lsn) AS file_create_lsn,f.type AS file_type,f.state AS file_state
-FROM sys.databases d
-LEFT JOIN sys.database_recovery_status rs ON rs.database_id=d.database_id
+FROM (SELECT 1 AS found WHERE @tempdb_created IS NOT NULL AND DB_ID(N'tempdb')=2) d
 OUTER APPLY(SELECT chosen.file_id FROM {files} chosen) selected
 LEFT JOIN tempdb.sys.database_files f ON f.file_id=selected.file_id
-WHERE d.database_id=DB_ID(N'tempdb') AND d.database_id=2 AND d.name=N'tempdb'
 {NO_SPOOLS}"#,
         files = FILES.relation(files),
     )

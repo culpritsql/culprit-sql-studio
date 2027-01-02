@@ -35,7 +35,7 @@ pub struct PageTaskHolders;
 impl DeclaredRecipe for PageTaskHolders {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("mssql.focused-page-task-holders"),
-        version: 9,
+        version: 10,
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[],

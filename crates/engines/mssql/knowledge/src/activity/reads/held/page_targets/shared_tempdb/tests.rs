@@ -14,6 +14,16 @@ use crate::session::{ReadError, ReadResult};
 use crate::sql_parameter::SqlParameter;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 
+/// One statement that joins both views took up to 700 ms to compile while the processors were busy.
+#[test]
+fn the_facts_about_tempdb_come_from_one_view_at_a_time() {
+    let asked = metadata_sql("@P1");
+    for view in ["sys.databases", "sys.database_recovery_status"] {
+        let asking: Vec<_> = asked.split(";\n").filter(|statement| statement.contains(view)).collect();
+        assert!(matches!(asking.as_slice(), [one] if !one.contains("JOIN")), "{view}: {asking:?}");
+    }
+}
+
 fn native_reader(replies: Vec<ReadResult<Vec<NativeRow>>>) -> ActivityReader<FakeRead> {
     ActivityReader::new(
         FakeRead::new(replies),
