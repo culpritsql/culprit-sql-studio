@@ -198,3 +198,45 @@ impl<Gauge: ReplicationMeasurement + Ord> ReplicationPressureTrigger<Gauge> {
         matches.next().is_some_and(|sample| self.elevated(sample.value)) && matches.next().is_none()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        CollectionTarget, SourcePartition, StateSnapshotDescription,
+        source_read::tests::{episode::Signal, incident},
+    };
+
+    /// The lag of two replicas, or of two sources of one, would look like a replica that suddenly falls behind.
+    #[test]
+    fn the_readings_of_a_trend_come_from_one_source_of_one_server() {
+        let target = incident(Signal::Waits).scope.target;
+        let CollectionTarget::Database(database) = &target else { panic!("a database") };
+        let other = CollectionTarget::Database(culprit_model::DatabaseIdentity {
+            database: "another".into(),
+            ..database.clone()
+        });
+        let snapshot = |dataset| StateSnapshotDescription {
+            dataset,
+            observed_from: "2026-10-01T10:00:00Z".into(),
+            observed_until: "2026-10-01T10:00:01Z".into(),
+            records: 0,
+            sources: vec![],
+        };
+        let (lag, texts) = (snapshot("lag"), snapshot("texts"));
+        let member = SourcePartition::InstanceLocal { member: None, epoch: Some("run".into()) };
+        let header = ReplicationHeader {
+            source: "replicas",
+            target: &target,
+            partition: &SourcePartition::Target,
+            snapshot: &lag,
+        };
+        let same = |other: ReplicationHeader<'_, &str>| header.same_series(&other);
+        let (source, target, partition, snapshot) = (header.source, &target, header.partition, &lag);
+        assert!(same(ReplicationHeader { source, target, partition, snapshot }));
+        assert!(!same(ReplicationHeader { source: "slots", target, partition, snapshot }));
+        assert!(!same(ReplicationHeader { source, target: &other, partition, snapshot }));
+        assert!(!same(ReplicationHeader { source, target, partition: &member, snapshot }));
+        assert!(!same(ReplicationHeader { source, target, partition, snapshot: &texts }));
+    }
+}
