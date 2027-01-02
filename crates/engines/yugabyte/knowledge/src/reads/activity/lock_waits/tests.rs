@@ -92,6 +92,15 @@ fn an_answer_that_is_not_one_of_the_view_is_refused() {
 }
 
 #[test]
+fn a_wait_that_cannot_be_true_costs_only_itself_and_the_others_arent_all() {
+    let wrong = || seen(&[&WAIT[..], &[("longest_ms", Some("-1"))]].concat());
+    let whole = read(vec![seen(&WAIT)]).unwrap();
+    for rows in [vec![wrong(), seen(&WAIT)], vec![seen(&WAIT), wrong()]] {
+        assert_eq!(read(rows).unwrap(), LockWaits { is_complete: false, ..whole.clone() });
+    }
+}
+
+#[test]
 fn a_view_or_a_history_with_more_than_a_read_takes_is_not_complete() {
     for (rows, complete) in [(256, true), (257, false)] {
         assert_eq!(read(vec![seen(&WAIT); rows]).unwrap().is_complete, complete, "{rows}");
