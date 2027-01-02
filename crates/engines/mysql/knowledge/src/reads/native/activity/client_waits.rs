@@ -6,10 +6,14 @@ use super::{MysqlActivityPoint, integer, wait_without_a_time};
 use crate::{
     activity::{CLIENT_WAIT_STATES, of_database, wait_for_the_client},
     names,
-    reads::{Flavor, native::metadata::ConnectionContext, session::QueryRead},
+    reads::{
+        Flavor,
+        native::metadata::ConnectionContext,
+        session::{QueryRead, Rec},
+    },
 };
 use culprit_check_kit::incident_limit::WaitLimit;
-use culprit_model::{ClientName, Counter, ErrorCode, Result, coverage::UnreadAnswer};
+use culprit_model::{ClientName, Counter, Error, ErrorCode, Result, coverage::UnreadAnswer, limits::MAX_RESULT_ROWS};
 use culprit_protocol::activity::MOST_SESSIONS;
 use std::collections::BTreeMap;
 
@@ -30,6 +34,19 @@ const WORTH_ASKING_MS: u64 = match WaitLimit::CLIENT.stands_still {
 /// nobody up, but it has the same state as the table of the poll. The other tables are only read if somebody waits.
 pub(crate) fn query(flavor: Flavor, applications: bool) -> String {
     let states = CLIENT_WAIT_STATES.iter().map(|state| format!("'{state}'")).collect::<Vec<_>>().join(",");
+    among(flavor, &format!("STATE IN ({states})"), applications)
+}
+
+/// The same about everybody who runs something, for a server that refuses its list. Then only [`STATES_SQL`] says who waits.
+pub(crate) fn running_query(applications: bool) -> String {
+    among(Flavor::Mysql, "COMMAND IN ('Query','Execute')", applications)
+}
+
+/// The state of every session. MySQL 9.7 answers this command also while it refuses its list. The answer has the first 100
+/// letters of each statement too, and nobody reads them.
+pub(crate) const STATES_SQL: &str = "SHOW PROCESSLIST";
+
+fn among(flavor: Flavor, who: &str, applications: bool) -> String {
     let (application, clients) = if applications {
         (
             "LEFT(a.ATTR_VALUE,255)",
@@ -42,7 +59,7 @@ pub(crate) fn query(flavor: Flavor, applications: bool) -> String {
     format!(
         "/* culprit */ SELECT p.ID AS id,p.STATE AS state,s.EVENT_ID AS event_id,s.ROWS_SENT AS rows_sent,
         {application} AS application
-        FROM (SELECT ID,STATE,TIME FROM information_schema.PROCESSLIST WHERE {database}=CAST(? AS BINARY) AND STATE IN ({states})
+        FROM (SELECT ID,STATE,TIME FROM information_schema.PROCESSLIST WHERE {database}=CAST(? AS BINARY) AND {who}
           ORDER BY TIME DESC,ID LIMIT {MOST_SESSIONS}) p
         LEFT JOIN performance_schema.threads t ON t.PROCESSLIST_ID=p.ID
         LEFT JOIN performance_schema.events_statements_current s ON s.THREAD_ID=t.THREAD_ID{clients}
@@ -125,13 +142,32 @@ async fn clients<R: QueryRead>(
     server: &ConnectionContext,
     applications: bool,
 ) -> Result<BTreeMap<String, Waiting>> {
-    let sql = of_database(&query(server.flavor, applications), server.names().listed()?)?;
-    let answer = reader.read(&sql, vec![], MOST_SESSIONS as usize).await?;
+    let (database, most) = (server.names().listed()?, MOST_SESSIONS as usize);
+    let waits = |row: &Rec| Ok::<_, Error>(row.native_text("state")?.as_deref().and_then(wait_for_the_client));
+    let (mut answer, mut states) = (vec![], None);
+    if !reader.lists_are_refused() {
+        answer = reader.read(&of_database(&query(server.flavor, applications), database)?, vec![], most).await?;
+    }
+    if reader.lists_are_refused() {
+        let mut waiting = BTreeMap::new();
+        for row in reader.read(STATES_SQL, vec![], MAX_RESULT_ROWS).await? {
+            if let Some(state) = waits(&row)? {
+                waiting.insert(integer(&row, "id")?, state);
+            }
+        }
+        if waiting.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        answer = reader.read(&of_database(&running_query(applications), database)?, vec![], most).await?;
+        states = Some(waiting);
+    }
     let mut clients = BTreeMap::<String, Waiting>::new();
     let mut last = None;
     for row in &answer {
-        let Some(state) = row.native_text("state")?.as_deref().and_then(wait_for_the_client) else { continue };
-        let id = integer(row, "id")?.to_string();
+        let id = integer(row, "id")?;
+        let state = states.as_ref().map_or_else(|| waits(row), |waiting| Ok(waiting.get(&id).copied()))?;
+        let Some(state) = state else { continue };
+        let id = id.to_string();
         let application = row.native_text("application")?.filter(|name| !name.is_empty());
         let new = Waiting { state, application, statements: vec![], is_cut: false };
         let client = clients.entry(id.clone()).or_insert(new);

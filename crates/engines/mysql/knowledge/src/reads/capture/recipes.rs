@@ -5,7 +5,7 @@ use crate::{
     grants::SHOW_GRANTS_SQL,
     instance,
     read_request::ReadDeclaration,
-    reads::{DECLARED, Flavor, member_expression},
+    reads::{DECLARED, Flavor, member_expression, server_lists},
 };
 use culprit_model::Result;
 use culprit_protocol::{
@@ -84,7 +84,8 @@ impl ReadDeclaration {
         !self.approved.is_empty()
     }
 
-    /// What the built-in safety policy signs: the statements for each approved release that is known.
+    /// What the built-in safety policy signs: the statements for each approved release that is known, also in the form that
+    /// they have while the server refuses its own lists.
     pub fn guarded_templates(&self) -> Result<Vec<String>> {
         if !self.is_guarded() {
             return Err(crate::invalid());
@@ -92,7 +93,11 @@ impl ReadDeclaration {
         let mut templates = Vec::new();
         for release in self.approved.known() {
             let server = Server { flavor: release.flavor, version: &release.first_version };
-            for statement in (self.statements)(server)? {
+            let mut statements = (self.statements)(server)?;
+            if server_lists::may_be_refused(server.flavor, server.version) {
+                statements.extend(statements.clone().iter().filter_map(|sql| server_lists::instead_of(sql)));
+            }
+            for statement in statements {
                 if !templates.contains(&statement) {
                     templates.push(statement);
                 }

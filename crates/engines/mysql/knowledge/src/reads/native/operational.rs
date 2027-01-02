@@ -7,7 +7,7 @@ use crate::{
         lists::{self, InnodbLists},
         read_views::{self, Answer, Asked},
     },
-    reads::{Flavor, capture::recipes::rights},
+    reads::{Flavor, capture::recipes::rights, server_lists},
 };
 use culprit_model::{
     Counter, ErrorDetail, MeasurementScope, NativeIdentity, ObservationBounds, ResetMarker, SharedResourceIdentity,
@@ -36,7 +36,7 @@ pub enum Kind {
     Transactions,
 }
 
-/// How a source is asked. Only [`Kind::Clients`] and [`Kind::ReadViews`] have more than the usual way.
+/// How a source is asked. Only those about sessions have more than the usual way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Way {
     Usual,
@@ -44,6 +44,9 @@ pub enum Way {
     WithoutInstruments,
     /// By the status text, because the list would hold up everybody.
     StatusText,
+    /// The usual statement on the lists of `performance_schema`, because the server refuses its own. See
+    /// `reads::server_lists`.
+    OtherLists,
 }
 
 /// Why a statement has no answer that another one could still give.
@@ -51,6 +54,8 @@ pub enum Way {
 pub enum Unanswered {
     Refused,
     LeftOut,
+    /// The server can't show a statement that somebody runs, so it refuses its list.
+    Unshown,
 }
 impl Kind {
     pub const fn source(self) -> &'static str {
@@ -87,10 +92,11 @@ impl Kind {
             (Self::ReadViews, Way::Usual | Way::WithoutInstruments, Unanswered::LeftOut) => {
                 (flavor == Flavor::Mariadb).then_some(Way::StatusText)
             }
+            (Self::ReadViews | Self::Transactions, Way::Usual, Unanswered::Unshown) => Some(Way::OtherLists),
             _ => None,
         }
     }
-    /// Every way in which a server like this can be asked.
+    /// Every way in which a server like this can be asked, except [`Way::OtherLists`]: that follows from the usual one.
     pub fn ways(self, flavor: Flavor, version: &str) -> Vec<Way> {
         let lists_are_dear = InnodbLists::of(flavor, version) != InnodbLists::Cheap;
         match self {
@@ -117,6 +123,10 @@ impl Kind {
         match self {
             Self::Status => owner::global_status_query(),
             Self::Clients => connection_clients::query(flavor, way == Way::Usual),
+            _ if way == Way::OtherLists => {
+                let usual = self.query(flavor, version, limit, Way::Usual);
+                server_lists::instead_of(&usual).unwrap_or(usual)
+            }
             Self::ReadViews => read_views::query(InnodbLists::of(flavor, version), way.of_views()),
             Self::InnoDb => owner::innodb_query(flavor, version, limit),
             Self::Waits => format!("{WAITS_QUERY} LIMIT {limit}"),
@@ -271,7 +281,8 @@ impl Kind {
                 lists::was_read(row, "id").map_err(|error| error.with_detail(stopped))?;
                 let session_id = text(row, "session_id")?;
                 let started = text(row, "started_without_offset")?;
-                let read = |field| integer(row, field).map(Counter::new).map(Some);
+                // `performance_schema` doesn't have these two.
+                let read = |field| Ok::<_, culprit_model::Error>(row.unsigned(field)?.map(Counter::new));
                 let measured = owner::TransactionRow {
                     id: integer(row, "id")?.to_string(),
                     session_id: Some(Counter::new(session_id.parse().map_err(|_| invalid())?)),
@@ -308,7 +319,7 @@ impl Kind {
 impl Way {
     fn of_views(self) -> Asked {
         match self {
-            Self::Usual => Asked::List { with_application: true },
+            Self::Usual | Self::OtherLists => Asked::List { with_application: true },
             Self::WithoutInstruments => Asked::List { with_application: false },
             Self::StatusText => Asked::Text,
         }

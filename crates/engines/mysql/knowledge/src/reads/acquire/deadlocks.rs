@@ -32,6 +32,7 @@ use crate::{
     reads::Flavor,
     reads::native::activity::{payload, row_waits::read_status},
     reads::native::locks::{self, Blocker, prepared::Prepared, queues::Queues},
+    reads::server_lists,
 };
 
 #[derive(Default)]
@@ -214,7 +215,13 @@ impl RowWaits {
         let list = locks::RowLockList::of(flavor, version);
         if list == locks::RowLockList::PerformanceSchema {
             let waiting = query(conn, &waiting_sql()).await?;
-            if waiting.len() > WITH_EVERY_PAIR {
+            // The other lists of the server don't have the number of whoever has the row, and only the queues do without.
+            let has_own_lists = !conn.lists_are_refused();
+            if !has_own_lists && waiting.is_empty() {
+                // Perhaps so many wait that the server was told to do without this list as well.
+                return self.read_the_status(conn).await;
+            }
+            if waiting.len() > WITH_EVERY_PAIR || !has_own_lists {
                 return self.read_the_queues(conn, list, flavor, &waiting).await;
             }
         }
@@ -259,12 +266,13 @@ impl RowWaits {
 
     /// So many wait that the server was told to do without its lists.
     async fn read_the_status(&mut self, conn: &mut impl crate::reads::session::QueryRead) -> Result<()> {
+        let no_list = if conn.lists_are_refused() { server_lists::unshown(None).into_error() } else { left_out() };
         let status = match read_status(conn).await {
             Ok(Some(status)) => status,
-            Ok(None) => return Err(left_out()),
+            Ok(None) => return Err(no_list),
             // Why there is no list, and why the text can't say it either.
             Err(error) => {
-                let reasons = vec![left_out().message_source(), error.message_source()];
+                let reasons = vec![no_list.message_source(), error.message_source()];
                 return Err(error.with_message(Message::paragraph(reasons)));
             }
         };

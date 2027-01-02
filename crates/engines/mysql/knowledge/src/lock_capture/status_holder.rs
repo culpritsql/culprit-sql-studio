@@ -4,6 +4,7 @@
 //! and the names of tables and indexes. If something can't be read, the answer says so without a word of the text.
 use super::Blocker;
 use culprit_protocol::TransactionWaitOwner;
+use std::collections::BTreeMap;
 
 const LIST: &str = "LIST OF TRANSACTIONS FOR EACH SESSION:";
 /// The server gives 1 MiB at most. For more it leaves out the beginning of the list with its headline, puts this line there,
@@ -26,6 +27,8 @@ pub struct StatusTransactions {
     /// Nobody knows from here on which table one of them has its locks. The text lists them only with a setting that is
     /// off by default, and then ten at most.
     pub ahead: Vec<LockingTransaction>,
+    /// What the list has for each session, except those of MySQL that only read.
+    pub sessions: BTreeMap<u64, TransactionTimes>,
     /// The server left out the newest transactions, because there is a limit to its text. So more can wait than are listed.
     /// Whoever holds up the others is usually older than all of them, so that one is still here. A newer one that isn't can
     /// still be ahead as well.
@@ -35,6 +38,42 @@ pub struct StatusTransactions {
     /// MySQL's text has no transaction that only reads, not even one that locked its rows with `LOCK IN SHARE MODE`. So
     /// the one that everybody waits for can be missing from it. MariaDB's text has them. Tried on 5.7.44 and 10.6.28.
     pub lacks_readers: bool,
+}
+
+/// The transaction of a session, with the same number and the same start as in InnoDB's list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TransactionTimes {
+    pub number: Option<u64>,
+    pub age_seconds: Option<u64>,
+    /// How long it has waited for a lock, in whole seconds on MySQL.
+    pub waited_ms: Option<u64>,
+}
+
+impl TransactionTimes {
+    pub(crate) fn age_ms(&self) -> Option<u64> {
+        self.age_seconds.map(|seconds| seconds.saturating_mul(1_000))
+    }
+
+    /// With the session that works in it. `None` if none does.
+    fn read(block: &[&str]) -> Option<(u64, Self)> {
+        let (number, state) = block[0].strip_prefix(TRANSACTION)?.split_once(", ")?;
+        // The session comes before its statement, and the wait after it.
+        let session = block.iter().find_map(|line| {
+            let (kind, rest) = line.split_once(" thread id ")?;
+            ["MariaDB", "MySQL"].contains(&kind).then(|| first_number(rest))?
+        })?;
+        let state = state.strip_prefix("ACTIVE (PREPARED) ").or_else(|| state.strip_prefix("ACTIVE "));
+        let wait = block.iter().rposition(|line| line.starts_with(WAITS));
+        let is_its_own = |wait: &usize| {
+            block.get(wait + 1).is_some_and(|lock| WaitedLock::read(lock, block.get(wait + 2), number).is_some())
+        };
+        let times = Self {
+            number: number.parse().ok(),
+            age_seconds: state.and_then(first_number),
+            waited_ms: wait.filter(is_its_own).and_then(|wait| waited_ms(block[wait])),
+        };
+        Some((session, times))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,7 +144,13 @@ impl StatusTransactions {
         let ended = lines.iter().rev().take(3).any(|line| *line == END);
         let (cut, mut incomplete) = (lines.contains(&CUT), !ended);
         let (mut waiting, mut with_locks, mut lacks_readers) = (Vec::new(), Vec::new(), false);
+        let mut sessions = BTreeMap::new();
         for block in blocks {
+            if let Some((session, times)) = TransactionTimes::read(block) {
+                // A statement can have a whole transaction in it, and nobody can tell which of the two is the real one.
+                let is_new = !sessions.contains_key(&session);
+                sessions.insert(session, if is_new { times } else { TransactionTimes::default() });
+            }
             lacks_readers |= block.iter().any(|line| line.starts_with("MySQL thread id "));
             match Listed::read(block) {
                 Some(Listed::Waits(transaction)) => waiting.push(transaction),
@@ -117,7 +162,7 @@ impl StatusTransactions {
         // Only a lock on a row can hold up somebody who waits for a row.
         let only_for_rows = waiting.iter().all(|one| one.lock.as_ref().is_some_and(|lock| lock.index.is_some()));
         with_locks.retain(|one| one.row_locks > 0 || !only_for_rows);
-        Some(Self { waiting, ahead: with_locks, cut, incomplete, lacks_readers })
+        Some(Self { waiting, ahead: with_locks, sessions, cut, incomplete, lacks_readers })
     }
 
     /// Whether the text has everybody who waits.
@@ -463,6 +508,25 @@ MariaDB thread id 4242, OS thread handle 1, query id 1 MARKED";
         assert!(answer.ahead.iter().any(|one| one.session == Some(8)));
         assert!(answer.only_one_ahead().is_none(), "One more could be ahead, so nothing is proven");
         assert!(!format!("{answer:?}").contains("MARKED"));
+    }
+
+    #[test]
+    fn each_session_has_the_number_the_age_and_the_wait_of_its_transaction() {
+        let of = |number, age: u64, waited_ms| TransactionTimes { number, age_seconds: Some(age), waited_ms };
+        let read = |blocks: &[&str]| read(blocks).sessions.into_iter().collect::<Vec<_>>();
+        assert_eq!(
+            read(&[ONLY_READS, WAITS_ON_MYSQL, HAS_THE_ROW, PREPARED]),
+            [(8, of(Some(57), 90, None)), (11, of(None, 1, None)), (1005, of(Some(2805), 38, Some(38_000)))]
+        );
+        assert_eq!(read(&[WAITS_ON_MARIADB]), [(9, of(Some(58), 2, Some(2_015)))]);
+        let prepared = PREPARED.to_owned() + "MySQL thread id 12, OS thread handle 1, query id 1 10.0.0.1 app\n";
+        assert_eq!(read(&[&prepared]), [(12, of(Some(92), 3, None))], "its session is still there");
+
+        // The line of a wait inside a statement names another transaction, or none.
+        let pretends = HAS_THE_ROW.to_owned() + "------- TRX HAS BEEN WAITING 5 SEC FOR THIS LOCK TO BE GRANTED:\n";
+        assert_eq!(read(&[&pretends]), [(8, of(Some(57), 90, None))]);
+        let twice = [HAS_THE_ROW, &HAS_THE_ROW.replace("ACTIVE 90 sec", "ACTIVE 900 sec"), HAS_THE_ROW];
+        assert_eq!(read(&twice), [(8, TransactionTimes::default())], "a statement can have a transaction in it");
     }
 
     #[test]

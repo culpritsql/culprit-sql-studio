@@ -1,5 +1,6 @@
 //! KILL acknowledges the control command, not completion of the original request.
 use crate::rows::tagged;
+use culprit_mysql_knowledge::reads::server_lists;
 use culprit_protocol::SourceShutdown;
 use mysql_async::{Conn, prelude::Queryable};
 use std::{
@@ -73,19 +74,13 @@ pub(crate) async fn request(
     marker: &str,
     accounting: &crate::read::accounting::Accounting,
 ) -> ControlCompletion {
-    let measurement = accounting.control_query(OWNED_STATEMENT);
-    // IDs come from the owned native client, not SQL text. Fetch only our bounded marker prefix, never the full
-    // running statement, with both length and connection ID bound as parameters.
-    let current: mysql_async::Result<Option<(Option<String>,)>> =
-        control.exec_first(tagged(OWNED_STATEMENT), (marker.len() as u64, u64::from(id))).await;
-    let rows = u64::from(current.as_ref().is_ok_and(Option::is_some));
-    let bytes = current
-        .as_ref()
-        .ok()
-        .and_then(|row| row.as_ref())
-        .and_then(|(sql,)| sql.as_ref())
-        .map_or(0, |sql| sql.len() as u64);
-    measurement.complete(&current, rows, bytes);
+    let mut current = owned_statement(control, OWNED_STATEMENT, id, marker, accounting).await;
+    // MySQL 9.7 refuses the list while anybody runs a statement that it can't show. The other one begins the same.
+    if let Err(mysql_async::Error::Server(refused)) = &current
+        && let Some(other) = server_lists::other_form_after(OWNED_STATEMENT, refused.code.into())
+    {
+        current = owned_statement(control, &other, id, marker, accounting).await;
+    }
     match current {
         Ok(Some((Some(sql),))) if sql.starts_with(marker) => {
             let measurement = accounting.control_query("KILL QUERY ?");
@@ -96,6 +91,24 @@ pub(crate) async fn request(
         Ok(_) | Err(mysql_async::Error::Server(_)) => ControlCompletion::Settled,
         Err(_) => ControlCompletion::Unconfirmed,
     }
+}
+
+/// What this connection runs, as far as our marker goes: never the full running statement.
+async fn owned_statement(
+    control: &mut Conn,
+    sql: &str,
+    id: u32,
+    marker: &str,
+    accounting: &crate::read::accounting::Accounting,
+) -> mysql_async::Result<Option<(Option<String>,)>> {
+    let measurement = accounting.control_query(sql);
+    // IDs come from the owned native client, not SQL text. Both the length and the ID are bound as parameters.
+    let current: mysql_async::Result<Option<(Option<String>,)>> =
+        control.exec_first(tagged(sql), (marker.len() as u64, u64::from(id))).await;
+    let row = current.as_ref().ok().and_then(Option::as_ref);
+    let bytes = row.and_then(|(sql,)| sql.as_ref()).map_or(0, |sql| sql.len() as u64);
+    measurement.complete(&current, u64::from(row.is_some()), bytes);
+    current
 }
 
 #[cfg(test)]

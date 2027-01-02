@@ -38,7 +38,7 @@ use crate::{
         },
         native::{
             self,
-            activity::{client_waits, payload, test_support as actor},
+            activity::{client_waits, payload, test_support as actor, unshown},
             galera::tests::status_rows,
             group_replication::tests as group,
             locks::metadata_context::tests::{endpoint, ticket},
@@ -47,6 +47,7 @@ use crate::{
             session_memory::tests as memory,
         },
         recorded,
+        server_lists::{self, ServerLists},
         session::{
             QUERIES_WITH_VALUES, QueryRead, Rec, SESSION_SETUP_QUERIES, Scope, SessionHost, Target, Value,
             selected_columns::take_never_selected,
@@ -120,6 +121,8 @@ struct Host {
     names_case: u64,
     /// Whether an entry of its list of table locks says something that no server should, at the first look and the second.
     unread_lock: [bool; 2],
+    /// Somebody runs a statement that the server can't show, so it refuses its own lists of the sessions and transactions.
+    refuses_lists: bool,
 }
 
 /// Only the statement that leaves out the tables that a change holds has the first, and the ones that name the application
@@ -132,8 +135,9 @@ impl Host {
     }
 
     /// Each case takes a branch that sends another statement.
-    fn cases(version: &'static str) -> [Self; 18] {
+    fn cases(version: &'static str) -> [Self; 22] {
         let usual = Self { version, instrumented: true, ..Default::default() };
+        let refuses_lists = server_lists::may_be_refused(usual.flavor(), version);
         [
             usual,
             Self { profiled: true, ..usual },
@@ -154,6 +158,10 @@ impl Host {
             Self { waits_for_client: true, ..usual },
             Self { waits_for_client: true, hides_held: true, ..usual },
             Self { names_case: 2, ..usual },
+            Self { refuses_lists, ..usual },
+            Self { refuses_lists, row_wait: true, profiled: true, ..usual },
+            Self { refuses_lists, waits_for_client: true, ..usual },
+            Self { refuses_lists, waits_for_client: true, hides_held: true, ..usual },
         ]
     }
 
@@ -230,6 +238,7 @@ struct Session {
     /// How many reads came before this one.
     reads: u32,
     allowance: QueryAllowance,
+    lists: ServerLists,
 }
 
 impl QueryRead for Session {
@@ -238,10 +247,16 @@ impl QueryRead for Session {
     }
     async fn read(&mut self, sql: &str, parameters: Vec<Value>, _: usize) -> Result<Vec<Rec>> {
         self.send(sql, &parameters)?;
+        if self.host.refuses_lists && self.lists.other_form(sql, &server_lists::refusal()).is_some() {
+            self.send(sql, &parameters)?;
+        }
         Ok(self.answer(sql, &parameters)?.into_iter().map(|row| row.selected_by(sql)).collect())
     }
     async fn explain(&mut self, _: &str) -> Result<Option<Rec>> {
         unreachable!("a declared read never explains an application statement")
+    }
+    fn lists_are_refused(&self) -> bool {
+        self.lists.are_refused()
     }
     fn queries_left(&self) -> u32 {
         self.allowance.left()
@@ -257,7 +272,7 @@ impl Session {
     }
 
     fn within(host: Host, queries: u32) -> Self {
-        Self { host, sent: vec![], reads: 0, allowance: QueryAllowance::of(queries) }
+        Self { host, sent: vec![], reads: 0, allowance: QueryAllowance::of(queries), lists: ServerLists::default() }
     }
 
     fn send(&mut self, sql: &str, values: &[Value]) -> Result<()> {
@@ -381,6 +396,16 @@ impl Session {
                 return Err(Error::new(ErrorCode::PermissionDenied, "SELECT command denied"));
             }
             _ if clients(true) || clients(false) => vec![],
+            _ if sql == unshown::running_statements_sql() => {
+                vec![named("id", 75u64).with_fields(&[("info", "INSERT INTO pictures VALUES (7, 'GIF".into())])]
+            }
+            client_waits::STATES_SQL => {
+                vec![named("id", 1u64).with_fields(&[("state", "Sending to client".into())])]
+            }
+            _ if shape(sql) == shape(&client_waits::running_query(true)) && self.host.hides_held => {
+                return Err(Error::new(ErrorCode::PermissionDenied, "SELECT command denied"));
+            }
+            _ if [true, false].map(|asked| shape(&client_waits::running_query(asked))).contains(&shape(sql)) => vec![],
             _ if sql.contains("PROCESSLIST_ID IN (") => sessions()
                 .into_iter()
                 .filter(|row| row.unsigned("id").is_ok_and(|id| parameters.contains(&Value::UInt(id.unwrap()))))
@@ -408,7 +433,10 @@ impl Session {
                     ("row_waits_now", queue.0.into()),
                     ("row_waits_listed", queue.1),
                 ]);
-                vec![if self.host.row_wait { actor::in_transaction(row, 421, 45_000, Some(40_000)) } else { row }]
+                let row = if self.host.row_wait { actor::in_transaction(row, 421, 45_000, Some(40_000)) } else { row };
+                // The other list doesn't know since when.
+                let unknown = [("row_wait_ms", Value::Null)];
+                vec![row.with_fields(if self.host.refuses_lists { &unknown } else { &[] })]
             }
             _ if sql.contains("t.PROCESSLIST_COMMAND NOT IN ('Daemon'") && self.host.waits_for_client => {
                 vec![actor::row_with(1, "Query", true, &[("elapsed_ps", 60_000_000_000_000u64.into())])]
@@ -652,8 +680,12 @@ async fn pages(
         let statement = paged.next_statement()?.ok_or_else(crate::invalid)?;
         session.send(&statement.sql, &statement.parameters)?;
         let sql = &statement.sql;
+        // The other form also names the server's own list, and only for a server without the Performance Schema.
+        let is_own_list = host.refuses_lists
+            && server_lists::instead_of(sql).is_some()
+            && !sql.contains("WHERE NOT @@GLOBAL.performance_schema");
         let rows = match sql {
-            _ if is_refused(sql) => vec![],
+            _ if is_refused(sql) || is_own_list => vec![],
             _ if sql.contains(" AS took_us") => session.digests(),
             _ if sql.contains(crate::catalog::TABLE_NAMES) => session.tables(),
             _ if sql.contains(" AS surely") && host.left_out => {
@@ -664,7 +696,12 @@ async fn pages(
         };
         paged.decode(rows, true, host.owner().grammar())?;
         let denied = || Err(Error::new(ErrorCode::PermissionDenied, "SELECT command denied"));
-        if paged.finish_stream(if is_refused(sql) { denied() } else { Ok(()) }, took)? {
+        let ended = match sql {
+            _ if is_own_list => Err(server_lists::refusal()),
+            _ if is_refused(sql) => denied(),
+            _ => Ok(()),
+        };
+        if paged.finish_stream(ended, took)? {
             return paged.recheck(session, host).await;
         }
     }
@@ -769,13 +806,20 @@ fn every_read_sends_exactly_the_statements_of_its_row() {
                     read.id
                 );
                 assert!(!session.allowance.refused(), "{} needs more queries than it may send to {version}", read.id);
-                let row =
-                    (read.statements)(host.server()).unwrap().iter().map(|sql| shape(sql)).collect::<BTreeSet<_>>();
+                let statements = (read.statements)(host.server()).unwrap();
+                let row = statements.iter().map(|sql| shape(sql)).collect::<BTreeSet<_>>();
+                let others =
+                    statements.iter().filter(|_| host.refuses_lists).filter_map(|sql| server_lists::instead_of(sql));
+                let others = others.map(|sql| shape(&sql)).collect::<BTreeSet<_>>();
                 let covered = check_release(read.approved, Flavor::of_version(version), version).is_ok();
                 let signed = if host.profiled && covered { read.guarded_templates().unwrap() } else { vec![] };
                 let signed = signed.iter().map(|sql| shape(sql)).collect::<BTreeSet<_>>();
                 for sql in session.sent.iter().map(|sql| shape(sql)) {
-                    assert!(row.contains(&sql), "{} sent an undeclared statement to {version}: {sql}", read.id);
+                    assert!(
+                        row.contains(&sql) || others.contains(&sql),
+                        "{} sent an undeclared statement to {version}: {sql}",
+                        read.id
+                    );
                     assert!(
                         signed.is_empty() || signed.contains(&sql),
                         "{} sent {version} a statement that its policy doesn't sign: {sql}",

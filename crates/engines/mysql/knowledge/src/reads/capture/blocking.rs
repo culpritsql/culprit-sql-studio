@@ -156,9 +156,10 @@ fn who_blocks_whom(limit: fn(&CollectionBudget) -> CollectionBudget, server: Ser
 // paired data/metadata edges8, paired selected participants4 and their texts2. PREPARE is always charged.
 // Only if somebody waits in front of the request, paired edges4 say who is at the head of that queue. A server without a
 // list of metadata locks needs neither those nor the metadata edges4. A row can also belong to a transaction without a
-// session. One query more says what that is called, and without room for it the whole question would fail.
+// session. One query more says what that is called, and without room for it the whole question would fail. If the server
+// refuses its own lists, a pair is sent for nothing, and one more asks for the times of the transactions.
 pub const MAX_QUERIES: u32 =
-    SESSION_SETUP_QUERIES + metadata::IDENTITY_QUERIES + metadata::CLOSING_IDENTITY_QUERIES + 23 + QUERIES_BY_NAME;
+    SESSION_SETUP_QUERIES + metadata::IDENTITY_QUERIES + metadata::CLOSING_IDENTITY_QUERIES + 23 + QUERIES_BY_NAME + 3;
 /// Paired texts4 and owners4. They are sent only if somebody waits in `GET_LOCK()` and the list doesn't have whoever has
 /// that lock, because somebody turned the list on after that, or because there is none. Then nothing else names the
 /// session that everybody waits for. A question of 47 queries, which would be 44 today, took 0.2 to 1.5 seconds on MariaDB
@@ -292,6 +293,9 @@ pub async fn capture<R: QueryRead>(
         failed = Box::pin(in_a_long_queue(&mut held, &before, focus, budget, grammar, &mut observed)).await?;
     }
     let mut missing = observed.missing(failed);
+    if failed.is_none() && held.lists_are_refused() && observed.gap_of_locks.is_none() {
+        missing.extend(add_times(&mut held, &mut observed.frame).await?);
+    }
     // After a query that ran out of time, there can be no connection to ask on. After one that wasn't sent, there is.
     let can_ask = failed.is_none_or(|reason| reason == MissingReason::LimitReached);
     if can_ask && participants::waits_for_prepared(&observed.frame) {
@@ -545,6 +549,22 @@ async fn in_a_long_queue<R: QueryRead>(
         observed.unnamed = None;
     }
     Ok(failed)
+}
+
+/// While the server refuses its own list of the transactions, only its status text has their start as that list would, and
+/// since when somebody waits.
+async fn add_times<R: QueryRead>(reader: &mut R, frame: &mut participants::Frame) -> Result<Option<MissingPart>> {
+    let missing = |reason| Some(MissingPart { part: AnswerPart::Transactions, reason });
+    if reader.queries_left() == 0 {
+        return Ok(missing(MissingReason::LimitReached));
+    }
+    match read_status(reader).await {
+        Ok(status) => {
+            native::activity::unshown::add_times(status.as_ref(), &mut frame.rows);
+            Ok(None)
+        }
+        Err(error) => missing_reason(error).map(missing),
+    }
 }
 
 /// What the text says about the transaction of the session in front. The server's list would say it as well.

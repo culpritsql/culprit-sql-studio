@@ -38,6 +38,9 @@ impl<R: QueryRead> QueryRead for SameConnection<'_, R> {
     fn queries_left(&self) -> u32 {
         self.reader.queries_left()
     }
+    fn lists_are_refused(&self) -> bool {
+        self.reader.lists_are_refused()
+    }
     async fn until_innodb_looks_again(&mut self) -> Result<bool> {
         self.check()?;
         self.reader.until_innodb_looks_again().await

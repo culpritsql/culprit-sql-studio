@@ -7,6 +7,7 @@ use crate::{
         Flavor,
         native::{
             self,
+            activity::unshown,
             local_context::{self as context, Context},
             locks::LiveLockWait,
         },
@@ -15,7 +16,7 @@ use crate::{
     scan::pressure::observation,
 };
 use culprit_model::{
-    ClientName, Error, GrammarProfile, Result, SessionAction, format, i18n::ReportText, message,
+    ClientName, Error, GrammarProfile, Result, SessionAction, error::SourceRefusal, format, i18n::ReportText, message,
     plan::PayloadUnavailable, session_number, t, time::canonical_time,
 };
 use culprit_protocol::{
@@ -37,12 +38,14 @@ pub struct LiveRows {
     pub rows: Vec<Rec>,
     context: Option<NativeReadContext>,
     instrumented: bool,
+    /// What the rows lack, because the server refused its own lists.
+    unshown: Option<SourceRefusal>,
 }
 
 impl LiveRows {
     #[cfg(test)]
     pub fn of(rows: Vec<Rec>) -> Self {
-        Self { rows, context: None, instrumented: false }
+        Self { rows, context: None, instrumented: false, unshown: None }
     }
 
     pub fn session_actions(&self) -> Vec<SessionAction> {
@@ -125,12 +128,14 @@ pub async fn live_rows<R: QueryRead>(
     if let Some(before) = &before {
         before.connection.names().as_in_the_catalog(&mut rows, native::activity::DATABASES)?;
     }
+    let unshown =
+        if reader.lists_are_refused() { unshown::complete_the_live_view(reader, &mut rows).await? } else { None };
     let instrumented = before.as_ref().is_some_and(|context| context.instrumented);
     let context = match before {
         Some(before) => Context::read(reader, target).await?.and_then(|after| before.completed(&after)),
         None => None,
     };
-    Ok(LiveRows { rows, context, instrumented })
+    Ok(LiveRows { rows, context, instrumented, unshown })
 }
 
 /// The driver sends the administrative signal only after the native session and statement
@@ -200,6 +205,7 @@ impl LiveRows {
                 }
             }
         }
+        blocking.notes.extend(self.unshown.iter().map(|refusal| refusal.message().into()));
         if unresolved_metadata && blocking.lists_table_locks {
             blocking.notes.push(unresolved_metadata_lock());
         }
@@ -387,7 +393,7 @@ mod tests {
     fn only_an_idle_session_in_a_transaction_shows_what_it_ran_last() {
         let shown = |command: &str, transaction_ms: Option<f64>| {
             let row = vec![("id", "8".into()), ("command", command.into()), ("trx_ms", transaction_ms.into())];
-            let live = LiveRows { rows: vec![Rec::from_values(row)], context: None, instrumented: false };
+            let live = LiveRows::of(vec![Rec::from_values(row)]);
             let blocking = BlockingEvidence { lists_table_locks: true, ..BlockingEvidence::default() };
             let latest = LastStatements::found(HashMap::from([("8".to_owned(), "SELECT 42".to_owned())]));
             let grammar = culprit_mysql_portable::PROFILE.grammar();
@@ -412,7 +418,7 @@ mod tests {
                 ("state", "updating".into()),
                 ("trx_state", transaction.into()),
             ];
-            let live = LiveRows { rows: vec![Rec::from_values(row)], context: None, instrumented: false };
+            let live = LiveRows::of(vec![Rec::from_values(row)]);
             let blockers = blocker.map(|id| ("8".to_owned(), id.to_owned())).into_iter().collect();
             let likely = likely.then(|| "8".to_owned()).into_iter().collect();
             let blocking =
@@ -440,7 +446,7 @@ mod tests {
                 ("state", "updating".into()),
                 ("trx_state", transaction.into()),
             ];
-            let live = LiveRows { rows: vec![Rec::from_values(row)], context: None, instrumented: false };
+            let live = LiveRows::of(vec![Rec::from_values(row)]);
             let blocking = BlockingEvidence {
                 row_waiters: HashMap::from([("8".to_owned(), Some(7_000))]),
                 lists_table_locks: true,
@@ -466,7 +472,7 @@ mod tests {
                 ("state", "User lock".into()),
                 ("info", "SELECT GET_LOCK('order 4711', 30)".into()),
             ];
-            let live = LiveRows { rows: vec![Rec::from_values(row)], context: None, instrumented: false };
+            let live = LiveRows::of(vec![Rec::from_values(row)]);
             let blocking = BlockingEvidence {
                 blockers: blocker.map(|id| ("8".to_owned(), id.to_owned())).into_iter().collect(),
                 lists_table_locks,

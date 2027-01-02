@@ -67,6 +67,7 @@ pub(in crate::reads::native::activity) fn behind(waiter: u64, session: u64, wait
 pub(in crate::reads::native::activity) struct Polled {
     pub rows: Vec<MysqlActivityPoint>,
     pub unread: Vec<UnreadAnswer>,
+    pub unread_transactions: Option<UnreadAnswer>,
     pub clients: client_waits::Answered,
     /// Whether the poll claims to have everybody who waits. Else its number is a lower bound.
     pub has_everybody: bool,
@@ -96,8 +97,22 @@ pub(in crate::reads::native::activity) fn poll(
     rows: Vec<Rec>,
     answers: Vec<Result<Vec<Rec>>>,
 ) -> Polled {
+    poll_of(Read::with([Ok(consumers(true)), Ok(rows)].into_iter().chain(answers).collect()), meta, earlier)
+}
+
+/// The same of a server that refuses its own lists. The first of its questions is the poll's, in the other form.
+pub(in crate::reads::native::activity) fn poll_without_lists(
+    earlier: &mut EarlierPolls,
+    rows: Vec<Rec>,
+    answers: Vec<Result<Vec<Rec>>>,
+) -> Polled {
+    let mut reader = Read::with([Ok(consumers(true)), Ok(rows)].into_iter().chain(answers).collect());
+    reader.refuses_lists = true;
+    poll_of(reader, &server("9.7.4", true), earlier)
+}
+
+fn poll_of(mut reader: Read, meta: &Metadata, earlier: &mut EarlierPolls) -> Polled {
     complete(async {
-        let mut reader = Read::with([Ok(consumers(true)), Ok(rows)].into_iter().chain(answers).collect());
         reader.names_queues = true;
         let mut frame = observe(&mut reader, meta, &CollectionBudget::default(), earlier).await.unwrap();
         let sessions = frame.native_rows;
@@ -105,8 +120,10 @@ pub(in crate::reads::native::activity) fn poll(
         let Answered { unread_blockers, clients } =
             frame.open_questions.ask(&mut reader, meta, earlier, &mut frame.observations, sessions).await;
         assert!(frame.observations.iter().all(MysqlActivityPoint::is_valid));
+        assert!(!reader.refuses_lists || reader.replies.is_empty(), "nobody asked for everything");
         let asked = reader.queries.split_off(2);
-        Polled { rows: frame.observations, unread: unread_blockers, clients, has_everybody, asked }
+        let unread_transactions = frame.coverage.unread_transactions;
+        Polled { rows: frame.observations, unread: unread_blockers, unread_transactions, clients, has_everybody, asked }
     })
 }
 

@@ -263,12 +263,14 @@ fn add_transaction(row: &mut MysqlActivityPoint, edge: &Edge) {
     if edge.owner_waits_for_a_row {
         waits_for_a_row(row);
     }
-    if row.open_transactions.is_some() || edge.owner_transaction.is_none() {
+    if edge.owner_transaction.is_none() {
         return;
     }
-    row.open_transactions = Some(1);
-    row.transaction_age_ms = edge.owner_transaction_ms;
-    if row.idle {
+    if row.open_transactions.is_none() {
+        row.open_transactions = Some(1);
+        row.transaction_age_ms = edge.owner_transaction_ms;
+    }
+    if row.idle && row.key.transaction.is_none() {
         row.key.transaction.clone_from(&edge.owner_transaction);
     }
 }

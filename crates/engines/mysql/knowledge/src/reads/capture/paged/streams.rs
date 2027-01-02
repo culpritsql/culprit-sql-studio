@@ -18,11 +18,12 @@ use crate::reads::{
         metadata::Metadata,
         operational::{Kind as Operational, Unanswered, Way},
     },
+    server_lists,
     session::{FOUND_LOCKED, Rec, ended_at_time_limit, error_of_warning, statement_limit},
 };
 use culprit_model::{
     Error, ErrorCode, GrammarProfile, Result, SourceFailure,
-    coverage::{HiddenRows, SourcePart},
+    coverage::{HiddenRows, SourcePart, WhyPartial},
 };
 use culprit_protocol::{CollectionBudget, SnapshotRecord, SnapshotScope, list_parts::Took};
 use std::{collections::VecDeque, time::Duration};
@@ -176,6 +177,7 @@ impl Source {
         let Recipe::Operational(kind) = self.recipe else { return false };
         let why = match result {
             Err(error) if error.code == ErrorCode::PermissionDenied => Unanswered::Refused,
+            Err(error) if server_lists::cannot_show_a_statement(error) => Unanswered::Unshown,
             Ok(()) if self.left_out => Unanswered::LeftOut,
             _ => return false,
         };
@@ -192,8 +194,11 @@ impl Source {
                 let is_cut = self.rows >= self.recipe.row_limit(budget);
                 self.unopened.part(is_cut.then_some(SourcePart::FirstRows { of: None }))
             }
+            (None, Recipe::Operational(_)) if self.rows > self.recipe.most_rows(budget) => {
+                Some(SourcePart::FirstRows { of: None })
+            }
             (None, Recipe::Operational(_)) => {
-                (self.rows > self.recipe.most_rows(budget)).then_some(SourcePart::FirstRows { of: None })
+                (self.way == Way::OtherLists).then_some(SourcePart::Because(WhyPartial::LeftOut))
             }
             (None, _) => None,
         };
@@ -310,6 +315,7 @@ impl NativeStreams {
 
     /// Whether every source has ended.
     fn finish(&mut self, result: Result<()>, took: Took, budget: &CollectionBudget) -> Result<bool> {
+        let result = result.map_err(server_lists::without_the_text);
         let (flavor, version, held) = (self.flavor, self.version.clone(), self.held);
         let source = self.active()?;
         source.is_open = false;

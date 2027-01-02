@@ -48,7 +48,7 @@ const LISTED: &str = "row_waits_listed";
 ///
 /// Before 8.3, MySQL's counter can stay too high for as long as the server runs, although nobody waits (its bug 112532), or
 /// fall below zero and then be just below 2^64. Whoever waits also runs, so there are never more than those.
-pub(super) fn waits_now(flavor: Flavor) -> String {
+pub(crate) fn waits_now(flavor: Flavor) -> String {
     let status = match flavor {
         Flavor::Mysql => "performance_schema.global_status",
         Flavor::Mariadb => "information_schema.GLOBAL_STATUS",

@@ -40,6 +40,7 @@ pub mod client_waits;
 pub mod payload;
 pub mod row_waits;
 pub mod table_waits;
+pub(crate) mod unshown;
 pub use crate::activity::{
     MysqlActivityPoint, SOURCE, selected_participants_query, selected_request_query, waiting_on_lock,
 };
@@ -107,7 +108,9 @@ pub async fn observe<R: QueryRead>(
     let at =
         rows.first().map(|row| text(row, "observed_at")).transpose()?.unwrap_or_else(|| meta.connection.at.clone());
     let at = canonical_time(&at)?;
-    let can_ask_threads = gaps::can_ask_threads(server.flavor, &server.version);
+    // The Performance Schema has everybody who waits, or says that they are too many.
+    let has_own_lists = !reader.lists_are_refused();
+    let can_ask_threads = has_own_lists && gaps::can_ask_threads(server.flavor, &server.version);
     let unlisted = if can_ask_threads {
         unlisted_waiters(reader, rows.get(..limit).unwrap_or(&rows), &mut earlier.unlisted).await?
     } else {
@@ -152,6 +155,11 @@ pub async fn observe<R: QueryRead>(
             fully_represented = false;
         }
     }
+    let unread_transactions = if has_own_lists || unlisted.stopped.is_some() {
+        None
+    } else {
+        unshown::complete_a_poll(reader, earlier, &mut observations).await
+    };
     ActivityIndex::new(&observations)?;
     let surplus = rows.first().map(gaps::surplus).transpose()?.flatten();
     // MySQL 8 was asked about everybody whom its list can lack.
@@ -164,7 +172,7 @@ pub async fn observe<R: QueryRead>(
         observations.iter_mut().filter(runs_on).for_each(|row| row.blocking_status = ActivityBlockingStatus::Known);
     }
     let too_many = rows.first().map(ListGap::too_many).transpose()?.flatten();
-    // MySQL 8 always makes its list, so only a login that may not see it does without.
+    // MySQL 8 always makes its own list, so only a login that may not see it does without.
     let too_many = too_many.filter(|_| !can_ask_threads || !sees_every_session);
     let too_many = too_many.map(|waiting| TooMany { waiting, may_ask: sees_every_session });
     let limited = rows.len() > limit;
@@ -178,6 +186,7 @@ pub async fn observe<R: QueryRead>(
     };
     let mut coverage =
         StateSourceCoverage::collected(SOURCE.into(), observations.len() as u32).with_part(part).without_hidden(hidden);
+    coverage.unread_transactions = unread_transactions;
     if !limited {
         coverage.stopped = unlisted.stopped.or((!complete).then_some(CollectionStop::SourceUnavailable));
     }

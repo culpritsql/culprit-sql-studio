@@ -22,11 +22,11 @@ pub(crate) const NAMES: [&str; 3] = [TRANSACTIONS, LOCKS, LOCK_WAITS];
 /// is done, nobody else can change a row, not even one of another table. A time limit or a `LIMIT` doesn't end that
 /// earlier. On MariaDB 10.6, somebody else's change took 15 ms with 100 waiting for one row, 30 ms with 200, 124 ms with 400
 /// and 2.8 s with 1,000. MySQL 5.7 and MariaDB 11.8 took 2 to 7 s for 1,000, and MySQL 8 6 to 12 ms.
-pub(super) const LONG_QUEUE: u32 = 200;
+pub(crate) const LONG_QUEUE: u32 = 200;
 
 /// A queue can get shorter while the server works on one statement. So the statement says that it had the list only if the
 /// queue was clearly short, and otherwise that it did without.
-const CLEARLY_SHORT: u32 = LONG_QUEUE - LONG_QUEUE / 10;
+pub(crate) const CLEARLY_SHORT: u32 = LONG_QUEUE - LONG_QUEUE / 10;
 
 /// What reading InnoDB's lists does to a server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,7 +68,7 @@ impl InnodbLists {
     }
 
     /// How many of those who wait the list has. `NULL` if the statement did without it.
-    pub(super) fn listed(self) -> String {
+    pub(crate) fn listed(self) -> String {
         let waits = format!("trx_state='{LOCK_WAIT}'");
         let count = self.select("COUNT(*)", TRANSACTIONS, Some(&waits));
         match self {

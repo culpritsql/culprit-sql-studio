@@ -1,7 +1,10 @@
 //! Scripted native session used by the declaration and transport tests.
 pub mod server;
 
-use super::session::{QueryRead, Rec, Value};
+use super::{
+    server_lists::{self, ServerLists},
+    session::{QueryRead, Rec, Value},
+};
 use crate::{
     activity::waits_for_metadata,
     innodb_transactions::waits_for_a_row,
@@ -26,6 +29,9 @@ pub struct Read {
     /// Whether the replies say for whom everybody waits who waits for a table or for a row. If they don't, the server knows
     /// nobody.
     pub names_queues: bool,
+    /// Whether the server refuses its own lists of the sessions and transactions, as MySQL 9.7 does.
+    pub refuses_lists: bool,
+    lists: ServerLists,
     /// Whether one of the sessions in the replies so far waits for a table. Without one, the question about them is unexpected.
     waits_for_a_table: bool,
     /// The same for a row.
@@ -85,7 +91,15 @@ impl QueryRead for Read {
         let phases = if self.native_phases && !parameters.is_empty() { 2 } else { 1 };
         self.charge(phases)?;
         let asked = parameters.len();
-        self.queries.push((sql.into(), parameters, row_limit));
+        let mut form = self.lists.form(sql).into_owned();
+        if self.refuses_lists
+            && let Some(other) = self.lists.other_form(sql, &server_lists::refusal())
+        {
+            self.queries.push((form, parameters.clone(), row_limit));
+            self.charge(phases)?;
+            form = other;
+        }
+        self.queries.push((form, parameters, row_limit));
         if self.change_generation_after == Some(self.queries.len()) {
             self.generation = self.generation.map(|generation| generation + 1);
         }
@@ -106,6 +120,9 @@ impl QueryRead for Read {
     }
     async fn explain(&mut self, sql: &str) -> Result<Option<Rec>> {
         panic!("no script has a statement of an application to explain, and MySQL can't prepare anything else: {sql}")
+    }
+    fn lists_are_refused(&self) -> bool {
+        self.lists.are_refused()
     }
     fn queries_left(&self) -> u32 {
         self.query_limit.map_or(u32::MAX, |limit| limit.saturating_sub(self.recorded_count()))

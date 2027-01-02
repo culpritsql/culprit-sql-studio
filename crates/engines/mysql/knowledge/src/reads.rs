@@ -23,6 +23,7 @@ pub mod innodb_copy;
 pub mod native;
 mod point;
 mod server;
+pub mod server_lists;
 pub mod session;
 pub mod sources;
 #[cfg(any(test, feature = "native-test-support"))]

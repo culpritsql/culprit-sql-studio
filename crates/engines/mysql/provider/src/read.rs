@@ -19,7 +19,10 @@ use crate::{
 };
 use culprit_driver_stream::{RowOutput, next_stream_batch, session::StreamingCursor};
 use culprit_model::Result;
-use culprit_mysql_knowledge::reads::innodb_copy::WAITS_AT_MOST;
+use culprit_mysql_knowledge::reads::{
+    innodb_copy::WAITS_AT_MOST,
+    server_lists::{self, ServerLists},
+};
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{
     CollectionBudget, CollectionStop, ReadConnectionOutcome, ReadConnectionStage, ReadConnectionUse, SourceShutdown,
@@ -135,6 +138,7 @@ pub struct ReadSession {
     accounting: Accounting,
     observation: Option<culprit_read::StatementSettlement>,
     closed: bool,
+    lists: ServerLists,
     /// Whoever no longer wants the read waits until this session is closed.
     _unanswered: culprit_read::Unanswered,
 }
@@ -164,6 +168,7 @@ impl ReadSession {
             connecting,
             streaming: None,
             closed: false,
+            lists: ServerLists::default(),
             accounting,
             observation,
             _unanswered: culprit_read::Unanswered::begin(),
@@ -271,6 +276,19 @@ impl ReadSession {
         SettledSession::finish(self, result).await
     }
 }
+impl ReadSession {
+    async fn read_once(&mut self, sql: String, parameters: Vec<Value>, row_limit: usize) -> Result<Vec<Rec>> {
+        let request = owned::Request {
+            sql,
+            parameters,
+            row_limit,
+            byte_limit: self.accounting.budget.page_bytes as usize,
+            prepared: false,
+        };
+        let owner = self.start(request, RowOutput::buffered()).await?;
+        culprit_read::until_settled(self.finish_active(), owner).await
+    }
+}
 #[async_trait::async_trait]
 impl SettledSession for ReadSession {
     fn generation(&self) -> Option<u64> {
@@ -299,18 +317,20 @@ impl QueryRead for ReadSession {
         result.map(|mut rows| rows.pop())
     }
     async fn read(&mut self, sql: &str, parameters: Vec<Value>, row_limit: usize) -> Result<Vec<Rec>> {
-        let request = owned::Request {
-            sql: sql.into(),
-            parameters,
-            row_limit,
-            byte_limit: self.accounting.budget.page_bytes as usize,
-            prepared: false,
-        };
-        let owner = self.start(request, RowOutput::buffered()).await?;
-        culprit_read::until_settled(self.finish_active(), owner).await
+        let form = self.lists.form(sql).into_owned();
+        let mut answer = self.read_once(form, parameters.clone(), row_limit).await;
+        if let Err(error) = &answer
+            && let Some(other) = self.lists.other_form(sql, error)
+        {
+            answer = self.read_once(other, parameters, row_limit).await;
+        }
+        answer.map_err(server_lists::without_the_text)
     }
     fn queries_left(&self) -> u32 {
         self.accounting.queries_left()
+    }
+    fn lists_are_refused(&self) -> bool {
+        self.lists.are_refused()
     }
     async fn until_innodb_looks_again(&mut self) -> Result<bool> {
         let at_most = self.accounting.time.remaining().min(WAITS_AT_MOST);

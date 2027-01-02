@@ -13,7 +13,12 @@ use crate::{
             profile::{Approved, CaptureHost},
             recipes::{instrumented_context, rights::EVERY_SESSION, rows_and_sentinel},
         },
-        native::{self, activity::client_waits, metadata},
+        native::{
+            self,
+            activity::{client_waits, unshown},
+            metadata,
+        },
+        server_lists,
         session::{QUERIES_WITH_VALUES, QueryRead, SESSION_SETUP_QUERIES, SameConnection},
     },
 };
@@ -54,6 +59,11 @@ impl DeclaredRecipe for Poll {
                 statements.push(lock_capture::LATEST_INNODB_STATUS_SQL.into());
             }
             statements.extend([true, false].map(|applications| client_waits::query(server.flavor, applications)));
+            if server_lists::may_be_refused(server.flavor, server.version) {
+                statements.extend([lock_capture::LATEST_INNODB_STATUS_SQL.into(), unshown::running_statements_sql()]);
+                statements.push(client_waits::STATES_SQL.into());
+                statements.extend([true, false].map(client_waits::running_query));
+            }
             Ok(statements)
         },
     };
@@ -98,7 +108,12 @@ const MAX_BASELINE_QUERIES: u32 = SESSION_SETUP_QUERIES
     + SESSIONS_QUERIES
     + TABLE_QUEUES_QUERIES
     + CLIENTS_QUERIES
-    + 3 * QUERIES_WITH_VALUES;
+    + 3 * QUERIES_WITH_VALUES
+    + WITHOUT_OWN_LISTS;
+/// The server can refuse its own list of the sessions once. Then InnoDB's status text has the times of the waits, one more
+/// question says whose statement is the reason, and two say who waits for a client instead of one. Two fewer are about the
+/// threads that wait.
+const WITHOUT_OWN_LISTS: u32 = 5 - QUERIES_WITH_VALUES;
 /// Neither of these questions has values. The name of the database stands in their text.
 const SESSIONS_QUERIES: u32 = 2;
 const CLIENTS_QUERIES: u32 = 2;
