@@ -535,27 +535,33 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
 
 #[cfg(test)]
 mod tests {
-    use super::{Comparison, MAX_LISTED, OriginalAcquisition, OriginalGroups, largest};
+    use super::{Comparison, MAX_LISTED, OriginalAcquisition, OriginalGroups, OriginalSpan, largest};
     use crate::{
-        diagnostic_revision::Moment,
+        DiagnosticLifecycle, DiagnosticRecoveryProof,
+        diagnostic_revision::{DiagnosticReport, HistoryOf, Moment},
         source_read::tests::{
             at,
-            episode::{Signal, evidence},
+            episode::{Analysis, Episode, Signal, evidence},
+            incident,
         },
     };
     use std::collections::BTreeMap;
 
-    /// Whoever compared the reads says when it was. A state has no such time, and a moment always has one.
-    #[test]
-    fn a_change_of_counters_says_when_it_happened_exactly_if_it_does_not_last() {
-        let mut read = OriginalGroups::<Signal, ()> {
+    fn nothing_read() -> OriginalGroups<Signal, ()> {
+        OriginalGroups {
             input: evidence("now").capture_ref(),
             acquisition: OriginalAcquisition::Point(Some(at(6))),
             groups: BTreeMap::new(),
             work: BTreeMap::new(),
             improved: BTreeMap::new(),
             is_compared: false,
-        };
+        }
+    }
+
+    /// Whoever compared the reads says when it was. A state has no such time, and a moment always has one.
+    #[test]
+    fn a_change_of_counters_says_when_it_happened_exactly_if_it_does_not_last() {
+        let mut read = nothing_read();
         let rows = |now: &str| Comparison { observation: evidence(now), compared_with: evidence("before") };
         let happened = || Moment::between("2026-10-01T10:01:00Z", "2026-10-01T10:06:00Z").ok();
         assert!(read.record_change(Signal::LostMoment, rows("now"), None, true).is_err());
@@ -568,6 +574,75 @@ mod tests {
         assert!(read.record_change(Signal::Compared, rows("now"), None, true).is_err(), "one trouble has one group");
         let shown = read.groups.values().next().unwrap();
         assert_eq!((&shown.moments, &shown.compared_with), (&vec![happened().unwrap()], &Some(evidence("before"))));
+    }
+
+    /// Many sessions wait for the same thing for a moment again and again. That alone is no incident.
+    #[test]
+    fn a_crowd_opens_a_case_once_the_read_before_showed_it_too() {
+        for (source, seen_before, opens) in
+            [(Some("waits"), true, true), (Some("waits"), false, false), (None, true, false)]
+        {
+            let mut read = nothing_read();
+            read.record(Signal::Waits, evidence("now"), false).unwrap();
+            read.groups.values_mut().for_each(|group| group.crowd_in = source.map(str::to_owned));
+            read.confirm_crowds(|_| seen_before);
+            assert_eq!(read.opens(&Signal::Waits, &evidence("now")).unwrap(), opens, "{source:?} {seen_before}");
+        }
+    }
+
+    /// An incident and its report are checked against the read that they name.
+    #[test]
+    fn a_read_stands_for_its_own_signal_row_and_report_only() {
+        let mut read = nothing_read();
+        read.record(Signal::Waits, evidence("now"), true).unwrap();
+        let opens = |signal, first: &str| read.opens(&signal, &evidence(first)).unwrap();
+        assert!(opens(Signal::Waits, "now"));
+        assert!(!opens(Signal::Waits, "before") && !opens(Signal::Listed, "now"));
+        let mut report: DiagnosticReport<(), Analysis> = read.reports().next().unwrap().report;
+        assert!(read.matches(&Signal::Waits, &report));
+        let DiagnosticReport::OriginalObservation { left_out, .. } = &mut report else { unreachable!() };
+        *left_out = 1;
+        assert!(!read.matches(&Signal::Waits, &report));
+        assert!(!nothing_read().matches(&Signal::Waits, &report), "the read shows nothing");
+    }
+
+    /// An old entry of a log comes again with every read. If its incident weren't known, each of them would open one more.
+    #[test]
+    fn a_known_case_answers_for_an_old_entry_only_if_it_is_about_that_entry() {
+        let mut read = nothing_read();
+        read.record(Signal::Moment, evidence("now"), true).unwrap();
+        let known = || Episode(incident(Signal::Moment));
+        let scope = known().0.scope;
+        assert!(read.check_history(&[known()], &scope).is_ok());
+        assert!(nothing_read().check_history(&[known()], &scope).is_err(), "the read doesn't show it");
+        assert!(read.check_history(&[Episode(incident(Signal::LostMoment))], &scope).is_err());
+        let mut elsewhere = known();
+        elsewhere.0.scope.source = "jobs".into();
+        assert!(read.check_history(&[elsewhere], &scope).is_err());
+        let mut still_open = known();
+        still_open.0.lifecycle = DiagnosticLifecycle::Active;
+        assert!(read.check_history(&[still_open], &scope).is_err(), "the checkpoint has it");
+    }
+
+    #[test]
+    fn what_was_over_at_once_has_no_peak_and_no_end() {
+        let accepts = |change: fn(&mut HistoryOf<Episode>)| {
+            let mut history = incident(Signal::Moment);
+            change(&mut history);
+            OriginalSpan::Historical.accepts(&history)
+        };
+        assert!(accepts(|_| {}));
+        assert!(!accepts(|history| history.peak = Some(evidence("peak"))));
+        assert!(!accepts(|history| history.lifecycle = DiagnosticLifecycle::Active));
+        assert!(!accepts(|history| {
+            let capture = evidence("later").capture_ref();
+            history.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture });
+        }));
+        let waits = incident(Signal::Waits);
+        let confirmed = |row: &str| OriginalSpan::Confirmed { confirmation: &evidence(row) }.accepts(&waits);
+        assert!(confirmed("first") && !confirmed("second"));
+        let with_peak = HistoryOf::<Episode> { peak: Some(evidence("peak")), ..waits.clone() };
+        assert!(!OriginalSpan::Confirmed { confirmation: &evidence("first") }.accepts(&with_peak));
     }
 
     #[test]
