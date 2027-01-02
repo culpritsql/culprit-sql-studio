@@ -2,6 +2,7 @@ use super::*;
 use crate::query_family::recorded::TEXT_RULES;
 use culprit_model::{
     NativeQueryIdentity, UtcInstant, WaitClass,
+    ledger::TextRules,
     workload::{family::StatementId, share::WorkMeasure},
 };
 use culprit_protocol::diagnostic_revision::{EndedStatement, StatementPause};
@@ -201,6 +202,9 @@ fn an_incident_is_about_one_kind_of_trouble() {
     assert!(!is_valid(&opened(vec![])));
     let [slow, failing] = [time, failures].map(|work| opened(vec![work]));
     assert!(is_same_trouble(&slow, &slow) && !is_same_trouble(&slow, &failing));
+    let other_rules = TextRules { comparison: TEXT_RULES.comparison + 1, ..TEXT_RULES };
+    let named_by_others = HeavyStatement { text_rules: other_rules, ..slow.clone() };
+    assert!(!is_same_trouble(&slow, &named_by_others), "the same ID can be another statement there");
 }
 
 /// One that belongs to no kind opens nothing, so its owner has to say why. It would be told as time.

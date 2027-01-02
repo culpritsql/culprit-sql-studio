@@ -230,6 +230,23 @@ fn what_another_database_or_another_copy_counted_adds_nothing() {
     }
 }
 
+/// Two databases can give their indexes the same IDs. An index that looks older than it is would seem unused for longer.
+#[test]
+fn another_database_says_nothing_about_the_age_of_an_index() {
+    let unknown = || IndexStat { created_at_latest: None, ..unread("ix", "2025-06-01T00:00:00Z") };
+    let mut captures = Captures::new(NEW_IDS);
+    captures.days(&noon(1), unknown());
+    let age = |kept: &EarlierPages| {
+        let mut index = unknown();
+        let saved = vec![SavedIndex { index: &mut index, id: "ix" }];
+        count_unread(read(&noon(8)), NEW_IDS, saved, None, Some(kept)).unwrap();
+        index.created_at_latest
+    };
+    assert_eq!(age(&captures.kept), Some(noon(1)));
+    captures.kept.hours[0].scope.push('x');
+    assert_eq!(age(&captures.kept), Some(noon(8)));
+}
+
 #[test]
 fn only_the_largest_indexes_are_kept_and_the_rest_still_have_their_own_counters() {
     let start = "2026-03-01T00:00:00Z";
@@ -297,6 +314,18 @@ fn a_member_that_nobody_asked_for_a_week_is_unknown_again() {
     cluster.read("b", &noon(14), 0.0);
     assert_eq!(cluster.read("c", &noon(15), 0.0).1, Vec::<String>::new());
     assert_eq!(cluster.read("c", &noon(16), 0.0).1, ["a"]);
+}
+
+/// With the older answer, an index that somebody reads since then would seem unused.
+#[test]
+fn of_two_answers_of_a_member_the_newer_one_counts() {
+    let mut cluster = Cluster { kept: EarlierPages::default() };
+    for (member, day, reads) in [("a", 8, 5.0), ("b", 9, 0.0), ("a", 10, 900.0)] {
+        cluster.read(member, &noon(day), reads);
+    }
+    assert_eq!(cluster.read("c", &noon(11), 0.0).0.reads, Some(900.0));
+    cluster.kept.hours.reverse();
+    assert_eq!(cluster.read("c", &noon(12), 0.0).0.reads, Some(900.0), "in any order");
 }
 
 /// The members can have started at different times, and only the time that all of them counted is compared.

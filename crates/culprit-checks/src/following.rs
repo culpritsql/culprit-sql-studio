@@ -165,6 +165,18 @@ mod tests {
         assert!(stops(3, Some(&unseen), &at(1)), "no rule ended that one");
     }
 
+    /// Whoever looks for the cause has to know whether the trouble went away or Culprit lost it.
+    #[test]
+    fn a_new_incident_says_why_the_one_before_it_ended() {
+        let ended = |lifecycle| {
+            let earlier = EarlierIncident { id: "a".repeat(64), first_seen_at: at(0), lifecycle, ended_at: at(1) };
+            goes_on_from(&earlier).render()
+        };
+        assert!(ended(DiagnosticLifecycle::NotFollowed).contains("broke a rule of Culprit"));
+        let unseen = ended(DiagnosticLifecycle::NoLongerObserved);
+        assert!(unseen.contains("no read had shown the trouble") && !unseen.contains("broke a rule"), "{unseen}");
+    }
+
     #[test]
     fn a_trouble_is_unseen_for_long_after_an_hour() {
         let minute =

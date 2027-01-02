@@ -65,6 +65,22 @@ fn every_statement_with_the_hash_counts_and_no_other_one() {
     assert_eq!(minutes(usual(pages(other))), Some(1.0));
 }
 
+/// The time of all its runs together is no run. With it, a job that runs all the time could never take too long.
+#[test]
+fn only_the_longest_run_of_the_statement_itself_says_how_long_it_takes() {
+    let beside = |by: Option<CauseSubject>, measure, value| {
+        let mut page = longest(100, hash_only(), 1.0);
+        let subject = CauseSubject::Statement { id: hash_only() };
+        page.entries.insert(LedgerKey { subject, by, measure }, value);
+        minutes(usual(vec![page]))
+    };
+    let all_runs = LedgerMeasure::Work(culprit_model::workload::share::WorkMeasure::Elapsed);
+    assert_eq!(beside(None, all_runs, sum(9.0 * MINUTE)), Some(1.0));
+    let caller = CauseSubject::Application { name: "loader".into() };
+    let of_caller = super::super::tests::highest(9.0 * MINUTE);
+    assert_eq!(beside(Some(caller), LedgerMeasure::LongestRun, of_caller), Some(1.0));
+}
+
 #[test]
 fn an_hour_from_before_the_history_started_over_says_nothing() {
     let before = HourPage { epoch: "before".into(), ..longest(100, hash_only(), 9.0) };

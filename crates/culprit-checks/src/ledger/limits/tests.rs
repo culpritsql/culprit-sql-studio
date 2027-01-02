@@ -181,3 +181,32 @@ fn a_history_needs_its_own_hours_and_the_one_before_the_last() {
     assert_eq!(needed(3_000, 3_600), (1, 2), "nothing of the next hour is in it");
     assert_eq!(needed(1_800, 9_000), (3, 3), "a history of two hours");
 }
+
+/// Another database has limits of its own, and its time at them would make this one look full.
+#[test]
+fn what_was_measured_of_another_database_or_by_another_source_adds_nothing() {
+    let (saved, _) = after(vec![(600, cpu(0, 600, |_| 100.0))]);
+    let others: [fn(&mut HourPage); 2] = [|page| page.scope.push('x'), |page| page.source.push('x')];
+    for change in others {
+        let mut saved = saved.clone();
+        saved.iter_mut().for_each(change);
+        let seen = see_limits(&read(1_200), &at(1_200), cpu(600, 1_200, |_| 50.0), &saved).unwrap();
+        assert_eq!((only(&seen).measured_seconds, only(&seen).reached_seconds), (600.0, 0.0));
+    }
+}
+
+/// A capture that comes late can lie around what others have read. Whatever two of them have would count twice.
+#[test]
+fn of_a_late_part_only_the_seconds_that_nobody_read_are_new() {
+    let read = Covered::part(300, 600).unwrap();
+    for (from, until, new) in [
+        (0, 900, Some((0, 300))),
+        (0, 300, Some((0, 300))),
+        (0, 200, Some((0, 200))),
+        (300, 600, None),
+        (400, 900, Some((600, 900))),
+        (700, 900, Some((700, 900))),
+    ] {
+        assert_eq!(not_in(Some(&read), from, until), new, "{from} to {until}");
+    }
+}

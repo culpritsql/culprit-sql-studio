@@ -227,10 +227,15 @@ fn a_revision_in_the_history_of_an_archive_says_only_what_the_one_before_it_did_
     assert_eq!(shown(&entries), (news.into_iter().map(owned).collect(), true));
 
     // The one before it isn't here, so nobody could look it up there.
-    let [first, _, third] = entries;
+    let [first, second, third] = entries;
     let (words, is_shortened) = shown(&[first.clone(), third]);
     assert!(words[1].starts_with(&owned(vec!["one read", "no answer yet"])), "{words:?}");
     assert!(!is_shortened);
+
+    let another_version = IncidentHistoryEntry { controller_version: first.controller_version + 1, ..second };
+    let (words, is_shortened) = shown(&[first.clone(), another_version]);
+    assert!(words[1].starts_with(&owned(vec!["one read", "answered"])), "{words:?}");
+    assert!(!is_shortened, "another version of the rules told of the one before");
 
     let mut other = first.clone();
     other.episode_id = digest(b"another incident");

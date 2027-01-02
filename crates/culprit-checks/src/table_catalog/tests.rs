@@ -4,7 +4,10 @@ use culprit_check_kit::test_support::{
     profile::{ID, PROFILE},
     step,
 };
-use culprit_model::EngineId;
+use culprit_model::{
+    EngineId,
+    plan::{RelationalInput, RelationalInputKind, RelationalInputProvenance},
+};
 
 #[test]
 fn ambiguous_tables_prove_presence_but_only_a_unique_component_match_selects_a_row() {
@@ -60,6 +63,12 @@ fn a_read_needs_the_table_of_every_step() {
         (child.kind, child.names.relation) = (NodeKind::Sort, None);
     };
     assert_eq!(tables(READ, sort).unwrap(), ["orders"], "a sort reads no table");
+    assert_eq!(tables(READ, |plan| plan.root.children[0].kind = NodeKind::Modify), None, "it writes as well");
+    let rows_of_the_session = |plan: &mut PortablePlan| {
+        let (kind, provenance) = (RelationalInputKind::TemporaryTable, RelationalInputProvenance::NativePlan);
+        plan.root.children[0].facts_mut().relational_input = Some(RelationalInput { kind, provenance });
+    };
+    assert_eq!(tables(READ, rows_of_the_session), None, "a part of its rows is from no table of the catalog");
     assert_eq!(tables("UPDATE app.numbers SET last = 1", |_| ()).unwrap(), ["numbers"]);
     assert_eq!(tables("SELECT id INTO app.copies FROM app.orders", |_| ()), None);
     assert_eq!(tables(READ, |plan| plan.engine = EngineId::from_static("fixture-second")), None);

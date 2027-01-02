@@ -170,6 +170,35 @@ fn an_hour_with_a_gap_says_at_least_so_much_once_it_is_over() {
     assert_eq!((extent(3_000), extent(3_600)), (WorkExtent::Exact, WorkExtent::AtLeast));
 }
 
+/// The server itself can lose a part of its records. The incident then must not read as if this were all.
+#[test]
+fn a_running_hour_says_at_least_so_much_if_the_server_lost_a_part() {
+    let extent = |lost: Option<LedgerKey>| {
+        let mut last = HourPage { covered: part(0, 600), ..work(99, 30.0, 60.0) };
+        if let Some(value) = lost.and_then(|key| last.entries.get_mut(&key)) {
+            *value = sum_at_least(value.size());
+        }
+        let state = judge(vec![work(96, 1.0, 9.0), work(97, 1.0, 9.0), work(98, 1.0, 9.0), last], 99);
+        compared(state).0.extent
+    };
+    assert_eq!(extent(None), WorkExtent::Exact);
+    assert_eq!(extent(Some(own_key(&id(), WAIT))), WorkExtent::AtLeast);
+    assert_eq!(extent(Some(whole_key(&id(), WAIT))), WorkExtent::AtLeast);
+}
+
+/// The ranking compares it with its hours before then, although the whole hour can still become larger.
+#[test]
+fn a_quarter_of_what_a_running_hour_has_so_far_is_a_large_part() {
+    let is_large = |own, whole, covered| {
+        let limit = HeavyHour::LIMIT;
+        let last = HourPage { covered, ..work(99, own, whole) };
+        limit.is_large_so_far(&open(vec![last], limit.window(UtcHour(99))), &id(), LOCKS)
+    };
+    assert!(is_large(15.0, 60.0, part(0, 600)) && !is_large(14.9, 60.0, part(0, 600)));
+    assert!(!is_large(0.0, 0.0, part(0, 600)), "nobody waited so far");
+    assert!(!is_large(15.0, 60.0, Covered::whole()), "the hour is over");
+}
+
 /// The history of the limits has pages of its own for the same hour, and so has a file or a sequence that was read in its
 /// last second. That it was read up to the end says nothing about the statements.
 #[test]
