@@ -103,6 +103,17 @@ fn only_a_complete_poll_without_the_request_forgets_its_pause() {
     }
 }
 
+/// Twice the same request would take the place of another one, and that one would look as if it had worked all the time.
+#[test]
+fn an_incomplete_poll_remembers_each_request_once() {
+    let mut polls = Polls::default();
+    polls.take(0, true, &[pausing(60), pausing(61)]);
+    polls.take(1, false, &[at_work(60)]);
+    let known = &polls.last.as_ref().unwrap().pausing;
+    let known: Vec<_> = known.iter().map(|one| (one.request.session.id.as_str(), one.at_work_ms)).collect();
+    assert_eq!(known, [("60", Some(Counter::new(0))), ("61", None)]);
+}
+
 #[test]
 fn a_pause_counts_even_if_too_many_requests_pause_to_remember_them_all() {
     let rows: Vec<_> = (100..101 + MAX_PAUSING_REQUESTS as u32).map(pausing).collect();

@@ -180,6 +180,57 @@ fn a_case_that_began_without_a_head_goes_on_behind_the_one_that_a_later_read_nam
     assert_eq!(only(&somebody_else).told(), (2, "61", Some("9002"), "61"));
 }
 
+/// Somebody else has the lock by now. Whoever looks at the incident still sees its request wait.
+#[test]
+fn a_case_that_began_without_a_head_goes_on_as_long_as_its_first_request_waits() {
+    let first = read(&[waiter("60", unnamed(), 1_000)], &[]);
+    let named = read(&[behind("60", "51"), idle("51", "9001")], &first);
+    let case = open(only(&named));
+    let ended = |rows: &[Point]| Waits::for_locks(&index(rows), true).exclude(&case);
+    assert!(!ended(&[behind("60", "52"), idle("52", "9002")]));
+    assert!(ended(&[request("60"), behind("61", "52"), idle("52", "9002")]), "it runs on");
+    assert!(!ended(&[request("60"), behind("61", "51"), idle("51", "9001")]), "another one waits behind the same head");
+}
+
+/// Without a head, the queue for the lock is all that the case has. It ends only if nobody can be in that queue any more.
+#[test]
+fn a_case_that_knows_only_its_lock_ends_when_nobody_can_wait_for_it() {
+    let lock = |name: &str| NativeIdentity::new(name);
+    let first = read(&["60", "61"].map(|id| for_lock(id, lock("7:3:2"))), &[]);
+    let case = open(only(&first));
+    let waits = |rows: &[Point], complete: bool| !Waits::for_locks(&index(rows), complete).exclude(&case);
+    assert!(!waits(&[], true) && waits(&[], false));
+    assert!(waits(&[for_lock("70", lock("7:3:2"))], true));
+    assert!(!waits(&[for_lock("70", lock("7:3:9"))], true), "that one waits for another lock");
+    assert!(waits(&[waiter("70", None, 1_000)], true), "nobody knows for which lock");
+    let opener = &case.request.session.id;
+    assert!(waits(&[for_lock(opener, lock("7:3:9"))], true), "the request that opened it still waits");
+
+    let one_node = ListedSessions { every_holder: false, of_one_node: true };
+    let nobody = index::<std::convert::Infallible>(&[]);
+    assert!(
+        !Waits::for_locks(&nobody, true).with_counts(&nobody, one_node).exclude(&case),
+        "others can wait elsewhere"
+    );
+
+    let unlisted = read(&["60", "61"].map(|id| not_listed(id, TABLE)), &[]);
+    let case = open(only(&unlisted));
+    let listed = |kind: &str| [in_state(for_lock("70", lock("shop.items")), kind)];
+    let ended = |rows: &[Point]| Waits::for_locks(&index(rows), true).exclude(&case);
+    assert!(!ended(&listed(TABLE)) && ended(&listed("waits for a backup")), "the server lists these locks now");
+}
+
+/// Two cases about one group become one only if the read shows the group of each of them and everybody in it.
+#[test]
+fn only_a_complete_read_shows_the_group_of_a_case() {
+    let rows = [behind("60", "51"), idle("51", "9001")];
+    let first = read(&rows, &[]);
+    let case = open(only(&first));
+    let shows = |rows: &[Point], complete: bool| Waits::for_locks(&index(rows), complete).show(&case);
+    assert!(shows(&rows, true) && !shows(&rows, false));
+    assert!(!shows(&[behind("61", "52"), idle("52", "9002")], true), "it's the group of another case");
+}
+
 /// The server says the number of a session out of sight, and nothing else about it.
 fn out_of_sight(number: &str) -> Option<ActivityWaitOwner> {
     Some(ActivityWaitOwner::Session { id: number.into(), generation: None })

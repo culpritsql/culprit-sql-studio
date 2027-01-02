@@ -163,6 +163,15 @@ fn everybody_who_waits_for_one_page_is_one_group_and_the_longest_wait_shows_it()
     assert_eq!(told.collect::<Vec<_>>(), [(Some(page("7:1:4144")), "62", 3), (Some(page("7:1:9")), "64", 1)]);
 }
 
+/// Two pages at once are two troubles with two causes.
+#[test]
+fn a_wait_for_another_page_belongs_to_another_case() {
+    let at = UtcInstant::parse("2026-08-01T16:00:00Z").unwrap();
+    let watch = watched(None, (&SourcePartition::Target, "scope"), &at, true);
+    let case = seen_again(None, page("7:1:4144"), 5, 0, &watch);
+    assert!(is_same_trouble(&case, &page("7:1:4144")) && !is_same_trouble(&case, &page("7:1:4145")));
+}
+
 #[test]
 fn a_question_that_came_too_late_is_asked_again_less_and_less_often() {
     let late = Some(&DiagnosticAnalysisIssue::NativeContextGone);

@@ -14,7 +14,9 @@ use culprit_model::{
 };
 use culprit_protocol::{
     ActivityWaitOwner, CollectionStop, UnknownWaitOwner,
-    activity::{ActivityBlockingFocusResult, ChainAnswer, ChainAnswers, ChainMember, LockedObject, NameLookup},
+    activity::{
+        ActivityBlockingFocusResult, ChainAnswer, ChainAnswers, ChainMember, CountedWaiters, LockedObject, NameLookup,
+    },
 };
 use std::{collections::BTreeMap, convert::Infallible};
 
@@ -122,6 +124,20 @@ fn a_case_says_that_nobody_was_asked_who_blocks_whom_and_until_when() {
     let said = said.render();
     assert!(said.contains("it isn't known for whom") && said.contains("from 2026-01-17T10:06:00Z on"), "{said}");
     assert_eq!(about_poll(&taken, &poll), []);
+
+    // The poll didn't say of this one whether it waits. What it has or who stands behind it can show that it may.
+    let nobody_behind = None;
+    let somebody_behind = Some(CountedWaiters { at_least: 1, longest_ms: None });
+    for (has_wait, waiters, says_it) in
+        [(true, nobody_behind, true), (false, somebody_behind, true), (false, nobody_behind, false)]
+    {
+        let mut unsaid = taken.clone();
+        for seen in unsaid.entries.iter_mut().flat_map(|one| &mut one.sightings) {
+            (seen.waited, seen.waiters) = (None, waiters);
+            seen.wait.take_if(|_| !has_wait);
+        }
+        assert_eq!(about_poll(&unsaid, &resting).len(), usize::from(says_it), "{has_wait} {waiters:?}");
+    }
 
     // What wasn't read is about the sessions of another case.
     assert_eq!(about_poll(&chain(missing.clone()), &resting), []);

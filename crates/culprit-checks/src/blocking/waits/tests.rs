@@ -2,7 +2,8 @@ use super::*;
 use crate::blocking::{
     OpenCase,
     made_up_engine::{
-        ENGINE, Point, idle_session, in_transaction, index, request, session_owner as owner, waited_for, waits_on,
+        ENGINE, Point, idle_session, in_transaction, index, request, session_owner as owner, stands_for, waited_for,
+        waits_on,
     },
 };
 use culprit_model::{Counter, derived_diagnosis::DerivedTransactionStart, wait_resources::ObservedWaitResource};
@@ -417,6 +418,18 @@ fn whom_a_request_waits_for_can_follow_from_the_others_next_to_it() {
         last_shown_ms_ago: 60_000,
     };
     assert!(Waits::for_locks(&index, true).exclude(&case), "it waits for somebody else");
+}
+
+/// The count names nobody, so the incident shows the request that stands for all of them.
+#[test]
+fn a_count_without_names_needs_a_request_of_this_database_that_is_surely_the_one() {
+    let groups = |row: Point, is_established: bool| {
+        let rows = [stands_for(row, 400)];
+        let index = ActivityIndex::with_authority(&rows, |_| is_established).unwrap();
+        Waits::for_locks(&index, true).groups.len()
+    };
+    assert_eq!((groups(request("60"), true), groups(request("60"), false)), (1, 0), "two sessions had this number");
+    assert_eq!(groups(Point { scope: ActivityScopeBasis::OtherDatabase, ..request("60") }, true), 0);
 }
 
 /// Only the key of an idle session has a transaction. The server's own name of it stays when the session goes on.

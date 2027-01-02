@@ -147,6 +147,11 @@ fn a_request_that_pauses_between_its_rounds_never_says_how_long_its_work_takes()
         _ => runs("60", "0A", minute),
     };
     assert_eq!(Polls::after(job, 10), None);
+    let first_round = |minute: u64| match minute {
+        0..5 => runs("60", "0A", minute),
+        _ => pauses(runs("60", "0A", minute)),
+    };
+    assert_eq!(Polls::after(first_round, 10), None, "it goes on after its first round");
 }
 
 #[test]
@@ -159,6 +164,21 @@ fn an_incomplete_poll_ends_no_run() {
     assert_eq!(polls.last.as_ref().unwrap().long.len(), 1);
     polls.take(4, true, &[]);
     assert_eq!(polls.pages.0.len(), 1);
+}
+
+/// What the poll left out may still run. Nobody waits for it for ever, and nothing is remembered twice.
+#[test]
+fn an_incomplete_poll_keeps_what_it_did_not_list_for_a_while() {
+    let mut polls = Polls::default();
+    let kept = |polls: &Polls| {
+        let long = polls.last.iter().flat_map(|watch| &watch.long);
+        long.map(|one| (one.request.session.id.clone(), one.longest_ms.get() / MINUTE)).collect::<Vec<_>>()
+    };
+    polls.take(1, true, &[runs("60", "0A", 2), runs("61", "0B", 5)]);
+    polls.take(2, false, &[runs("60", "0A", 3)]);
+    assert_eq!(kept(&polls), [("61".into(), 5), ("60".into(), 3)]);
+    polls.take(1 + QUIET_MS / MINUTE, false, &[]);
+    assert_eq!(kept(&polls), [("60".into(), 3)]);
 }
 
 /// It runs for a minute in each hour, and for 40 minutes in one hour of the night.
