@@ -403,6 +403,7 @@ pub fn ysql_long_wait(waited_for: WaitedFor) -> LongWait {
         first: "2020-01-01T11:58:58Z".into(),
         last: "2020-01-01T11:59:28Z".into(),
         waited_for,
+        silent: vec![],
     }
 }
 

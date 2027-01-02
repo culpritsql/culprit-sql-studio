@@ -1,5 +1,6 @@
 //! One YSQL operational snapshot, including per-source completeness and final identity.
 use super::approval::Approval;
+pub use super::native::long_waits::SilentNodes;
 use super::native::{
     self,
     long_waits::{Limits, Others},
@@ -11,6 +12,7 @@ use super::recorded;
 use super::{
     STATS_AND_CLUSTER,
     declaration::{DeclaredRecipe, Form, FormedRead, TELEMETRY},
+    global::MORE_THAN_ITS_LIMIT,
 };
 use crate::docdb::{self, LongWaits, Population, Visibility, Window};
 #[cfg(any(test, feature = "native-test-support"))]
@@ -18,13 +20,13 @@ use crate::family::scripted::{Answers, row};
 use crate::family::{
     declared::Recipe,
     rights::ALL_STATS,
-    session::{limit_statements, refused_only_this_statement, statement_limit_sql},
+    session::{refused_only_this_statement, statement_limit_sql},
 };
 use crate::operational::{OperationalHeader, OperationalRead as Kind, OperationalRow};
 use crate::own_scans::NodeAnalysis;
 use crate::probe::{Probe, may_ask_all_nodes_sql, show_all_nodes_sql};
 use culprit_model::{
-    ErrorCode, Result, SourceFailure, UtcInstant,
+    ErrorCode, Result, SourceFailure,
     coverage::{SourcePart, WhyPartial},
     releases::Releases,
 };
@@ -45,22 +47,28 @@ use std::{convert::Infallible, time::Duration};
 /// `TabletServer::GetMetrics` calls `GetCpuUsageInInterval(500)` on
 /// [2025.2](https://github.com/yugabyte/yugabyte-db/blob/v2025.2.9.1/src/yb/tserver/tablet_server.cc#L2500) and
 /// [2026.1](https://github.com/yugabyte/yugabyte-db/blob/v2026.1.2.0/src/yb/tserver/tablet_server.cc#L2552).
-/// Ten of the statements are only for a request that waited while nobody here knows why.
+/// Ten of the statements are only for a request that waited while nobody here knows why, and four more for the nodes of a
+/// large cluster that could have left the last such question without an answer.
 const LIMIT: CollectionBudget =
-    CollectionBudget { statement_timeout_ms: 6_000, total_timeout_ms: 10_000, max_queries: 28, ..TELEMETRY };
+    CollectionBudget { statement_timeout_ms: 6_000, total_timeout_ms: 10_000, max_queries: 32, ..TELEMETRY };
 /// All nodes may have to say why a request waited. Without their answer it only stays open, so this is no longer than twice
 /// the time of the others.
-pub(super) const FOR_LONG_WAITS: Duration = Duration::from_secs(2);
-const FOR_THE_OTHERS: Duration = Duration::from_millis(TELEMETRY.statement_timeout_ms as u64);
+const FOR_LONG_WAITS: Duration = Duration::from_secs(2);
+/// Each source that only this node answers has this time, and so has a question to one other node. On four processors with
+/// work for more, a node needed a third of a second for it.
+pub(super) const FOR_A_SOURCE: Duration = Duration::from_millis(TELEMETRY.statement_timeout_ms as u64);
+
+/// The questions to all nodes leave so much of the whole time for the sources after them and for the end of the read.
+const FOR_THE_REST: Duration = Duration::from_millis(1_500);
 
 /// A limit of the server can only get shorter in a session, so the sources come in this order. After a node that hangs there
-/// is no time for more than one second each, and nobody asks all nodes again.
-fn time_limit(kind: Kind, budget: &CollectionBudget, nodes: &Others) -> Duration {
+/// is no time for more than one second each.
+fn time_limit(kind: Kind, budget: &CollectionBudget, limits: &Limits) -> Duration {
     let all = Duration::from_millis(budget.statement_timeout_ms.into());
     match kind {
         Kind::Resources => all,
-        Kind::LongWaits if !nodes.one_hangs => all.min(FOR_LONG_WAITS),
-        Kind::LongWaits | Kind::Database | Kind::Activity | Kind::Terminations => all.min(FOR_THE_OTHERS),
+        Kind::LongWaits if limits.has_room_for(FOR_LONG_WAITS) => all.min(FOR_LONG_WAITS),
+        Kind::LongWaits | Kind::Database | Kind::Activity | Kind::Terminations => all.min(FOR_A_SOURCE),
     }
 }
 
@@ -70,7 +78,7 @@ pub struct Operational;
 impl DeclaredRecipe for Operational {
     const RECIPE: Recipe<Self> = Recipe {
         id: ReadId::new("yugabyte.operational"),
-        version: 6,
+        version: 7,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         repeats: Repeats::AsForEveryEngine,
@@ -118,7 +126,7 @@ impl DeclaredRecipe for Operational {
             ("reason", Some("sigkill")),
         ];
         let sampled = [("all_stats", Some("t")), ("sampled_every", Some("1000"))];
-        let others = (1..=17).map(|number| format!("{number:032x}"));
+        let others = (1..=21).map(|number| format!("{number:032x}"));
         let nodes = [recorded::NODE.to_owned()].into_iter().chain(others).collect::<Vec<_>>();
         vec![
             Answers::default()
@@ -156,7 +164,7 @@ impl FormedRead for Operational {
 }
 
 /// One statement or more for each of the sources. Two of them are about all nodes: how full they are, and why a request
-/// waited if this node doesn't know. A group of nodes gets the second one together.
+/// waited if this node doesn't know. Each node gets the second one by itself, and in a large cluster a few share one.
 fn statements(limit: &CollectionBudget, server: &Probe) -> Result<Vec<String>> {
     let rows = limit.max_snapshot_rows;
     let visibility = server.statement_role.map_or(Visibility::AllStatistics, Visibility::OwnRole);
@@ -171,7 +179,7 @@ fn statements(limit: &CollectionBudget, server: &Probe) -> Result<Vec<String>> {
         docdb::clock_sql(),
         docdb::resources_sql(rows),
         statement_limit_sql(FOR_LONG_WAITS),
-        statement_limit_sql(FOR_THE_OTHERS),
+        statement_limit_sql(FOR_A_SOURCE),
         docdb::activity_sql(Population::Local(None), visibility, server.oid, &window, rows).0,
         docdb::activity_bounds_sql(&window).0,
         docdb::terminations_sql(Population::Local(None), visibility, &window, rows)?.0,
@@ -203,16 +211,15 @@ impl OperationalCapture {
         Self { host, port, metadata: None, budget, rows: None, scopes: vec![], nodes: Others::default() }
     }
 
-    /// `silent_since` comes from the last read, and a read leaves it for the next one: when the other nodes didn't say why a
-    /// request waited.
+    /// `silent` comes from the last read, and a read leaves it for the next one: the nodes that didn't say why a request waited.
     #[must_use]
-    pub fn after(mut self, silent_since: Option<UtcInstant>) -> Self {
-        self.nodes.silent_since = silent_since;
+    pub fn after(mut self, silent: SilentNodes) -> Self {
+        self.nodes.silent = silent;
         self
     }
 
-    pub fn silent_since(&self) -> Option<&UtcInstant> {
-        self.nodes.silent_since.as_ref()
+    pub fn silent(&self) -> &SilentNodes {
+        &self.nodes.silent
     }
 
     pub async fn describe(
@@ -247,6 +254,7 @@ impl OperationalCapture {
         let mut limits = Limits {
             rows: self.budget.max_snapshot_rows as usize,
             time: Duration::from_millis(self.budget.statement_timeout_ms.into()),
+            left: Duration::from_millis(self.budget.total_timeout_ms.into()).saturating_sub(FOR_THE_REST),
         };
         let mut late = 0;
         for &kind in Kind::ALL {
@@ -256,16 +264,15 @@ impl OperationalCapture {
                 self.scopes.push(SnapshotScope::Unavailable { source: source.into(), failure });
                 continue;
             }
-            let shorter = time_limit(kind, &self.budget, &self.nodes);
-            if shorter < limits.time {
-                limit_statements(reader, shorter).await?;
-                limits.time = shorter;
-            }
+            limits.shorten(reader, time_limit(kind, &self.budget, &limits)).await?;
             let notices = reader.notices();
             let own_only = kind.needs() == ALL_STATS && meta.probe.statement_role.is_some();
-            match operational::read(kind, reader, meta, &limits, &mut self.nodes).await {
+            match operational::read(kind, reader, meta, &mut limits, &mut self.nodes).await {
                 Ok(operational::Answer { records, complete, part }) => {
-                    late += usize::from(std::mem::take(&mut self.nodes.were_late));
+                    // They had time of their own, so a node that hangs still leaves room for one more source that is late.
+                    if std::mem::take(&mut self.nodes.were_late) {
+                        late = late.max(1);
+                    }
                     let lacks_some = !complete || reader.notices() != notices;
                     let left_out = || lacks_some.then_some(SourcePart::Because(WhyPartial::LeftOut));
                     let scope = SnapshotScope::Available {
@@ -300,7 +307,9 @@ impl OperationalCapture {
                     let goes_on = slow_source::is_same_session(connection, reader.connection_generation());
                     let failure = slow_source::failure(&reason, limits.time, goes_on).ok_or(error)?;
                     late += 1;
-                    self.nodes.one_hangs |= matches!(kind, Kind::Resources);
+                    if matches!(kind, Kind::Resources) {
+                        limits.spend(limits.time + MORE_THAN_ITS_LIMIT);
+                    }
                     self.scopes.push(SnapshotScope::Unavailable { source: source.into(), failure });
                 }
             }

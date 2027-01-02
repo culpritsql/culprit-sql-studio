@@ -72,6 +72,7 @@ pub fn wait(first: &str, last: &str, waited_for: WaitedFor) -> LongWait {
         first: first.into(),
         last: last.into(),
         waited_for,
+        silent: vec![],
     }
 }
 

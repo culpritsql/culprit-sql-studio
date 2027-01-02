@@ -1,6 +1,6 @@
 //! The transport holds one session through the final operational metadata observation.
 use crate::approval::ReadApproval;
-use culprit_model::{Result, UtcInstant};
+use culprit_model::Result;
 use culprit_pgwire_host::{Connector, NativeRead, ReadSession};
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{
@@ -9,12 +9,12 @@ use culprit_protocol::{
 use culprit_read::{LastRead, NativePagedCapture, ReadBatch};
 use culprit_yugabyte_knowledge::{
     operational::{OperationalHeader, OperationalRow},
-    reads::operational::OperationalCapture,
+    reads::operational::{OperationalCapture, SilentNodes},
 };
 use std::{convert::Infallible, sync::Arc};
 
-/// When the other nodes last didn't say why a request waited. Shared by all reads of one provider.
-pub(crate) type LastSilence = LastRead<Option<UtcInstant>>;
+/// Which nodes didn't say why a request waited. Shared by all reads of one provider.
+pub(crate) type LastSilence = LastRead<SilentNodes>;
 
 pub struct OperationalReader {
     io: ReadSession,
@@ -30,7 +30,7 @@ impl OperationalReader {
         last: LastSilence,
     ) -> Self {
         let capture = OperationalCapture::new(connector.host.clone(), connector.port, budget.clone())
-            .after(last.get().and_then(|silent_since| (*silent_since).clone()));
+            .after(last.get().map(|silent| (*silent).clone()).unwrap_or_default());
         Self { io: approval.session(connector, budget.clone()), capture, approval, last }
     }
 }
@@ -45,7 +45,7 @@ impl NativePagedCapture for OperationalReader {
     }
     async fn begin(&mut self) -> Result<()> {
         self.capture.begin(&mut self.io).await?;
-        self.last.set(Arc::new(self.capture.silent_since().cloned()));
+        self.last.set(Arc::new(self.capture.silent().clone()));
         Ok(())
     }
     async fn next_batch(&mut self) -> Result<ReadBatch<Self::Row>> {

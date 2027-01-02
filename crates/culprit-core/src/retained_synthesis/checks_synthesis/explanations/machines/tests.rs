@@ -53,6 +53,7 @@ async fn request_waits() -> EvidenceCapture {
         first: "2020-01-01T11:58:58Z".into(),
         last: "2020-01-01T11:59:28Z".into(),
         waited_for: WaitedFor::Storage { node: NODE.into(), slow_ms: 30_000 },
+        silent: vec![],
     };
     let counters = wait.counters("2020-01-01T11:55:00Z", OPENED[0]).unwrap();
     let row = TelemetryRecord::Operational(Observation::from_counters(LONG_WAITS_SOURCE, counters).unwrap());

@@ -79,6 +79,7 @@ fn waited(waited_for: WaitedFor) -> LongWait {
         first: "2026-01-03T00:04:10Z".into(),
         last: "2026-01-03T00:04:50Z".into(),
         waited_for,
+        silent: vec![],
     }
 }
 

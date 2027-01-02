@@ -14,6 +14,7 @@ use culprit_yugabyte_knowledge::scan::{IndexPopulation, YugabyteWorkload};
 use culprit_yugabyte_provider::{YugabyteProvider, native_test_support as native, sources};
 use std::collections::BTreeSet;
 
+mod hanging;
 pub(super) mod names;
 
 pub(super) static CLUSTER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());

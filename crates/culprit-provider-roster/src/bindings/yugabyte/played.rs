@@ -67,6 +67,7 @@ fn about_a_node(recording: usize, port: u16, release: &Release) -> CollectionReq
         first: at("10"),
         last: at("40"),
         waited_for: WaitedFor::Storage { node: in_trouble, slow_ms: 30_000 },
+        silent: vec![],
     };
     let of_the_wait = NodeWorkRequest::of_wait(&wait).unwrap();
     let asked = match recording {

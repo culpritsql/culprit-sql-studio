@@ -5,6 +5,7 @@ use culprit_model::DatabaseIdentity;
 
 const NODE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const OTHER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const THIRD: &str = "cccccccccccccccccccccccccccccccc";
 const FROM: &str = "2026-11-28T12:00:00Z";
 const UNTIL: &str = "2026-11-28T12:05:00Z";
 const READ: Shown = Shown::Session(YsqlStorageOperation::Read);
@@ -65,7 +66,13 @@ fn opens(waits: &[LongWait]) -> Vec<YugabyteDiagnosticIncident> {
 }
 
 fn all_say(seen: Vec<Sampled>) -> OtherNodes {
-    OtherNodes { seen, why_not_all: None }
+    OtherNodes { seen, ..OtherNodes::default() }
+}
+
+/// One gave no answer, and the others said this.
+fn all_but_one_say(silent: &str, seen: Vec<Sampled>) -> OtherNodes {
+    let silent = SilentNode { node: silent.into(), asked: "2026-11-28T12:04:00Z".into(), within_ms: Some(1_000) };
+    OtherNodes { seen, why_not_all: Some(NotAsked::OnlySilent), silent: vec![silent] }
 }
 
 fn slow(name: &str) -> YugabyteDiagnosticIncident {
@@ -120,7 +127,7 @@ fn an_incident_asks_who_worked_on_the_slow_node_wherever_the_request_came_from()
     let slow_on = |name: &str| all_say(vec![on(name, sampled(1, Shown::SlowStorage, 10, 50))]);
     let there = judged(vec![sampled(1, FLUSH, 10, 51)], slow_on(OTHER));
     let beside = LongWait {
-        waited_for: WaitedFor::Unknown { why: NotAsked::Rests, waited_ms: 41_000, slow_node: Some(OTHER.into()) },
+        waited_for: WaitedFor::Unknown { why: NotAsked::NoAnswer, waited_ms: 41_000, slow_node: Some(OTHER.into()) },
         ..there[0].clone()
     };
     let here = judged(vec![sampled(1, Shown::SlowStorage, 10, 50)], QUIET).remove(0);
@@ -168,14 +175,67 @@ fn a_session_that_reads_opens_nothing_and_joins_the_slow_storage_that_others_sho
 /// Each of the others can only speak for its own storage.
 #[test]
 fn what_one_node_saw_counts_although_another_one_gave_no_answer() {
-    let some = OtherNodes {
-        seen: vec![on(OTHER, sampled(1, Shown::SlowStorage, 0, 40))],
-        why_not_all: Some(NotAsked::NoAnswer),
-    };
-    let waits = judged(vec![sampled(1, READ, 0, 41), sampled(3, READ, 0, 30)], some);
+    let some = all_but_one_say(THIRD, vec![on(OTHER, sampled(1, Shown::SlowStorage, 0, 40))]);
+    let here = vec![sampled(1, READ, 0, 41), sampled(3, READ, 0, 30), sampled(4, Shown::HeldRow, 0, 20)];
+    let waits = judged(here, some);
     assert_eq!(waits[0].waited_for, WaitedFor::Storage { node: OTHER.into(), slow_ms: 40_000 });
-    assert!(matches!(waits[1].waited_for, WaitedFor::Unknown { why: NotAsked::NoAnswer, .. }), "{waits:?}");
+    assert!(matches!(waits[1].waited_for, WaitedFor::Unknown { why: NotAsked::OnlySilent, .. }), "{waits:?}");
     assert_eq!(opens(&waits), [slow(OTHER)]);
+    let named = waits.iter().map(|wait| wait.silent.iter().map(|one| one.node.as_str()).collect::<Vec<_>>());
+    assert_eq!(named.collect::<Vec<_>>(), [vec![THIRD], vec![THIRD], vec![]], "this node explains the last one itself");
+}
+
+/// It can hang, have no SQL or just be busy, so nobody says that it's down.
+#[test]
+fn an_incident_names_the_node_that_gave_no_answer_and_says_only_that() {
+    let here = || vec![sampled(1, READ, 0, 41)];
+    let known = judged(here(), all_but_one_say(THIRD, vec![on(OTHER, sampled(1, Shown::SlowStorage, 0, 40))]));
+    let said = known[0].explanation().render();
+    let silent =
+        format!("At 2026-11-28T12:04:00Z, node {THIRD} was asked for its samples and gave no answer within 1.0 s.");
+    assert!(said.contains(&format!("until node {OTHER} had stored its changes")) && said.ends_with(&silent), "{said}");
+
+    let unknown = judged(here(), all_but_one_say(THIRD, vec![])).remove(0);
+    let said = unknown.explanation().render();
+    let others = "The other nodes answered, and none of them saw it wait long for its storage or for a row.";
+    assert!(said.ends_with(&format!("{others} {silent}")), "{said}");
+
+    let about_itself = SilentNode { within_ms: None, ..unknown.silent[0].clone() };
+    let said = LongWait { silent: vec![about_itself], ..unknown }.explanation().render();
+    assert!(said.ends_with(&format!("At 2026-11-28T12:04:00Z, node {THIRD} didn't say how busy it is.")), "{said}");
+}
+
+#[test]
+fn a_saved_row_names_silent_nodes_only_as_a_read_can_have_found_them() {
+    let wait = judged(vec![sampled(1, READ, 0, 41)], all_but_one_say(THIRD, vec![])).remove(0);
+    let point = wait.counters(FROM, UNTIL).unwrap();
+    assert_eq!(point.properties["silent-nodes"], format!("{THIRD} 2026-11-28T12:04:00Z 1000"));
+    let at = "2026-11-28T12:04:00Z";
+    let many = |count: usize| (1..=count).map(|n| format!("{n:032x} {at} 1000")).collect::<Vec<_>>().join(",");
+    for (silent, is_possible) in [
+        (format!("{THIRD} {at}"), true),
+        (format!("{THIRD} 2026-11-28T11:56:00.000001Z 1000"), true),
+        (format!("{OTHER} {at} 1000,{THIRD} {at}"), true),
+        (many(MOST_SILENT), true),
+        (format!("{THIRD} 2026-11-28T11:56:00Z 1000"), false),
+        (format!("{THIRD} 2026-11-28T12:05:01Z 1000"), false),
+        (format!("{NODE} {at} 1000"), false),
+        (format!("node-3 {at} 1000"), false),
+        (format!("{THIRD} {at} 0"), false),
+        (format!("{THIRD} {at} 1000 more"), false),
+        (format!("{THIRD} {at} soon"), false),
+        (THIRD.to_owned(), false),
+        (String::new(), false),
+        (format!("{THIRD} {at} 1000,{OTHER} {at} 1000"), false),
+        (format!("{THIRD} {at} 1000,{THIRD} {at} 1000"), false),
+        (many(MOST_SILENT + 1), false),
+    ] {
+        let mut changed = point.clone();
+        changed.properties.insert("silent-nodes".into(), silent.clone());
+        let again = replayed(&changed, NODE, UNTIL);
+        assert_eq!(again.is_some(), is_possible, "{silent}");
+        assert_eq!(again.and_then(|wait| wait.counters(FROM, UNTIL)), is_possible.then_some(changed), "{silent}");
+    }
 }
 
 /// On a healthy server, an INSERT whose function changes one row for each of its own showed this wait for 49 seconds, and

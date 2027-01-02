@@ -14,7 +14,7 @@ use crate::{
     probe::{AshRequests, decode_probe, identity_sql, instruments_sql, probe_sql},
     reads::{
         approval::Approval,
-        operational::OperationalCapture,
+        operational::{OperationalCapture, SilentNodes},
         paged::{PageCapture, Pages},
         recorded::{BACKEND, NODE, NOW, REQUEST, of_server, probe},
         servers::{NEWEST, admit},
@@ -209,6 +209,18 @@ async fn play(read: &'static Read, server: &Row, budget: &CollectionBudget) -> (
     let ended = match read.form {
         // After the last recording the same server has time for another question.
         Form::Activity => polls(&mut session, server, [&recordings[..], &recordings[1..]].concat(), budget).await,
+        // Nodes of a question without an answer have one of their own in the next read.
+        Form::Operational => {
+            let mut ended = Ok(());
+            for silent in [SilentNodes::new(), operational::in_doubt(4)] {
+                session.next(server, &recordings[0], budget);
+                ended = operational::capture_after(silent, &mut session, budget.clone()).await.map(drop);
+                if ended.is_err() {
+                    break;
+                }
+            }
+            ended
+        }
         Form::NodeWork => {
             assert_eq!(recordings.len(), 3, "one for each trouble, and one about another node");
             let another = NodeId::parse(&"b".repeat(32)).unwrap();
@@ -221,7 +233,6 @@ async fn play(read: &'static Read, server: &Row, budget: &CollectionBudget) -> (
                 session.next(server, recording, budget);
                 ended = match read.form {
                     Form::MaintenanceProgress => progress_of(&mut session, budget).await,
-                    Form::Operational => operational::capture(&mut session, budget.clone()).await.map(drop),
                     _ => pages(&mut session, read.in_pages().unwrap(), budget).await,
                 };
                 if ended.is_err() {

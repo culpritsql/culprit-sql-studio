@@ -10,6 +10,10 @@ use std::{collections::BTreeSet, time::Duration};
 /// <https://github.com/yugabyte/yugabyte-db/blob/2026.1/src/yb/tserver/pg_client_service.cc>
 const WAIT_FOR_A_NODE: Duration = Duration::from_secs(5);
 
+/// While a node hangs, a question to it ends so much later than its limit, which is `pg_client_extra_timeout_ms`. A limit of
+/// one second took 2.1 to 3.1 on 2026.1, and one of two seconds 3.2 to 4.1.
+pub(crate) const MORE_THAN_ITS_LIMIT: Duration = Duration::from_secs(2);
+
 /// A question that the node passes on to all others. While it waits for them, it doesn't look at the limit of its statement,
 /// so the end of this one can come late, and of no other.
 pub(crate) async fn ask(

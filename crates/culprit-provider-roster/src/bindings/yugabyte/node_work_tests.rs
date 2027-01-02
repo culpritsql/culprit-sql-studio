@@ -34,6 +34,7 @@ fn wait() -> LongWait {
         first: "2026-11-15T10:04:00Z".into(),
         last: "2026-11-15T10:04:40Z".into(),
         waited_for: WaitedFor::Storage { node: NODE.into(), slow_ms: 40_000 },
+        silent: vec![],
     }
 }
 

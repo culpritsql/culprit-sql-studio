@@ -12,7 +12,10 @@ use culprit_model::{
     native_counters::NativeCounterSet,
 };
 use culprit_protocol::{CollectionTarget, NativeRow, SourcePartition};
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 mod incidents;
 #[cfg(test)]
@@ -27,6 +30,11 @@ pub(crate) const LONG_CALL_SECONDS: u32 = 5;
 /// The server ends the wait for a row after 30 seconds and begins it anew, with another call. So a request's calls are added
 /// up, and a short rest counts too.
 pub(crate) const LONG_ROW_WAIT_SECONDS: u32 = 1;
+
+/// So long a node isn't asked after it gave no answer twice in a row. A question to one that hangs costs about three seconds.
+/// A read comes every five minutes, so this leaves out the next one and not the one after it: the node can also just have
+/// been busy, and then it has to speak again while the trouble goes on.
+pub(crate) const RESTS: chrono::TimeDelta = chrono::TimeDelta::minutes(9);
 
 /// How the server names a call that waits until its changes are stored: on the disk and on the other copies, or until the
 /// changes before it are. `OnCpu_Passive` isn't here, because a call that waits for a free thread shows it too. Neither is
@@ -123,22 +131,20 @@ pub enum NotAsked {
     /// This release has no view of all nodes' samples.
     NoView,
     NotAllowed,
-    /// They were asked, and at least one of them didn't answer in time.
+    /// There was no time for all of them, or no room for what they said.
     NoAnswer,
-    /// One of them had just left another question of the same read without an answer.
-    OneHangs,
-    /// They gave no complete answer a short while ago.
-    Rests,
+    /// All of them answered but the silent ones, and saw no long call of the request.
+    OnlySilent,
 }
 
 impl NotAsked {
-    const ALL: [Self; 5] = [Self::NoView, Self::NotAllowed, Self::NoAnswer, Self::OneHangs, Self::Rests];
+    const ALL: [Self; 4] = [Self::NoView, Self::NotAllowed, Self::NoAnswer, Self::OnlySilent];
 
     /// Whether the next read can know more. An incident that needs such an answer may not end without one.
     pub(crate) fn is_for_now(self) -> bool {
         match self {
             Self::NoView | Self::NotAllowed => false,
-            Self::NoAnswer | Self::OneHangs | Self::Rests => true,
+            Self::NoAnswer | Self::OnlySilent => true,
         }
     }
 
@@ -147,8 +153,53 @@ impl NotAsked {
             Self::NoView => "no-view",
             Self::NotAllowed => "not-allowed",
             Self::NoAnswer => "no-answer",
-            Self::OneHangs => "one-hangs",
-            Self::Rests => "rests",
+            Self::OnlySilent => "only-silent-nodes",
+        }
+    }
+}
+
+/// More silent nodes than this are no list that anybody reads. Then the answer isn't complete.
+pub(crate) const MOST_SILENT: usize = 5;
+
+/// A node that gave no answer when it was last asked. It can hang, have no SQL or just be busy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SilentNode {
+    pub node: String,
+    pub asked: String,
+    /// The time that it had to say why requests waited. `None` if it didn't even say how busy it is. Then nobody asked more.
+    pub within_ms: Option<u64>,
+}
+
+impl SilentNode {
+    fn parse(text: &str) -> Option<Self> {
+        let mut words = text.split(' ').map(str::to_owned);
+        let (node, asked) = (words.next()?, words.next()?);
+        let within_ms = words.next().map(|ms| ms.parse().ok()).map_or(Some(None), |ms: Option<u64>| ms.map(Some))?;
+        words.next().is_none().then_some(Self { node, asked, within_ms })
+    }
+
+    fn text(&self) -> String {
+        let within = self.within_ms.map(|ms| format!(" {ms}")).unwrap_or_default();
+        format!("{} {}{within}", self.node, self.asked)
+    }
+
+    /// Nobody can say that before it has happened, and after its rest the node is asked again.
+    fn is_valid(&self, here: &str, until: &str) -> bool {
+        let parse = culprit_model::wire_leaves::parse_utc_instant;
+        crate::statements::node_member(&self.node).is_some()
+            && self.node != here
+            && self.within_ms != Some(0)
+            && matches!((parse(&self.asked), parse(until)), (Ok(asked), Ok(until)) if asked <= until && until - asked < RESTS)
+    }
+
+    fn words(&self) -> Message {
+        let (node, asked) = (&self.node, &self.asked);
+        match self.within_ms {
+            Some(ms) => {
+                let within = culprit_model::format::duration(ms as f64);
+                message!("incident.ysql.wait.silent", node = node, asked = asked, within = within)
+            }
+            None => message!("incident.ysql.wait.silent_about_itself", node = node, asked = asked),
         }
     }
 }
@@ -159,11 +210,13 @@ pub struct OtherNodes {
     pub seen: Vec<Sampled>,
     /// Why not all of them were asked, or not all of them answered.
     pub why_not_all: Option<NotAsked>,
+    /// In the order of their names, and at most [`MOST_SILENT`].
+    pub silent: Vec<SilentNode>,
 }
 
 impl OtherNodes {
     pub const fn not_asked(why: NotAsked) -> Self {
-        Self { seen: vec![], why_not_all: Some(why) }
+        Self { seen: vec![], why_not_all: Some(why), silent: vec![] }
     }
 }
 
@@ -200,12 +253,18 @@ pub struct LongWait {
     pub first: String,
     pub last: String,
     pub waited_for: WaitedFor,
+    /// The other nodes that could have seen its calls and gave no answer. That says nothing about their storage.
+    pub silent: Vec<SilentNode>,
+}
+
+/// Whether a call in these samples says what the request waited for.
+fn is_explained(here: &[Sampled], request: &str) -> bool {
+    here.iter().any(|row| row.request == request && !matches!(row.shown, Shown::Session(_)))
 }
 
 /// The requests of this node's sessions that no long call explains, the longest first.
 pub fn unexplained<'a>(node: &NodeId, here: &'a [Sampled]) -> Vec<&'a str> {
-    let explained =
-        |request: &str| here.iter().any(|row| row.request == request && !matches!(row.shown, Shown::Session(_)));
+    let explained = |request: &str| is_explained(here, request);
     let mut requests: Vec<&str> = Vec::new();
     for row in here.iter().filter(|row| row.session_on == *node) {
         if !explained(&row.request) && !requests.contains(&row.request.as_str()) {
@@ -232,7 +291,9 @@ fn milliseconds(seconds: f64) -> u64 {
 
 /// Every request that waited long, the longest first, with the reason if a call shows it.
 pub fn long_waits(node: &NodeId, database_oid: u32, here: Vec<Sampled>, others: OtherNodes) -> Vec<LongWait> {
-    let OtherNodes { seen: elsewhere, why_not_all: why } = others;
+    let OtherNodes { seen: elsewhere, why_not_all: why, silent } = others;
+    // Nobody asked the others about a request that this node explains by itself.
+    let asked: BTreeSet<String> = unexplained(node, &here).into_iter().map(str::to_owned).collect();
     // The node of its session tells of a wait for a row. Otherwise each of the two nodes would tell of it.
     let is_ours = |row: &Sampled| row.shown != Shown::HeldRow || row.session_on == *node;
     let mut slow = BTreeMap::<String, Vec<(f64, f64)>>::new();
@@ -267,7 +328,8 @@ pub fn long_waits(node: &NodeId, database_oid: u32, here: Vec<Sampled>, others: 
                 // All nodes were asked, and none saw a long call: the request worked all the time.
                 WaitedFor::Unknown { why: why?, waited_ms: milliseconds(in_session), slow_node: slowest.clone() }
             };
-            Some(long_wait(node, database_oid, &rows, operation, waited_for))
+            let silent = if asked.contains(&rows[0].request) { silent.clone() } else { vec![] };
+            Some(LongWait { silent, ..long_wait(node, database_oid, &rows, operation, waited_for) })
         })
         .collect();
     waits.sort_by_key(|wait| std::cmp::Reverse(wait.lasts()));
@@ -295,6 +357,7 @@ fn long_wait(
         first: rows.iter().map(|row| &row.first).min().unwrap_or(&any.first).as_str().to_owned(),
         last: rows.iter().map(|row| &row.last).max().unwrap_or(&any.last).as_str().to_owned(),
         waited_for,
+        silent: vec![],
     }
 }
 
@@ -312,6 +375,7 @@ const SLOW_NODE: &str = "slow-node";
 const SLOW_MS: &str = "slow-ms";
 const WAITED_MS: &str = "waited-ms";
 const NOT_KNOWN: &str = "not-known-because";
+const SILENT: &str = "silent-nodes";
 
 impl LongWait {
     fn identity(&self) -> NativeIdentity {
@@ -347,7 +411,10 @@ impl LongWait {
 
     /// The row that a capture keeps. `from` and `until` are the time that the read asked for.
     pub fn counters(&self, from: &str, until: &str) -> Option<NativeCounterSet> {
-        if !self.is_valid() || !self.in_window(from, until) {
+        let are_silent = self.silent.len() <= MOST_SILENT
+            && self.silent.is_sorted_by(|one, other| one.node < other.node)
+            && self.silent.iter().all(|one| one.is_valid(&self.node, until));
+        if !self.is_valid() || !are_silent || !self.in_window(from, until) {
             return None;
         }
         let mut properties: BTreeMap<String, String> =
@@ -376,6 +443,8 @@ impl LongWait {
                 keep(SLOW_NODE, slow_node.clone());
             }
         }
+        let silent: Vec<_> = self.silent.iter().map(SilentNode::text).collect();
+        keep(SILENT, Some(silent.join(",")).filter(|nodes| !nodes.is_empty()));
         let point = NativeCounterSet {
             identity: self.identity(),
             scope: MeasurementScope::Node,
@@ -422,7 +491,10 @@ impl LongWait {
                 }
             }
         };
+        let silent =
+            fields.get(SILENT).map(|nodes| nodes.split(',').map(SilentNode::parse).collect::<Option<Vec<_>>>());
         let wait = Self {
+            silent: silent.unwrap_or_else(|| Some(vec![]))?,
             node: node.into(),
             database_oid: qualifiers.get("database_oid")?.parse().ok()?,
             query_id: qualifiers.get("query-id")?.clone(),
@@ -478,11 +550,11 @@ impl LongWait {
                     NotAsked::NoView => message!("incident.ysql.wait.no_view"),
                     NotAsked::NotAllowed => message!("incident.ysql.wait.not_allowed"),
                     NotAsked::NoAnswer => message!("incident.ysql.wait.no_answer"),
-                    NotAsked::OneHangs => message!("incident.ysql.wait.one_hangs"),
-                    NotAsked::Rests => message!("incident.ysql.wait.rests"),
+                    NotAsked::OnlySilent => message!("incident.ysql.wait.only_silent"),
                 },
             ],
         };
+        said.extend(self.silent.iter().map(SilentNode::words));
         said.extend(self.session_on.as_ref().map(|on| message!("incident.ysql.wait.session_on", node = on)));
         Message::paragraph(said)
     }

@@ -155,7 +155,9 @@ def planted(size, stage, node="node"):
             # Each of the waiting sessions waits for its row all the time, and the newest samples alone don't show for how long.
             Planted(LONG_WAITS, waiting, "requests that wait for a row", rows_with(None, '"waited-for": "held-row"'), even_if_cut=True,
                     most=0 if stage == QUICK else None),
-            Planted(LONG_WAITS, (stage == HANGING) * FAR, "requests whose reason nobody knows", rows_with(None, '"not-known-because": "'), even_if_cut=True),
+            # The node with the row still answers. In a large cluster it can share its question with the one that hangs, and then nobody knows the reason.
+            Planted(LONG_WAITS, (stage == HANGING) * FAR, "requests that wait beside a hanging node",
+                    rows_with(None, '"waited-for": "held-row"' if size["nodes"] <= 6 else '"(?:waited-for|not-known-because)": "'), even_if_cut=True),
             Planted(LONG_WAITS, (stage == SLOW) * WRITERS, "slow changes of one row", slow_changes(one_row), even_if_cut=True),
             Planted(LONG_WAITS, (stage == SLOW) * WRITERS, "slow changes of many rows", slow_changes(many_rows), even_if_cut=True),
             # Nothing has to be there. The log says how many there were, so somebody sees if it grows.

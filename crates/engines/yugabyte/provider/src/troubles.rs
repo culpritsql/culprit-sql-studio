@@ -964,7 +964,7 @@ mod tests {
         const RESOURCES: &str = "yb_servers_metrics()";
         const WAITS: &str = "gv$yb_active_session_history\" WHERE";
         const NODES: [&str; 2] = ["3d2d9e10555b4ae2a683a8402505e411", "3d2d9e10555b4ae2a683a8402505e412"];
-        // If both would be late, only the first one is: after it nobody asks all nodes again.
+        // The other node can have the reason even if all of them together gave no answer in time.
         for (late, source) in [
             (&[RESOURCES][..], "yb_servers_metrics"),
             (&[WAITS], "long-request-waits"),
@@ -983,6 +983,8 @@ mod tests {
                     rows([vec![("all_nodes", some("on"))]])
                 } else if sql.contains("FROM pg_catalog.yb_servers()") {
                     rows(NODES.map(|id| vec![("node", some(id))]))
+                } else if sql.contains(WAITS) {
+                    rows_or(&LONG_WAIT, [])
                 } else if sql.contains(RESOURCES) {
                     rows(NODES.map(|id| Node::healthy(at, VERSION, id).resources()))
                 } else {
@@ -1008,8 +1010,7 @@ mod tests {
                         assert_eq!(failure, &SourceFailure::not_in_time(LIMIT));
                     }
                     SnapshotScope::Available { part, .. } => {
-                        // After a node that hangs, nobody asks all of them again.
-                        let is_open = scope.source() == "long-request-waits";
+                        let is_open = scope.source() == "long-request-waits" && late.contains(&WAITS);
                         let silent = is_open.then_some(SourcePart::Because(WhyPartial::SilentMembers));
                         assert_eq!(part, &silent, "{} without {source}", scope.source());
                     }

@@ -5,17 +5,16 @@ use super::{
     *,
 };
 use crate::{
-    docdb::database_counters_sql,
+    docdb::{NodeId, database_counters_sql},
     operational::{
         OperationalRead as Kind, OperationalRow, decode_ash_event_counters, decode_database_counters, sampled_window,
     },
-    reads::operational::FOR_LONG_WAITS,
 };
 use culprit_model::{
     coverage::SourcePart, native_counters::NativeCounterSet, snapshot_options::SnapshotOptions,
     wire_leaves::parse_utc_instant,
 };
-use culprit_protocol::text_query::NoticeRead;
+use culprit_protocol::text_query::{NoticeRead, TimedQuery};
 use culprit_yugabyte_portable::reports::NodeResources;
 use std::time::Duration;
 
@@ -32,9 +31,9 @@ pub struct Answer {
 
 pub async fn read(
     kind: Kind,
-    io: &mut impl NoticeRead,
+    io: &mut (impl NoticeRead + TimedQuery),
     meta: &Metadata,
-    limits: &Limits,
+    limits: &mut Limits,
     nodes: &mut Others,
 ) -> Result<Answer> {
     let mut records = vec![];
@@ -59,8 +58,9 @@ pub async fn read(
         Kind::Resources => {
             let reading = crate::reads::resources::read_native(io, limits.rows).await?;
             complete = !reading.view.partial;
-            nodes.one_hangs = reading.view.nodes.iter().any(|node| !node.available)
-                || took(&reading.view).is_none_or(|time| time >= FOR_LONG_WAITS);
+            limits.spend(took(&reading.view).unwrap_or(limits.time));
+            let hang = reading.view.nodes.iter().filter(|node| !node.available);
+            nodes.hang = hang.map(|node| NodeId::parse(&node.node)).collect::<Result<_>>()?;
             for mut counters in reading.counters {
                 counters.properties.insert("observed-from".into(), reading.view.observed_from.clone());
                 counters.properties.insert("observed-until".into(), reading.view.observed_until.clone());
