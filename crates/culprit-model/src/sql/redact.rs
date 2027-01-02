@@ -617,11 +617,21 @@ impl<'a> NamePlace<'a> {
     }
 }
 
-/// A server that normalizes statements writes `IN (...)` for a list of values. Nothing is between these brackets, so there
-/// is nothing to hide. Dots anywhere else have to join two names.
+/// A server that normalizes statements writes `IN (...)` for a list of values, and `LIMIT ?, ...` for one without brackets
+/// of its own. Nothing else is between these brackets or behind the first value, so there is nothing to hide. Dots anywhere
+/// else have to join two names.
 fn leaves_out_a_list(text: &str, before: &[Tok<'_>], after: &[StmtItem<'_>]) -> bool {
-    let next = after.iter().find(|item| !matches!(item, StmtItem::Trivia(_)));
-    before.last().is_some_and(|token| &text[token.start..token.end] == "(") && matches!(next, Some(StmtItem::Raw(")")))
+    let is = |token: &Tok<'_>, sign: &str| &text[token.start..token.end] == sign;
+    match before {
+        [.., value, comma] if is(value, "?") && is(comma, ",") => {
+            matches!(after.first(), None | Some(StmtItem::Trivia(_) | StmtItem::Raw(")" | "," | ";")))
+        }
+        [.., bracket] if is(bracket, "(") => {
+            let next = after.iter().find(|item| !matches!(item, StmtItem::Trivia(_)));
+            matches!(next, Some(StmtItem::Raw(")")))
+        }
+        _ => false,
+    }
 }
 
 /// Join the tokens that the multimode scanner admitted, and mask the parts of names that can hold a value.
@@ -3350,18 +3360,25 @@ mod tests {
         }
     }
 
-    /// The forms in which the engines' reads name the key of an index.
     /// Nothing is hidden where the server left out a whole list. Dots beside a word could join it to a name.
     #[test]
-    fn dots_are_only_a_left_out_list_if_they_are_alone_between_brackets() {
+    fn dots_are_only_a_left_out_list_if_they_stand_alone_in_brackets_or_behind_a_value() {
         let shown = |sql: &str| redact_sql_for_grammar(sql, &dual_mode_grammar());
-        let whole = "SELECT id FROM orders WHERE state IN (...) AND total > ?";
-        assert_eq!(shown(whole), whole);
-        for sql in ["(...CANARY)", "(CANARY...)"] {
-            assert_eq!(shown(&format!("SELECT id FROM orders WHERE state IN {sql}")), "…", "{sql}");
+        for whole in [
+            "SELECT id FROM orders WHERE state IN (...) AND total > ?",
+            "SELECT id FROM orders LIMIT ?, ...",
+            "SELECT LEFT(name, ?, ...) FROM orders",
+        ] {
+            assert_eq!(shown(whole), whole);
+        }
+        for place in
+            ["IN (...CANARY)", "IN (CANARY...)", "= ?, ...CANARY", "= ?, CANARY, ...", "= CANARY, ...", "OR ? = ..."]
+        {
+            assert_eq!(shown(&format!("SELECT id FROM orders WHERE state {place}")), "…", "{place}");
         }
     }
 
+    /// The forms in which the engines' reads name the key of an index.
     #[test]
     fn the_key_of_an_index_keeps_its_name_and_loses_the_literals_of_an_expression() {
         let grammar = dual_mode_grammar();
