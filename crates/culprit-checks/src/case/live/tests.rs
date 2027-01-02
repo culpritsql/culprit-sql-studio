@@ -11,15 +11,16 @@ use crate::{
     test_grammar::STATEMENT_GRAMMAR,
 };
 use culprit_model::{
-    ActivityScopeBasis, ClientName, EngineId,
+    ActivityScopeBasis, ClientName, EngineId, NativeIdentity,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
 };
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityWaitOwner, EvidenceOrigin, Session,
+    activity::{CodeContent, CodeIdentity, CodePhase, RequestCode},
     blocking::{Blocking, BlockingChain},
     derived_diagnosis::{
         DerivedCase,
-        participants::{DerivedActor, DerivedParticipants},
+        participants::{DerivedActor, DerivedParticipant, DerivedParticipants},
     },
 };
 use std::collections::BTreeMap;
@@ -281,4 +282,83 @@ fn a_session_of_the_database_that_runs_nothing_is_no_request() {
     let session = row("61").key.session;
     let owner = ActivityWaitOwner::Session { id: session.id, generation: Some(session.generation) };
     assert_eq!(row("62").wait.unwrap().owners, [owner]);
+}
+
+fn code(phase: CodePhase) -> RequestCode {
+    RequestCode {
+        identity: CodeIdentity::new(NativeIdentity::new("A1")),
+        content: CodeContent::module(NativeIdentity::new("42"), Some("billing.close_month".into()), None),
+        phase,
+    }
+}
+
+fn the_one_with(role: Role, case: &DerivedCase) -> &DerivedParticipant {
+    let mut entries = case.participants.entries.iter().filter(|entry| entry.is(role));
+    entries.next().filter(|_| entries.next().is_none()).unwrap()
+}
+
+/// SQL Server names the statement of an encrypted procedure and keeps its text. Such a session was left out without a word:
+/// the chain then ended at it, and nobody learned who stood behind it, or whose session it was.
+#[test]
+fn a_chain_goes_on_through_a_session_whose_procedure_hides_its_statement() {
+    let said = |case: &DerivedCase, role: Role| {
+        let one = the_one_with(role, case);
+        let [known] = one.statements.as_slice() else { panic!("{:?}", one.statements) };
+        let statement = known.statement();
+        (statement.code.clone().unwrap().content, text(&statement.sql))
+    };
+    let hidden = || (code(CodePhase::Running).content, Err(PayloadUnavailable::Encrypted));
+
+    let mut in_the_middle: Vec<_> = rows().iter().map(on_screen).collect();
+    (in_the_middle[1].code, in_the_middle[1].sql_unavailable) =
+        (Some(code(CodePhase::Running)), Some(PayloadUnavailable::Encrypted));
+    let case = judged(&in_the_middle, true);
+    assert_eq!(said(&case, Role::IntermediateBlocker), hidden());
+    assert_eq!(the_one_with(Role::HeadBlocker, &case).client, client("billing"));
+    assert_eq!((case.status, case.participants.edges.len()), (Status::ActorOnly, 2));
+
+    let mut rows = rows();
+    rows[0] = Point { client: client("billing"), ..request("61") };
+    rows[0].statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Encrypted };
+    let mut at_the_head: Vec<_> = rows.iter().map(on_screen).collect();
+    at_the_head[0].code = Some(code(CodePhase::Running));
+    let case = judged(&at_the_head, true);
+    assert_eq!(said(&case, Role::HeadBlocker), hidden());
+    assert_eq!(the_one_with(Role::HeadBlocker, &case).client, client("billing"));
+}
+
+/// Nobody notices a session that is missing in a chain. So nothing that the server says of its code ever takes it out.
+#[test]
+fn a_session_stays_in_its_chain_whatever_its_code_says() {
+    // A phase that is new needs its place here.
+    let next = |phase: &CodePhase| match phase {
+        CodePhase::Compiling => Some(CodePhase::Running),
+        CodePhase::Running => Some(CodePhase::Ended),
+        CodePhase::Ended => Some(CodePhase::Unknown),
+        CodePhase::Unknown => None,
+    };
+    let phases = std::iter::successors(Some(CodePhase::Compiling), next).map(Some).chain([None]);
+    for phase in phases {
+        for sql in [None, Some("UPDATE stock SET n = 41")] {
+            for head in [request("61"), idle_session("61"), in_transaction(idle_session("61"), "7001")] {
+                let mut sessions: Vec<_> = rows().iter().map(on_screen).collect();
+                sessions[0] = Session {
+                    sql: sql.map(Into::into),
+                    sql_unavailable: sql.is_none().then_some(PayloadUnavailable::Restricted),
+                    code: phase.map(code),
+                    ..on_screen(&head)
+                };
+                let blocking = chains(&sessions);
+                let nodes = super::nodes(&blocking.chains[0].tree);
+                let case = format!("{phase:?}, {sql:?}, {:?}", head.state);
+                let (row, _) = nodes["61"].row(&nodes, &ENGINE, &STATEMENT_GRAMMAR).expect(&case);
+                let is_all_there_is = !head.idle && sql.is_none();
+                assert_eq!(row.code.is_some(), is_all_there_is && phase.is_some(), "{case}");
+                assert_eq!(
+                    row.code.map(|code| code.content),
+                    phase.map(|phase| code(phase).content).filter(|_| is_all_there_is)
+                );
+            }
+        }
+    }
 }

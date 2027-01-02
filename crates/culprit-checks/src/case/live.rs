@@ -13,7 +13,10 @@ use culprit_model::{
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityWaitOwner, DiagnosticEvidenceRef, Look, NativeRecordIdentity, Session,
     SessionStatementContext,
-    activity::{ActivityFrameEntry, ActivityIndex, ActivityWait, LockWait, PreviousRequest, RequestPoint},
+    activity::{
+        ActivityFrameEntry, ActivityIndex, ActivityWait, CodePhase, LockWait, PreviousRequest, RequestCode,
+        RequestPoint,
+    },
     blocking::{BlockNode, Blocking, BlockingChain, BlockingClassifier, HeadKind},
     derived_diagnosis::{
         DerivedCase,
@@ -244,10 +247,7 @@ impl<Native> Node<'_, Native> {
             wait: waits.then(|| self.wait(session, owners)),
             query_hash: None,
             statement_identity: None,
-            code: session.code.clone().filter(|_| runs && session.sql.is_none()).map(|mut code| {
-                code.redact_for_grammar(grammar);
-                code
-            }),
+            code: session.code.clone().filter(|_| runs && session.sql.is_none()).map(|code| alone(code, grammar)),
             client: client(session),
             statement: statement.unwrap_or_else(missing),
             // If nobody asked what it ran last, there is nothing to say about that.
@@ -280,6 +280,16 @@ impl<Native> Node<'_, Native> {
             resources: lock.map(|lock| vec![lock]),
         }
     }
+}
+
+/// The code of a request whose statement nobody can show. The server can have named that one and only kept its text, as in an
+/// encrypted procedure. A session on the screen doesn't say which one it was, so the row has the code without a statement.
+fn alone(mut code: RequestCode, grammar: &GrammarProfile) -> RequestCode {
+    code.redact_for_grammar(grammar);
+    if code.phase == CodePhase::Running {
+        code.phase = CodePhase::Unknown;
+    }
+    code
 }
 
 fn client(session: &Session) -> Option<ActivityClient> {

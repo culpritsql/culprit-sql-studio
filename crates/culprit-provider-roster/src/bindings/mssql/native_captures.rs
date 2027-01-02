@@ -26,6 +26,7 @@ mod compilation_cost;
 mod current_work;
 mod every_read;
 mod full_text;
+mod hidden_code;
 mod history;
 mod holders;
 mod investigation_cost;
