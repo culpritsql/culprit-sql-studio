@@ -266,7 +266,7 @@ async fn opt_in_spec_matches_task_space_coverage() {
         if sql.contains("SERVERPROPERTY('ServerName')") && sql.contains("SERVERPROPERTY('ProcessID')") {
             return (Ok(vec![platform.clone()]), None);
         }
-        if sql.contains("FROM sys.databases sd") && sql.contains("AS task_space_permission") {
+        if sql.contains("AS task_space_permission") {
             return (Ok(vec![context.clone()]), None);
         }
         if sql.contains("FROM sys.dm_db_task_space_usage su") && sql.contains("user_objects_alloc_page_count") {
@@ -406,7 +406,7 @@ async fn opt_in_spec_matches_request_memory_coverage() {
         if sql.contains("SERVERPROPERTY('ServerName')") && sql.contains("SERVERPROPERTY('ProcessID')") {
             return (Ok(vec![platform.clone()]), None);
         }
-        if sql.contains("FROM sys.databases sd") && sql.contains("database_created_without_offset") {
+        if sql.contains("AS database_created_without_offset") {
             return (Ok(vec![context.clone()]), None);
         }
         if sql.contains("COL_LENGTH(N'sys.dm_exec_query_memory_grants',c.name)") {
@@ -454,10 +454,7 @@ async fn opt_in_spec_matches_page_wait_targets_coverage() {
         if sql.contains("SERVERPROPERTY('ServerName')") && sql.contains("SERVERPROPERTY('ProcessID')") {
             return (Ok(vec![platform.clone()]), None);
         }
-        if sql.contains("FROM sys.databases sd")
-            && sql.contains("AS page_info_available")
-            && sql.contains("AS page_permission")
-        {
+        if sql.contains("AS page_info_available") && sql.contains("AS page_permission") {
             return (Ok(vec![lookup_context.clone()]), None);
         }
         if sql.contains("FROM sys.dm_exec_requests r")

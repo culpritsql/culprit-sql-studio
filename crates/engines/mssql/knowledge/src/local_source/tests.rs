@@ -92,7 +92,6 @@ fn authority_templates_do_not_acquire_activity_column_metadata() {
         assert_eq!(authority.matches(crate::database_identity::catalog::BINDING).count(), 1);
         assert!(authority.contains("@culprit_catalog_current_id AS selected_database_id"));
         assert!(authority.contains("sd.database_id AS catalog_database_id,sd.name AS catalog_database_name"));
-        assert!(authority.contains("WHERE sd.name=@culprit_catalog_current_name"));
         assert!(!authority.contains("WHERE sd.database_id=DB_ID()"));
         assert!(!authority.contains("sys.all_columns"));
         assert!(!authority.contains("request_page_server_read_capability"));
@@ -101,6 +100,29 @@ fn authority_templates_do_not_acquire_activity_column_metadata() {
             assert!(requested.contains(crate::activity::reads::held::page_server_reads::CAPABILITY));
             assert!(requested.contains(" AS request_page_server_read_capability,"));
             assert!(!requested.contains("r.page_server_reads"), "authority selects no request counters");
+        }
+    }
+}
+
+/// One statement that joins `sys.databases` with the other views takes a busy server twice as long to compile, and every read
+/// asks this first. Both steps have the same hints, so neither needs a page of tempdb that the whole has to do without.
+#[test]
+fn the_question_about_a_database_reads_its_row_in_a_step_of_its_own() {
+    use crate::activity::reads::sql::{LOOP_JOINS_ONLY, NO_SPOOLS};
+    for identity in [IdentityDetail::Endpoint, IdentityDetail::AzureDatabase] {
+        for (detail, hints) in [
+            (Detail::Authority, LOOP_JOINS_ONLY),
+            (Detail::Activity, LOOP_JOINS_ONLY),
+            (Detail::PageLookup, NO_SPOOLS),
+            (Detail::TaskSpace, NO_SPOOLS),
+        ] {
+            let asked = query(identity, detail);
+            let (row, rest) = asked.split_once(&format!(" {hints};\n")).unwrap();
+            let (_, row) = row.rsplit_once("SELECT /* culprit */ ").unwrap();
+            assert!(row.ends_with("FROM sys.databases WHERE name=@culprit_catalog_current_name"), "{row}");
+            assert!(rest.starts_with("SELECT TOP (@P1) /* culprit */") && rest.ends_with(hints), "{rest}");
+            assert!(!rest.contains("sys.databases"), "{rest}");
+            assert!(rest.contains("WHERE @culprit_catalog_row_id IS NOT NULL) sd"), "a hidden row stays no row");
         }
     }
 }

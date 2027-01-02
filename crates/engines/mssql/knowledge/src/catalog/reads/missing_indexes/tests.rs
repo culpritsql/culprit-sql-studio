@@ -1,7 +1,12 @@
 use super::{fixture::row, *};
 use crate::{
+    reads::{DeclaredRead, Point},
     row::{NativeRow as Rec, Val, replace},
     session::scripted::FakeRead,
+    test_support::{
+        played::{Says, Session, opening_of, take},
+        recorded::Recorded,
+    },
 };
 use culprit_model::Counter;
 use culprit_model::{ErrorCode, ResetMarker};
@@ -126,4 +131,31 @@ async fn a_recommendation_whose_cost_can_not_be_right_is_left_out_and_counted() 
     assert_eq!(read.indexes.len(), 1);
     let [gap] = read.unread_counts.as_slice() else { panic!("{:?}", read.unread_counts) };
     assert_eq!((gap.column.as_str(), gap.rows, gap.rows_left_out), ("avg_total_user_cost", 1, true));
+}
+
+/// On an overloaded SQL Server 2025 one of its statements took 552 ms, and the read is approved all the same. That is right
+/// only as long as nobody asks such a server for its suggestions.
+#[tokio::test]
+async fn a_server_without_room_is_never_asked_for_its_suggestions() {
+    let read = DeclaredRead::MissingIndexes.recipe();
+    let servers = Recorded::of_release(read, 17);
+    assert!(!servers.is_empty());
+    for server in &servers {
+        let ask = async |says: Vec<Says>| {
+            let mut io = Session { uses: read.uses.added(), ..Session::saying(server, says) };
+            let opening = opening_of(MissingIndexes::RECIPE.limit, server);
+            let ended = take(Point::<MissingIndexes>::default(), opening, &mut io).await.map(|_| ());
+            let is_data = |sql: &str| sql.contains("sys.dm_db_missing_index");
+            (ended, io.said, io.asked.sent.iter().filter(|sent| is_data(&sent.sql)).count())
+        };
+        let (ended, _, asked) = ask(vec![]).await;
+        assert_eq!((ended.is_ok(), asked), (true, 2));
+        // These two stopped it in every run on the overloaded server.
+        for (load, value) in [("runnable_tasks", 2), ("process_physical_low", 1)] {
+            let (ended, said, asked) = ask(vec![Says(0..usize::MAX, load, Val::Int(value))]).await;
+            let stopped = ended.expect_err("a server without room");
+            assert_eq!(CollectionStop::from_error(&stopped), CollectionStop::Pressure, "{load}");
+            assert_eq!((said, asked), (true, 0), "{load}");
+        }
+    }
 }

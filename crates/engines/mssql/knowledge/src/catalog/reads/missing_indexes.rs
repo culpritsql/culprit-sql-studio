@@ -189,8 +189,8 @@ impl DeclaredRecipe for MissingIndexes {
         without_rights: WithoutRights::ObjectsHidden,
         parts: &[],
         limit: CaptureLimit::Source(limits::catalog),
-        // The highest number of the measured releases, at any size. Nobody counted the workers on 2017 with 10,000 tables and on
-        // 2019 with 2,000.
+        // The highest number that anybody saw on the measured releases, at any size. Nobody counted the workers on 2017 with
+        // 10,000 tables and on 2019 with 2,000.
         cost: Cost::Measured(Uses {
             workers: AtMost(1),
             data_reads: AtMost(974),

@@ -30,6 +30,25 @@ pub async fn ask(
     culprit_protocol::confirm_shutdown(reader.close().await, result.map_err(crate::read::ReadError::into_error))
 }
 
+/// The row that each of these statements about the database answers, all on one connection.
+pub async fn on_one_connection(
+    provider: &crate::MssqlProvider,
+    statements: &[String],
+) -> culprit_model::Result<Vec<NativeRow>> {
+    let mut reader = patient_reader(provider);
+    let asked = async {
+        let mut rows = Vec::new();
+        for sql in statements {
+            let answer = reader.query(sql, vec![SqlParameter::Integer(1)], 1).await;
+            let answer = answer.map_err(crate::read::ReadError::into_error)?;
+            rows.push(culprit_mssql_knowledge::row::only(&answer)?.clone());
+        }
+        Ok(rows)
+    }
+    .await;
+    culprit_protocol::confirm_shutdown(reader.close().await, asked)
+}
+
 /// What the server has against the text of a statement, without running it. It names only the first fault.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refused {

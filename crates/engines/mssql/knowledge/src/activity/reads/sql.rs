@@ -1,6 +1,7 @@
 //! Native activity projections. Scope and optional database identity are requested facts, independent of consumers.
 use super::page_server_reads::Availability;
 use super::{IdentityDetail, page_server_reads};
+use crate::database_identity::catalog;
 use crate::rights::HAS_DATABASE_STATE;
 
 pub use crate::activity::FRAME_CLOCK;
@@ -26,17 +27,28 @@ pub const WITHOUT_TEMPDB: [&str; 7] = [
     "mssql.task-space",
 ];
 
-/// Context and visibility are identical for the ordinary activity and explicit request-resource profiles.
-pub fn frame_query(rows: &str, identity: IdentityDetail) -> String {
-    format!("{FRAME_CLOCK}{}", frame_select_with_context(rows, identity, ""))
+/// A whole batch for rows that come from [`catalog::ROW`], so the select itself doesn't read `sys.databases` at all.
+pub fn frame_beside_its_row(rows: &str, identity: IdentityDetail, context_columns: &str, hints: &str) -> String {
+    let select = frame_select(rows, identity, context_columns, hints, catalog::ROW_COMPATIBILITY_LEVEL);
+    format!("{FRAME_CLOCK}{}{select}", catalog::read_row(hints))
 }
 
 /// Context columns remain present even when OUTER APPLY returns no activity rows.
 pub fn frame_select_with_context(rows: &str, identity: IdentityDetail, context_columns: &str) -> String {
-    frame_select(rows, identity, context_columns, LOOP_JOINS_ONLY)
+    frame_select(rows, identity, context_columns, LOOP_JOINS_ONLY, &compatibility_level())
 }
 
-fn frame_select(rows: &str, identity: IdentityDetail, context_columns: &str, hints: &str) -> String {
+fn compatibility_level() -> String {
+    format!("(SELECT compatibility_level FROM sys.databases WHERE {})", catalog::predicate(""))
+}
+
+fn frame_select(
+    rows: &str,
+    identity: IdentityDetail,
+    context_columns: &str,
+    hints: &str,
+    compatibility_level: &str,
+) -> String {
     let (identity_columns, identity_join) = match identity {
         IdentityDetail::Endpoint => {
             ("CAST(NULL AS varchar(36)) AS incarnation,CAST(NULL AS varchar(36)) AS physical_incarnation", "")
@@ -52,7 +64,7 @@ fn frame_select(rows: &str, identity: IdentityDetail, context_columns: &str, hin
  CAST(DATABASEPROPERTYEX(DB_NAME(),'Updateability') AS nvarchar(32)) AS updateability,
  {replica_id} AS replica_id,
  CONVERT(varchar(128),SERVERPROPERTY('ProductVersion')) AS server_version,
- (SELECT compatibility_level FROM sys.databases WHERE {catalog_predicate}) AS compatibility_level,
+ {compatibility_level} AS compatibility_level,
  CAST(PARSENAME(CONVERT(varchar(128),SERVERPROPERTY('ProductVersion')),4) AS int) AS major,
  SUSER_SNAME() AS reader_login,USER_NAME() AS reader_user,
  CASE WHEN (CAST(SERVERPROPERTY('EngineEdition') AS int)=5 AND
@@ -67,8 +79,7 @@ FROM (SELECT {current_database_name} AS database_name) d
 OUTER APPLY ({rows}) a
  {hints}"#,
         replica_id = crate::replica::ID_EXPRESSION,
-        catalog_predicate = crate::database_identity::catalog::predicate(""),
-        current_database_name = crate::database_identity::catalog::CURRENT_DATABASE_NAME
+        current_database_name = catalog::CURRENT_DATABASE_NAME
     )
 }
 
@@ -84,10 +95,10 @@ pub fn request_frame_select_with_context(rows: &str, identity: IdentityDetail, c
 
 /// The same for a question that has to answer while tempdb has no page to give.
 pub fn request_frame_without_tempdb(rows: &str, identity: IdentityDetail, context_columns: &str) -> String {
-    frame_select(rows, identity, &with_capability(context_columns), NO_SPOOLS)
+    frame_select(rows, identity, &with_capability(context_columns), NO_SPOOLS, &compatibility_level())
 }
 
-fn with_capability(context_columns: &str) -> String {
+pub fn with_capability(context_columns: &str) -> String {
     format!("{} AS request_page_server_read_capability,{context_columns}", page_server_reads::CAPABILITY)
 }
 

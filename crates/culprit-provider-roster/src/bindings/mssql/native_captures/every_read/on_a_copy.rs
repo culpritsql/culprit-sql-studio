@@ -1,6 +1,11 @@
 //! The same on a real copy that can only be read: the secondary of an availability group. Every other test of a copy plays
 //! one from the recordings of a primary.
 use super::*;
+use culprit_mssql::{
+    activity::reads::IdentityDetail,
+    local_source::{self, Detail},
+};
+use culprit_mssql_provider::native_test_support::on_one_connection;
 use culprit_protocol::CollectionTarget;
 
 /// What the case has for them to find. A copy has sessions, locks and requests of its own.
@@ -26,6 +31,17 @@ async fn every_read_answers_on_a_readable_secondary_as_it_declares() {
     println!("the copy answered {} reads in {:.1} s", asked.reads, started.elapsed().as_secs_f32());
     assert!(asked.reads > 0 && asked.wrong.is_empty(), "{} failed:\n\n{}", asked.wrong.len(), asked.wrong.join("\n\n"));
     assert!(!expired, "the live jobs have no more time for it");
+}
+
+#[tokio::test]
+#[ignore = "requires the readable secondary of the owned availability group"]
+async fn two_small_statements_say_the_same_about_a_copy_as_the_one_before() {
+    let fixture = OwnedSourceFixture::open("culprit-same-row-there").await.expect("the owned readable secondary");
+    let found = same_row::differences("the copy", &fixture.provider()).await;
+    assert!(found.is_empty(), "{}", found.join("\n"));
+    let database = local_source::query(IdentityDetail::Endpoint, Detail::Authority);
+    let row = on_one_connection(&fixture.provider(), &[database]).await.unwrap().remove(0);
+    assert_eq!(culprit_mssql::row::text(&row, "updateability").unwrap(), "READ_ONLY", "this has to be the copy");
 }
 
 async fn ask_each(

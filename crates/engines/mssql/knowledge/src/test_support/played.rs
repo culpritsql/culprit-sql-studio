@@ -25,6 +25,8 @@ pub struct Session<'a> {
     /// After so many statements the connection is lost, and the next one gets another.
     pub lost_after: usize,
     pub says: Vec<Says>,
+    /// What the read adds to the load of the server.
+    pub uses: ReadUse,
     /// The statements that find nothing on this server.
     pub without_rows: &'static [&'static str],
     /// Whether a row had one of these columns.
@@ -41,6 +43,7 @@ impl<'a> Session<'a> {
             generation: Some(1),
             lost_after: usize::MAX,
             says: vec![],
+            uses: ReadUse::EVERYTHING,
             without_rows: &[],
             said: false,
             clock: StandingClock::default(),
@@ -59,7 +62,7 @@ impl<'a> Session<'a> {
 #[async_trait::async_trait]
 impl SqlServerSession for Session<'_> {
     fn declared_use(&self) -> ReadUse {
-        ReadUse::EVERYTHING
+        self.uses
     }
 
     fn engine(&self) -> culprit_model::Engine {

@@ -29,7 +29,7 @@ fn measured() -> BTreeMap<u32, Measured> {
     serde_json::from_str(MEASURED).unwrap()
 }
 
-/// Only numbers. The row of a read that has none says why.
+/// Only numbers, and a reason where a statement was too slow. The row of a read that has no numbers says why.
 #[derive(Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Read {
@@ -39,6 +39,9 @@ struct Read {
     /// What it cost while the processor was busy, once for each load. Only for the read that goes out there.
     #[serde(default)]
     at_high_cpu: Vec<Busy>,
+    /// Why its approval holds although one of its statements took longer than 500 ms.
+    #[serde(default)]
+    approved_above_500_ms: Option<String>,
 }
 
 impl Read {
@@ -239,8 +242,12 @@ fn a_row_that_claims_less_than_was_measured_or_was_never_measured_is_named() {
     };
     let large = Cost { grant_kb: 1_024, ..small };
     let sizes = [("small".to_owned(), small), ("large".to_owned(), large)];
-    let read =
-        |statements: &str| Read { statements: statements.into(), sizes: sizes.clone().into(), at_high_cpu: vec![] };
+    let read = |statements: &str| Read {
+        statements: statements.into(),
+        sizes: sizes.clone().into(),
+        at_high_cpu: vec![],
+        approved_above_500_ms: None,
+    };
     let honest = Uses {
         workers: AtMost(1),
         data_reads: AtMost(0),
@@ -310,6 +317,7 @@ fn the_higher_storage_cost_wins_even_when_the_other_run_finds_every_page_in_memo
             statements: "plan".into(),
             sizes: [("small".into(), idle), ("large".into(), cost)].into(),
             at_high_cpu: vec![],
+            approved_above_500_ms: None,
         };
         wrong("test", uses, "plan", None, Some(&read))
     };
@@ -455,6 +463,22 @@ fn a_read_that_costs_too_much_each_time_or_at_first_doesnt_go_out_while_the_proc
     let calm = Busy { server_cpu_percent: 69, ..small };
     assert_eq!(too_dear(&[calm]), ["never measured on a busy server"]);
     assert_eq!(too_dear(&[]), ["never measured on a busy server"]);
+}
+
+/// A statement may take 500 ms in every run, also in those that are sent past the check of the load. One more read with a
+/// slower one is a new decision. What makes its statement slow has to be what its check stops it for.
+#[test]
+fn only_the_missing_indexes_on_2025_are_approved_although_a_statement_took_longer_than_500_ms() {
+    let measured = measured();
+    let mut slow = Vec::new();
+    for (major, release) in &measured {
+        let approved = release.reads.iter().filter_map(|(id, read)| Some((id, read.approved_above_500_ms.as_ref()?)));
+        slow.extend(approved.map(|(id, reason)| (*major, id.as_str(), reason.trim())));
+    }
+    let [(major, id, reason)] = slow[..] else { panic!("{slow:?}") };
+    assert_eq!((major, id, reason.is_empty()), (17, "mssql.missing-indexes", false));
+    let read = DECLARED.iter().find(|read| read.id == id).unwrap();
+    assert!(read.uses.added().waits_for(culprit_model::LimitedResource::Cpu));
 }
 
 /// Nobody has to measure these on a server of our own, so the reason has to be true.

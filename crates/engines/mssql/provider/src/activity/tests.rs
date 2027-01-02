@@ -49,7 +49,7 @@ async fn live_and_baseline_share_all_request_facts_without_baseline_sql_enrichme
     assert!(frame.snapshot.coverage.complete_scope);
     assert_eq!(frame.snapshot.population, ActivityPopulation::UserSessionsCurrentRequestsAndBlockers);
     assert_eq!(exporting.query_count(), 4);
-    assert!(exporting.session().calls[3].sql.contains("WHERE sd.name=@culprit_catalog_current_name"));
+    assert!(exporting.session().calls[3].sql.contains("FROM sys.databases WHERE name=@culprit_catalog_current_name"));
     assert!(exporting.session().calls[3].sql.contains("@culprit_catalog_current_id int=DB_ID()"));
     assert!(!exporting.session().calls.iter().any(|call| call.sql.contains("sys.dm_exec_sql_text")));
     assert!(xml_parameter(&interactive.session().calls[2]).contains("ordinal=\"1\" handle=\"CD12\""));

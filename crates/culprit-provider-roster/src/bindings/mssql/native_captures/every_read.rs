@@ -1,6 +1,7 @@
 //! Every read of the table on a real server, once. A statement that the server can't run fails here in every live job, so
 //! neither a new read nor a changed one needs a live test of its own to show that its SQL works.
 mod on_a_copy;
+mod same_row;
 
 use super::{
     super::telemetry_routes::recorded::{Statements, answered_on, sources, statements_for, statements_for_everybody},

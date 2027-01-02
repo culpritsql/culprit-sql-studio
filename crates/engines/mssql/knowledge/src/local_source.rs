@@ -1,6 +1,5 @@
 //! Source-local database authority. Recovery/file GUIDs and native process epochs are never converted to UTC
 //! or presented as global host identities. Page availability is an independent diagnostic capability.
-use crate::activity::FRAME_CLOCK;
 use crate::activity::reads::{ActivityContext, IdentityDetail, census_scope::CensusScope, sql};
 use crate::instance;
 use crate::resources::session_read::NativeReadWorkIssue;
@@ -427,7 +426,7 @@ impl Context {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Detail {
     Authority,
     /// Activity request counters need their native column capability; unrelated authority reads do not.
@@ -643,22 +642,21 @@ pub fn query(identity: IdentityDetail, detail: Detail) -> String {
  collector.cpu_time AS collector_cpu_ms,collector.reads AS collector_reads,
  collector.logical_reads AS collector_logical_reads,collector.writes AS collector_dirty_marks,
  collector.memory_usage AS collector_memory_pages
- FROM sys.databases sd LEFT JOIN sys.database_files df ON df.file_id=1 AND df.type=0
+ FROM {row} sd LEFT JOIN sys.database_files df ON df.file_id=1 AND df.type=0
  LEFT JOIN {ITS_OWN_SESSION}
- {join} WHERE {catalog_predicate}"#,
+ {join}"#,
         current_database_id = crate::database_identity::catalog::CURRENT_DATABASE_ID,
-        catalog_predicate = crate::database_identity::catalog::predicate("sd"),
+        row = crate::database_identity::catalog::ROW,
         process_columns =
             if identity == IdentityDetail::AzureDatabase { process::COLUMNS } else { process::UNAVAILABLE_COLUMNS }
     );
-    let query = match detail {
-        Detail::Authority => sql::frame_query(&rows, identity),
-        Detail::Activity => sql::request_frame_query(&rows, identity),
+    let (capability, hints) = match detail {
+        Detail::Authority => (String::new(), sql::LOOP_JOINS_ONLY),
+        Detail::Activity => (sql::with_capability(""), sql::LOOP_JOINS_ONLY),
         // The question has to answer while nobody gets a page of tempdb, and so has its proof.
-        Detail::PageLookup | Detail::TaskSpace => {
-            format!("{FRAME_CLOCK}{}", sql::request_frame_without_tempdb(&rows, identity, ""))
-        }
+        Detail::PageLookup | Detail::TaskSpace => (sql::with_capability(""), sql::NO_SPOOLS),
     };
+    let query = sql::frame_beside_its_row(&rows, identity, &capability, hints);
     if identity == IdentityDetail::AzureDatabase { format!("{}{query}", process::AZURE_READ) } else { query }
 }
 
