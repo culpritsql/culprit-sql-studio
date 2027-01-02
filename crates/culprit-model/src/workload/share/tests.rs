@@ -208,6 +208,115 @@ fn a_ranking_is_complete_and_within_its_limits() {
     };
     assert!(highest(3.0) && !highest(4.0));
     assert!(!highest(0.0), "one of them must have done some of it");
+    assert!(!valid(OmittedStatements { statements: 1, work: runs(2.0), ..OmittedStatements::nothing() }));
+    // Nobody knows how many rows a single one of them can have read. That says nothing against the sum.
+    let mut unsaid =
+        OmittedStatements { statements: 1, work: runs(2.0), highest: runs(1.0), ..OmittedStatements::nothing() };
+    unsaid.work.totals.rows = Some(7.0);
+    unsaid.highest.totals.rows = None;
+    assert!(valid(unsaid));
+}
+
+/// The statement goes on under the ID of another one. A view that took the wrong one would show the hours of a stranger.
+#[test]
+fn a_listed_statement_goes_on_as_another_one_only_if_somebody_found_that_out() {
+    let id = |hash: &str| StatementId::HashOnly { hash: hash.into(), schema: None };
+    let goes_on = |statement: &str, as_one: &str| FollowedStatement {
+        statement: id(statement),
+        followed: FollowedAs::Statement { id: id(as_one) },
+    };
+    let with = |followed: &[FollowedStatement]| RankedStatements { followed: followed.to_vec(), ..hours(&HOURS[..1]) };
+    let known = with(&[goes_on("F1", "0A")]);
+    assert!(known.is_valid());
+    assert_eq!(known.followed_as(&id("F1")), FollowedAs::Statement { id: id("0A") });
+    assert_eq!(known.followed_as(&id("F2")), FollowedAs::Statement { id: id("F2") });
+    assert!(!with(&[goes_on("F1", "F1")]).is_valid(), "that says nothing");
+    assert!(!with(&[goes_on("F2", "0A")]).is_valid(), "the ranking doesn't have it");
+}
+
+/// The view says which part of the day the statements waited for each other, and which one waited longest.
+#[test]
+fn the_time_that_statements_waited_for_each_other_fits_into_what_was_measured() {
+    let day = || ContendedTime {
+        hours: 24,
+        read: 20,
+        elapsed_ms: 10_000.0,
+        waits: vec![ContendedWait {
+            class: WaitClass::Lock,
+            waited_ms: 4_000.0,
+            longest: Some(LongestWaiter {
+                statement: StatementId::HashOnly { hash: "F1".into(), schema: None },
+                waited_ms: 4_000.0,
+            }),
+        }],
+    };
+    let ratio = |elapsed_ms| ContendedTime { elapsed_ms, ..day() }.ratio();
+    assert_eq!((ratio(10_000.0), ratio(3_000.0), ratio(0.0)), (Some(0.4), Some(1.0), None));
+    let valid = |change: fn(&mut ContendedTime)| {
+        let mut day = day();
+        change(&mut day);
+        RankedStatements { contended: Some(day), ..hours(&HOURS[..1]) }.is_valid()
+    };
+    assert!(valid(|_| ()) && valid(|day| day.read = 24) && valid(|day| day.elapsed_ms = 0.0));
+    assert!(valid(|day| day.waits[0].longest = None), "no listed one waited");
+    fn longest(day: &mut ContendedTime, waited_ms: f64) {
+        day.waits[0].longest.as_mut().unwrap().waited_ms = waited_ms;
+    }
+    let changes: [(fn(&mut ContendedTime), &str); 7] = [
+        (|day| day.read = 25, "more hours than the day has"),
+        (|day| day.elapsed_ms = -1.0, "less than no time"),
+        (|day| day.elapsed_ms = f64::INFINITY, "no number that can be shown"),
+        (|day| day.waits.push(day.waits[0].clone()), "the same kind of wait twice"),
+        (|day| (day.waits[0].waited_ms, day.waits[0].longest) = (-1.0, None), "a wait of less than no time"),
+        (|day| longest(day, 4_001.0), "one waited longer than all together"),
+        (|day| longest(day, -1.0), "the longest one waited less than no time"),
+    ];
+    for (change, why) in changes {
+        assert!(!valid(change), "{why}");
+    }
+}
+
+/// The view says that the work grew on each of these days. One day without growth, or without a week before it, breaks that.
+#[test]
+fn work_grew_only_if_each_day_had_more_than_a_week_before() {
+    let grown = || GrowingWork {
+        statement: Some(StatementId::HashOnly { hash: "F1".into(), schema: None }),
+        days: ["2030-05-06T05:00:00Z", "2030-05-05T05:00:00Z"]
+            .map(|until| GrownDay {
+                until: UtcInstant::parse(until).unwrap(),
+                read: 24,
+                elapsed_ms: 9_000.0,
+                week_before_ms: 3_000.0,
+            })
+            .to_vec(),
+        calls: Some(CallsCompared { now: 0.0, week_before: 70.0 }),
+    };
+    assert_eq!((grown().elapsed_ms(), grown().week_before_ms()), (18_000.0, 6_000.0));
+    let valid = |change: fn(&mut GrowingWork)| {
+        let mut work = grown();
+        change(&mut work);
+        RankedStatements { growing: Some(vec![work]), ..hours(&HOURS[..1]) }.is_valid()
+    };
+    assert!(valid(|_| ()) && valid(|work| work.calls = None) && valid(|work| work.days[1].read = 1));
+    assert!(valid(|work| work.statement = None), "all statements together");
+    fn calls(now: f64, week_before: f64) -> Option<CallsCompared> {
+        Some(CallsCompared { now, week_before })
+    }
+    let changes: [(fn(&mut GrowingWork), &str); 10] = [
+        (|work| work.days.clear(), "no day"),
+        (|work| work.days[1].read = 0, "nobody read this day"),
+        (|work| work.days[1].read = 25, "more hours than a day has"),
+        (|work| work.days[1].elapsed_ms = f64::INFINITY, "no number that can be shown"),
+        (|work| work.days[1].week_before_ms = 0.0, "it's new and didn't grow"),
+        (|work| work.days[1].week_before_ms = 9_000.0, "it was as much before"),
+        (|work| work.calls = calls(-1.0, 70.0), "less than no run"),
+        (|work| work.calls = calls(70.0, f64::NAN), "an unknown number of runs before"),
+        (|work| work.calls = calls(f64::INFINITY, 70.0), "runs without an end"),
+        (|work| work.statement = Some(StatementId::HashOnly { hash: "0B".into(), schema: None }), "it isn't listed"),
+    ];
+    for (change, why) in changes {
+        assert!(!valid(change), "{why}");
+    }
 }
 
 #[test]
