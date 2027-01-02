@@ -41,6 +41,8 @@ use std::time::Duration;
 const VERSION: &str = "26.8.36.7";
 pub(super) const NODE: &str = "clickhouse-1";
 const SERVER: &str = "0d0c5c3e-6b1f-4c53-9f0a-6a1f6f0f7a11";
+/// Its tables have new UUIDs at each start, and it never starts again here.
+const RUN: &str = "c2a7d1f4-0b9e-4d57-8a1c-7e5b3f2d9064";
 const DATABASE: &str = "5a7e41a2-2f51-4c43-8a55-0c2d1b7c9e42";
 /// How long the node has run when its trouble begins. That's longer than any proof looks at it before.
 const UP_BEFORE: Duration = Duration::from_secs(24 * 3_600);
@@ -164,8 +166,9 @@ fn example(look: &Look, read: &SavedRead) -> Vec<Value> {
 
 fn identity(look: &Look) -> Vec<Value> {
     vec![json!({
-        "node": NODE, "version": VERSION, "server_uuid": SERVER, "uptime_s": look.uptime(), "database": look.database(),
-        "database_uuid": DATABASE, "observed_at": parameter(look.at.now), "timezone": "UTC",
+        "node": NODE, "version": VERSION, "server_uuid": SERVER, "server_run": RUN, "uptime_s": look.uptime(),
+        "database": look.database(), "database_uuid": DATABASE, "observed_at": parameter(look.at.now),
+        "timezone": "UTC",
     })]
 }
 
@@ -271,8 +274,9 @@ fn running(look: &Look) -> Vec<Value> {
         is_shown.then(|| {
             json!({
                 "node": NODE, "user": USER, "query_id": query.id, "database": look.database(),
-                "elapsed_us": elapsed.num_microseconds(), "read_rows": 1_310_720 * seconds,
-                "read_bytes": 20_971_520 * seconds, "written_rows": 0, "written_bytes": 0, "memory_bytes": 268_435_456,
+                "started_us": (look.at.now - elapsed).timestamp_micros(), "elapsed_us": elapsed.num_microseconds(),
+                "read_rows": 1_310_720 * seconds, "read_bytes": 20_971_520 * seconds, "written_rows": 0,
+                "written_bytes": 0, "memory_bytes": 268_435_456,
                 "cpu_us": 3_900_000 * seconds, "slept_us": null, "maintenance": "",
             })
         })
@@ -425,6 +429,7 @@ pub(super) fn resource() -> SharedResourceIdentity {
     let owner = Identity {
         node: NODE.into(),
         server_uuid: SERVER.into(),
+        server_run: None,
         version: VERSION.into(),
         uptime_s: 0,
         database: nothing(),

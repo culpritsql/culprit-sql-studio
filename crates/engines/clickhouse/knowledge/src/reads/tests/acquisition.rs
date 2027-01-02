@@ -609,6 +609,30 @@ fn only_a_node_in_trouble_is_asked_who_was_at_work() {
     assert_eq!(stopped(&read), [(0, Some(CollectionStop::QueryLimit)); 2]);
 }
 
+/// The server sorts them by their work and ends the list. Each row also has the work of all statements, so nobody takes the
+/// eight for all that there were.
+#[test]
+fn a_node_in_trouble_gets_the_eight_statements_with_the_most_work_and_the_work_of_all() {
+    let budget = recipes().find(|recipe| recipe.kind == RecipeKind::NodeHealth).unwrap().budget;
+    for read in [NodeStatements::READ, RunningStatements::READ] {
+        let many = (1..=30).map(|place| NodeStatementRow { family: place.to_string(), ..at_work(31 - place) });
+        let many = many.map(|row| serde_json::to_value(row).unwrap()).collect();
+        let answers = vec![(read.statements[0], Ok(many))];
+        let (captured, _) = node_capture(Sent { has_busy_workers: true, answers, ..Sent::on(VERSIONS[1]) }, &budget);
+        let observed = captured.records.iter().filter_map(|row| row.observation());
+        let rows = observed.filter(|row| row.source_name() == read.source.name).filter_map(|row| row.node_statement());
+        let rows: Vec<_> = rows.map(|row| (row.family.as_str(), row.of_all.threads_ms)).collect();
+        assert_eq!(
+            rows,
+            ["1", "2", "3", "4", "5", "6", "7", "8"].map(|family| (family, 1_000)),
+            "{}",
+            read.source.name
+        );
+        let source = captured.sources.iter().find(|source| source.source == read.source.name).unwrap();
+        assert_eq!((source.records, source.complete_scope), (8, true), "the list is as long as it was asked for");
+    }
+}
+
 #[test]
 fn a_node_in_trouble_names_the_others_when_one_statement_is_about_to_end() {
     let budget = recipes().find(|recipe| recipe.kind == RecipeKind::NodeHealth).unwrap().budget;
@@ -953,14 +977,22 @@ fn a_new_database_incarnation_invalidates_both_capture_and_final_verification() 
 #[test]
 fn final_activity_verification_cannot_drop_the_observed_node_or_restart_witness() {
     let replacement = Identity { server_uuid: "new-server".into(), ..fixture() };
-    let restart = Identity { uptime_s: 20, ..fixture() };
-    for (final_owner, valid) in [(fixture(), true), (replacement, false), (restart, false)] {
-        assert_eq!(fixture().target("localhost", 8123), final_owner.target("localhost", 8123));
+    let nameless = with_a_nameless_run();
+    let same_uuids = Identity { uptime_s: 20, ..nameless.clone() };
+    let restart = Identity { uptime_s: 20, server_run: Some("another-run".into()), ..fixture() };
+    for (owner, final_owner, valid) in [
+        (fixture(), fixture(), true),
+        (fixture(), replacement, false),
+        (fixture(), restart, false),
+        (nameless.clone(), nameless.clone(), true),
+        (nameless, same_uuids, false),
+    ] {
+        assert_eq!(owner.target("localhost", 8123), final_owner.target("localhost", 8123));
         let script = Script::new([
-            identity_reply(fixture()),
+            identity_reply(owner.clone()),
             processes_reply(&[]),
             policy_reply(&[EVERYBODY]),
-            identity_reply(fixture()),
+            identity_reply(owner),
             identity_reply(final_owner),
         ]);
         let mut reader = poll_reader(script, 1);
@@ -996,8 +1028,8 @@ fn policy_reply(plans: &[&str]) -> ExpectedQuery {
 /// A question about the request of [`process`].
 fn one_request() -> ActivityFocus {
     let clocks = ActivityClocks::read(&fixture(), &fixture()).unwrap();
-    let request = process().activity(clocks.processes, UNTIL).unwrap();
-    let epoch = clocks.server_witness(None).unwrap();
+    let request = process().activity(&clocks, UNTIL).unwrap();
+    let epoch = clocks.server_witness().unwrap();
     ActivityFocus {
         target: fixture().target("localhost", 8123).into(),
         partition: SourcePartition::InstanceLocal {
@@ -1087,12 +1119,15 @@ fn a_poll_is_complete_unless_a_row_policy_can_hide_requests_from_the_login() {
     assert!(polled(answered(Err(CollectionStop::SourceChanged.error()))).is_err(), "the collector itself stopped");
 }
 
-/// A server is polled right after its restart too, and that poll is kept.
+/// A server is polled right after its restart too, and that poll is kept. One that names its run is known at once.
 #[test]
 fn a_poll_in_the_first_seconds_of_a_server_is_valid_and_shows_no_end_of_a_request() {
     type Frame = culprit_protocol::activity::ActivityFrame<culprit_protocol::activity::RequestPoint<(), ()>>;
-    for (uptime_s, knows_its_start) in [(5, false), (500, true)] {
-        let server = Identity { uptime_s, observed_at: "2026-01-02 03:04:10.000000".into(), ..fixture() };
+    let nameless = with_a_nameless_run;
+    for (server, uptime_s, knows_its_start) in
+        [(nameless(), 5, false), (nameless(), 500, true), (fixture(), 5, true), (fixture(), 500, true)]
+    {
+        let server = Identity { uptime_s, observed_at: "2026-01-02 03:04:10.000000".into(), ..server };
         let replies =
             [identity_reply(server.clone()), processes_reply(&[]), policy_reply(&[EVERYBODY]), identity_reply(server)];
         let Capture::Activity(poll) = complete(poll_reader(Script::new(replies), 1).observe()).unwrap() else {
@@ -1112,10 +1147,10 @@ fn a_poll_in_the_first_seconds_of_a_server_is_valid_and_shows_no_end_of_a_reques
 fn a_poll_lacks_a_request_without_a_usable_name_and_not_one_that_has_just_begun() {
     type Frame = culprit_protocol::activity::ActivityFrame<culprit_protocol::activity::RequestPoint<(), ()>>;
     let server = Identity { uptime_s: 7_210, ..fixture() };
-    let young = ProcessRow { elapsed_us: 1_250_000, query_id: "young".into(), ..process() };
-    let long = ProcessRow { elapsed_us: 3_600_000_000, ..process() };
+    let young = ProcessRow { query_id: "young".into(), ..ran_for(1_250_000) };
+    let long = ran_for(3_600_000_000);
     let unusable = ProcessRow { query_id: "q".repeat(129), ..long.clone() };
-    let older_than_the_server = ProcessRow { elapsed_us: 7_300_000_000, query_id: "older".into(), ..process() };
+    let older_than_the_server = ProcessRow { query_id: "older".into(), ..ran_for(7_300_000_000) };
     for (running, shown, lacks) in [
         (vec![young.clone()], 0, 0),
         (vec![long.clone()], 1, 0),

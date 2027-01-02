@@ -38,6 +38,7 @@ use std::io::Write as _;
 use without_a_proof::WITHOUT_A_PROOF;
 
 mod at_the_wire;
+mod beside_a_mark;
 mod loopback;
 #[cfg(all(feature = "mysql-native-tests", feature = "postgres-native-tests", feature = "yugabyte-native-tests"))]
 mod on_each_product;

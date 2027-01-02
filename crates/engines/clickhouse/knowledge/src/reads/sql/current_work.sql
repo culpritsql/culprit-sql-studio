@@ -1,6 +1,6 @@
 /* culprit */
 SELECT hostName() AS node, user, query_id, current_database AS database,
-    toInt64(elapsed * 1000000) AS elapsed_us, read_rows, read_bytes, written_rows, written_bytes,
+    toInt64(elapsed * 1000000) AS elapsed_us, toUnixTimestamp64Micro(now64(6)) - elapsed_us AS started_us, read_rows, read_bytes, written_rows, written_bytes,
     if(memory_usage >= 0, toNullable(toUInt64(memory_usage)), NULL) AS memory_bytes,
     if(mapContains(ProfileEvents, 'UserTimeMicroseconds') AND mapContains(ProfileEvents, 'SystemTimeMicroseconds'),
        ProfileEvents['UserTimeMicroseconds'] + ProfileEvents['SystemTimeMicroseconds'], NULL) AS cpu_us,

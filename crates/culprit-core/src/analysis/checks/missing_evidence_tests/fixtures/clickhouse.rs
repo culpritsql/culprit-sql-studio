@@ -40,6 +40,7 @@ pub(super) fn with_a_crowded_partition() -> SnapshotDraft {
         database: DATABASE.into(),
         database_uuid: "00000000-0000-0000-0000-000000000000".into(),
         server_uuid: "00000000-0000-0000-0000-000000000001".into(),
+        server_run: None,
         uptime_s: 864_000,
         version: "26.8.36.3".into(),
         observed_at: "2026-12-26 20:44:51.659438".into(),

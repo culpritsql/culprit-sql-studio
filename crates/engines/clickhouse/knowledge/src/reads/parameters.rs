@@ -7,6 +7,9 @@ use ts_rs::TS;
 use super::invalid_response;
 use crate::evidence::clickhouse_profile_events;
 
+/// What ClickHouse says of something that has no UUID.
+const NO_UUID: &str = "00000000-0000-0000-0000-000000000000";
+
 /// Values bound by the native session. No value is interpolated into a SQL statement.
 pub type Parameters = Vec<(&'static str, String)>;
 
@@ -18,6 +21,9 @@ pub struct Identity {
     pub database: String,
     pub database_uuid: String,
     pub server_uuid: String,
+    /// The UUID of `system.processes`. The server makes this table itself, with a new UUID at each start. So another one says
+    /// that it was started again, and it says nothing else. `None` if the login may not read the table.
+    pub server_run: Option<String>,
     pub uptime_s: u32,
     pub version: String,
     pub observed_at: String,
@@ -42,9 +48,12 @@ impl Identity {
             port,
             Some(self.node.clone()),
         );
-        target.incarnation =
-            (self.database_uuid != "00000000-0000-0000-0000-000000000000").then(|| self.database_uuid.clone());
+        target.incarnation = (self.database_uuid != NO_UUID).then(|| self.database_uuid.clone());
         target
+    }
+
+    pub(crate) fn run(&self) -> Option<&str> {
+        self.server_run.as_deref().filter(|run| *run != NO_UUID)
     }
 
     pub fn node_identity(&self) -> SharedResourceIdentity {

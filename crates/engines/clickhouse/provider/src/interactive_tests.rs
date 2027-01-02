@@ -522,6 +522,7 @@ async fn failures(provider: &ClickHouseProvider, statement_ms: u32, total_ms: u3
         database: "demo".into(),
         database_uuid: "database".into(),
         server_uuid: "server".into(),
+        server_run: None,
         uptime_s: 500,
         version: "26.8.1.1".into(),
         observed_at: "2026-01-02 03:04:00.000000".into(),

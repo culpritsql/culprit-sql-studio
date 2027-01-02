@@ -444,7 +444,7 @@ def binding_owners():
             YugabyteLogDeadlock YugabyteOriginalCondition NodeWorkAnswer
         """.split()),
         "clickhouse-knowledge": frozenset({"clickhouse-observation-sources.json"} | {name + ".ts" for name in """
-            ClickHouseCurrentRequestWorkObservation ClickHouseIncident ClickHouseObservation ClickHouseProcessInterval
+            ClickHouseCurrentRequestWorkObservation ClickHouseIncident ClickHouseObservation
             ClickhouseFact ClickHouseOriginalCondition ClickhouseCondition ClickhouseConditionFamily
         """.split()}),
         "mssql-knowledge": frozenset(name + ".ts" for name in """

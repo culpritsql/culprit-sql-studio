@@ -36,8 +36,10 @@ GRANT SHOW TABLES, SHOW COLUMNS ON analytics.* TO culprit_reader;
 -- Which queries ran
 GRANT SELECT ON system.query_log TO culprit_reader;
 
--- Live requests and MergeTree / cluster operational health
+-- Live requests. With this right, every read also knows for sure whether the server was started again.
 GRANT SELECT ON system.processes TO culprit_reader;
+
+-- MergeTree / cluster operational health
 GRANT SELECT ON system.parts TO culprit_reader;
 GRANT SELECT ON system.merge_tree_settings TO culprit_reader;
 GRANT SELECT ON system.replicated_merge_tree_settings TO culprit_reader;
@@ -118,19 +120,19 @@ Schema inspection reads `system.databases`, `system.tables` and `system.columns`
 
 ### What the collector's reads cost
 
-[`dev/clickhouse_read_cost.py`](../../dev/clickhouse_read_cost.py) measures each read on a ClickHouse 26.8 of its own: alone, beside load and with troubles that it has to report. [`26.8.json`](../../crates/engines/clickhouse/knowledge/src/reads/recipes/measured_cost/26.8.json) keeps the worst of these runs, and a test fails if a read sends other statements than those that were measured. These are the processor time of one read and its slowest statement on 26.8.82:
+[`dev/clickhouse_read_cost.py`](../../dev/clickhouse_read_cost.py) measures each read on a ClickHouse 26.8 of its own: alone, beside load and with troubles that it has to report. [`26.8.json`](../../crates/engines/clickhouse/knowledge/src/reads/recipes/measured_cost/26.8.json) keeps the worst of these runs, and a test fails if a read sends other statements than those that were measured. These are the processor time of one read and its slowest statement on 26.8.83:
 
 | Read | How often | Small server | Medium server | Large server |
 |---|---|---|---|---|
-| `clickhouse.activity` | every minute | 25 ms, slowest 30 | 28 ms, slowest 21 | 35 ms, slowest 55 |
-| `clickhouse.node-health` | every 5 minutes | 117 ms, slowest 79 | 182 ms, slowest 162 | 284 ms, slowest 207 |
-| `clickhouse.operational` | every 5 minutes | 727 ms, slowest 213 | 1,050 ms, slowest 488 | 2,395 ms, slowest 1,500 |
-| `clickhouse.recorded-execution` | once for an incident | 48 ms, slowest 17 | – | – |
-| `clickhouse.current-request-work` | once for an incident | 41 ms, slowest 36 | – | – |
+| `clickhouse.activity` | every minute | 28 ms, slowest 26 | 34 ms, slowest 36 | 36 ms, slowest 65 |
+| `clickhouse.node-health` | every 5 minutes | 134 ms, slowest 97 | 200 ms, slowest 165 | 303 ms, slowest 191 |
+| `clickhouse.operational` | every 5 minutes | 672 ms, slowest 215 | 1,153 ms, slowest 1,039 | 2,536 ms, slowest 1,513 |
+| `clickhouse.recorded-execution` | once for an incident | 69 ms, slowest 32 | – | – |
+| `clickhouse.current-request-work` | once for an incident | 31 ms, slowest 22 | – | – |
 
 The small server has 100 tables and logs 10 statements a second, the medium one 1,000 and 100, and the large one 5,000 and 500. The last two reads ask about one run, so only the small server was measured.
 
-No statement should take longer than 500 ms, and `clickhouse.operational` doesn't keep to that on the large server. Its list of statements took 0.5 to 0.6 seconds alone and 0.9 to 1.5 beside load. Beside load, the read of distributed families that got slower took up to 0.6 seconds too. The collector stops a statement after 1.5 seconds and asks again for a shorter time, which happened in 1 of 26 polls. A poll that needs 2.4 seconds of processor time every 5 minutes takes 0.8% of one core. With 29 million rows in the log, the search for who stopped a distributed table took 0.5 to 0.55 seconds.
+No statement should take longer than 500 ms, and `clickhouse.operational` doesn't keep to that on the medium and the large server. Its list of statements took up to 1 second beside load on the medium one. On the large one it took 0.5 to 0.7 seconds alone and 0.7 to 1.5 beside load. Beside load, the read of distributed families that got slower took up to 0.6 seconds too. The collector stops a statement after 1.5 seconds and asks again for a shorter time, which happened in 1 of 26 polls. A poll that needs 2.5 seconds of processor time every 5 minutes takes 0.8% of one core. With 29 million rows in the log, the search for who stopped a distributed table took 0.5 to 0.7 seconds.
 
 26.8 doesn't record the plans of its queries, so these numbers don't include reading two plans of a query that got slower.
 

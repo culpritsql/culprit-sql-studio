@@ -72,11 +72,17 @@ pub(crate) fn fixture() -> Identity {
         database: "demo".into(),
         database_uuid: "database-incarnation".into(),
         server_uuid: "server-incarnation".into(),
+        server_run: Some("4f0e8f0a-52c1-4f0b-8a63-0f6f3f1f7d21".into()),
         uptime_s: 500,
         version: "24.8.1".into(),
         observed_at: "2026-01-02 03:04:00.000000".into(),
         timezone: "UTC".into(),
     }
+}
+
+/// The login may not read the table whose UUID names the run of the server.
+fn with_a_nameless_run() -> Identity {
+    Identity { server_run: None, ..fixture() }
 }
 
 pub(crate) fn roster() -> Roster {
@@ -365,8 +371,10 @@ const OF_TABLES: [&str; 12] = [
 ];
 
 fn right_to_read(statements: &[&str]) -> String {
-    // The columns of a log are visible to whoever may read that log.
-    let statements = statements.iter().map(|sql| sql.replace("system.columns WHERE database='system'", ""));
+    // The columns and the UUID of a table of the system are visible to whoever may read that table.
+    let of_the_system = ["system.columns WHERE database='system'", "system.tables WHERE database = 'system'"];
+    let without = |sql: &&str| of_the_system.iter().fold(sql.to_string(), |sql, list| sql.replace(list, ""));
+    let statements = statements.iter().map(without);
     let asked = statements.collect::<Vec<_>>().join("\n");
     let words = asked.split(|letter: char| !(letter.is_alphanumeric() || "._".contains(letter)));
     // A column can follow its table.
@@ -573,6 +581,118 @@ fn a_positive_fault_is_reported_despite_partial_coverage() {
     assert_eq!(health::operational_dashboard(&[], &covered, None, "ClickHouse").0.status, TileStatus::Info);
 }
 
+/// `uptime()` has whole seconds, so two looks at the same server don't agree when it was started.
+#[test]
+fn every_later_look_knows_the_server_by_the_mark_of_the_first_one() {
+    const TENTH: i64 = 100_000;
+    let mark = fixture().clock().unwrap().timestamp_micros().div_euclid(30_000_000) * 30_000_000;
+    let look = |start: i64, at: i64| {
+        let observed_at = parameter(chrono::DateTime::from_timestamp_micros(at).unwrap());
+        let owner = Identity { observed_at, uptime_s: ((at - start) / 1_000_000) as u32, ..with_a_nameless_run() };
+        ActivityClocks::read(&owner, &owner).unwrap()
+    };
+    for start in (-35..=5).map(|tenths| mark + tenths * TENTH) {
+        assert!(look(start, start + 33_000_000).server_witness().is_some(), "started at {start}: no longer wait");
+        for first in (0..10).map(|tenths| start + 40_000_000 + tenths * TENTH) {
+            let known_by = look(start, first).server_witness().unwrap();
+            for later in (0..10).map(|tenths| first + tenths * TENTH) {
+                assert!(look(start, later).is_still(&known_by), "started at {start}, seen at {first} and {later}");
+            }
+            let restarted = look(first + TENTH, first + 90_000_000);
+            assert!(!restarted.is_still(&known_by), "the next run of the server");
+        }
+    }
+}
+
+/// Two polls choose their names for the run without each other. With a mark that only works if they look at the same part of
+/// a second. A server that names its run itself has one name, and the name is there from its first second on.
+#[test]
+fn every_capture_has_the_same_name_for_one_run_of_a_server_and_another_one_for_the_next() {
+    const TENTH: i64 = 100_000;
+    let mark = fixture().clock().unwrap().timestamp_micros().div_euclid(30_000_000) * 30_000_000;
+    let look = |run: Option<&str>, start: i64, at: i64| {
+        let observed_at = parameter(chrono::DateTime::from_timestamp_micros(at).unwrap());
+        let uptime_s = ((at - start) / 1_000_000) as u32;
+        let owner = Identity { observed_at, uptime_s, server_run: run.map(str::to_owned), ..fixture() };
+        ActivityClocks::read(&owner, &owner).unwrap()
+    };
+    let (own, next) = (fixture().server_run, "9b1de0c7-6d0e-4b57-9a35-2f9c1d7e4a10");
+    let names = |run: Option<&str>, start: i64| -> BTreeSet<Option<String>> {
+        let polls = (0..200).map(|tenths| start + 40_000_000 + tenths * 7 * TENTH);
+        polls.map(|at| look(run, start, at).server_witness()).collect()
+    };
+    let mut changing = 0;
+    for start in (-35..=5).map(|tenths| mark + tenths * TENTH) {
+        assert_eq!(names(own.as_deref(), start), [own.clone()].into(), "started at {start}");
+        assert_eq!(look(own.as_deref(), start, start + TENTH).server_witness(), own, "in its first second");
+        changing += usize::from(names(None, start).len() > 1);
+        let restarted = look(Some(next), start + 40 * TENTH, start + 90_000_000);
+        assert!(!restarted.is_still(own.as_deref().unwrap()) && restarted.is_still(next));
+        // The login can get or lose the right to see the table.
+        let marked = look(None, start, start + 40_000_000).server_witness().unwrap();
+        assert!(look(own.as_deref(), start, start + 50_000_000).is_still(&marked));
+    }
+    assert!(changing > 0, "these starts are beside a mark");
+}
+
+/// ClickHouse says so of a database that has no UUID for its tables. No read may fail because of that.
+#[test]
+fn a_server_without_a_name_for_its_run_is_known_by_the_mark() {
+    for nothing in [None, Some("00000000-0000-0000-0000-000000000000".to_owned())] {
+        let owner = Identity { server_run: nothing, ..fixture() };
+        let clocks = ActivityClocks::read(&owner, &owner).unwrap();
+        let marked = clocks.server_witness().unwrap();
+        assert!(marked.parse::<i64>().is_ok() && clocks.is_still(&marked));
+        let named = ActivityClocks::read(&fixture(), &owner).unwrap();
+        assert_eq!(named.server_witness(), fixture().server_run, "one of the two looks says it");
+    }
+    let next = Identity { server_run: Some("9b1de0c7-6d0e-4b57-9a35-2f9c1d7e4a10".into()), ..fixture() };
+    assert!(ActivityClocks::read(&fixture(), &next).is_err(), "it was started again between the two looks");
+}
+
+/// A request of [`process`] on a server that has run for a long time, as a list shows it that is read at this time. The list
+/// reads how long the request has run up to `late` after its own time.
+fn running(started_us: i64, at: i64, late: i64) -> (ActivityClocks, ProcessRow) {
+    let observed_at = parameter(chrono::DateTime::from_timestamp_micros(at).unwrap());
+    let owner = Identity { observed_at, uptime_s: 86_400, ..fixture() };
+    let elapsed_us = at + late - started_us;
+    (ActivityClocks::read(&owner, &owner).unwrap(), ProcessRow { elapsed_us, started_us: at - elapsed_us, ..process() })
+}
+
+/// So much two polls beside a busy server differed about the start of one request, measured on 23.8 to 26.12.
+const LATE: i64 = 60_000;
+
+/// A poll has nothing of the one before it. So they have to find the same mark without each other, and the follow-up too.
+#[test]
+fn every_later_look_knows_the_request_by_the_mark_of_the_first_one() {
+    const TENTH: i64 = 100_000;
+    let midnight = fixture().clock().unwrap().timestamp_micros().div_euclid(60_000_000) * 60_000_000;
+    let mut with_two_marks = 0;
+    for start in (0..=300).map(|tenths| midnight + tenths * TENTH) {
+        let mut marks = BTreeSet::new();
+        for (at, late) in (0..40).map(|tenths| (start + 17_000_000 + tenths * 7 * TENTH, LATE * (tenths % 4) / 3)) {
+            let (clocks, row) = running(start, at, late);
+            marks.insert(row.activity(&clocks, UNTIL).expect("no longer wait").actor);
+        }
+        with_two_marks += marks.len() - 1;
+        for original in &marks {
+            for (at, late) in
+                (0..10).flat_map(|tenths| [0, LATE].map(|late| (start + 20_000_000 + tenths * TENTH, late)))
+            {
+                let (binding, work) = running(start, at, late).1.focused(original, UNTIL).unwrap();
+                assert_eq!(binding, FocusedRequestBinding::Matched, "started at {start}, seen at {at}");
+                assert!(work.unwrap().is_valid());
+            }
+            let next = running(start + 17_100_000, start + 90_000_000, 0).1;
+            let (binding, work) = next.focused(original, UNTIL).unwrap();
+            assert_eq!(binding, FocusedRequestBinding::ParticipantChanged, "the next one with its ID");
+            assert!(work.is_none());
+        }
+    }
+    // Each of them began within a few hundredths of a second of the moment from which a request gets the next mark.
+    assert_eq!(with_two_marks, 2, "of the 301 starts");
+}
+
 /// A request that has run for 45 seconds on the server of [`fixture`].
 fn process() -> ProcessRow {
     let Identity { node, database, .. } = fixture();
@@ -582,6 +702,7 @@ fn process() -> ProcessRow {
         database,
         user: "reader".into(),
         query_id: "query".into(),
+        started_us: fixture().clock().unwrap().timestamp_micros() - 45_000_000,
         elapsed_us: 45_000_000,
         read_rows: 0,
         read_bytes: 0,
@@ -593,6 +714,23 @@ fn process() -> ProcessRow {
     }
 }
 
+/// Another one at the same time.
+fn ran_for(elapsed_us: i64) -> ProcessRow {
+    let process = process();
+    ProcessRow { started_us: process.started_us + process.elapsed_us - elapsed_us, elapsed_us, ..process }
+}
+
+/// The poll then says that it doesn't have every request. Of one that has just begun it says nothing.
+#[test]
+fn a_running_request_without_a_start_or_a_duration_is_a_gap() {
+    let clocks = ActivityClocks::read(&fixture(), &fixture()).unwrap();
+    let unnamed = |row: ProcessRow| row.activity(&clocks, UNTIL).unwrap_err();
+    assert_eq!(unnamed(ran_for(1_000_000)), Unnamed::JustBegun);
+    for (started_us, elapsed_us) in [(0, 45_000_000), (process().started_us, 0), (process().started_us, -1)] {
+        assert_eq!(unnamed(ProcessRow { started_us, elapsed_us, ..process() }), Unnamed::Unusable);
+    }
+}
+
 #[test]
 fn activity_witness_cannot_bind_a_reused_request_or_restarted_node() {
     let before = fixture();
@@ -600,7 +738,7 @@ fn activity_witness_cannot_bind_a_reused_request_or_restarted_node() {
     let clocks = ActivityClocks::read(&before, &after).unwrap();
     assert_eq!(clocks.server_started_at(), UtcInstant::parse("2026-01-02T02:55:40Z").ok(), "500 seconds before");
     let process = process();
-    let point = process.activity(clocks.processes, UNTIL).unwrap();
+    let point = process.activity(&clocks, UNTIL).unwrap();
     assert!(point.is_valid());
     let old_key = culprit_model::plan::digest(
         &serde_json::to_vec(&(&point.actor, &point.statement_identity, &point.database, "session-database")).unwrap(),
@@ -620,14 +758,16 @@ fn activity_witness_cannot_bind_a_reused_request_or_restarted_node() {
     for (slept_us, pauses) in
         [(None, false), (Some(22_400_000), false), (Some(22_500_000), true), (Some(90_000_000), true)]
     {
-        let point = ProcessRow { slept_us, ..process.clone() }.activity(clocks.processes, UNTIL).unwrap();
+        let point = ProcessRow { slept_us, ..process.clone() }.activity(&clocks, UNTIL).unwrap();
         let row = point.into_activity_row::<(), ()>();
         assert_eq!(row.is_pausing(), pauses, "slept for {slept_us:?} of 45 seconds");
     }
-    let repeated = ProcessRow { elapsed_us: 2_000_000, ..process };
-    let (binding, work) = repeated.focused(&point.actor, clocks.processes, UNTIL).unwrap();
+    let repeated = ran_for(2_000_000);
+    let (binding, work) = repeated.focused(&point.actor, UNTIL).unwrap();
     assert_eq!(binding, FocusedRequestBinding::ParticipantChanged);
     assert!(work.is_none());
+    let set_back = ProcessRow { started_us: process.started_us - 60_000_000, ..process };
+    assert!(set_back.focused(&point.actor, UNTIL).is_err(), "the clock of the server says that it isn't there yet");
     let restarted = Identity { uptime_s: 1, ..after };
     assert!(ActivityClocks::read(&before, &restarted).is_err());
 }

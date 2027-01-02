@@ -7,7 +7,9 @@ use culprit_clickhouse_knowledge::{
 };
 use culprit_model::{Result, StateSourceCoverage};
 use culprit_protocol::{CollectionBudget, CollectionSubject, connection::ConnectionSpec};
-use culprit_read::scripted_trouble::{Clock, Dialled, Has, Moment, Running, ServerTime, Trouble, UnknownStatements};
+use culprit_read::scripted_trouble::{
+    Clock, Dialled, Has, Moment, Running, ServerTime, Starting, Trouble, UnknownStatements,
+};
 use minutes::Shortage;
 use node::{LongQuery, Look, Wrong};
 use serde_json::Value;
@@ -380,7 +382,7 @@ pub async fn without_trouble(read: &'static SavedRead, has: Has) -> Running {
         Has::NoRight => Wrong::Denied(read),
     };
     let now: ServerTime = EXAMPLE_TIME.parse().unwrap();
-    start(wrong, Arc::new(move || Moment { now, lasts_from: now, over_from: now + 60 * MINUTE })).await
+    start_at(wrong, Arc::new(move || Moment { now, lasts_from: now, over_from: now + 60 * MINUTE })).await
 }
 
 /// What the capture of a database has from this read as soon as it's approved.
@@ -392,6 +394,53 @@ pub async fn once_approved(
     let mut reader =
         provider.capture_reader(CaptureSelection::Operational(None), &CollectionBudget::default(), None)?;
     reader.once_approved(read).await
+}
+
+/// A start that two polls could once take for two, so the same trouble opened a second incident. Each poll took the
+/// next half minute after the start of the server for its name, and the next quarter of a minute after that of a
+/// request. But it knew both only to a second. Later it kept two seconds to that mark, and then the same happened two
+/// seconds before. Half a second before the mark, half of all polls see the start before it and the others after it. If
+/// it's only one poll now and then, none of them opens an incident in the few minutes of a test.
+pub struct BesideAMark {
+    /// How long before a half minute the server starts.
+    server: Duration,
+    /// It begins `later` after a quarter of a minute of the server's time.
+    request: &'static [LongQuery],
+}
+
+impl BesideAMark {
+    pub const SERVER: Self = Self::of_the_server(500);
+    pub const SERVER_TWO_SECONDS_EARLIER: Self = Self::of_the_server(2_500);
+    pub const REQUEST: Self = Self::of_the_request(&[Self::began(14_500)]);
+    pub const REQUEST_TWO_SECONDS_EARLIER: Self = Self::of_the_request(&[Self::began(12_500)]);
+
+    const fn of_the_server(ms: u64) -> Self {
+        Self { server: Duration::from_millis(ms), request: &const { [Self::began(5_000)] } }
+    }
+    const fn of_the_request(request: &'static [LongQuery]) -> Self {
+        Self { server: Duration::from_secs(10), request }
+    }
+    const fn began(ms: u64) -> LongQuery {
+        LongQuery { later: Duration::from_millis(ms), ..TWO_LONG_QUERIES[0] }
+    }
+}
+
+pub fn long_request_beside_a_mark(start: BesideAMark) -> Trouble {
+    let wrong = Wrong::Running(start.request);
+    let played = move |clock| Box::pin(start_at(wrong, at_any_part_of_a_second(clock, start.server))) as Starting;
+    Trouble { start: Box::new(played), ..long_requests(start.request) }
+}
+
+/// A poll comes at another tenth of a second than the one before it. The clock of a test is always at the same one.
+fn at_any_part_of_a_second(clock: Clock, server: Duration) -> Clock {
+    Arc::new(move || {
+        let at = clock();
+        let [now, lasts_from] = [at.now, at.lasts_from].map(|time| time.timestamp());
+        let second = |seconds| ServerTime::from_timestamp(seconds, 0).unwrap();
+        let tenth = (now.div_euclid(10) * 7).rem_euclid(10) as u64;
+        let now = second(now) + Duration::from_millis(100 * tenth);
+        Moment { now, lasts_from: second(lasts_from.div_euclid(30) * 30) - server, ..at }
+    })
 }
 
 fn trouble(kind: &'static str, shown_by: &'static str, wrong: Wrong) -> Trouble {
@@ -408,11 +457,11 @@ fn trouble(kind: &'static str, shown_by: &'static str, wrong: Wrong) -> Trouble 
         log: None,
         // Each report has the last quarter of an hour of a log, so that much longer it still shows the trouble.
         stages: [20 * MINUTE, 20 * MINUTE, 45 * MINUTE],
-        start: Box::new(move |clock| Box::pin(start(wrong, clock))),
+        start: Box::new(move |clock| Box::pin(start_at(wrong, clock))),
     }
 }
 
-async fn start(wrong: Wrong, clock: Clock) -> Running {
+async fn start_at(wrong: Wrong, clock: Clock) -> Running {
     let (unknown, answered, limits) = (UnknownStatements::default(), Answered::default(), Limits::default());
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();

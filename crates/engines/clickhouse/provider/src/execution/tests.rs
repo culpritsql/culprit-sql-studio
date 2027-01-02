@@ -33,6 +33,7 @@ impl Session for HeldSession {
                 database: "shop".into(),
                 database_uuid: "database-incarnation".into(),
                 server_uuid: "server-incarnation".into(),
+                server_run: None,
                 uptime_s: 500,
                 version: "24.8.1".into(),
                 observed_at: "2026-01-02 03:04:00.000000".into(),
