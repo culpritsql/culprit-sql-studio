@@ -183,3 +183,184 @@ fn a_reused_session_or_different_statement_can_still_need_a_text() {
         assert!(!chain.already_has_text(&changed));
     }
 }
+
+/// The case shows its question beside the answer, and the collector sends the parts of it to the server.
+#[test]
+fn a_question_names_nobody_with_a_part_that_no_server_sends() {
+    let valid = |change: fn(&mut ChainMember)| {
+        let ended = EndedRequest { began: "2026-11-13T10:59:00".into(), ended: "2026-11-13T10:59:01".into() };
+        let code = Some(CodeIdentity::new(NativeIdentity::new("0B")));
+        let mut one = ChainMember { code, last_request: Some(ended), ..member(1) };
+        change(&mut one);
+        one.is_valid()
+    };
+    assert!(valid(|_| {}));
+    assert!(!valid(|one| one.key.session.id.clear()), "a session without an ID");
+    assert!(!valid(|one| one.statement = Some(NativeIdentity::new(""))));
+    assert!(!valid(|one| one.code = Some(CodeIdentity::new(NativeIdentity::new("")))));
+    assert!(!valid(|one| one.query_hash = Some("A".repeat(200))));
+    assert!(!valid(|one| one.last_request.as_mut().unwrap().began.clear()));
+    assert!(!valid(|one| one.last_request.as_mut().unwrap().ended.clear()));
+    assert!(!valid(|one| one.transaction = Some(" ".into())));
+    assert!(!valid(|one| one.wait.as_mut().unwrap().native_type = Some("W".repeat(MAX_NAME_BYTES + 1))));
+    assert!(!valid(|one| one.wait.as_mut().unwrap().resources.push(lock(""))));
+}
+
+/// An answer comes from a server, or from a file that somebody could have changed.
+#[test]
+fn an_answer_with_a_part_that_can_not_be_true_is_refused() {
+    let valid = |change: fn(&mut ChainAnswer)| {
+        let held = HeldLock {
+            seen_at: "2026-11-13T11:00:02.123456700Z".into(),
+            transaction: "7".into(),
+            resource: lock("r"),
+            mode: Some(HeldLockMode { native: "Sch-M".into(), changes_object: true }),
+        };
+        let code = RequestCode {
+            identity: CodeIdentity::new(NativeIdentity::new("0B")),
+            content: CodeContent::Unknown,
+            phase: culprit_model::request_code::CodePhase::Unknown,
+        };
+        let taker = LockTaker::ProbablyStatement;
+        let mut one = ChainAnswer { lock: Some(taker), held: Some(held), code: Some(code), ..answer(1, sql(10)) };
+        change(&mut one);
+        one.is_valid()
+    };
+    assert!(valid(|_| {}));
+    assert!(!valid(|one| one.key.session.id.clear()));
+    assert!(!valid(|one| one.query_hash = Some(String::new())));
+    assert!(!valid(|one| one.code.as_mut().unwrap().identity = CodeIdentity::new(NativeIdentity::new(""))));
+    assert!(!valid(|one| one.held = None), "nobody saw the lock that the statement is said to have taken");
+    assert!(valid(|one| (one.held, one.lock) = (None, None)));
+    // What took the lock has to be what ran.
+    assert!(!valid(|one| one.lock = Some(LockTaker::LastRequestChangesObject)), "a statement ran");
+    let after_its_last_request = |one: &mut ChainAnswer| {
+        one.ran.as_mut().unwrap().kind = WorkKind::LastRequest;
+        one.lock = Some(LockTaker::LastRequestChangesObject);
+    };
+    assert!(valid(after_its_last_request));
+    assert!(!valid(|one| {
+        one.ran.as_mut().unwrap().kind = WorkKind::LastRequest;
+        one.lock = Some(LockTaker::LastRequestChangesObject);
+        one.held.as_mut().unwrap().mode.as_mut().unwrap().changes_object = false;
+    }));
+    // The lock that it had, and the object that it waited for.
+    assert!(!valid(|one| one.held.as_mut().unwrap().seen_at = "yesterday".into()));
+    assert!(!valid(|one| one.held.as_mut().unwrap().transaction.clear()));
+    assert!(!valid(|one| one.held.as_mut().unwrap().resource = lock("")));
+    assert!(!valid(|one| one.held.as_mut().unwrap().mode.as_mut().unwrap().native.clear()));
+    assert!(!valid(|one| one.waited_for.as_mut().unwrap().resource = lock("")));
+    assert!(!valid(|one| one.waited_for.as_mut().unwrap().name = " ".into()));
+    assert!(!valid(|one| one.waited_for.as_mut().unwrap().name = "n".repeat(MAX_NAME_BYTES + 1)));
+    assert!(!valid(|one| one.waited_for.as_mut().unwrap().index = Some(String::new())));
+    assert!(!valid(|one| one.waited_for.as_mut().unwrap().seen_at.clear()));
+    // A way to find the name is only there without the name.
+    fn lookup() -> Option<NameLookup> {
+        Some(NameLookup { command: "SELECT 1".into(), permission: "VIEW DEFINITION".into() })
+    }
+    assert!(valid(|one| (one.waited_for, one.object_lookup) = (None, lookup())));
+    assert!(!valid(|one| one.object_lookup = lookup()));
+    assert!(!valid(|one| {
+        (one.waited_for, one.object_lookup) = (None, lookup());
+        one.object_lookup.as_mut().unwrap().command.clear();
+    }));
+}
+
+/// Each of these alone is worth a line in the case, because the poll didn't have it.
+#[test]
+fn an_answer_is_known_as_soon_as_one_of_its_parts_says_something() {
+    let missing = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
+    let nothing = || ChainAnswer { waited_for: None, ..answer(1, missing.clone()) };
+    let code = |content| {
+        let identity = CodeIdentity::new(NativeIdentity::new("0B"));
+        Some(RequestCode { identity, content, phase: culprit_model::request_code::CodePhase::Unknown })
+    };
+    let held =
+        HeldLock { seen_at: "2026-11-13T11:00:02Z".into(), transaction: "7".into(), resource: lock("r"), mode: None };
+    let unknown = LockTaker::Unknown { reason: DerivedUnproven::Ended };
+    assert!(!nothing().is_known() && !nothing().has_text());
+    assert!(!ChainAnswer { lock: Some(unknown), code: code(CodeContent::Unknown), ..nothing() }.is_known());
+    for said in [
+        answer(1, sql(10)),
+        ChainAnswer { lock: Some(LockTaker::ProbablyStatement), ..nothing() },
+        ChainAnswer { held: Some(held), ..nothing() },
+        ChainAnswer { waited_for: answer(1, sql(10)).waited_for, ..nothing() },
+        ChainAnswer { code: code(CodeContent::Batch { text: sql(10) }), ..nothing() },
+    ] {
+        assert!(said.is_known(), "{said:?}");
+    }
+    assert!(answer(1, sql(10)).has_text());
+    assert!(ChainAnswer { code: code(CodeContent::Batch { text: sql(10) }), ..nothing() }.has_text());
+}
+
+/// The server answers later than the poll. Another transaction of the session can have the lock by then.
+#[test]
+fn a_lock_or_a_lookup_counts_only_for_the_request_that_the_poll_saw() {
+    let held = |transaction: &str| HeldLock {
+        seen_at: "2026-11-13T11:00:02Z".into(),
+        transaction: transaction.into(),
+        resource: lock("r"),
+        mode: None,
+    };
+    let asked = member(1);
+    let own = asked.transaction.clone().unwrap();
+    assert!(ChainAnswer { held: Some(held(&own)), ..answer(1, sql(10)) }.is_about(&asked));
+    assert!(!ChainAnswer { held: Some(held("7")), ..answer(1, sql(10)) }.is_about(&asked));
+    let lookup = Some(NameLookup { command: "SELECT 1".into(), permission: "VIEW DEFINITION".into() });
+    let unnamed = ChainAnswer { waited_for: None, object_lookup: lookup, ..answer(1, sql(10)) };
+    assert!(unnamed.is_about(&asked));
+    assert!(!unnamed.is_about(&ChainMember { wait: None, ..asked.clone() }), "it waited for no lock");
+    let mut idle = asked;
+    idle.key.request = None;
+    assert!(!ChainAnswer { key: idle.key.clone(), ..unnamed }.is_about(&idle), "it ran nothing");
+}
+
+/// Each session costs a part of the read. One that is named twice would take the place of another.
+#[test]
+fn a_question_names_each_session_once_and_only_as_many_as_fit() {
+    let about = crate::activity::focused_requests::request("orders", Some("query"), None, None);
+    let chain = |members| AskedChain { members, ..AskedChain::none() };
+    assert!(about.accepts_chain(&AskedChain::of([member(1), member(2)])));
+    assert!(!about.accepts_chain(&chain(vec![member(1), member(1)])), "the same one twice");
+    let own = ChainMember { key: about.original.key.clone(), ..member(1) };
+    assert!(!about.accepts_chain(&chain(vec![own])), "the request itself");
+    assert!(!about.accepts_chain(&chain(vec![ChainMember { transaction: Some(String::new()), ..member(1) }])));
+    assert!(about.accepts_chain(&chain((1..MAX_CHAIN_MEMBERS as u32).map(member).collect())));
+    assert!(!about.accepts_chain(&chain((1..=MAX_CHAIN_MEMBERS as u32).map(member).collect())));
+    // A text that the collector has already, and nobody asks about.
+    let known = |id| answer(id, sql(10)).saved_text_key().unwrap();
+    let mut saved = chain(vec![member(1)]);
+    saved.saved_texts.insert(known(1));
+    assert!(about.accepts_chain(&saved));
+    saved.saved_texts = BTreeSet::from([known(2)]);
+    assert!(!about.accepts_chain(&saved));
+    // So many owners that not even the name of a text fits behind them.
+    let mut full = chain(vec![member(1)]);
+    while about.accepts_chain(&full) {
+        let owner = ActivityWaitOwner::Session { id: "2".into(), generation: None };
+        full.members[0].wait.as_mut().unwrap().owners.push(owner);
+    }
+    full.members[0].wait.as_mut().unwrap().owners.pop();
+    assert!(about.accepts_chain(&full));
+    full.saved_texts.insert(known(1));
+    assert!(!about.accepts_chain(&full));
+}
+
+/// Otherwise a case would name somebody who had nothing to do with the wait.
+#[test]
+fn an_answer_says_something_about_those_in_the_question_and_once_about_each() {
+    let about = crate::activity::focused_requests::request("orders", Some("query"), None, None);
+    let chain = AskedChain { left_out: 3, ..AskedChain::of([member(1), member(2)]) };
+    let fits = |answers| about.is_answered_by(&chain, &ChainAnswers { left_out: 3, answers, missing: vec![] });
+    let own = ChainAnswer::about(&ChainMember::of(&about.original));
+    assert!(fits(vec![own, answer(1, sql(10)), answer(2, sql(10))]));
+    assert!(fits(vec![]), "nobody was there any more");
+    assert!(!fits(vec![answer(3, sql(10))]), "nobody asked about that one");
+    assert!(!fits(vec![answer(1, sql(10)), answer(1, sql(10))]));
+    assert!(!fits(vec![answer(1, sql(MAX_ANSWER_BYTES))]), "a longer text than the file has room for");
+    assert!(!fits(vec![ChainAnswer { query_hash: Some(String::new()), ..answer(1, sql(10)) }]));
+    let none = ChainAnswers { left_out: 2, answers: vec![], missing: vec![] };
+    assert!(!about.is_answered_by(&chain, &none), "it counts others who were left out than the question");
+    let saved: AskedChain = serde_json::from_str(&serde_json::to_string(&chain).unwrap()).unwrap();
+    assert_eq!(saved, chain, "a case still says how many it left out");
+}
