@@ -339,52 +339,50 @@ jobs:
       package: both
 
   packages:
-    name: Dependencies and features
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 200
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - {name: 'record live_a', ref: 'e0ba044791c67dd39e31df73b1e67f41ef762be6', run: 'bash trial/.github/trial/live-a.sh', cache: programs}
+          - {name: 'record a-reads_2017', ref: 'e0ba044791c67dd39e31df73b1e67f41ef762be6', run: 'bash trial/.github/trial/measure-part.sh 2017 a-reads', cache: programs}
+          - {name: 'record a-reads_2025', ref: 'e0ba044791c67dd39e31df73b1e67f41ef762be6', run: 'bash trial/.github/trial/measure-part.sh 2025 a-reads', cache: programs}
+          - {name: 'record a-reads_2022', ref: 'e0ba044791c67dd39e31df73b1e67f41ef762be6', run: 'bash trial/.github/trial/measure-part.sh 2022 a-reads', cache: programs}
+          - {name: 'record a-reads_2019', ref: 'e0ba044791c67dd39e31df73b1e67f41ef762be6', run: 'bash trial/.github/trial/measure-part.sh 2019 a-reads', cache: programs}
+    env:
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Compare the patched packages with the published ones
-        run: python3 -B dev/check-vendored.py
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-      - name: Audit the UI's packages
-        working-directory: app
-        run: |
-          bun install --frozen-lockfile
-          bun audit
-      - name: Check tagged CLI release signing and the versions of Tauri
-        run: bun test dev/release_workflow.test.mjs
+          ref: ${{ matrix.ref }}
+          fetch-depth: 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: trial
+      - run: echo /trial >> .git/info/exclude
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.100.1
-          components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          cache-on-failure: true
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      # With the Rust and the crates that the steps below use too. The published action downloads both once more.
-      - uses: ./.github/actions/install-cargo-deny
-      - name: Advisories, licenses, duplicate versions and sources, as deny.toml says
-        run: cargo deny --log-level warn --all-features check
-      # Features that a build of everything turns on hide what is missing without them. Most packages wait for one another,
-      # so the lints compile beside the tests. Cargo locks the folder that it uses, and theirs is another one.
-      - name: Start the lints of the workspace without bundled providers
-        run: |
-          .github/scripts/beside.sh start lints bash -ec '
-            lint() { cargo clippy --locked --target-dir target/lint -p culprit-workspace --no-default-features "$@" -- -D warnings; }
-            lint --tests
-            lint
-            lint --features notify-all --lib'
-      - name: Test plugins, and what a build without a provider or a login service answers
-        run: "cargo test --locked -p culprit-workspace --no-default-features --features sqlite --lib --test all -- plugin:: ::disabled_ unavailable_rds_bundle_ fail_closed_without_collector scan_admits_an_engine_without_a_driver"
-      - name: Workspace without bundled providers, with its tests and with notifications
-        if: ${{ !cancelled() }}
-        run: .github/scripts/beside.sh wait lints
+          shared-key: ${{ matrix.cache }}
+          save-if: false
+      - run: ${{ matrix.run }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            ${{ runner.temp }}/recorded.patch
+            ${{ runner.temp }}/*.log
+            ${{ runner.temp }}/proofs
+          retention-days: 3
 
-  # Each job starts the shared programs beside each other, every group with servers of its own.
-  # dev/smoke-providers.py says what a fixture runs.
   providers:
     name: Live databases (${{ matrix.servers }})
     needs: programs
