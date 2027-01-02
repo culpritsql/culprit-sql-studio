@@ -1,9 +1,10 @@
 //! What the public copy of a revision can show by itself, and what makes it contradict itself.
 use super::*;
 use crate::{
-    ActivityWaitOwner, DiagnosticAnalysisStatus,
+    ActivityWaitOwner, CollectionBudget, CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureDescription,
     blocking::{SeenQueue, WaitHead},
     diagnostic_revision::{DiagnosticRevision, HistoryOf, Told},
+    diagnostic_scope::DiagnosticScope,
     source_read::{
         SourceReadStage, SourceReadStageState, SourceReadStages,
         tests::{
@@ -116,12 +117,78 @@ fn a_reader_can_have_any_earlier_revision_and_no_later_one() {
     assert!(copy.referenced_evidence().is_err(), "the journal has every step");
 }
 
+/// The answer of a read would stand with the incident that didn't ask for it.
+#[test]
+fn a_public_copy_has_the_investigation_that_its_own_incident_names() {
+    let mut good = public(&original());
+    let lineage = PublishedLineage {
+        intent_key: digest("intent"),
+        episode_id: good.episode.id.clone(),
+        episode_revision: EpisodeRevision::FIRST,
+        recipe_id: "waits".into(),
+        recipe_version: 1,
+        budget: CollectionBudget::default(),
+        component: ComponentVersion::package("collector", "1", None),
+        admission: PublishedAdmission::<Question>::Measured {
+            qualification_key: digest("measured"),
+            cost_evidence: Box::new(evidence("cost")),
+        },
+        execution: PublishedExecution::Database,
+    };
+    good.episode.investigation_event = Some(digest("event"));
+    good.investigation = Some(Box::new(PublishedInvestigation {
+        key: digest("event"),
+        lineage,
+        attempt: None,
+        source_work: SourceWorkState::NotStarted,
+        outcome: DiagnosticInvestigationOutcome::Admitted,
+        asked_from: InputPositions::default(),
+        withheld: vec![],
+    }));
+    assert!(good.holds_together());
+    let mut of_another = good.clone();
+    of_another.investigation.as_mut().unwrap().lineage.episode_id = digest("another incident");
+    assert!(!of_another.holds_together());
+    good.episode.investigation_event = Some(digest("another event"));
+    assert!(!good.holds_together());
+}
+
+/// The archive has a diagnosis and its revisions in several files.
+#[test]
+fn a_revision_belongs_to_the_diagnosis_with_its_version_its_time_and_its_target() {
+    let copy = public(&original());
+    let scope = copy.episode.scope.clone();
+    let accepts = |change: fn(&mut DiagnosticCaptureDescription<DiagnosticScope<Never>>, &mut Public)| {
+        let mut copy = copy.clone();
+        let mut description = DiagnosticCaptureDescription {
+            controller_version: copy.controller_version,
+            parent: evidence("poll").capture_ref(),
+            step_id: digest("step"),
+            analyzed_at: copy.analyzed_at.clone(),
+            records: 1,
+            checkpoint_records: 1,
+            scope_bindings: [(scope.binding_key().unwrap(), scope.clone())].into(),
+            refusals: Default::default(),
+        };
+        change(&mut description, &mut copy);
+        description.validate_published(&scope.target, &copy).is_ok()
+    };
+    assert!(accepts(|_, _| {}));
+    assert!(!accepts(|description, _| description.controller_version += 1));
+    assert!(!accepts(|description, _| description.analyzed_at = at(9)));
+    assert!(!accepts(|description, _| description.scope_bindings.clear()));
+    assert!(!accepts(|_, copy| {
+        let CollectionTarget::Database(database) = &mut copy.episode.scope.target else { unreachable!() };
+        database.database = "another".into();
+    }));
+}
+
 #[test]
 fn a_public_copy_whose_parts_contradict_each_other_is_refused() {
     let good = public(&original());
     let result = evidence("answer").capture_ref();
     type Change<'c> = &'c dyn Fn(&mut Public);
-    let changes: [(&str, Change<'_>); 15] = [
+    let changes: [(&str, Change<'_>); 16] = [
         ("no controller", &|copy| copy.controller_version = 0),
         ("no revision ID", &|copy| copy.id = "one".into()),
         ("no incident ID", &|copy| copy.episode.id = "one".into()),
@@ -142,6 +209,9 @@ fn a_public_copy_whose_parts_contradict_each_other_is_refused() {
         ("a capture without an answer", &|copy| copy.episode.source_reads[0].result = Some(result.clone())),
         ("rows of an answer that there isn't", &|copy| {
             copy.episode.source_reads[0].answered_from = InputPositions(vec![0]);
+        }),
+        ("somebody who asked, without an answer", &|copy| {
+            copy.episode.source_reads[0].shared_from = Some(digest("another question"));
         }),
         ("an investigation that is only named", &|copy| copy.episode.investigation_event = Some(digest("event"))),
         ("too many questions", &|copy| {

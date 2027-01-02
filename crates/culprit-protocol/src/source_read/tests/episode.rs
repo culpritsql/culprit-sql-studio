@@ -91,11 +91,13 @@ impl ReplicationMeasurement for Lag {
 pub(crate) struct Answer {
     capture: DiagnosticCaptureRef,
     request_was_gone: bool,
+    /// Whether it answers what was asked.
+    pub(crate) fits: bool,
 }
 
 impl Answer {
     pub(crate) fn new(request_was_gone: bool) -> Self {
-        Self { capture: evidence("answer").capture_ref(), request_was_gone }
+        Self { capture: evidence("answer").capture_ref(), request_was_gone, fits: true }
     }
 }
 impl DiagnosticReferences for Answer {
@@ -141,7 +143,7 @@ impl ReadQuestion for Question {
 
 /// A question together with the row that led to it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub(crate) struct Asked(Question, DiagnosticEvidenceRef, CollectionTarget);
+pub(crate) struct Asked(Question, pub(crate) DiagnosticEvidenceRef, CollectionTarget);
 
 impl Asked {
     pub(crate) fn new(question: Question) -> Self {
@@ -172,7 +174,7 @@ impl SelectedRead for Asked {
         &self.2
     }
     fn is_valid(&self) -> bool {
-        true
+        self.1.is_valid()
     }
     fn selection_key(&self) -> Result<String> {
         Ok(format!("{:?}", self.0))
@@ -193,8 +195,8 @@ impl ReadFocus<Answer> for Asked {
     fn follows(&self, _: &SourceReadStages<Self, Answer>) -> bool {
         true
     }
-    fn accepts_answer(&self, _: &Answer) -> bool {
-        true
+    fn accepts_answer(&self, answer: &Answer) -> bool {
+        answer.fits
     }
     fn shares_answer(&self, asked: &Self, _: &Answer) -> bool {
         self == asked
@@ -225,6 +227,8 @@ pub(crate) enum Signal {
     Compared,
     /// A replica of the whole server that falls behind.
     Behind,
+    /// The work of a statement, which is over after quiet hours.
+    Work,
 }
 /// So long nothing may be seen of it.
 pub(crate) const QUIET: std::time::Duration = std::time::Duration::from_secs(900);
@@ -269,12 +273,13 @@ impl RevisionSignal for Signal {
             Self::Listed => RecoveryBasis::Listed(&TASK),
             Self::Compared => RecoveryBasis::Compared,
             Self::Behind => RecoveryBasis::Replication(&BEHIND),
+            Self::Work => RecoveryBasis::QuietHours,
         }
     }
     fn after_restart(&self) -> Option<AfterRestart> {
         match self {
             Self::Waits | Self::SeenByRead => Some(AfterRestart::Over),
-            Self::Listed | Self::Compared | Self::Behind => Some(AfterRestart::GoesOn),
+            Self::Listed | Self::Compared | Self::Behind | Self::Work => Some(AfterRestart::GoesOn),
             Self::Moment | Self::LostMoment => None,
         }
     }
@@ -294,7 +299,7 @@ impl RevisionSignal for Signal {
         match self {
             Self::Moment => Some(OldMoment::ShownElsewhere(())),
             Self::LostMoment => Some(OldMoment::OnlyInAnIncident),
-            Self::Waits | Self::SeenByRead | Self::Listed | Self::Compared | Self::Behind => None,
+            Self::Waits | Self::SeenByRead | Self::Listed | Self::Compared | Self::Behind | Self::Work => None,
         }
     }
     fn failed_run(&self) -> Option<&'static str> {
@@ -304,7 +309,11 @@ impl RevisionSignal for Signal {
         matches!(self, Self::Waits | Self::Listed | Self::Compared).then_some(&*TASK)
     }
     fn original_span(&self) -> Option<OriginalSpan<'_>> {
-        matches!(self, Self::Listed | Self::Compared).then_some(OriginalSpan::Current)
+        match self {
+            Self::Listed | Self::Compared => Some(OriginalSpan::Current),
+            Self::Moment => Some(OriginalSpan::Historical),
+            Self::Waits | Self::SeenByRead | Self::LostMoment | Self::Behind | Self::Work => None,
+        }
     }
     fn key(&self) -> Result<String> {
         Ok(Digest::sha256(b"waits").into_string())
@@ -394,7 +403,9 @@ pub(crate) struct Episode(pub(crate) HistoryOf<Self>);
 impl crate::CheckpointEpisode for Episode {
     const CONTROLLER_VERSION: u32 = 1;
     fn checkpoint_identity(&self) -> Option<(&str, &CollectionTarget)> {
-        Some((&self.0.id, &self.0.scope.target))
+        // What was lost at that moment is still to be asked.
+        let owes_question = matches!(self.0.signal, Signal::LostMoment);
+        self.0.retained_in_checkpoint(owes_question).then_some((&self.0.id, &self.0.scope.target))
     }
     fn visit_checkpoint_originals<'a>(&'a self, _: &mut RevisionEvidence<'a>) -> Result<()> {
         Ok(())
