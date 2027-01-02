@@ -100,6 +100,13 @@ impl Said {
         wait.properties.get(name).map(String::as_str)
     }
 
+    /// The names of these nodes, if there was no question for them.
+    fn without_a_question(&self, nodes: impl IntoIterator<Item = NodeId>) -> Option<String> {
+        let asked = self.nodes_of.concat();
+        let nodes: BTreeSet<_> = nodes.into_iter().filter(|node| !asked.contains(node)).collect();
+        Some(nodes.iter().map(NodeId::as_str).collect::<Vec<_>>().join(",")).filter(|names| !names.is_empty())
+    }
+
     /// How many nodes each question was for.
     fn asked(&self) -> Vec<usize> {
         self.nodes_of.iter().map(Vec::len).collect()
@@ -226,6 +233,7 @@ async fn a_silent_node_costs_only_its_own_answer() {
         let silent_one = &said.nodes_of[2][0];
         assert_eq!(said.of_the_wait("slow-node"), Some(other(4).as_str()));
         assert_eq!(said.of_the_wait("silent-nodes"), Some(format!("{} {NOW} 1000", silent_one.as_str()).as_str()));
+        assert_eq!(said.of_the_wait("unasked-nodes"), None, "each of them had its question");
         assert_eq!(said.nodes.silent.keys().collect::<Vec<_>>(), [silent_one]);
         assert_eq!(said.nodes.were_late, is_late);
     }
@@ -246,6 +254,8 @@ async fn no_question_starts_without_time_for_a_node_that_hangs() {
         let said = asked_within(limits, replies, |_| {}, Others::default()).await;
         assert_eq!((said.asked().len(), said.nodes.silent.len()), (asks, asks), "{left} ms left");
         assert_eq!(said.of_the_wait("not-known-because"), Some("no-answer"), "nobody asked the others");
+        let others = said.without_a_question((0..5).map(other)).unwrap();
+        assert_eq!(said.of_the_wait("unasked-nodes"), Some(others.as_str()), "{left} ms left");
     }
 }
 
@@ -313,11 +323,14 @@ async fn the_nodes_of_a_question_without_an_answer_are_asked_one_by_one_in_the_n
         let said = asked(replies, |_| {}, Others::default()).await;
         assert_eq!(said.asked(), asks);
         let in_doubt = said.nodes_of[2].clone();
+        let others = said.without_a_question((0..17).map(other));
         assert!(said.nodes.silent.values().all(|silence| silence.times == 0));
         assert_eq!(said.nodes.silent.keys().collect::<Vec<_>>(), in_doubt.iter().collect::<Vec<_>>());
         let (rows, part) = said.result.unwrap();
         assert!(rows.iter().all(|row| !row.properties.contains_key("silent-nodes")), "{rows:?}");
-        assert_eq!(rows.last().unwrap().properties["not-known-because"], "no-answer");
+        let open = &rows.last().unwrap().properties;
+        assert_eq!(open["not-known-because"], "no-answer");
+        assert_eq!((open.get("unasked-nodes"), others.is_some()), (others.as_ref(), asks.len() < 5));
         assert_eq!(part, Some(SourcePart::Because(WhyPartial::SilentMembers)));
         first_of.push((in_doubt, said.nodes));
     }
@@ -348,6 +361,7 @@ async fn so_many_nodes_in_doubt_are_asked_by_themselves_and_no_more() {
     let said = asked(replies, |_| {}, nodes).await;
     assert_eq!(said.asked(), [16, 16, 16, 16, 15, 1, 1, 1, 1]);
     assert_eq!(said.nodes.silent.len(), 16, "the next reads ask the others");
+    assert_eq!(said.of_the_wait("unasked-nodes"), said.without_a_question((0..99).map(other)).as_deref());
     assert_eq!(said.of_the_wait("not-known-because"), Some("no-answer"));
 }
 

@@ -6055,6 +6055,8 @@
   "incident.ysql.wait.session_on": "Its session is on node {node}.",
   "incident.ysql.wait.silent": "At {asked}, node {node} was asked for its samples and gave no answer within {within}.",
   "incident.ysql.wait.silent_about_itself": "At {asked}, node {node} didn't say how busy it is.",
+  "incident.ysql.wait.unasked": "There was no time left to ask these nodes: {nodes}.",
+  "incident.ysql.wait.unasked_many": "There was no time left to ask {count} nodes, among them {nodes}.",
   "incident.ysql.wait.unknown": "It isn't known why. Another node has the data: its storage can be slow, another transaction can hold the rows, or the request just reads or changes a lot of rows.",
   "insight.automatic_index.detail": "{serves, select, join {No index on {table} fits this join, so SQLite builds one for each run and throws it away.} other {No index on {table} fits this search, so SQLite builds one for each run and throws it away.}}",
   "insight.automatic_index.detail_keys": "{serves, select, join {No index on {table} fits this join, so SQLite builds one on {keys} for each run and throws it away.} other {No index on {table} fits this search, so SQLite builds one on {keys} for each run and throws it away.}}",

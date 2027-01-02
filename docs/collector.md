@@ -1648,10 +1648,21 @@ a second: the server waits that long by itself before it says how busy its proce
 If a request waited and nobody on this node knows why, Culprit asks the other nodes. In a cluster of up to six nodes, each of
 them gets a question of its own, which has one second. A larger cluster gets five questions, each to four nodes or more.
 A node that hangs keeps its question waiting for two seconds more than its limit. Only its own answer is missing then, and
-the incident names it. If a statement may take more than five seconds, the server itself says which node hangs, and nobody
-asks that one. If a question to several nodes has no answer, nobody knows which of them it was. So the next read
+the incident names it. If a question to several nodes has no answer, nobody knows which of them it was. So the next read
 asks up to four of those one by one. A node that gave no answer in two reads in a row is left out of the next one, and the
-one after that asks it again. A node that is only busy answers in time: NOT MEASURED YET.
+one after that asks it again. In a large cluster or beside a busy workload, a node that hangs can leave no time for the last
+nodes. Then the incident names those that nobody asked.
+
+A node that is only busy can be late too. Beside a workload that kept 95% of the processors
+at work, five nodes were read 40 times. The one with the slow disk was late in three of these reads and answered in the next
+one each time. The others were never late.
+
+Before these questions, the server says how busy all nodes are. It needs five seconds to find out that one of them hangs, and
+names it then. A target without a `budget` gives a statement just those five seconds, which is too short. So the read waits
+only 1.5 seconds there. If a node hangs, it then lacks the memory and the processors of all nodes, so memory at its limit
+opens no incident in this read. Slow storage and held rows still do, and the incident names the silent node, because Culprit
+asked that one itself.
+
 If the node has no free processor for such a long time that a statement reaches its limit, the read can fail as a whole. The
 collector says so, and the next one asks again five minutes later.
 

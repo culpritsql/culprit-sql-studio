@@ -204,6 +204,61 @@ impl SilentNode {
     }
 }
 
+/// The cluster has more nodes than anybody reads names of, so the others are only counted.
+const MOST_UNASKED: usize = 20;
+
+/// There was no time left to ask these nodes, so nobody knows whether they saw the reason. In the order of their names.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Unasked {
+    nodes: Vec<String>,
+    more: usize,
+}
+
+impl Unasked {
+    pub fn of(nodes: &BTreeSet<NodeId>) -> Self {
+        let named = nodes.iter().take(MOST_UNASKED).map(|node| node.as_str().to_owned()).collect();
+        Self { nodes: named, more: nodes.len().saturating_sub(MOST_UNASKED) }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        let (nodes, more) = match text.split_once(" +") {
+            Some((nodes, more)) => (nodes, more.parse().ok()?),
+            None => (text, 0),
+        };
+        Some(Self { nodes: nodes.split(',').map(str::to_owned).collect(), more })
+    }
+
+    fn text(&self) -> Option<String> {
+        let more = if self.more > 0 { format!(" +{}", self.more) } else { String::new() };
+        (!self.nodes.is_empty()).then(|| self.nodes.join(",") + &more)
+    }
+
+    /// Nobody asks this node, and one that gave no answer was asked.
+    fn is_valid(&self, wait: &LongWait) -> bool {
+        let lacks_an_answer = matches!(wait.waited_for, WaitedFor::Unknown { why: NotAsked::NoAnswer, .. });
+        let is_silent = |node: &str| wait.silent.iter().any(|silent| silent.node == node);
+        let is_other =
+            |node: &String| crate::statements::node_member(node).is_some() && *node != wait.node && !is_silent(node);
+        let fills_up = if self.more > 0 { self.nodes.len() == MOST_UNASKED } else { self.nodes.len() <= MOST_UNASKED };
+        fills_up
+            && (lacks_an_answer || self.nodes.is_empty())
+            && self.nodes.is_sorted_by(|one, other| one < other)
+            && self.nodes.iter().all(is_other)
+    }
+
+    fn words(&self) -> Option<Message> {
+        let nodes = self.nodes.join(", ");
+        match self.more {
+            _ if self.nodes.is_empty() => None,
+            0 => Some(message!("incident.ysql.wait.unasked", nodes = nodes)),
+            more => {
+                let count = MessageValue::Count((self.nodes.len() + more) as f64);
+                Some(message!("incident.ysql.wait.unasked_many", count = count, nodes = nodes))
+            }
+        }
+    }
+}
+
 /// What the samples of the other nodes say about the requests whose calls this node didn't see.
 #[derive(Default)]
 pub struct OtherNodes {
@@ -212,11 +267,13 @@ pub struct OtherNodes {
     pub why_not_all: Option<NotAsked>,
     /// In the order of their names, and at most [`MOST_SILENT`].
     pub silent: Vec<SilentNode>,
+    pub unasked: Unasked,
 }
 
 impl OtherNodes {
     pub const fn not_asked(why: NotAsked) -> Self {
-        Self { seen: vec![], why_not_all: Some(why), silent: vec![] }
+        let unasked = Unasked { nodes: vec![], more: 0 };
+        Self { seen: vec![], why_not_all: Some(why), silent: vec![], unasked }
     }
 }
 
@@ -255,6 +312,8 @@ pub struct LongWait {
     pub waited_for: WaitedFor,
     /// The other nodes that could have seen its calls and gave no answer. That says nothing about their storage.
     pub silent: Vec<SilentNode>,
+    /// Only if nobody knows the reason. Then these could have seen it too.
+    pub unasked: Unasked,
 }
 
 /// Whether a call in these samples says what the request waited for.
@@ -291,7 +350,7 @@ fn milliseconds(seconds: f64) -> u64 {
 
 /// Every request that waited long, the longest first, with the reason if a call shows it.
 pub fn long_waits(node: &NodeId, database_oid: u32, here: Vec<Sampled>, others: OtherNodes) -> Vec<LongWait> {
-    let OtherNodes { seen: elsewhere, why_not_all: why, silent } = others;
+    let OtherNodes { seen: elsewhere, why_not_all: why, silent, unasked } = others;
     // Nobody asked the others about a request that this node explains by itself.
     let asked: BTreeSet<String> = unexplained(node, &here).into_iter().map(str::to_owned).collect();
     // The node of its session tells of a wait for a row. Otherwise each of the two nodes would tell of it.
@@ -329,7 +388,9 @@ pub fn long_waits(node: &NodeId, database_oid: u32, here: Vec<Sampled>, others: 
                 WaitedFor::Unknown { why: why?, waited_ms: milliseconds(in_session), slow_node: slowest.clone() }
             };
             let silent = if asked.contains(&rows[0].request) { silent.clone() } else { vec![] };
-            Some(LongWait { silent, ..long_wait(node, database_oid, &rows, operation, waited_for) })
+            let is_open = matches!(waited_for, WaitedFor::Unknown { .. });
+            let unasked = if is_open { unasked.clone() } else { Unasked::default() };
+            Some(LongWait { silent, unasked, ..long_wait(node, database_oid, &rows, operation, waited_for) })
         })
         .collect();
     waits.sort_by_key(|wait| std::cmp::Reverse(wait.lasts()));
@@ -358,6 +419,7 @@ fn long_wait(
         last: rows.iter().map(|row| &row.last).max().unwrap_or(&any.last).as_str().to_owned(),
         waited_for,
         silent: vec![],
+        unasked: Unasked::default(),
     }
 }
 
@@ -376,6 +438,7 @@ const SLOW_MS: &str = "slow-ms";
 const WAITED_MS: &str = "waited-ms";
 const NOT_KNOWN: &str = "not-known-because";
 const SILENT: &str = "silent-nodes";
+const UNASKED: &str = "unasked-nodes";
 
 impl LongWait {
     fn identity(&self) -> NativeIdentity {
@@ -414,7 +477,7 @@ impl LongWait {
         let are_silent = self.silent.len() <= MOST_SILENT
             && self.silent.is_sorted_by(|one, other| one.node < other.node)
             && self.silent.iter().all(|one| one.is_valid(&self.node, until));
-        if !self.is_valid() || !are_silent || !self.in_window(from, until) {
+        if !self.is_valid() || !are_silent || !self.unasked.is_valid(self) || !self.in_window(from, until) {
             return None;
         }
         let mut properties: BTreeMap<String, String> =
@@ -445,6 +508,7 @@ impl LongWait {
         }
         let silent: Vec<_> = self.silent.iter().map(SilentNode::text).collect();
         keep(SILENT, Some(silent.join(",")).filter(|nodes| !nodes.is_empty()));
+        keep(UNASKED, self.unasked.text());
         let point = NativeCounterSet {
             identity: self.identity(),
             scope: MeasurementScope::Node,
@@ -495,6 +559,7 @@ impl LongWait {
             fields.get(SILENT).map(|nodes| nodes.split(',').map(SilentNode::parse).collect::<Option<Vec<_>>>());
         let wait = Self {
             silent: silent.unwrap_or_else(|| Some(vec![]))?,
+            unasked: fields.get(UNASKED).map_or_else(|| Some(Unasked::default()), |nodes| Unasked::parse(nodes))?,
             node: node.into(),
             database_oid: qualifiers.get("database_oid")?.parse().ok()?,
             query_id: qualifiers.get("query-id")?.clone(),
@@ -555,6 +620,7 @@ impl LongWait {
             ],
         };
         said.extend(self.silent.iter().map(SilentNode::words));
+        said.extend(self.unasked.words());
         said.extend(self.session_on.as_ref().map(|on| message!("incident.ysql.wait.session_on", node = on)));
         Message::paragraph(said)
     }

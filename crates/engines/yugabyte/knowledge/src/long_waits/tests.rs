@@ -72,7 +72,7 @@ fn all_say(seen: Vec<Sampled>) -> OtherNodes {
 /// One gave no answer, and the others said this.
 fn all_but_one_say(silent: &str, seen: Vec<Sampled>) -> OtherNodes {
     let silent = SilentNode { node: silent.into(), asked: "2026-11-28T12:04:00Z".into(), within_ms: Some(1_000) };
-    OtherNodes { seen, why_not_all: Some(NotAsked::OnlySilent), silent: vec![silent] }
+    OtherNodes { seen, why_not_all: Some(NotAsked::OnlySilent), silent: vec![silent], ..OtherNodes::default() }
 }
 
 fn slow(name: &str) -> YugabyteDiagnosticIncident {
@@ -235,6 +235,64 @@ fn a_saved_row_names_silent_nodes_only_as_a_read_can_have_found_them() {
         let again = replayed(&changed, NODE, UNTIL);
         assert_eq!(again.is_some(), is_possible, "{silent}");
         assert_eq!(again.and_then(|wait| wait.counters(FROM, UNTIL)), is_possible.then_some(changed), "{silent}");
+    }
+}
+
+fn many(count: usize) -> Vec<String> {
+    (1..=count).map(|number| format!("{number:032x}")).collect()
+}
+
+/// So whoever reads the incident knows where to look. A cluster can have a thousand nodes, and nobody reads all their names.
+#[test]
+fn a_wait_that_nobody_explains_names_the_nodes_that_there_was_no_time_to_ask() {
+    for (count, expected) in [
+        (0, "gave no complete answer in time.".to_owned()),
+        (2, format!("There was no time left to ask these nodes: {}.", many(2).join(", "))),
+        (20, format!("There was no time left to ask these nodes: {}.", many(20).join(", "))),
+        (21, format!("There was no time left to ask 21 nodes, among them {}.", many(20).join(", "))),
+    ] {
+        let unasked = Unasked::of(&many(count).iter().map(|name| node(name)).collect());
+        let others = OtherNodes { unasked, ..OtherNodes::not_asked(NotAsked::NoAnswer) };
+        let waits = judged(vec![sampled(1, READ, 0, 41), sampled(2, Shown::SlowStorage, 0, 20)], others);
+        let said = waits[0].explanation().render();
+        assert!(said.ends_with(&expected), "{said}");
+        let point = waits[0].counters(FROM, UNTIL).unwrap();
+        assert_eq!(replayed(&point, NODE, UNTIL), Some(waits[0].clone()));
+        assert_eq!(waits[1].unasked, Unasked::default(), "this node explains it");
+    }
+}
+
+#[test]
+fn a_saved_row_names_unasked_nodes_only_as_a_read_can_have_left_them_out() {
+    let open = judged(vec![sampled(1, READ, 0, 41)], OtherNodes::not_asked(NotAsked::NoAnswer)).remove(0);
+    let counters = |wait: &LongWait| wait.counters(FROM, UNTIL).unwrap();
+    let beside_a_silent_one = LongWait { silent: all_but_one_say(THIRD, vec![]).silent, ..open.clone() };
+    let only_silent = judged(vec![sampled(1, READ, 0, 41)], all_but_one_say(THIRD, vec![])).remove(0);
+    let explained = judged(vec![sampled(1, Shown::SlowStorage, 0, 41)], QUIET).remove(0);
+    for (wait, unasked, is_possible) in [
+        (&open, THIRD.to_owned(), true),
+        (&open, format!("{OTHER},{THIRD}"), true),
+        (&open, many(MOST_UNASKED).join(","), true),
+        (&open, many(MOST_UNASKED).join(",") + " +7", true),
+        (&open, format!("{THIRD},{OTHER}"), false),
+        (&open, format!("{THIRD},{THIRD}"), false),
+        (&open, NODE.to_owned(), false),
+        (&open, "node-3".to_owned(), false),
+        (&open, String::new(), false),
+        (&open, many(MOST_UNASKED + 1).join(","), false),
+        (&open, many(MOST_UNASKED - 1).join(",") + " +7", false),
+        (&open, many(MOST_UNASKED).join(",") + " +0", false),
+        (&open, many(MOST_UNASKED).join(",") + " +some", false),
+        (&beside_a_silent_one, OTHER.to_owned(), true),
+        (&beside_a_silent_one, THIRD.to_owned(), false),
+        (&only_silent, OTHER.to_owned(), false),
+        (&explained, OTHER.to_owned(), false),
+    ] {
+        let mut changed = counters(wait);
+        changed.properties.insert("unasked-nodes".into(), unasked.clone());
+        let again = replayed(&changed, NODE, UNTIL);
+        assert_eq!(again.is_some(), is_possible, "{unasked}");
+        assert_eq!(again.and_then(|wait| wait.counters(FROM, UNTIL)), is_possible.then_some(changed), "{unasked}");
     }
 }
 

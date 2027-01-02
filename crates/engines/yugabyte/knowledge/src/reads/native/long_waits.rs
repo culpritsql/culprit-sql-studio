@@ -3,7 +3,7 @@ use super::{metadata::Metadata, operational::WINDOW_MINUTES};
 use crate::{
     docdb::{LongWaits, NodeId, Visibility, Window, long_waits_sql},
     family::session::{limit_statements, refused_only_this_statement},
-    long_waits::{MOST_SILENT, NotAsked, OtherNodes, RESTS, Sampled, SilentNode, long_waits, unexplained},
+    long_waits::{MOST_SILENT, NotAsked, OtherNodes, RESTS, Sampled, SilentNode, Unasked, long_waits, unexplained},
     probe::{may_ask_all_nodes_sql, show_all_nodes_sql},
     reads::{
         global::{self, MORE_THAN_ITS_LIMIT},
@@ -206,10 +206,8 @@ async fn ask_other_nodes(
         asked.into_iter().partition(|node| is_small || nodes.silent.contains_key(node));
     // If one of them is late again, the others have had their time before.
     alone.sort_by_key(|node| nodes.silent.get(node).map_or(0, |silence| silence.times + 1));
-    let mut is_cut = !is_small && alone.len() > MOST_IN_DOUBT;
-    if is_cut {
-        alone.truncate(MOST_IN_DOUBT);
-    }
+    let in_doubt = if is_small { alone.len() } else { alone.len().min(MOST_IN_DOUBT) };
+    let mut unasked: BTreeSet<_> = alone.split_off(in_doubt).into_iter().collect();
     let shows = !is_on && !(alone.is_empty() && together.is_empty());
     if shows {
         io.query(&show_all_nodes_sql(true), 1).await?;
@@ -217,7 +215,7 @@ async fn ask_other_nodes(
 
     let at_once = together.len().div_ceil(MOST_QUESTIONS).max(NODES_AT_ONCE);
     let of_many = ask_each(io, together.chunks(at_once), &question, limits, Some(limits.time)).await?;
-    is_cut |= !of_many.silent.is_empty();
+    let mut is_cut = !of_many.silent.is_empty();
     for node in of_many.silent {
         nodes.silent.insert(node, Silence { asked: now.clone(), within: limits.time, times: 0 });
     }
@@ -241,7 +239,8 @@ async fn ask_other_nodes(
     }
 
     silent.sort_by(|one, other| one.node.cmp(&other.node));
-    is_cut |= of_many.is_cut || of_one.is_cut || silent.len() > MOST_SILENT;
+    unasked.extend(of_many.unasked.into_iter().chain(of_one.unasked));
+    is_cut |= !unasked.is_empty() || of_many.is_cut || of_one.is_cut || silent.len() > MOST_SILENT;
     silent.truncate(MOST_SILENT);
     let has_answer = !(of_many.answered.is_empty() && of_one.answered.is_empty());
     let why_not_all = match () {
@@ -250,7 +249,8 @@ async fn ask_other_nodes(
         () if has_answer => Some(NotAsked::OnlySilent),
         () => Some(NotAsked::NoAnswer),
     };
-    Ok(OtherNodes { seen: of_many.seen.into_iter().chain(of_one.seen).collect(), why_not_all, silent })
+    let seen = of_many.seen.into_iter().chain(of_one.seen).collect();
+    Ok(OtherNodes { seen, why_not_all, silent, unasked: Unasked::of(&unasked) })
 }
 
 /// What came back for some questions.
@@ -260,7 +260,9 @@ struct Heard {
     answered: Vec<NodeId>,
     /// The nodes of each question that had no whole answer.
     silent: Vec<NodeId>,
-    /// Not every question was asked, or there was no room for all rows.
+    /// There was no time left for the questions to these.
+    unasked: Vec<NodeId>,
+    /// There was no room for all rows.
     is_cut: bool,
     /// A question ran out of time.
     is_late: bool,
@@ -279,8 +281,8 @@ async fn ask_each(
     let (mut used, mut last) = (Duration::ZERO, Duration::ZERO);
     for some in parts {
         if !limits.has_room_for(limits.time) || for_all.is_some_and(|all| !has_time(used, last, all)) {
-            heard.is_cut = true;
-            break;
+            heard.unasked.extend_from_slice(some);
+            continue;
         }
         let asked = question(some).ok_or_else(super::invalid)?;
         let began = Instant::now();
