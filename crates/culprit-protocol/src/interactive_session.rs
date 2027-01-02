@@ -156,6 +156,9 @@ pub struct Session {
 }
 
 impl Session {
+    /// Stands in `state` if the server doesn't show this login what the session does.
+    pub const UNKNOWN_STATE: &str = "unknown";
+
     /// The SQL of a session, and why it has none. If the server named a batch instead of a statement, the reason
     /// is that of the batch. The procedure around a statement changes nothing about it.
     pub fn sql_or_reason(
