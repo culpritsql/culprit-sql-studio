@@ -180,10 +180,7 @@ fn reasons(case: &Case, status: Status, waits: &Waits, rule: Responsibility) -> 
 
 /// Whether the case shows anybody who had to wait, also if nobody measured for how long.
 fn somebody_waited(case: &DerivedParticipants, waits: &Waits) -> bool {
-    waits.impact.waiting.is_some()
-        || !case.edges.is_empty()
-        || !case.shared_waits.is_empty()
-        || case.entries.iter().any(DerivedParticipant::is_victim)
+    waits.impact.waiting.is_some() || !case.edges.is_empty() || case.entries.iter().any(DerivedParticipant::is_victim)
 }
 
 /// What nobody can know from evidence that isn't in a capture: the collector looks again and again, a scan or a live view

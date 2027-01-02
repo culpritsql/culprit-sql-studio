@@ -4,7 +4,7 @@ use super::{
     Case, DerivedActor, DerivedParticipant, DerivedParticipants, DerivedWaitEdge, ResponsiblePart, Role, Statement,
     fits_its_roles, heads_waited_for_nobody,
     history::{found_another, strengthen},
-    holders, invalid, may_be_head, ring, waited_at,
+    holders, invalid, ring, waited_at,
 };
 use culprit_model::{
     Result,
@@ -94,15 +94,15 @@ impl Case {
         for (entry, participant) in self.participants.entries.iter().enumerate() {
             for (at, DerivedRolesAt { when, roles }) in participant.roles.iter().enumerate() {
                 let waited = roles.contains(&Role::IntermediateBlocker) || waited_at(participant, when, edges);
-                if roles.contains(&Role::HeadBlocker) && (waited || !may_be_head(participant, when, edges)) {
-                    turned.push((entry, at, if waited { Role::IntermediateBlocker } else { Role::LastKnownBlocker }));
+                if roles.contains(&Role::HeadBlocker) && waited {
+                    turned.push((entry, at));
                 }
             }
         }
-        for (entry, at, role) in turned {
+        for (entry, at) in turned {
             let entry = &mut self.participants.entries[entry];
             entry.roles[at].roles.remove(&Role::HeadBlocker);
-            entry.roles[at].roles.insert(role);
+            entry.roles[at].roles.insert(Role::IntermediateBlocker);
             let id = entry.id().to_owned();
             self.disagree_about(id);
         }

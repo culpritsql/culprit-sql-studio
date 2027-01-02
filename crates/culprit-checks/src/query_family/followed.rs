@@ -64,8 +64,8 @@ fn different<'a>(followed: impl Iterator<Item = &'a FollowedAs>) -> Vec<&'a Foll
 
 /// Whether nobody can tell these two apart by their hash alone.
 pub(crate) fn shares_hash(one: &StatementId, other: &StatementId) -> bool {
-    let has_hash = |id: &StatementId| !matches!(id, StatementId::Text { .. });
-    has_hash(one) && has_hash(other) && can_be_one_statement(one, other, false)
+    // One without a hash is never the same as one that has one.
+    !matches!(one, StatementId::Text { .. }) && can_be_one_statement(one, other, false)
 }
 
 fn can_be(one: &StatementId, other: &StatementId) -> bool {

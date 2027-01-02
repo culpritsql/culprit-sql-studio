@@ -108,9 +108,7 @@ impl Diagnosis for LockTimeDiagnosis<'_> {
             }
             let (recorded_ms, total_time_ms): (f64, f64) = (waited.iter().sum(), statement.time_ms());
             if recorded_ms < MIN_RECORDED_LOCK_MS
-                || (total_time_ms.is_finite()
-                    && total_time_ms > 0.0
-                    && recorded_ms < total_time_ms * MATERIAL_LOCK_RUNTIME_RATIO)
+                || (total_time_ms.is_finite() && recorded_ms < total_time_ms * MATERIAL_LOCK_RUNTIME_RATIO)
             {
                 continue;
             }

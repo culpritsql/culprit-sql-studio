@@ -128,3 +128,14 @@ fn no_two_statements_have_the_same_name_in_an_id() {
     // What it's called in this hour doesn't matter.
     assert_eq!(key(&ids[2], &goes_on(&ids[0])), key(&ids[0], &goes_on(&ids[0])));
 }
+
+/// The ranking shows the statements that share a hash as candidates for one and the same.
+#[test]
+fn only_statements_with_the_same_hash_are_hard_to_tell_apart() {
+    let without_hash = |name: &str| StatementId::Text { schema: "app".into(), text_digest: name.into() };
+    let another = StatementId::HashOnly { hash: "0B".into(), schema: None };
+    assert!(shares_hash(&hash(None), &text("one", None)) && shares_hash(&text("one", None), &text("two", None)));
+    assert!(!shares_hash(&hash(None), &another));
+    assert!(!shares_hash(&without_hash("one"), &without_hash("two")));
+    assert!(!shares_hash(&without_hash("one"), &hash(None)) && !shares_hash(&hash(None), &without_hash("one")));
+}

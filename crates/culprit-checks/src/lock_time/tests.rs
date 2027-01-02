@@ -8,7 +8,7 @@ use culprit_model::{
     Severity,
     finding::Finding,
     waits::{QueryWaitCoverage, WaitStat},
-    workload::{Spread, Timeline, TimelineSource, family::RecordedWork},
+    workload::{QueryCosts, Spread, Timeline, TimelineSource, family::RecordedWork},
 };
 
 use super::*;
@@ -237,6 +237,21 @@ fn a_statement_that_stopped_is_told_in_the_past() {
     };
     assert!(title(ScanFixture::TAKEN_AT).contains(" has at least "));
     assert!(title("2026-10-08T12:00:00Z").contains(" had at least "));
+}
+
+/// The finding about its failures already says that it ends at its lock timeout, and what to do about it.
+#[test]
+fn a_statement_that_ends_at_its_lock_timeout_is_told_only_once() {
+    use crate::failing_query::tests::{CODED, admitted};
+    let told = |error: &str| {
+        let scan = capture(40_000.0).workload(|workload| {
+            let query = &mut workload.queries[0];
+            (query.executions, query.mean_time_ms) = (100.0, 100.0);
+            query.costs = Some(QueryCosts { failed: Some(5.0), top_error: Some(error.into()), ..Default::default() });
+        });
+        lock_waits_in(&admitted(scan, &CODED)).len()
+    };
+    assert_eq!((told("lock"), told("another")), (0, 1));
 }
 
 /// Row versions let a read pass a write. They change nothing for a statement that writes.

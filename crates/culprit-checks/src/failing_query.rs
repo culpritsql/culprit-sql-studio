@@ -384,4 +384,4 @@ fn words(wording: &Wording<'_>, runs: &FailingRuns<'_>, diagnosis: &FailureDiagn
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

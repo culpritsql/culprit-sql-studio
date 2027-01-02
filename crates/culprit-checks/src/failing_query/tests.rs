@@ -17,7 +17,7 @@ static WINDOWED: StatementPolicy = StatementPolicy {
 };
 
 /// Failed runs with the code of a recent one, counted since the statement was first seen.
-static CODED: StatementPolicy = StatementPolicy {
+pub(crate) static CODED: StatementPolicy = StatementPolicy {
     failures: Some(FailureSource::NativeCodes {
         classify: |_, code| match code {
             Some("expected") => NativeFailure::Expected,
@@ -53,7 +53,7 @@ fn ran(scan: ScanFixture, id: &str, runs: f64, costs: QueryCosts) -> ScanFixture
     })
 }
 
-fn admitted(scan: ScanFixture, statements: &StatementPolicy) -> FixtureScan {
+pub(crate) fn admitted(scan: ScanFixture, statements: &StatementPolicy) -> FixtureScan {
     let scan = scan.admit();
     let owner = EngineAnalysisPolicy::default_for(scan.engine().spec().id);
     // Policies last as long as the program, so a test leaks its few bytes.
