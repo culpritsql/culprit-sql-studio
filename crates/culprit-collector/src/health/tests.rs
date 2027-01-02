@@ -110,6 +110,22 @@ fn a_diagnosis_that_cannot_be_saved_names_what_moved_and_how_long_it_has_been_pe
     assert!(lines().is_empty());
 }
 
+/// The collector repeats all of its counts with every poll, and only one that has grown is news.
+#[tokio::test(start_paused = true)]
+async fn a_server_that_was_forgotten_once_is_named_for_an_hour_and_not_for_ever() {
+    let health = health();
+    let is_named = |samples| {
+        health.refused_diagnosis("orders", &culprit_protocol::DiagnosisRefusal::ServerForgotten, samples).unwrap();
+        health.readiness().unwrap().1.iter().any(|line| line.starts_with("server-forgotten: "))
+    };
+    assert!(is_named(1));
+    tokio::time::advance(Duration::from_secs(50 * 60)).await;
+    assert!(is_named(1));
+    tokio::time::advance(Duration::from_secs(50 * 60)).await;
+    assert!(!is_named(1));
+    assert!(is_named(2), "it has happened again");
+}
+
 #[test]
 fn a_refused_diagnosis_names_its_database_and_the_reason() {
     use culprit_protocol::DiagnosisRefusal;
