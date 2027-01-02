@@ -129,7 +129,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     SessionAction SessionIdFormat SessionLifecycle IndexState MaintenanceKind StatementMaintenance PartitionTail ConstraintValidation
     CleanupEvidence StatisticsFreshness EvidencePresentation Refusal Connect WaitSampling PlanningStep
     WriteLog ReadUnit WriteRows StatementMetrics Fix LimitedResource MeasuredLoad MeasurementScope WaitScope SignalScope FileKind
-    CollectorNote SourceOutcome SourceState StateSourceCoverage UnreadAnswer UnreadCount UnreadValues ChosenBy UnreadFiles UnreadLog WhyPartial UnreadLockWaits UnplacedAnswer HiddenStart MissingRight QueryMemoryGap UnlistedQueryMemory UnlistedReservations ClosedSource ClosedSources ListedTables UnopenedTables UnmatchedTables OtherMember OtherMembers CostliestPart CallsWithoutEntry ActivityKey RequestCode CodeIdentity CodePhase NameLookup CodeContent ActivityScopeBasis BaselinePurpose BaselineReference CounterReading FailureKindsPart
+    CollectorNote SourceOutcome SourceState StateSourceCoverage UnreadAnswer UnreadCount UnreadValues ChosenBy UnreadFiles SkippedEntries UnreadLog WhyPartial UnreadLockWaits UnplacedAnswer HiddenStart MissingRight QueryMemoryGap UnlistedQueryMemory UnlistedReservations ClosedSource ClosedSources ListedTables UnopenedTables UnmatchedTables OtherMember OtherMembers CostliestPart CallsWithoutEntry ActivityKey RequestCode CodeIdentity CodePhase NameLookup CodeContent ActivityScopeBasis BaselinePurpose BaselineReference CounterReading FailureKindsPart
     CaptureIdentity CaptureRevision ConfiguredConnectionIdentity DatabaseIdentity DatabaseLocation NativeActivityIdentity
     NativeIdentity NativePlanIdentity NativeQueryIdentity ScanReference SharedResourceIdentity SharedResourceKind
     Error ErrorCode ErrorDetail NamedRule StatementProblem LexError OutboxProblem DeliveryProblem CollectionStop
@@ -432,7 +432,6 @@ def binding_owners():
             PostgresPrerequisite PostgresAnswer TransactionMetadataContinuation
             SubscriptionWritersAnswer
             FreezeAge PostgresIndexBuildWait PostgresIndexWaitPhase
-            PostgresLogDeadlock PostgresLogDeadlockProcess PostgresLogDeadlockResource
             PostgresReplicationGauge PostgresRecoveryConflictKind PostgresReplicationError
             RecoveryConflictChange RecoveryConflictDeltaGap
         """.split()),

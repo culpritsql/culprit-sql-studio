@@ -4,7 +4,7 @@ use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
 use culprit_model::Error;
 use culprit_model::{
-    error_detail::OutboxProblem,
+    error_detail::{CollectionStop, OutboxProblem},
     identity::{NativeIdentity, NativePlanIdentity, NativeQueryIdentity},
     plan::{DefinitionPayload, digest},
     runtime_measurement::{
@@ -981,6 +981,21 @@ async fn missing_journal_or_unknown_capture_data_never_reinitializes_history() {
     outbox.recover().await.unwrap();
 }
 
+/// The provider stays open for the next read of its server, and with it what the last capture gave it.
+#[tokio::test]
+async fn log_positions_that_somebody_still_has_do_not_keep_the_files_of_a_closed_outbox() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (path, mut outbox) = box_at(&temp);
+    let lease = outbox.reserve("fixture", &request()).await.unwrap();
+    let positions = lease.log_positions();
+    assert!(positions.go_on(&digest(b"log")).await.unwrap().is_none());
+    drop(lease);
+    drop(outbox);
+    let error = positions.go_on(&digest(b"log")).await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceNotReady);
+    Outbox::open(crate::collector::capture::test_capture_admission(), &path).unwrap();
+}
+
 #[tokio::test]
 async fn crash_child() {
     let Ok(phase) = std::env::var("CULPRIT_OUTBOX_CRASH_PHASE") else {
@@ -994,6 +1009,8 @@ async fn crash_child() {
     }
     if phase == "active" {
         lease.source_started().await.unwrap();
+        // It dies while it reads a server's log through the connection.
+        assert!(lease.log_positions().go_on(&digest(b"log")).await.unwrap().is_none());
         std::process::exit(73);
     }
     let manifest = sealed(&mut lease).await;
@@ -1075,6 +1092,9 @@ async fn process_death_at_each_commit_boundary_recovers_without_a_source_read() 
         }
         let next = complete(&mut outbox).await;
         assert_eq!(next.capture.revision.unwrap().owner_epoch, "2");
+        let lease = outbox.reserve("fixture", &request()).await.unwrap();
+        let position = lease.log_positions().go_on(&digest(b"log")).await;
+        assert!(position.expect("the log still belongs to the read that died").is_none());
     }
 }
 

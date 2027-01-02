@@ -1,6 +1,7 @@
 //! A file reader advances only with its validated original, including during crash recovery.
 
-use super::{Files, Outbox, Reservation, repository};
+use super::{CaptureLease, Files, Outbox, Reservation, repository};
+use crate::collector::blocking_state::WeakBlockingState;
 use culprit_collector_host::outbox::records::file_feeds;
 use culprit_core::telemetry::*;
 use culprit_model::Result;
@@ -9,33 +10,33 @@ use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem},
     valid_digest,
 };
-use culprit_protocol::FileFeedPosition;
+use culprit_protocol::{FileFeedPosition, followed_log::LogPositions};
 
 impl Outbox {
-    /// Reconcile the fenced archive checkpoint before the source is activated. A local lead is expected when
-    /// accepted originals are waiting for delivery. A restored empty volume resumes at the archived position.
-    pub async fn restore_file_feed(
+    /// Reconcile the fenced archive checkpoints before the sources are activated. A local lead is expected when
+    /// accepted originals are waiting for delivery. A restored empty volume resumes at the archived positions, also in a
+    /// log that the collector finds only once it asks a server for it.
+    pub async fn restore_file_feeds(
         &mut self,
-        feed_id: &str,
         recovery: &(impl culprit_collector::delivery::recovery::StreamCheckpointRead + ?Sized),
     ) -> Result<()> {
         use culprit_evidence::delivery::evidence::StreamAdvance;
         if self.recovery_store_id() != Some(recovery.store_id()) {
             return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
-        let Some(encoded) = recovery.stream_checkpoint(&StreamAdvance::file_feed_key(feed_id)?).await? else {
-            return Ok(());
-        };
-        let archived: FileFeedPosition = repository::decode(&encoded)?;
-        if !archived.is_valid() {
-            return Err(locate_error!(DeliveryProblem::Integrity.error()));
+        let mut archived = Vec::new();
+        for (key, encoded) in recovery.stream_checkpoints().await? {
+            let Some(id) = StreamAdvance::feed_of_key(&key) else { continue };
+            let position: FileFeedPosition = repository::decode(&encoded)?;
+            if !position.is_valid() {
+                return Err(locate_error!(DeliveryProblem::Integrity.error()));
+            }
+            archived.push((id.to_owned(), position));
         }
-        self.files
-            .run(|| {
-                let id = feed_id.to_owned();
-                move |files| files.journal.with_tx(|tx| file_feeds::restore(tx, &id, &archived))
-            })
-            .await
+        let restore = move |files: &mut Files| {
+            files.journal.with_tx(|tx| archived.iter().try_for_each(|(id, at)| file_feeds::restore(tx, id, at)))
+        };
+        self.files.run(|| restore).await
     }
 
     pub async fn file_feed_position(&self, feed_id: &str) -> Result<Option<FileFeedPosition>> {
@@ -48,6 +49,38 @@ impl Outbox {
                 move |files| files.journal.with_conn(|conn| file_feeds::position(conn, &feed_id))
             })
             .await
+    }
+}
+
+/// Lends a source that reads through a connection the positions of this outbox, for the one capture that it fills. A
+/// provider stays open after its capture and may still have them. That must not keep the files of a closed outbox, because
+/// nobody else could open it then.
+struct CapturePositions {
+    files: WeakBlockingState<Files>,
+    observation_id: String,
+}
+
+#[async_trait::async_trait]
+impl LogPositions for CapturePositions {
+    async fn go_on(&self, feed_id: &str) -> Result<Option<FileFeedPosition>> {
+        if !valid_digest(feed_id) {
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        let files = self.files.upgrade().ok_or_else(|| locate_error!(CollectionStop::SourceNotReady.error()))?;
+        files
+            .run(|| {
+                let (feed, capture) = (feed_id.to_owned(), self.observation_id.clone());
+                move |files| files.journal.with_tx(|tx| file_feeds::go_on(tx, &feed, &capture))
+            })
+            .await
+    }
+}
+
+impl CaptureLease<'_> {
+    /// How far the logs were read that the source of this capture may find.
+    pub fn log_positions(&self) -> std::sync::Arc<dyn LogPositions> {
+        let observation_id = self.identity().observation_id.clone();
+        std::sync::Arc::new(CapturePositions { files: self.outbox.files.downgrade(), observation_id })
     }
 }
 
@@ -126,6 +159,7 @@ mod tests {
         let range = FileFeedRange {
             feed_id: digest(b"stream"),
             previous: None,
+            from: None,
             end: FileFeedPosition {
                 segment: 0,
                 file_id: digest(b"file-id"),
@@ -366,7 +400,7 @@ mod tests {
         )
         .unwrap();
         fresh.recover().await.unwrap();
-        fresh.restore_file_feed(&range.feed_id, &store).await.unwrap();
+        fresh.restore_file_feeds(&store).await.unwrap();
         assert_eq!(fresh.file_feed_position(&range.feed_id).await.unwrap(), Some(range.end));
     }
 }

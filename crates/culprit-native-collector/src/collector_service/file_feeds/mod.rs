@@ -75,6 +75,12 @@ impl FileFeedConfig {
     }
 }
 
+/// Those with a schedule for what the log of their server says, be it from a file or through the connection.
+pub(super) fn with_their_log(targets: &[FleetTarget]) -> impl Iterator<Item = &FleetTarget> {
+    let reads_it = |schedule: &FleetSchedule| schedule.collection.collection() == COLLECTION;
+    targets.iter().filter(move |target| target.schedules.iter().any(reads_it))
+}
+
 pub(super) fn validate_assignments(config: &CollectorConfig) -> Result<()> {
     let mut routes = BTreeSet::new();
     let mut streams = BTreeSet::new();
@@ -169,21 +175,6 @@ impl Assignments {
             assignments.feeds.insert(key, BoundFeed { config: feed.clone(), resource: resource.clone(), route, id });
         }
         Ok(assignments)
-    }
-
-    pub async fn restore(
-        &self,
-        outbox: &mut Outbox,
-        recovery: &crate::collector::delivery::object_store::ObjectRecoveryStore,
-        cancellation: &CancellationToken,
-    ) -> Result<()> {
-        for feed in self.feeds.values() {
-            if cancellation.is_cancelled() {
-                return Ok(());
-            }
-            outbox.restore_file_feed(&feed.id, recovery).await?;
-        }
-        Ok(())
     }
 
     /// A log in the server's own folder can hold entries of earlier runs, so its reader has to know when this run began. The

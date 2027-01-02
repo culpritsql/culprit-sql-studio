@@ -6,6 +6,7 @@
 //! https://www.postgresql.org/docs/current/runtime-config-logging.html
 //! https://www.postgresql.org/docs/current/errcodes-appendix.html
 
+pub mod connection;
 mod csv;
 mod failure;
 mod follow;
@@ -35,6 +36,14 @@ pub enum StructuredFormat {
     Csv,
 }
 impl StructuredFormat {
+    /// What the server calls it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Json => "jsonlog",
+            Self::Csv13 | Self::Csv => "csvlog",
+        }
+    }
+
     /// The time of the first record. Both logs begin with it.
     pub fn began(self, file: &[u8]) -> Option<&str> {
         const LONGEST: usize = 64;
@@ -55,6 +64,26 @@ impl StructuredFormat {
             *byte == b'\n' && !*is_quoted
         });
         end.map(|line_break| line_break + 1)
+    }
+
+    /// Where the first whole entry begins in a part of a log that can begin anywhere.
+    pub(crate) fn first_entry(self, part: &[u8]) -> Option<usize> {
+        if self == Self::Json {
+            let mut starts = part.iter().enumerate().filter(|(_, byte)| **byte == b'\n').map(|(end, _)| end + 1);
+            return starts.find(|start| self.began(&part[*start..]).is_some());
+        }
+        // The part begins within a value or outside of one. An entry that can only be one shows which of them is right.
+        [false, true].into_iter().find_map(|mut is_quoted| {
+            let first = self.end_of_record(part, &mut is_quoted)?;
+            let mut rest = &part[first..];
+            while let Some(end) = self.end_of_record(rest, &mut false) {
+                if csv::is_entry(&rest[..end], self) {
+                    return Some(first);
+                }
+                rest = &rest[end..];
+            }
+            None
+        })
     }
 
     /// The columns of the CSV layout, by the names that the JSON log has for them.

@@ -65,7 +65,6 @@ where
             | Self::LogFailures(_)
             | Self::RetentionRead(_)
             | Self::MaintenanceProgressRead(_)
-            | Self::PostgresLog(_)
             | facts_of_reads!()
             | Self::BlockingMaintenanceProgress(_) => return Ok(false),
         };

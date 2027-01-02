@@ -60,6 +60,8 @@ pub(super) async fn capture_reserved(
 ) -> Captured {
     let factory = Factory(crate::postgres::PostgresBinding::new(specification).unwrap());
     let mut lease = outbox.reserve("owned-native-parent", &request).await.unwrap();
+    // A collector does the same. The queue takes no part of a log from a capture that didn't ask it where the last one ended.
+    factory.0.follow_logs(Some(lease.log_positions()));
     let identity = lease.identity().clone();
     let output = lease.directory().to_owned();
     let result =
@@ -183,4 +185,4 @@ pub(super) fn assert_settled(metrics: &ReadWorkMetrics, queries: u32) {
     );
 }
 
-use crate::ScanSource as _;
+use crate::{ScanSource as _, TelemetryProvider as _};

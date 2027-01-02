@@ -60,10 +60,12 @@ pub(super) async fn read(
         PublishedResourceContent::FoundFailures => {
             (String::new(), format!("{content}| where {} > 0\n", in_snapshot("records")))
         }
-        PublishedResourceContent::UnusableEntries => {
+        PublishedResourceContent::MissingEntries => {
             let [without_zone, unreadable] =
                 ["without_zone", "unreadable"].map(|entries| in_snapshot(&format!("sources[0].unread_log.{entries}")));
-            (String::new(), format!("{content}| where {without_zone} > 0 or {unreadable} > 0\n"))
+            let skipped = "parse_json(SourceDescription).observation.data.snapshot.sources[0].unread_log.skipped";
+            let any = format!("{without_zone} > 0 or {unreadable} > 0 or isnotnull({skipped})");
+            (String::new(), format!("{content}| where {any}\n"))
         }
     };
     let window = if let Some(window) = &request.selection.window {

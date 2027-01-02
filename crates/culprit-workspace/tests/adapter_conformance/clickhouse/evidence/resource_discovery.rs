@@ -169,13 +169,14 @@ async fn window_headers_use_the_existing_clickhouse_query_with_bound_observation
     let found = "JSONExtractUInt(SourceDescription,'observation','data','snapshot','records')>0";
     let left_out = " AND (\
         JSONExtractUInt(SourceDescription,'observation','data','snapshot','sources',1,'unread_log','without_zone')>0 OR \
-        JSONExtractUInt(SourceDescription,'observation','data','snapshot','sources',1,'unread_log','unreadable')>0)";
+        JSONExtractUInt(SourceDescription,'observation','data','snapshot','sources',1,'unread_log','unreadable')>0 OR \
+        JSONHas(SourceDescription,'observation','data','snapshot','sources',1,'unread_log','skipped'))";
     for (content, expected, conditions) in [
         (PublishedResourceContent::DerivedDiagnosis, "derived-diagnosis", &[][..]),
         (PublishedResourceContent::QueryHistory, "query-history", &[]),
         (PublishedResourceContent::LoggedFailures, "file-feed", &[]),
         (PublishedResourceContent::FoundFailures, "file-feed", &[found]),
-        (PublishedResourceContent::UnusableEntries, "file-feed", &[left_out]),
+        (PublishedResourceContent::MissingEntries, "file-feed", &[left_out]),
     ] {
         let query = Arc::new(Queries::default());
         let store = Arc::new(ClickHouseReadStore::new(query.clone()).unwrap());

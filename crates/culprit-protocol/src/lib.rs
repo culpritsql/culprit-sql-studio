@@ -72,6 +72,7 @@ pub use diagnostic_revision::EpisodeRevision;
 pub mod diagnostic_scope;
 mod file_feed;
 mod fleet_lifecycle;
+pub mod followed_log;
 mod incident_read;
 mod interactive_session;
 #[cfg(any(test, feature = "native-test-support"))]

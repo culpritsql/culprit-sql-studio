@@ -78,11 +78,11 @@ enum PublicObservation<'a, D, Settings, Blocking> {
 }
 
 /// What the publication of a read of a server's log tells about it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PublishedLogRead {
     pub failures: u32,
-    /// The entries that it found and couldn't use.
-    pub unusable: Option<UnreadFiles>,
+    /// The entries that neither it nor a later one brings.
+    pub missing: Option<UnreadFiles>,
 }
 
 impl PublishedLogRead {
@@ -99,8 +99,8 @@ impl PublishedLogRead {
     }
 
     pub fn of_sources(failures: u32, sources: &[StateSourceCoverage]) -> Self {
-        let unusable = sources.iter().filter_map(StateSourceCoverage::unusable_entries).reduce(UnreadFiles::and);
-        Self { failures, unusable }
+        let missing = |source: &StateSourceCoverage| source.unread_files()?.missing_for_good();
+        Self { failures, missing: sources.iter().filter_map(missing).reduce(UnreadFiles::and) }
     }
 }
 

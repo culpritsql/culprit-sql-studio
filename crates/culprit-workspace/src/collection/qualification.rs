@@ -204,6 +204,7 @@ impl NativeQualificationSource for LiveIssuer<'_> {
     fn source_factory<'a>(
         &'a self,
         capture: &'a CaptureIdentity,
+        logs: Arc<dyn LogPositions>,
     ) -> Box<dyn SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> + 'a> {
         Box::new(AuthenticatedSource {
             workspace: self.workspace,
@@ -212,6 +213,7 @@ impl NativeQualificationSource for LiveIssuer<'_> {
             selection: SourceSelection::Qualification { registration: &self.registration },
             route: &self.route,
             sessions: Default::default(),
+            logs: Some(logs),
         })
     }
     fn capture_route(&self) -> culprit_native_collector::collector::outbox::CaptureRoute<'_> {
