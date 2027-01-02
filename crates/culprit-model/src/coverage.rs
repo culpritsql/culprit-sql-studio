@@ -1643,7 +1643,7 @@ impl UnreadAnswer {
     /// `unknown` says what nobody knows without the answer, unless its reason does.
     fn message(&self, unknown: crate::i18n::Message) -> crate::i18n::Message {
         let says_it = matches!(self, Self::Refused(refusal) if refusal.says_what_is_unknown());
-        let unknown = Some(unknown).filter(|_| !says_it);
+        let unknown = (!says_it).then_some(unknown);
         crate::i18n::Message::paragraph(unknown.into_iter().chain(self.reasons()).collect())
     }
 

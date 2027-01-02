@@ -74,7 +74,7 @@ fn a_poll_says_what_the_other_lists_lack_and_whose_statement_is_the_reason() {
         ("SELECT 1 + ", ""),
         ("SELECT 2", ""),
     ] {
-        let answers = vec![without_a_text(), others(sql), queue()];
+        let answers = vec![without_a_text(), queue(), others(sql)];
         let polled = poll_without_lists(&mut EarlierPolls::default(), waiter(), answers);
         assert_eq!(whose_statement(&polled).as_deref(), Some(reason), "{sql}");
         assert_eq!(polled.owners(1), [session(2)], "who has the row is still known");
@@ -83,7 +83,7 @@ fn a_poll_says_what_the_other_lists_lack_and_whose_statement_is_the_reason() {
     let is_missing = |rows| {
         let text = status("MySQL", &[waits_in_the_text(1, 2)]);
         let polled =
-            poll_without_lists(&mut EarlierPolls::default(), rows, vec![Ok(text), others("SELECT '"), queue()]);
+            poll_without_lists(&mut EarlierPolls::default(), rows, vec![Ok(text), queue(), others("SELECT '")]);
         whose_statement(&polled).as_deref() == Some("75")
     };
     // Nobody could tell this transaction from the next one of the same session.
@@ -102,7 +102,7 @@ fn a_poll_says_that_the_servers_text_was_cut_and_gives_nobody_a_wrong_time() {
     assert!(!text.contains(HEADLINE) && text.contains(MARKED));
     let cut = vec![Rec::from_values(vec![("status", text.as_str().into())])];
     let rows = vec![waits_since_nobody_knows_when(1), idle(2)];
-    let answers = vec![Ok(cut), Ok(vec![runs(75, "SELECT '")]), queue()];
+    let answers = vec![Ok(cut), queue(), Ok(vec![runs(75, "SELECT '")])];
     let polled = poll_without_lists(&mut EarlierPolls::default(), rows, answers);
     assert_eq!(polled.rows[0].wait.as_ref().unwrap().elapsed_ms, None);
     assert_eq!(polled.rows[1].key.transaction.as_deref(), Some("402"), "the oldest ones are still there");
@@ -153,7 +153,7 @@ fn a_poll_asks_nothing_more_if_nobody_has_a_transaction_or_after_an_answer_that_
     let first = poll_without_lists(&mut earlier, vec![waits_since_nobody_knows_when(1)], vec![late(), queue()]);
     assert_eq!(whose_statement(&first).as_deref(), Some(""));
     // The text rests for a while then. What lacks it says so each time.
-    let answers = vec![Ok(vec![runs(75, "SELECT '")]), queue()];
+    let answers = vec![queue(), Ok(vec![runs(75, "SELECT '")])];
     let second = poll_without_lists(&mut earlier, vec![waits_since_nobody_knows_when(1)], answers);
     assert_eq!(whose_statement(&second).as_deref(), Some("75"));
     assert!(second.asked.iter().all(|(sql, ..)| sql != LATEST_INNODB_STATUS_SQL));
@@ -178,9 +178,10 @@ fn a_poll_without_the_servers_lists_learns_from_the_command_who_waits_for_a_clie
     assert_eq!(asked, [client_waits::STATES_SQL.to_owned(), server_lists::instead_of(&running).unwrap()]);
 
     let refused = || Err(Error::new(ErrorCode::PermissionDenied, "SELECT command denied"));
-    let answers = vec![states(), refused(), states(), Ok(vec![sent(7)])];
+    let answers = vec![states(), refused(), Ok(vec![sent(7)])];
     let polled = poll_without_lists(&mut EarlierPolls::default(), vec![exports()], answers);
-    assert_eq!((polled.clients.waiting, polled.clients.unread), (1, None), "only the application is missing");
+    assert_eq!(polled.clients.waiting, 1, "only the application is missing");
+    assert_eq!(polled.clients.unread, refused().err().as_ref().map(UnreadAnswer::because_of));
     let nobody =
         poll_without_lists(&mut EarlierPolls::default(), vec![exports()], vec![Ok(vec![in_state(7, "executing")])]);
     assert_eq!((nobody.clients.waiting, nobody.asked.len()), (0, 2));
@@ -214,4 +215,18 @@ fn the_live_view_says_what_the_other_lists_lack() {
 
     let mut rows = listed("RUNNING".into());
     assert_eq!(look(&mut rows, vec![Ok(vec![])]), (None, 1), "it waits for nobody");
+}
+
+/// A poll without the lists sends no more than any other, so the reason has to do without a query if none is left.
+#[test]
+fn whose_statement_it_is_takes_only_a_query_that_is_left_over() {
+    let named = |can_ask, left| {
+        let mut reader = Read::with(vec![Ok(vec![runs(75, "SELECT '")])]).with_query_budget(left, 0);
+        let lacking = Lacking { is_cut: false, can_ask };
+        let UnreadAnswer::Refused(refusal) = complete(lacking.because_of(&mut reader)) else { panic!("it was refused") };
+        (refusal.labels().1, reader.queries.len())
+    };
+    assert_eq!(named(true, 1), ("75".to_owned(), 1));
+    assert_eq!(named(true, 0), (String::new(), 0));
+    assert_eq!(named(false, 1), (String::new(), 0), "the connection may be gone");
 }

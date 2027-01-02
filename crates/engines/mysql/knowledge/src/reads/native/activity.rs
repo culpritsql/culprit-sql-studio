@@ -61,6 +61,7 @@ pub struct Frame {
 pub struct OpenQuestions {
     tables: TableWaits,
     rows: RowWaits,
+    lacking: Option<unshown::Lacking>,
 }
 
 /// What the rows of a poll don't say themselves about its questions.
@@ -68,6 +69,8 @@ pub struct OpenQuestions {
 pub struct Answered {
     /// Why nobody knows for whom somebody waits that waits for a lock.
     pub unread_blockers: Vec<UnreadAnswer>,
+    /// Why some numbers and times of the transactions are missing.
+    pub unread_transactions: Option<UnreadAnswer>,
     pub clients: client_waits::Answered,
 }
 
@@ -87,7 +90,12 @@ impl OpenQuestions {
         let of_tables = self.tables.ask(reader, meta, rows).await;
         let of_rows = self.rows.ask(reader, meta, earlier, rows, sessions).await;
         let clients = client_waits::ask(reader, &meta.connection, rows).await;
-        Answered { unread_blockers: of_tables.into_iter().chain(of_rows).collect(), clients }
+        let unread_transactions = match self.lacking {
+            Some(lacking) => Some(lacking.because_of(reader).await),
+            None => None,
+        };
+        let unread_blockers = of_tables.into_iter().chain(of_rows).collect();
+        Answered { unread_blockers, unread_transactions, clients }
     }
 }
 pub async fn observe<R: QueryRead>(
@@ -155,7 +163,7 @@ pub async fn observe<R: QueryRead>(
             fully_represented = false;
         }
     }
-    let unread_transactions = if has_own_lists || unlisted.stopped.is_some() {
+    let lacking = if has_own_lists || unlisted.stopped.is_some() {
         None
     } else {
         unshown::complete_a_poll(reader, earlier, &mut observations).await
@@ -186,7 +194,6 @@ pub async fn observe<R: QueryRead>(
     };
     let mut coverage =
         StateSourceCoverage::collected(SOURCE.into(), observations.len() as u32).with_part(part).without_hidden(hidden);
-    coverage.unread_transactions = unread_transactions;
     if !limited {
         coverage.stopped = unlisted.stopped.or((!complete).then_some(CollectionStop::SourceUnavailable));
     }
@@ -207,7 +214,8 @@ pub async fn observe<R: QueryRead>(
     if counted.is_empty() && every_session && unlisted.stopped.is_none() {
         counted = CountedSessions::of_all(&observations);
     }
-    let open_questions = OpenQuestions { tables: TableWaits::new(of_tables), rows: RowWaits::new(waiters, too_many) };
+    let (tables, rows) = (TableWaits::new(of_tables), RowWaits::new(waiters, too_many));
+    let open_questions = OpenQuestions { tables, rows, lacking };
     Ok(Frame { observations, native_rows, counted, at, coverage, open_questions })
 }
 

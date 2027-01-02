@@ -53,4 +53,12 @@ asks_again: boolean, } | { "kind": "only-on-primary",
 /**
  * The key of the text, which belongs to the engine that has the read. It says what the copy lacks.
  */
-words: string, };
+words: string, } | { "kind": "unshown-session", 
+/**
+ * The key of the text, which belongs to the engine that has the list. It also says what stays unknown.
+ */
+words: string, 
+/**
+ * Which session it is, as the server calls it. `None` if nobody knows.
+ */
+session: string | null, };

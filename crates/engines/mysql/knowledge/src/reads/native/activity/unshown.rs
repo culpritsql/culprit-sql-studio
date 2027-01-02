@@ -45,13 +45,28 @@ fn times(status: Option<&StatusTransactions>, session: Option<u64>) -> Transacti
     status.zip(session).and_then(|(status, session)| status.sessions.get(&session)).copied().unwrap_or_default()
 }
 
-/// Adds that to the `rows` of a poll and says what they still lack. If so many wait that nobody asked who they are, the
-/// poll reads the text at its end and says itself what it lacks.
+/// What a poll lacks although it has asked InnoDB's status text too.
+pub(super) struct Lacking {
+    is_cut: bool,
+    can_ask: bool,
+}
+
+impl Lacking {
+    /// Names whose statement is the reason. A poll can do without that, so it comes last and needs a query that is left over.
+    pub(super) async fn because_of<R: QueryRead>(self, reader: &mut R) -> UnreadAnswer {
+        let has_room = self.can_ask && reader.queries_left() > 0;
+        let session = if has_room { whose_statement(reader).await } else { None };
+        UnreadAnswer::Refused(Box::new(server_lists::unshown(session, self.is_cut)))
+    }
+}
+
+/// Adds that to the `rows` of a poll. If so many wait that nobody asked who they are, the poll reads the text at its end and
+/// says itself what it lacks.
 pub(super) async fn complete_a_poll<R: QueryRead>(
     reader: &mut R,
     earlier: &mut EarlierPolls,
     rows: &mut [MysqlActivityPoint],
-) -> Option<UnreadAnswer> {
+) -> Option<Lacking> {
     if rows.iter().all(|row| row.open_transactions.is_none()) {
         return None;
     }
@@ -65,11 +80,7 @@ pub(super) async fn complete_a_poll<R: QueryRead>(
     // After an answer that didn't come, there can be no connection left to ask on.
     let can_ask = status.is_ok();
     let status = status.ok().flatten();
-    if !add_times(status.as_ref(), rows) {
-        return None;
-    }
-    let session = if can_ask { whose_statement(reader).await } else { None };
-    Some(UnreadAnswer::Refused(Box::new(server_lists::unshown(session, is_cut(status.as_ref())))))
+    add_times(status.as_ref(), rows).then(|| Lacking { is_cut: is_cut(status.as_ref()), can_ask })
 }
 
 /// The same for the rows of `activity::live_query`.

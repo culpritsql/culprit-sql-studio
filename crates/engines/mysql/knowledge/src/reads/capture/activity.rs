@@ -101,6 +101,10 @@ impl SharedRead for Poll {
 // somebody waits for one. Twice only if somebody waits for a row: for whom, and once more if there are more than ten queues.
 // Once for who waits for a client only if a request has run for long, and a second time without the applications if the server
 // refuses those. A schedule sends no more than this each minute, so a question without values costs half as much here.
+//
+// A server that refuses its own lists gets no more. It refuses the sessions once. InnoDB's status text has the times of the
+// waits, and one question more says who waits for a client. In return, nobody asks for the waiting threads. Whose statement is
+// the reason is only asked if a query is left over.
 const MAX_BASELINE_QUERIES: u32 = SESSION_SETUP_QUERIES
     + metadata::IDENTITY_QUERIES
     + metadata::CLOSING_IDENTITY_QUERIES
@@ -108,12 +112,7 @@ const MAX_BASELINE_QUERIES: u32 = SESSION_SETUP_QUERIES
     + SESSIONS_QUERIES
     + TABLE_QUEUES_QUERIES
     + CLIENTS_QUERIES
-    + 3 * QUERIES_WITH_VALUES
-    + WITHOUT_OWN_LISTS;
-/// The server can refuse its own list of the sessions once. Then InnoDB's status text has the times of the waits, one more
-/// question says whose statement is the reason, and two say who waits for a client instead of one. Two fewer are about the
-/// threads that wait.
-const WITHOUT_OWN_LISTS: u32 = 5 - QUERIES_WITH_VALUES;
+    + 3 * QUERIES_WITH_VALUES;
 /// Neither of these questions has values. The name of the database stands in their text.
 const SESSIONS_QUERIES: u32 = 2;
 const CLIENTS_QUERIES: u32 = 2;
@@ -182,6 +181,7 @@ pub async fn capture<R: QueryRead>(
     let sessions = polled.snapshot.native_rows;
     let answered = frame.open_questions.ask(reader, &before, earlier, &mut polled.rows, sessions).await;
     polled.snapshot.coverage.unread_blockers = answered.unread_blockers;
+    polled.snapshot.coverage.unread_transactions = answered.unread_transactions;
     polled.snapshot.coverage.unread_client_waits = answered.clients.unread;
     if let Some(waiting) = &mut polled.snapshot.counted.waiting {
         // The server's own count doesn't have them.

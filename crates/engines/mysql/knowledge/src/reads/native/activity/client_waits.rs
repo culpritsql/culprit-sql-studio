@@ -85,13 +85,13 @@ pub(super) async fn ask<R: QueryRead>(
     if !rows.iter().any(is_worth_asking) {
         return Answered::default();
     }
-    let mut unread = None;
-    let mut answer = clients(reader, server, true).await;
+    let (mut unread, mut states) = (None, None);
+    let mut answer = clients(reader, server, true, &mut states).await;
     if let Err(error) = &answer {
         unread = Some(UnreadAnswer::because_of(error));
         if error.code == ErrorCode::PermissionDenied {
             // The poll has read the other tables already, so only the names of the applications can be refused.
-            answer = clients(reader, server, false).await;
+            answer = clients(reader, server, false, &mut states).await;
         }
     }
     let answer = answer.unwrap_or_default();
@@ -137,29 +137,33 @@ impl Waiting {
     }
 }
 
+/// The `states` of everybody who waits for a client are asked for once, and only if the server refuses its list.
 async fn clients<R: QueryRead>(
     reader: &mut R,
     server: &ConnectionContext,
     applications: bool,
+    states: &mut Option<BTreeMap<u64, &'static str>>,
 ) -> Result<BTreeMap<String, Waiting>> {
     let (database, most) = (server.names().listed()?, MOST_SESSIONS as usize);
     let waits = |row: &Rec| Ok::<_, Error>(row.native_text("state")?.as_deref().and_then(wait_for_the_client));
-    let (mut answer, mut states) = (vec![], None);
+    let mut answer = vec![];
     if !reader.lists_are_refused() {
         answer = reader.read(&of_database(&query(server.flavor, applications), database)?, vec![], most).await?;
     }
     if reader.lists_are_refused() {
-        let mut waiting = BTreeMap::new();
-        for row in reader.read(STATES_SQL, vec![], MAX_RESULT_ROWS).await? {
-            if let Some(state) = waits(&row)? {
-                waiting.insert(integer(&row, "id")?, state);
+        if states.is_none() {
+            let mut waiting = BTreeMap::new();
+            for row in reader.read(STATES_SQL, vec![], MAX_RESULT_ROWS).await? {
+                if let Some(state) = waits(&row)? {
+                    waiting.insert(integer(&row, "id")?, state);
+                }
             }
+            *states = Some(waiting);
         }
-        if waiting.is_empty() {
+        if states.as_ref().is_none_or(BTreeMap::is_empty) {
             return Ok(BTreeMap::new());
         }
         answer = reader.read(&of_database(&running_query(applications), database)?, vec![], most).await?;
-        states = Some(waiting);
     }
     let mut clients = BTreeMap::<String, Waiting>::new();
     let mut last = None;

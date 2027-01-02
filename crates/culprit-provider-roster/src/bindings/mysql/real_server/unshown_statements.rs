@@ -2,7 +2,7 @@
 //! transaction open also the list of those. An incident has to name who waits and who has the row all the same. On every
 //! other server the same test shows what it names with the lists.
 use super::*;
-use culprit_model::{coverage::UnreadAnswer, plan::ClientName, time::parse_utc_instant};
+use culprit_model::{ClientName, coverage::UnreadAnswer, time::parse_utc_instant};
 
 /// The beginning of an image. None of these bytes begins a letter.
 const IMAGE: &[u8] = b"\xff\xd8\xff\xe0JFIF";

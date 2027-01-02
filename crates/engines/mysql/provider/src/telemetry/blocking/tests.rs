@@ -484,7 +484,7 @@ async fn a_queue_in_front_of_the_request_costs_four_more_queries_and_names_its_h
     }
     behind_an_alter(&mut reader, [7, 10]);
     let capture = observe_blocking(&mut reader).await.unwrap();
-    assert_eq!((reader.query_count(), MAX_QUERIES), (36, 45));
+    assert_eq!((reader.query_count(), MAX_QUERIES), (36, 48));
     assert_eq!(reader.io.queries[8].1, [Value::UInt(103)], "only the one in front is asked about");
     assert_eq!(capture.closure.status, BlockingClosureStatus::Observed);
     let behind = |id: &str| {
@@ -529,7 +529,7 @@ async fn a_transaction_without_a_session_beside_an_owner_that_waits_fits_into_th
     // The server lists no prepared transaction, so it's one that a crash left open.
     reader.io.replies.push_back(Ok(vec![]));
     let capture = observe_blocking(&mut reader).await.unwrap();
-    assert_eq!((reader.query_count(), MAX_QUERIES), (37, 45));
+    assert_eq!((reader.query_count(), MAX_QUERIES), (37, 48));
     let [waiter, queued, _] = capture.frame.rows.as_slice() else { panic!("three sessions") };
     let [ActivityWaitOwner::Session { id, .. }, ActivityWaitOwner::Transaction { native_id, .. }] =
         waiter.wait.as_ref().unwrap().owners.as_slice()
@@ -574,7 +574,7 @@ async fn whoever_has_the_lock_of_a_get_lock_is_named_within_the_declared_queries
             }
         }
         let capture = observe_blocking(&mut reader).await.unwrap();
-        assert_eq!((reader.query_count(), MAX_QUERIES), (queries, 45));
+        assert_eq!((reader.query_count(), MAX_QUERIES), (queries, 48));
         let [_, queued, _] = capture.frame.rows.as_slice() else { panic!("three sessions") };
         assert!(matches!(queued.wait.as_ref().unwrap().owners.as_slice(),
             [ActivityWaitOwner::Session { id, .. }] if id == "3"));

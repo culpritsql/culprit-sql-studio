@@ -12,7 +12,7 @@ use crate::{
         Flavor,
         capture::progress::test_support::{STARTED_SECOND, UID, UUID},
         native::{
-            activity::test_support::consumers,
+            activity::{client_waits, test_support::consumers, unshown},
             group_replication::tests::{GROUP, layout},
             scheduled_events::test_support::event,
         },
@@ -224,6 +224,9 @@ impl Server {
             _ if sql.contains("FROM (SELECT ID,STATE,TIME FROM ") && sql.contains(DATABASE) => {
                 self.waits_for_clients(at)
             }
+            // It can show every statement, so nobody has to ask it these.
+            client_waits::STATES_SQL => vec![],
+            _ if sql == unshown::running_statements_sql() => vec![],
             _ if table_queues::is_the_question(sql) => table_queues::nobody(),
             LATEST_INNODB_STATUS_SQL => vec![self.innodb_status(at)],
             _ if sql == printed_time_sql() => self.when_printed(at),

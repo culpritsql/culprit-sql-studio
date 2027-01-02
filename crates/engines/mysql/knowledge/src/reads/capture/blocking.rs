@@ -22,6 +22,7 @@ use crate::{
             activity::row_waits::{read_status, show_status},
             metadata::{self, Metadata},
         },
+        server_lists,
         session::{QueryRead, Rec, SESSION_SETUP_QUERIES, SameConnection, Value, missing_reason},
     },
     source_question::MYSQL_METADATA_LOCK_CONTEXT_SOURCE,
@@ -149,6 +150,9 @@ fn who_blocks_whom(limit: fn(&CollectionBudget) -> CollectionBudget, server: Ser
     statements.push(native::activity::payload::texts_query(participants)?);
     statements.push(native::locks::prepared::list_sql(server.flavor).into());
     statements.push(crate::application_locks::in_front_query(participants)?);
+    if server_lists::may_be_refused(server.flavor, server.version) {
+        statements.push(LATEST_INNODB_STATUS_SQL.into());
+    }
     Ok(statements)
 }
 

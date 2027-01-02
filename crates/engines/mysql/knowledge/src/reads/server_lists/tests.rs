@@ -161,9 +161,12 @@ fn lines_of(package: &str) -> Vec<(String, String)> {
             continue;
         }
         let text = fs::read_to_string(&path).unwrap();
-        let code = text.split("\n#[cfg(test)]\nmod tests {").next().unwrap();
+        let lines_of_code: Vec<_> = text.lines().collect();
+        let its_tests =
+            lines_of_code.windows(2).position(|two| two[0] == "#[cfg(test)]" && two[1].ends_with("mod tests {"));
+        let code = lines_of_code.get(..its_tests.unwrap_or(lines_of_code.len())).unwrap();
         lines.extend(
-            code.lines().filter(|line| !line.trim_start().starts_with("//")).map(|line| (name.clone(), line.into())),
+            code.iter().filter(|line| !line.trim_start().starts_with("//")).map(|line| (name.clone(), (*line).into())),
         );
     }
     assert!(lines.len() > 50, "{package}");

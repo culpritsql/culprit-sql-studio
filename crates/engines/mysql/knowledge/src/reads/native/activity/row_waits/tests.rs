@@ -117,12 +117,11 @@ fn poll_of(mut reader: Read, meta: &Metadata, earlier: &mut EarlierPolls) -> Pol
         let mut frame = observe(&mut reader, meta, &CollectionBudget::default(), earlier).await.unwrap();
         let sessions = frame.native_rows;
         let has_everybody = frame.coverage.complete_scope || !frame.counted.is_empty();
-        let Answered { unread_blockers, clients } =
+        let Answered { unread_blockers, unread_transactions, clients } =
             frame.open_questions.ask(&mut reader, meta, earlier, &mut frame.observations, sessions).await;
         assert!(frame.observations.iter().all(MysqlActivityPoint::is_valid));
         assert!(!reader.refuses_lists || reader.replies.is_empty(), "nobody asked for everything");
         let asked = reader.queries.split_off(2);
-        let unread_transactions = frame.coverage.unread_transactions;
         Polled { rows: frame.observations, unread: unread_blockers, unread_transactions, clients, has_everybody, asked }
     })
 }

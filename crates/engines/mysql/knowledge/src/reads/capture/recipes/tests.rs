@@ -1247,7 +1247,7 @@ fn a_look_at_the_sessions_may_send_no_more_than_a_schedule_lets_it_each_minute()
 #[test]
 fn a_question_about_a_lock_is_no_regular_read_and_has_a_limit_of_its_own() {
     assert!(ReadKind::Activity.declared().is_profiled_baseline());
-    for (kind, queries) in [(ReadKind::Blocking, 45), (ReadKind::MetadataLocks, 49)] {
+    for (kind, queries) in [(ReadKind::Blocking, 48), (ReadKind::MetadataLocks, 52)] {
         assert!(kind.declared().is_guarded() && !kind.declared().is_profiled_baseline());
         assert_eq!(kind.declared().budget().max_queries, queries);
     }
