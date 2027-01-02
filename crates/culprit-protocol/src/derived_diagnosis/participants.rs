@@ -629,9 +629,7 @@ impl DerivedParticipant {
     /// transaction in which nothing runs.
     fn is_only_named(&self) -> bool {
         let Some(DerivedActor::WaitOwner(owner)) = &self.actor else { return false };
-        self.sightings.is_empty()
-            && !matches!(owner, ActivityWaitOwner::Unknown { .. })
-            && (owner.has_no_session() || !self.is(Role::HeadBlocker))
+        self.sightings.is_empty() && (owner.has_no_session() || !self.is(Role::HeadBlocker))
     }
 
     /// Whether the row can be one of this session and this request. Only a row of the activity names them.
