@@ -144,3 +144,37 @@ impl<Row> DecodedProjection<Row> {
 
 /// One complete derived synthesis output, independently of native/read/delivery budgets.
 pub const MAX_DERIVED_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Then the archive shows the row, and the reader only says that a detail is in the private original.
+    #[test]
+    fn only_details_of_the_original_are_missing_if_every_gap_says_so() {
+        use EvidenceGapReason::{DetailInRecovery, MissingRows, NativeRepresentationRequired};
+        let only = |reasons: &[EvidenceGapReason]| {
+            let gap = |reason: &EvidenceGapReason| EvidenceGap {
+                stream: None,
+                batch_id: None,
+                row_ordinal: None,
+                reason: *reason,
+            };
+            EvidenceGap::is_only_private(&reasons.iter().map(gap).collect::<Vec<_>>())
+        };
+        assert!(only(&[DetailInRecovery, NativeRepresentationRequired]));
+        assert!(!only(&[DetailInRecovery, MissingRows]) && !only(&[]));
+    }
+
+    /// “Between ten and ten” would look like a mistake.
+    #[test]
+    fn damaged_rows_of_one_time_name_it_once() {
+        let damaged = |from: Option<&str>, until: Option<&str>| {
+            DamagedRows { rows: 3, from: from.map(Into::into), until: until.map(Into::into) }.explanation()
+        };
+        let (first, last) = ("2026-10-01T10:00:00Z", "2026-10-01T11:00:00Z");
+        let between = damaged(Some(first), Some(last));
+        assert!(between.contains(first) && between.contains(last), "{between}");
+        assert_eq!(damaged(Some(first), Some(first)).matches(first).count(), 1);
+    }
+}

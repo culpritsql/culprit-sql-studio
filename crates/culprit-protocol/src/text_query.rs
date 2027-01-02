@@ -204,3 +204,17 @@ pub trait ReadBinding: Send + Sync {
         self.verify_server(context, None, generation)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A reader says "and more" only if this says so. At the largest limit no statement can bring one row more.
+    #[test]
+    fn one_row_more_than_asked_for_says_that_rows_were_left_out() {
+        assert!(!left_out_rows(9, 10) && !left_out_rows(10, 10) && left_out_rows(11, 10));
+        let most = CollectionBudget::upper_limits().max_snapshot_rows as usize;
+        assert!(!left_out_rows(most - 1, most) && left_out_rows(most, most));
+        assert!(!left_out_rows(most - 1, most - 1), "there's still room for one row more");
+    }
+}

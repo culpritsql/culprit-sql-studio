@@ -625,3 +625,36 @@ pub struct WindowJobsPoint {
     pub read_complete: bool,
     pub section: culprit_model::JobsSection<culprit_model::JobEntryRow>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two windows side by side have each case once, and none is in neither.
+    #[test]
+    fn what_ended_when_the_window_begins_belongs_to_the_one_before() {
+        let is_in = |from: u8, until: u8| is_in_window([&from, &until], [&10, &20]);
+        assert!(is_in(12, 15) && is_in(5, 15) && is_in(15, 25) && is_in(5, 25));
+        assert!(!is_in(5, 9) && !is_in(5, 10) && is_in(5, 11));
+        assert!(is_in(10, 10), "a moment belongs to the window that begins with it");
+        assert!(is_in(19, 19) && !is_in(20, 20) && !is_in(20, 25));
+    }
+
+    /// Somebody who waits for a case that isn't visible yet will see it. For a damaged one, waiting is of no use.
+    #[test]
+    fn a_case_is_damaged_only_if_nothing_else_keeps_it_from_being_read() {
+        use EvidenceGapReason::{Damaged, NotPublished};
+        let of = |reasons: &[EvidenceGapReason]| {
+            let gap = |reason: &EvidenceGapReason| EvidenceGap {
+                stream: None,
+                batch_id: None,
+                row_ordinal: None,
+                reason: *reason,
+            };
+            UnreadReason::of(&reasons.iter().map(gap).collect::<Vec<_>>())
+        };
+        assert!(matches!(of(&[Damaged, Damaged]), UnreadReason::Damaged));
+        assert!(matches!(of(&[NotPublished]), UnreadReason::NotVisibleYet));
+        assert!(matches!(of(&[Damaged, NotPublished]), UnreadReason::Unavailable { gaps } if gaps.len() == 2));
+    }
+}

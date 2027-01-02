@@ -135,3 +135,30 @@ impl<Request, Row> MaintenanceProgressSnapshot<crate::request_work::FocusedReque
         self.is_valid().then_some(()).ok_or_else(|| CollectionStop::InvalidPage.error())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SOURCES: ProgressSources =
+        ProgressSources { route: "progress", views: &["vacuum", "index"], empty: "nothing" };
+
+    /// An empty search names no view. So its progress may not say that one of them had nothing.
+    #[test]
+    fn progress_names_the_view_that_had_it_or_the_search_without_any() {
+        let coverage = |source: &str, records| StateSourceCoverage::collected(source.into(), records);
+        for name in ["progress", "vacuum", "index"] {
+            assert!(SOURCES.recognizes(name), "{name}");
+        }
+        assert!(!SOURCES.recognizes("nothing") && !SOURCES.recognizes("locks"));
+        assert!(SOURCES.admits(&coverage("index", 1)) && SOURCES.admits(&coverage("vacuum", 0)));
+        assert!(SOURCES.admits(&coverage("nothing", 0)));
+        assert!(!SOURCES.admits(&coverage("nothing", 1)), "a row has to come from a view");
+        assert!(!SOURCES.admits(&coverage("locks", 0)));
+
+        let matches = |route: &str, source: &str| SOURCES.matches_header(route, &coverage(source, 1));
+        assert!(matches("progress", "index") && matches("index", "index"));
+        assert!(!matches("vacuum", "index"), "two views in one header");
+        assert!(!matches("progress", "locks") && !matches("locks", "locks"));
+    }
+}
