@@ -1,6 +1,6 @@
 //! Who is in the way of one request, and who waits for the same metadata lock.
 use crate::{
-    activity::{MysqlActivityPoint, selected_participants_query, selected_request_query},
+    activity::{MysqlActivityPoint, selected_participants_query},
     blocking_capture::{self, BlockingCapture, BlockingDetail as Detail},
     capture_dataset::MysqlCaptureDataset,
     innodb_transactions::{gaps::ListGap, lists::InnodbLists},
@@ -138,7 +138,7 @@ fn who_blocks_whom(limit: fn(&CollectionBudget) -> CollectionBudget, server: Ser
     let participants = limit(&CollectionBudget::upper_limits()).max_snapshot_rows;
     let edges = edge_limit(participants) + 1;
     let mut statements = instrumented_context(server);
-    statements.push(selected_request_query(server.flavor, native::activity::payload::COLUMNS, 2));
+    statements.push(native::activity::payload::request_query(server.flavor));
     statements.push(METADATA_INSTRUMENT_SQL.into());
     for family in [SelectedLockFamily::Data, SelectedLockFamily::Metadata { waiters: participants as usize }] {
         statements.push(selected_lock_query(server.flavor, server.version, family, edges)?);
@@ -146,7 +146,7 @@ fn who_blocks_whom(limit: fn(&CollectionBudget) -> CollectionBudget, server: Ser
     let participants = participants as usize;
     let lists = InnodbLists::of(server.flavor, server.version);
     statements.push(selected_participants_query(participants, participants + 1, lists)?);
-    statements.push(native::activity::payload::texts_query(participants)?);
+    statements.push(native::activity::payload::texts_query(server.flavor, participants)?);
     statements.push(native::locks::prepared::list_sql(server.flavor).into());
     statements.push(crate::application_locks::in_front_query(participants)?);
     Ok(statements)

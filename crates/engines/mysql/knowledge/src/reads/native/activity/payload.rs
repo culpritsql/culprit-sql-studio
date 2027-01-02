@@ -1,16 +1,58 @@
 //! One bounded current-statement payload owner; native event/generation checks remain with its caller.
 use super::*;
-use crate::reads::Flavor;
-pub const COLUMNS: &str = "NULL AS info,CASE WHEN OCTET_LENGTH(e.SQL_TEXT)<=? THEN e.SQL_TEXT ELSE NULL END AS sql_text,OCTET_LENGTH(e.SQL_TEXT) AS sql_text_bytes";
+use crate::{prepared_runs::PREPARED_RUN, reads::Flavor};
+use culprit_model::sql::lexer::readings_for_grammar;
+/// MySQL keeps only so many bytes of each text in its list of sessions, and the last letter of a longer one can be missing.
+const MOST_LISTED: usize = 1_024 - 4;
+/// The text of the statement `e` of the session `t`. Bind the greatest length, and add `joins` to the question.
+///
+/// What a client prepared has no text in `e` before MySQL 9.7 and on MariaDB. While it runs, the list of sessions has it, on
+/// MySQL with the values that the client sent. The server reads that list before the event `e`. So the text belongs to `e`
+/// if a look before already had the same event. While a procedure, a function or a trigger runs, the list has the
+/// statement inside, which isn't what the client sent.
+pub fn columns(flavor: Flavor) -> String {
+    let (listed, is_whole) = match flavor {
+        Flavor::Mysql => (
+            "t.PROCESSLIST_INFO",
+            format!(" AND (e.SQL_TEXT IS NOT NULL OR OCTET_LENGTH(t.PROCESSLIST_INFO)<={MOST_LISTED})"),
+        ),
+        Flavor::Mariadb => ("p.INFO", String::new()),
+    };
+    let text = format!(
+        "COALESCE(e.SQL_TEXT,CASE WHEN e.EVENT_NAME='{PREPARED_RUN}' AND inside.THREAD_ID IS NULL THEN {listed} END)"
+    );
+    format!(
+        "NULL AS info,CASE WHEN OCTET_LENGTH({text})<=?{is_whole} THEN {text} END AS sql_text,
+        OCTET_LENGTH({text}) AS sql_text_bytes,e.SQL_TEXT IS NULL AS is_listed"
+    )
+}
+/// A statement has at most one other directly inside it that still runs.
+const INSIDE: &str = "LEFT JOIN performance_schema.events_statements_current inside
+        ON inside.THREAD_ID=t.THREAD_ID AND inside.NESTING_EVENT_LEVEL=1";
+pub fn joins(flavor: Flavor) -> String {
+    match flavor {
+        Flavor::Mysql => INSIDE.into(),
+        // It has no other list with the text. Of 1,000 sessions it took the server 1 to 4 ms.
+        Flavor::Mariadb => format!("LEFT JOIN information_schema.PROCESSLIST p ON p.ID=t.PROCESSLIST_ID {INSIDE}"),
+    }
+}
+/// The session of a request with its text. Bind the greatest length, the session and its database.
+pub fn request_query(flavor: Flavor) -> String {
+    selected_request_query(flavor, &columns(flavor), &joins(flavor), 2)
+}
 /// What the client of each thread sent last, whether that still runs or not. Which statement it is stands beside the text, so
 /// nobody takes it for another one. Bind the greatest length, then the threads.
-pub fn texts_query(threads: usize) -> Result<String> {
+pub fn texts_query(flavor: Flavor, threads: usize) -> Result<String> {
     let binds = vec!["?"; crate::activity::chain_size(threads)?].join(",");
     Ok(format!(
-        "SELECT e.THREAD_ID AS thread_id,e.EVENT_ID AS event_id,e.TIMER_START AS timer_start,
-        e.MYSQL_ERRNO AS error,e.LOCK_TIME AS lock_time,{COLUMNS}
-        FROM performance_schema.events_statements_current e
-        WHERE e.NESTING_EVENT_LEVEL=0 AND e.THREAD_ID IN ({binds}) LIMIT {}",
+        "SELECT STRAIGHT_JOIN e.THREAD_ID AS thread_id,e.EVENT_ID AS event_id,e.TIMER_START AS timer_start,
+        e.MYSQL_ERRNO AS error,e.LOCK_TIME AS lock_time,{}
+        FROM performance_schema.threads t
+        JOIN performance_schema.events_statements_current e ON e.THREAD_ID=t.THREAD_ID AND e.NESTING_EVENT_LEVEL=0
+        {}
+        WHERE t.THREAD_ID IN ({binds}) LIMIT {}",
+        columns(flavor),
+        joins(flavor),
         threads + 1
     ))
 }
@@ -53,8 +95,7 @@ pub fn decode_previous(
     grammar: &culprit_model::GrammarProfile,
     flavor: Flavor,
 ) -> Result<PreviousRequest> {
-    let (text, _) = decode(row, max_bytes, grammar)?;
-    let text = match text {
+    let text = match decode(row, max_bytes, grammar)?.masked {
         DefinitionPayload::Available { .. } if !is_understood(row, flavor)? => {
             DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotUnderstood }
         }
@@ -66,11 +107,15 @@ pub fn decode_previous(
     };
     Ok(PreviousRequest::Statement { text })
 }
-pub fn decode(
-    row: &Rec,
-    max_bytes: usize,
-    grammar: &culprit_model::GrammarProfile,
-) -> Result<(DefinitionPayload, Option<String>)> {
+/// What a statement says.
+pub struct StatementText {
+    pub masked: DefinitionPayload,
+    /// As the client sent it.
+    pub raw: Option<String>,
+    /// It comes from the list of sessions, which the server read before the event beside it.
+    pub is_listed: bool,
+}
+pub fn decode(row: &Rec, max_bytes: usize, grammar: &culprit_model::GrammarProfile) -> Result<StatementText> {
     let sql = row.native_text("sql_text")?;
     let source_bytes = row.unsigned("sql_text_bytes")?;
     if sql.as_ref().is_some_and(|text| text.len() > max_bytes)
@@ -78,17 +123,17 @@ pub fn decode(
     {
         return Err(invalid());
     }
-    let payload = match &sql {
-        Some(sql) => DefinitionPayload::sql_with_grammar(sql, grammar),
-        None => DefinitionPayload::Unavailable {
-            reason: if source_bytes.is_some_and(|bytes| bytes > max_bytes as u64) {
-                PayloadUnavailable::Oversized
-            } else {
-                PayloadUnavailable::NotCollected
-            },
-        },
+    let is_listed = sql.is_some() && row.unsigned("is_listed")? == Some(1);
+    // The server ends such a text at a byte that is no letter, for example in an image that the client sent.
+    let breaks_off = |sql: &String| is_listed && readings_for_grammar(sql, grammar).is_err();
+    let without = |reason| (DefinitionPayload::Unavailable { reason }, None);
+    let (masked, raw) = match sql {
+        Some(sql) if breaks_off(&sql) => without(PayloadUnavailable::RedactionFailed),
+        Some(sql) => (DefinitionPayload::sql_with_grammar(&sql, grammar), Some(sql)),
+        None if source_bytes.is_some() => without(PayloadUnavailable::Oversized),
+        None => without(PayloadUnavailable::NotCollected),
     };
-    Ok((payload, sql))
+    Ok(StatementText { masked, raw, is_listed })
 }
 
 #[cfg(test)]
@@ -98,14 +143,14 @@ mod tests {
 
     #[test]
     fn a_text_comes_with_the_statement_it_belongs_to_and_from_no_more_threads_than_a_chain_has() {
-        let sql = texts_query(3).unwrap();
+        let sql = texts_query(Flavor::Mysql, 3).unwrap();
         for column in ["e.THREAD_ID AS thread_id", "e.EVENT_ID AS event_id", "e.TIMER_START AS timer_start"] {
             assert!(sql.contains(column), "{column} in {sql}");
         }
-        assert!(sql.contains("e.THREAD_ID IN (?,?,?) LIMIT 4") && sql.matches('?').count() == 4, "{sql}");
+        assert!(sql.contains("t.THREAD_ID IN (?,?,?) LIMIT 4") && sql.matches('?').count() == 4, "{sql}");
         let most = culprit_protocol::MAX_BLOCKING_PARTICIPANTS as usize;
-        assert!(texts_query(most).is_ok());
-        assert!(texts_query(0).is_err() && texts_query(most + 1).is_err());
+        assert!(texts_query(Flavor::Mysql, most).is_ok());
+        assert!([0, most + 1].iter().all(|threads| texts_query(Flavor::Mysql, *threads).is_err()));
     }
 
     #[test]
@@ -136,6 +181,64 @@ mod tests {
         let failed = ended(1064, broken.into(), Value::UInt(broken.len() as u64), 100);
         assert_eq!(reason(failed), PayloadUnavailable::NotUnderstood, "nobody knows what is a value in it");
         assert!(ended(1062, sql.into(), bytes(), sql.len()).is_available(), "a duplicate was understood");
+    }
+
+    #[test]
+    fn a_text_of_the_list_of_sessions_is_masked_and_left_out_if_it_is_not_whole() {
+        let grammar = culprit_mysql_portable::PROFILE.grammar();
+        let listed = |text: Option<&str>, bytes: usize| {
+            let text = text.map_or(Value::Null, Value::from);
+            let row = row(1, "Execute", true).with_fields(&[
+                ("sql_text", text),
+                ("sql_text_bytes", (bytes as u64).into()),
+                ("is_listed", 1u64.into()),
+            ]);
+            decode(&row, 64 * 1024, grammar).unwrap()
+        };
+        let reason = |text: StatementText| match text.masked {
+            DefinitionPayload::Unavailable { reason } => (reason, text.raw),
+            DefinitionPayload::Available { text, .. } => panic!("shown: {text}"),
+        };
+        for whole in ["UPDATE t SET a='Canary', b=4711", r"UPDATE t SET a='it\'s Canary', b=4711"] {
+            let text = listed(Some(whole), whole.len());
+            let DefinitionPayload::Available { text: masked, .. } = &text.masked else { panic!("not shown: {whole}") };
+            assert!(masked.starts_with("UPDATE t SET a="), "{masked}");
+            assert!(!masked.contains("Canary") && !masked.contains("4711"), "{masked}");
+            assert!(text.is_listed && text.raw.as_deref() == Some(whole));
+        }
+        let breaks_off = "UPDATE t SET image=_binary'Canary";
+        assert_eq!(reason(listed(Some(breaks_off), breaks_off.len())), (PayloadUnavailable::RedactionFailed, None));
+        assert_eq!(
+            reason(listed(None, 1_024)),
+            (PayloadUnavailable::Oversized, None),
+            "the server has only its beginning"
+        );
+    }
+
+    /// Only the first columns tell whether a question may take its text from there, so both products get the same rule.
+    #[test]
+    fn the_list_of_sessions_is_only_asked_for_what_the_event_does_not_say() {
+        for (flavor, list) in [(Flavor::Mysql, "t.PROCESSLIST_INFO"), (Flavor::Mariadb, "p.INFO")] {
+            let (columns, joins) = (columns(flavor), joins(flavor));
+            let text = format!(
+                "COALESCE(e.SQL_TEXT,CASE WHEN e.EVENT_NAME='statement/com/Execute' AND inside.THREAD_ID IS NULL THEN {list} END)"
+            );
+            assert!(columns.contains(&format!("OCTET_LENGTH({text}) AS sql_text_bytes")), "{columns}");
+            assert!(joins.contains("inside.NESTING_EVENT_LEVEL=1"), "{joins}");
+            let cuts = columns.contains("e.SQL_TEXT IS NOT NULL OR OCTET_LENGTH(t.PROCESSLIST_INFO)<=1020");
+            assert_eq!(cuts, flavor == Flavor::Mysql, "{columns}");
+            assert_eq!(joins.contains("information_schema.PROCESSLIST"), flavor == Flavor::Mariadb, "{joins}");
+            for sql in [texts_query(flavor, 2).unwrap(), request_query(flavor)] {
+                let places = [
+                    "performance_schema.threads t",
+                    "events_statements_current e ",
+                    "events_statements_current inside",
+                ];
+                let places = places.map(|list| sql.find(list).unwrap());
+                assert!(places.is_sorted(), "the list comes before the event: {sql}");
+            }
+            assert!(texts_query(flavor, 2).unwrap().starts_with("SELECT STRAIGHT_JOIN "));
+        }
     }
 
     /// Each of these came from a real server, and in each the part `Canary` stands where a name should.

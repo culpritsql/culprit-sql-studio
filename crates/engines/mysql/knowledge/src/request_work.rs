@@ -4,7 +4,10 @@ use crate::{
     activity,
     facts::MysqlFact,
     invalid,
-    reads::{Flavor, MaskedText, NativeEvidenceRow, ReadRow, Shared, Texts, sources::CURRENT_REQUEST_WORK},
+    reads::{
+        Flavor, MaskedText, NativeEvidenceRow, ReadRow, Shared, Texts, native::activity::payload,
+        sources::CURRENT_REQUEST_WORK,
+    },
 };
 use culprit_check_kit::request_work::{OwnRequestWork, RequestWorkDetails, RequestWorkGuidance, counter_metrics};
 use culprit_model::Counter;
@@ -358,16 +361,13 @@ pub fn valid_current_request_read(read: &MysqlCurrentRequestRead, origin: Option
 }
 
 pub fn statement_query(flavor: Flavor) -> String {
-    activity::selected_request_query(
-        flavor,
-        "NULL AS info,
-        CASE WHEN OCTET_LENGTH(e.SQL_TEXT) <= ? THEN e.SQL_TEXT ELSE NULL END AS sql_text,
-        OCTET_LENGTH(e.SQL_TEXT) AS sql_text_bytes,
-        e.ROWS_EXAMINED AS rows_examined, e.ROWS_SENT AS rows_sent,
+    let columns = format!(
+        "{}, e.ROWS_EXAMINED AS rows_examined, e.ROWS_SENT AS rows_sent,
         e.CREATED_TMP_TABLES AS created_tmp_tables, e.CREATED_TMP_DISK_TABLES AS created_tmp_disk_tables,
         e.SORT_MERGE_PASSES AS sort_merge_passes",
-        2,
-    )
+        payload::columns(flavor)
+    );
+    activity::selected_request_query(flavor, &columns, &payload::joins(flavor), 2)
 }
 
 pub fn stage_query(flavor: Flavor, version: &str) -> String {

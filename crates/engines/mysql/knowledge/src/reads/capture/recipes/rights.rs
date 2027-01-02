@@ -11,6 +11,13 @@ pub const PROCESS: &[DeclaredRight] = &[DeclaredRight::everywhere(SEE_SESSIONS)]
 pub(crate) const SEE_SESSIONS: &str = "PROCESS";
 /// What the server measures itself.
 pub const INSTRUMENTS: &[DeclaredRight] = &[DeclaredRight::everywhere("SELECT ON performance_schema.*")];
+/// What a session runs. On MariaDB only the list of sessions has the text of what a client prepared, and without PROCESS it has
+/// no session of others.
+pub const RUNNING_STATEMENT: &[DeclaredRight] = &[
+    DeclaredRight::on_platforms("SELECT ON performance_schema.*", &[MYSQL]),
+    DeclaredRight::on_platforms("PROCESS + SELECT ON performance_schema.*", &[MARIADB])
+        .shows_every_row_with(SEE_SESSIONS),
+];
 /// What InnoDB last counted in each table and index. It keeps that in two tables, and the names of partitions in a list of
 /// its own.
 pub const STORED_STATISTICS: &[DeclaredRight] =

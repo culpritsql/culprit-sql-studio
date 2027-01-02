@@ -47,7 +47,7 @@ pub(super) async fn root<R: QueryRead>(
 ) -> Result<Frame> {
     let id = session_id(&focus.actor.session.id)?;
     let server = &meta.connection;
-    let sql = native::activity::selected_request_query(server.flavor, payload::COLUMNS, 2);
+    let sql = payload::request_query(server.flavor);
     let mut raw = reader
         .read(&sql, vec![Value::UInt(max_sql as u64), Value::UInt(id), Value::from(server.names().listed()?)], 2)
         .await?;
@@ -103,7 +103,7 @@ pub(super) async fn add_texts<R: QueryRead>(
     let max_sql = statement_bytes(budget, asked.len());
     let mut parameters = vec![Value::UInt(max_sql as u64)];
     parameters.extend(asked.iter().map(|(Statement([thread, ..]), _)| Value::UInt(*thread)));
-    let texts = match reader.read(&payload::texts_query(asked.len())?, parameters, asked.len() + 1).await {
+    let texts = match reader.read(&payload::texts_query(flavor, asked.len())?, parameters, asked.len() + 1).await {
         Ok(texts) => texts,
         Err(error) => return missing_reason(error).map(Some),
     };
@@ -158,10 +158,10 @@ fn add_text(
     max_sql: usize,
     grammar: &culprit_model::GrammarProfile,
 ) -> Result<()> {
-    let (text, raw_sql) = payload::decode(row, max_sql, grammar)?;
-    actor.statement = text;
+    let text = payload::decode(row, max_sql, grammar)?;
+    actor.statement = text.masked;
     actor.statement_maintenance =
-        raw_sql.as_deref().map(|raw| culprit_model::StatementMaintenance::classify_for_grammar(raw, grammar));
+        text.raw.as_deref().map(|raw| culprit_model::StatementMaintenance::classify_for_grammar(raw, grammar));
     Ok(())
 }
 

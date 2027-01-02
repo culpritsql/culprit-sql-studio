@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub use crate::lock_capture::LATEST_INNODB_STATUS_SQL as LATEST_SQL;
 use crate::lock_capture::{
-    CUTOFF_SQL, LAST_STATEMENTS_SQLS, LatestDeadlock, TABLE_LOCK_LIST_SQL, VERSION_SQL, cutoff_seconds,
-    direct_blockers, metadata_locks_not_listed, metadata_locks_not_recorded, needs_process_privilege, only_the_latest,
-    printed_time_sql, unclear_lock,
+    CUTOFF_SQL, LatestDeadlock, TABLE_LOCK_LIST_SQL, VERSION_SQL, cutoff_seconds, direct_blockers,
+    last_statements_sqls, metadata_locks_not_listed, metadata_locks_not_recorded, needs_process_privilege,
+    only_the_latest, printed_time_sql, unclear_lock,
 };
 use crate::lock_capture::{
     queues::{AheadOf, row_place, sessions_sql, waiting_sql, who_counts},
@@ -340,8 +340,8 @@ pub async fn last_statements(
 ) -> LastStatements {
     let mut out = HashMap::new();
     let mut otherwise = PayloadUnavailable::Missing;
-    for sql in LAST_STATEMENTS_SQLS {
-        let rows = match query(conn, sql).await {
+    for sql in last_statements_sqls() {
+        let rows = match query(conn, &sql).await {
             Ok(rows) => rows,
             Err(error) => {
                 let note = message!("provider.mysql.live.last_statements_unread", error = error.message_source());
@@ -357,14 +357,16 @@ pub async fn last_statements(
             }
         };
         for r in rows {
-            if let (Some(id), Some(text)) = (
-                r.text("id"),
-                r.text("sql_text").filter(|t| !StatementOrigin::from_sql_for_grammar(t, grammar).0.is_culprit()),
-            ) {
-                // The newest comes first. If the server didn't understand it, no older one may stand in its place.
-                let is_understood = payload::is_understood(&r, flavor).unwrap_or(false);
-                out.entry(id).or_insert(if is_understood { Ok(text) } else { Err(PayloadUnavailable::NotUnderstood) });
-            }
+            let text = r.text("sql_text");
+            let is_own = |text: &String| StatementOrigin::from_sql_for_grammar(text, grammar).0.is_culprit();
+            let Some(id) = r.text("id").filter(|_| !text.as_ref().is_some_and(is_own)) else { continue };
+            // The newest comes first. If the server has no text of it or didn't understand it, no older one may stand in its
+            // place.
+            out.entry(id).or_insert(match text {
+                None => Err(PayloadUnavailable::Missing),
+                Some(text) if payload::is_understood(&r, flavor).unwrap_or(false) => Ok(text),
+                Some(_) => Err(PayloadUnavailable::NotUnderstood),
+            });
         }
     }
     LastStatements { texts: out, otherwise }
@@ -773,15 +775,19 @@ mod tests {
     }
 
     #[test]
-    fn a_last_statement_that_the_server_did_not_understand_is_left_out_and_no_older_one_shown() {
+    fn no_older_statement_stands_for_a_last_one_that_was_not_understood_or_has_no_text() {
         use crate::reads::testing::{Read, complete};
         let ran = |id: u64, error: u64, sql: &str| {
             let fields =
                 [("id", id.into()), ("error", error.into()), ("lock_time", 0u64.into()), ("sql_text", sql.into())];
             Rec::from_values(fields.into())
         };
-        let current = vec![ran(7, 1064, "SELECT 'O'Canary'"), ran(8, 1062, "INSERT INTO people VALUES (1)")];
+        let prepared = |id| ran(id, 0, "").with_fields(&[("sql_text", Value::Null)]);
+        let current =
+            vec![ran(7, 1064, "SELECT 'O'Canary'"), ran(8, 1062, "INSERT INTO people VALUES (1)"), prepared(10)];
         let history = vec![
+            prepared(10),
+            ran(10, 0, "SELECT 3"),
             ran(7, 1064, "SELECT 'O'Canary'"),
             ran(7, 0, "SELECT 1"),
             ran(9, 1054, "SELECT 1 FROM people WHERE name = Canary"),
@@ -794,6 +800,7 @@ mod tests {
             assert_eq!(latest.of(id), Err(PayloadUnavailable::NotUnderstood), "an older one of session {id}");
         }
         assert_eq!(latest.of("8").as_deref(), Ok("INSERT INTO people VALUES (1)"), "a duplicate was understood");
+        assert_eq!(latest.of("10"), Err(PayloadUnavailable::Missing), "the client ran something else after that one");
     }
 
     #[test]

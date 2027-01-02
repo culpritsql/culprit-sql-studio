@@ -65,7 +65,7 @@ pub(super) fn a_queue_for_a_table(version: &'static str, open_ms: u64) -> Record
         .says(" AS blocking_transaction_id", [no_row])
         .gives("t.PROCESSLIST_ID=?", [waits()])
         .gives("t.PROCESSLIST_ID IN (", [waits(), idle()])
-        .gives("e.THREAD_ID IN (", [text(2, 3, "UPDATE shop.items SET price = 2 WHERE name = 'value of a customer'")])
+        .gives("t.THREAD_ID IN (", [text(2, 3, "UPDATE shop.items SET price = 2 WHERE name = 'value of a customer'")])
         .gives("'ticket'", [guard, ticket(1, 2, "SHARED_WRITE", "GRANTED"), ticket(2, 1, "EXCLUSIVE", "PENDING")])
         .gives(" AS blocker_status", [edge()])
 }

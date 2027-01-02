@@ -338,7 +338,7 @@ pub async fn consumers<R: QueryRead>(reader: &mut R, stages: bool) -> Result<Con
 }
 
 pub fn target_query(flavor: crate::reads::Flavor) -> String {
-    selected_request_query(flavor, "t.PROCESSLIST_INFO AS info", 1)
+    selected_request_query(flavor, "t.PROCESSLIST_INFO AS info", "", 1)
 }
 
 /// The columns with the database of a session and of what it runs.

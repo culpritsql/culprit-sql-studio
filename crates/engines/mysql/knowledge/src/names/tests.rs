@@ -363,7 +363,7 @@ fn a_list_with_names_as_clients_wrote_them_is_folded_on_mariadb() {
         let of_threads = [
             instrumented_query(flavor, version, 501, true),
             instrumented_query(flavor, version, 501, false),
-            selected_request_query(flavor, "NULL AS info", 2),
+            selected_request_query(flavor, "NULL AS info", "", 2),
             request_work::statement_query(flavor),
             scan::signals::unencrypted_tcp_sessions_sql(flavor),
         ];

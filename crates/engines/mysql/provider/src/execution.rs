@@ -80,7 +80,7 @@ mod tests {
         rows::{Rec, Value},
     };
     use culprit_mysql_knowledge::{
-        lock_capture::LAST_STATEMENTS_SQLS, reads::capture::progress::bounded_budget, scan::pressure::NOW_SQL,
+        lock_capture::last_statements_sqls, reads::capture::progress::bounded_budget, scan::pressure::NOW_SQL,
     };
     use culprit_protocol::{CollectionStop, SourceShutdown};
 
@@ -134,7 +134,7 @@ mod tests {
             replies.extend(
                 ["how many wait for a row", "for whom", "who waits for a table", "the list"].map(|_| Ok(vec![])),
             );
-            replies.extend(LAST_STATEMENTS_SQLS.map(|_| Ok(vec![])));
+            replies.extend(last_statements_sqls().map(|_| Ok(vec![])));
             let mut io = Read::with(replies);
             io.shutdown = Some(shutdown);
             let result = live_from(&mut io, connector().as_ref(), true).await;

@@ -74,8 +74,7 @@ async fn a_running_statement_is_shown_with_its_plan() {
     let _ = working.await.unwrap();
 }
 
-/// MySQL explains no statement of another session that a client prepared, in any release. Before 9.7, MySQL has no text of
-/// it among the statements of a session, and neither has MariaDB.
+/// MySQL explains no statement of another session that a client prepared, in any release.
 #[tokio::test]
 #[ignore = "requires the owned MySQL/MariaDB fixture"]
 async fn a_running_statement_that_a_client_prepared_is_shown_with_its_plan_or_with_the_reason_why_there_is_none() {
@@ -87,18 +86,15 @@ async fn a_running_statement_that_a_client_prepared_is_shown_with_its_plan_or_wi
     let sql = format!("{} WHERE smoke_rows.id > ?", LONG_SELECT.replace("smoke_rows a", "smoke_rows"));
     let working = tokio::spawn(async move { session.exec_drop(sql, (0,)).await });
     if version.contains("MariaDB") && shows_plans(&version) {
-        seen_at_work(&provider, id, names_the_table).await;
+        seen(&provider, id, "SLEEP", names_the_table).await;
     } else {
         let why = if shows_plans(&version) {
             culprit_model::t!("provider.mysql.progress.no_plan")
         } else {
             culprit_model::t!("provider.mysql.progress.no_show_analyze")
         };
-        let progress = seen_at_work(&provider, id, |progress| progress.elapsed_ms.is_some()).await;
+        let progress = seen(&provider, id, "SLEEP", |progress| progress.elapsed_ms.is_some()).await;
         assert!(progress.plan.is_none(), "{version}");
-        if is_mysql_since(&version, [9, 7, 0]) {
-            assert!(progress.statement.is_some_and(|sql| sql.contains("SLEEP")), "{version}");
-        }
         assert!(progress.note.as_deref().is_some_and(|note| note.ends_with(&why)), "{version}: {:?}", progress.note);
     }
     end(&provider, id).await;

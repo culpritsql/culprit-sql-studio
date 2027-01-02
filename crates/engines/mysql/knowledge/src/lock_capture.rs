@@ -20,6 +20,7 @@ use crate::{
     innodb_transactions::lists::{self, InnodbLists},
     invalid,
     metadata_locks::conflicts::{Effect, FLUSH, Listed, MAYBE_FLUSH, OPEN, OPENED, QUEUED, waits_for_flushed_tables},
+    prepared_runs::PREPARED_RUN,
     reads::{Flavor, NativeEvidenceRow, row_enabled, row_integer, row_text},
 };
 
@@ -228,19 +229,21 @@ fn awaited(kind: String, object: Option<String>, request: &str) -> [Option<Strin
     }
 }
 
+/// The newest first. What a client prepared has no text before MySQL 9.7 and on MariaDB, and it's the last one all the same.
+///
 /// Without `USE INDEX ()`, MySQL 8 finds the last statement of an ended session for a new one that got its memory and has sent
 /// nothing yet. It compares the threads only if it reads the whole list.
-pub const LAST_STATEMENTS_SQLS: [&str; 2] = [
-    "SELECT t.PROCESSLIST_ID AS id, s.MYSQL_ERRNO AS error, s.LOCK_TIME AS lock_time, s.SQL_TEXT AS sql_text
-       FROM performance_schema.events_statements_current s USE INDEX ()
-       JOIN performance_schema.threads t ON t.THREAD_ID = s.THREAD_ID
-      WHERE t.PROCESSLIST_COMMAND = 'Sleep' AND s.SQL_TEXT IS NOT NULL",
-    "SELECT t.PROCESSLIST_ID AS id, s.MYSQL_ERRNO AS error, s.LOCK_TIME AS lock_time, s.SQL_TEXT AS sql_text
-       FROM performance_schema.events_statements_history s
-       JOIN performance_schema.threads t ON t.THREAD_ID = s.THREAD_ID
-      WHERE t.PROCESSLIST_COMMAND = 'Sleep' AND s.SQL_TEXT IS NOT NULL
-      ORDER BY s.THREAD_ID, s.EVENT_ID DESC",
-];
+pub fn last_statements_sqls() -> [String; 2] {
+    [("current s USE INDEX ()", ""), ("history s", " ORDER BY s.THREAD_ID, s.EVENT_ID DESC")].map(|(list, order)| {
+        format!(
+            "SELECT t.PROCESSLIST_ID AS id, s.MYSQL_ERRNO AS error, s.LOCK_TIME AS lock_time, s.SQL_TEXT AS sql_text
+               FROM performance_schema.events_statements_{list}
+               JOIN performance_schema.threads t ON t.THREAD_ID = s.THREAD_ID
+              WHERE t.PROCESSLIST_COMMAND = 'Sleep'
+                AND (s.SQL_TEXT IS NOT NULL OR s.EVENT_NAME = '{PREPARED_RUN}'){order}"
+        )
+    })
+}
 
 /// Bind `(local_datetime_string,)`.
 pub fn printed_time_sql() -> String {

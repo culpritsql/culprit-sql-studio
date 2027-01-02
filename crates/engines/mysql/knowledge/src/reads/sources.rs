@@ -11,7 +11,7 @@ pub const CURRENT_REQUEST_WORK: Source = Source {
     name: "mysql-current-request-work",
     reads: culprit_model::catalog_key!("provider.mysql.source.current_request_work"),
     delivers: &[],
-    needs: rights::INSTRUMENTS,
+    needs: rights::RUNNING_STATEMENT,
 };
 pub const SESSION_MEMORY: Source = Source {
     name: "session memory",

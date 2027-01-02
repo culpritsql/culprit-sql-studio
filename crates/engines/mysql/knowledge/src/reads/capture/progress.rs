@@ -7,7 +7,7 @@ use crate::{
     read_request::A_DATABASE,
     reads::{
         Approval, DeclaredRecipe, Flavor, OnStandby, OwnRead, ReadId, Recipe, Repeats, SharedRead,
-        capture::{profile::Approved, recipes::rights::INSTRUMENTS},
+        capture::{profile::Approved, recipes::rights::RUNNING_STATEMENT},
         native::{self as source_native, local_context::Context},
         session::{QueryRead, SessionHost},
     },
@@ -46,7 +46,7 @@ impl DeclaredRecipe for CurrentRequest {
         repeats: Repeats::WhenAsked,
         approval: Approval::Measured(Approved::EVERY),
         on_standby: OnStandby::Answers,
-        rights: INSTRUMENTS,
+        rights: RUNNING_STATEMENT,
         limit: bounded_budget,
         statements: |server| {
             let mut statements = vec![connection_context_sql()];
@@ -215,6 +215,9 @@ async fn capture_from<R: QueryRead>(
     }
     let mut plan = live::PlanEvidence::default();
     if let Some(current) = &mut point {
+        if origin.is_none() {
+            current.has_no_look_before();
+        }
         let stage = read_stage(reader, &before, &current.observation.work).await?;
         current.observation.work.stage = stage;
         if let PlanRead::Live { with_plan } = plan_read {
@@ -236,7 +239,9 @@ async fn capture_from<R: QueryRead>(
         )
         .await?;
         match rechecked {
-            native::StatementRead::Observed(after) if same_statement(&current.observation, &after.observation) => {}
+            native::StatementRead::Observed(after) if same_statement(&current.observation, &after.observation) => {
+                current.seen_again(*after);
+            }
             native::StatementRead::Unavailable => {
                 point = None;
                 running = None;

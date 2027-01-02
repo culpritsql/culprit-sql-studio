@@ -308,8 +308,9 @@ pub fn activity_statement_identity(
 }
 
 /// Both exact live controls and explicit current-work reads retain the same native actor/statement projection.
-pub fn selected_request_query(flavor: crate::reads::Flavor, projection: &str, limit: usize) -> String {
-    selected_query(projection, SelectedRows::Request(flavor), limit)
+/// `joins` are the lists beside the session and its statement that the projection needs.
+pub fn selected_request_query(flavor: crate::reads::Flavor, projection: &str, joins: &str, limit: usize) -> String {
+    selected_query(projection, SelectedRows::Request(flavor, joins), limit)
 }
 /// The sessions of a chain without their texts. `payload::texts_query` asks for those.
 pub fn selected_participants_query(
@@ -324,18 +325,18 @@ pub fn chain_size(participants: usize) -> culprit_model::Result<usize> {
     let has_room = (1..=culprit_protocol::MAX_BLOCKING_PARTICIPANTS as usize).contains(&participants);
     has_room.then_some(participants).ok_or_else(crate::invalid)
 }
-enum SelectedRows {
-    Request(crate::reads::Flavor),
+enum SelectedRows<'a> {
+    Request(crate::reads::Flavor, &'a str),
     Participants(usize, InnodbLists),
 }
-fn selected_query(projection: &str, rows: SelectedRows, limit: usize) -> String {
-    let (selection, database, lists) = match rows {
-        SelectedRows::Request(flavor) => {
+fn selected_query(projection: &str, rows: SelectedRows<'_>, limit: usize) -> String {
+    let (selection, database, lists, joins) = match rows {
+        SelectedRows::Request(flavor, joins) => {
             let database = names::typed(flavor, "t.PROCESSLIST_DB");
-            ("t.PROCESSLIST_ID=?".to_owned(), format!("{database}=CAST(? AS BINARY) AND "), None)
+            ("t.PROCESSLIST_ID=?".to_owned(), format!("{database}=CAST(? AS BINARY) AND "), None, joins)
         }
         SelectedRows::Participants(count, lists) => {
-            (format!("t.PROCESSLIST_ID IN ({})", vec!["?"; count].join(",")), String::new(), Some(lists))
+            (format!("t.PROCESSLIST_ID IN ({})", vec!["?"; count].join(",")), String::new(), Some(lists), "")
         }
     };
     // Who holds a lock has a transaction open. An idle owner is recognized by it.
@@ -343,7 +344,7 @@ fn selected_query(projection: &str, rows: SelectedRows, limit: usize) -> String 
         let gaps = innodb_transactions::gaps::waits_now_and_listed(lists);
         (format!(", {}, {gaps}", innodb_transactions::columns()), innodb_transactions::join("t.PROCESSLIST_ID", lists))
     } else {
-        (String::new(), String::new())
+        (String::new(), joins.to_owned())
     };
     let live_statement =
         "(e.SQL_TEXT IS NULL OR (e.SQL_TEXT NOT LIKE '%/* culprit */%' AND e.SQL_TEXT NOT LIKE '%/* culprit:%'))";

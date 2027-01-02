@@ -109,6 +109,7 @@ impl Server {
             ("info", Value::Null),
             ("sql_text", request.sql.into()),
             ("sql_text_bytes", (request.sql.len() as u64).into()),
+            ("is_listed", 0u64.into()),
             ("rows_examined", request.examined.into()),
             ("rows_sent", request.sent.into()),
             ("created_tmp_tables", 0u64.into()),

@@ -6,6 +6,7 @@ use culprit_model::{
     coverage::{PreparedRuns, SourcePart},
     snapshot_options::SnapshotOptions,
 };
+use culprit_protocol::CollectionStop;
 use mysql_async::prelude::Queryable;
 
 const DATABASE: &str = "culprit_prepared";
@@ -176,4 +177,155 @@ async fn what_a_client_prepared_is_missing_only_where_the_server_has_no_digest_f
         assert!(reason.starts_with("Clients ran prepared statements "), "{version}: {reason}");
         assert!(beside >= 300.0, "{version}: {beside} ms, and nobody has emptied one of the two tables");
     }
+}
+
+/// Values that only the application knows. Neither may be in an answer or in an error.
+const NAME: &str = "Canary O'Smith";
+const NUMBER: i32 = 47_114_711;
+
+/// A session with what it prepares and runs next, and the values.
+async fn runs(
+    provider: &crate::MysqlProvider,
+    sql: &'static str,
+    values: Vec<mysql_async::Value>,
+) -> (u32, tokio::task::JoinHandle<()>) {
+    let mut session = LockScene::connect(provider).await;
+    session.query_drop("SET SESSION innodb_lock_wait_timeout=120").await.unwrap();
+    let id = session.id();
+    (id, tokio::spawn(async move { session.exec_drop(sql, values).await.unwrap_or_default() }))
+}
+
+fn has_no_value(answer: serde_json::Result<String>, of: &str) {
+    let answer = answer.unwrap();
+    for value in ["Canary", "Smith", "47114711"] {
+        assert!(!answer.contains(value), "{of}: {value} is in the answer");
+    }
+}
+
+/// Before MySQL 9.7 and on MariaDB, the server has no text with a statement that a client prepared. The list of sessions has
+/// it while the statement runs, on MySQL with the values.
+#[tokio::test]
+#[ignore = "requires the owned MySQL/MariaDB fixture"]
+async fn a_chain_shows_what_clients_prepared_and_none_of_their_values() {
+    let provider = fixture();
+    let mut admin = LockScene::connect(&provider).await;
+    let version: String = admin.query_first("SELECT VERSION()").await.unwrap().unwrap();
+    let keeps_texts = is_mysql_since(&version, [9, 7, 0]);
+    let cuts_texts = !version.contains("MariaDB") && !keeps_texts;
+    for sql in [
+        "DROP TABLE IF EXISTS prepared_chain",
+        "CREATE TABLE prepared_chain(id INT PRIMARY KEY, name VARCHAR(4000), number INT, image BLOB)",
+        "INSERT INTO prepared_chain VALUES (1,'',0,''),(2,'',0,'')",
+        "DROP PROCEDURE IF EXISTS prepared_inside",
+        "CREATE PROCEDURE prepared_inside(IN new INT) UPDATE prepared_chain SET number=new WHERE id=1",
+    ] {
+        admin.query_drop(sql).await.unwrap();
+    }
+    let mut holder = LockScene::connect(&provider).await;
+    let holds = holder.id();
+    holder.query_drop("BEGIN").await.unwrap();
+    holder.query_drop("SELECT 'an older statement'").await.unwrap();
+    holder.exec_drop("UPDATE prepared_chain SET name=?, number=? WHERE id=1", (NAME, NUMBER)).await.unwrap();
+
+    let of = |answer: &BlockingCapture, id: u32| {
+        answer.frame.rows.iter().find(|row| row.key.session.id == id.to_string()).expect("both sessions").clone()
+    };
+    let text = |text: &DefinitionPayload| match text {
+        DefinitionPayload::Available { text, .. } => Ok(text.clone()),
+        DefinitionPayload::Unavailable { reason } => Err(*reason),
+    };
+    // The one that holds the row has run its statement. Only MySQL 9.7 still has the text.
+    let update = "UPDATE prepared_chain SET name=?, number=? WHERE id=1";
+    let (waits, waiting) = runs(&provider, update, vec![NAME.into(), NUMBER.into()]).await;
+    let answer = LockScene::asked(&provider, &waits.to_string()).await.unwrap();
+    has_no_value(serde_json::to_string(&answer.frame.rows), &version);
+    assert!(answer.missing.is_empty(), "{version}: {:?}", answer.missing);
+    let statement = text(&of(&answer, waits).statement).unwrap();
+    assert!(statement.replace('`', "").starts_with("UPDATE prepared_chain SET name"), "{version}: {statement}");
+    let Some(PreviousRequest::Statement { text: last }) = of(&answer, holds).previous else { panic!("it's idle") };
+    match text(&last) {
+        Ok(last) => assert!(keeps_texts && last.contains("prepared_chain"), "{version}: {last}"),
+        Err(reason) => assert!(!keeps_texts && reason == PayloadUnavailable::Missing, "{version}: {reason:?}"),
+    }
+    let live = provider.live().await.unwrap();
+    let shown = live.sessions.iter().find(|row| row.id == holds.to_string()).expect("it has a transaction open");
+    assert!(!shown.sql.as_deref().is_some_and(|sql| sql.contains("older")), "{version}: {:?}", shown.sql);
+
+    // It goes on with another one, and still holds the row.
+    let working = tokio::spawn(async move {
+        let _: Option<(u8, String)> = holder.exec_first("SELECT SLEEP(?), ?", (300, NAME)).await.unwrap_or_default();
+    });
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    let answer = LockScene::asked(&provider, &waits.to_string()).await.unwrap();
+    has_no_value(serde_json::to_string(&answer.frame.rows), &version);
+    let statement = text(&of(&answer, holds).statement).unwrap();
+    assert!(statement.starts_with("SELECT ") && statement.contains("SLEEP"), "{version}: {statement}");
+
+    let (frame, _) = activity(&provider).await;
+    let asked = frame.rows.iter().find(|row| row.key.session.id == waits.to_string()).expect("it still waits");
+    let origin = || question(&frame, asked).origin().into_owned();
+    let collected = |budget: CollectionBudget| {
+        let mut reader = frozen_reader(&provider, CaptureSelection::CurrentRequestWork(Box::new(origin())), &budget);
+        async move {
+            let answer = reader.observe().await;
+            if answer.is_ok() {
+                reader.verify().await.unwrap();
+            }
+            reader.close().await;
+            answer
+        }
+    };
+    let FrozenCapture::CurrentRequest(work) = collected(CollectionBudget::default()).await.unwrap() else {
+        panic!("the work of a request")
+    };
+    has_no_value(serde_json::to_string(&work.observations), &version);
+    let [point] = work.observations.as_slice() else { panic!("{version}: it still waits") };
+    assert!(text(&point.statement).unwrap().contains("prepared_chain"), "{version}");
+    // With a little more room each time, the answer with the statement is the last one that has too little.
+    let mut refused = 0;
+    for page_bytes in (1..).map(|step| step * 200) {
+        let Err(error) = collected(CollectionBudget { page_bytes, ..CollectionBudget::default() }).await else { break };
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::ByteLimit, "{version}: {error:?}");
+        assert!(!format!("{error:?} {error}").contains("Canary"), "{version}: {error:?}");
+        refused += 1;
+    }
+    assert!(refused > 0, "{version}");
+
+    // A procedure runs a statement of its own, which the client didn't send.
+    let (calls, calling) = runs(&provider, "CALL prepared_inside(?)", vec![NUMBER.into()]).await;
+    let answer = LockScene::asked(&provider, &calls.to_string()).await.unwrap();
+    has_no_value(serde_json::to_string(&answer.frame.rows), &version);
+    match text(&of(&answer, calls).statement) {
+        Ok(call) => assert!(keeps_texts && call.starts_with("CALL "), "{version}: {call}"),
+        Err(reason) => assert!(!keeps_texts && reason == PayloadUnavailable::NotCollected, "{version}: {reason:?}"),
+    }
+
+    // The bytes of an image are no letters, and the name comes after it.
+    let sql = "UPDATE prepared_chain SET image=?, name=? WHERE id=1";
+    let image = mysql_async::Value::Bytes(b"Canary \xff\xfe'\\ Canary".to_vec());
+    let (paints, painting) = runs(&provider, sql, vec![image, NAME.into()]).await;
+    let answer = LockScene::asked(&provider, &paints.to_string()).await.unwrap();
+    has_no_value(serde_json::to_string(&answer.frame.rows), &version);
+    eprintln!("{version}: a statement with an image is {:?}", text(&of(&answer, paints).statement));
+
+    // MySQL cuts a long text off in its list of sessions, and so the last value as well.
+    let long = format!("{}{NAME}", "a".repeat(990));
+    let (writes, writing) = runs(&provider, update, vec![long.into(), NUMBER.into()]).await;
+    let answer = LockScene::asked(&provider, &writes.to_string()).await.unwrap();
+    has_no_value(serde_json::to_string(&answer.frame.rows), &version);
+    match text(&of(&answer, writes).statement) {
+        Ok(text) => assert!(!cuts_texts && text.contains("prepared_chain"), "{version}: {text}"),
+        Err(reason) => assert!(cuts_texts && reason == PayloadUnavailable::Oversized, "{version}: {reason:?}"),
+    }
+
+    for session in [holds, waits, calls, paints, writes] {
+        let _ = admin.query_drop(format!("KILL {session}")).await;
+    }
+    for running in [working, waiting, calling, painting, writing] {
+        running.await.unwrap();
+    }
+    for sql in ["DROP PROCEDURE prepared_inside", "DROP TABLE prepared_chain"] {
+        admin.query_drop(sql).await.unwrap();
+    }
+    admin.disconnect().await.unwrap();
 }

@@ -51,6 +51,34 @@ async fn one_held_native_profile_retains_exact_current_request_temp_and_parent_l
     assert!(!text.contains("9264"));
 }
 
+/// The server reads the list of sessions before the statement beside it, and the session may have gone on in between.
+#[tokio::test]
+async fn a_text_of_the_list_of_sessions_counts_only_if_a_look_before_had_the_same_statement() {
+    let listed = |sql: Option<&str>| {
+        let bytes = sql.map_or(Value::Null, |sql| (sql.len() as u64).into());
+        let text = sql.map_or(Value::Null, Value::from);
+        statement(&[("sql_text", text), ("sql_text_bytes", bytes), ("is_listed", 1u64.into())])
+    };
+    let (earlier, this) = ("DELETE FROM others", "UPDATE orders SET note='Canary'");
+    let focus = original_focus();
+    for (origin, first, last, shown) in [
+        (Some(&focus), Some(this), Some(this), Some("UPDATE orders SET note=")),
+        (Some(&focus), Some(this), None, Some("UPDATE orders SET note=")),
+        (None, Some(earlier), Some(this), Some("UPDATE orders SET note=")),
+        (None, Some(earlier), None, None),
+    ] {
+        let mut io = reader(after(), Ok(vec![stage(&[])]), listed(last));
+        let first_look = bound(BEFORE, "8.4.0", Some(UUID), false, 100, true).len();
+        io.replies[first_look] = Ok(vec![listed(first)]);
+        let captured = collect(&mut io, origin).await.unwrap();
+        let [point] = captured.snapshot.observations.as_slice() else { panic!("it still runs") };
+        let text = point.statement.whole_text();
+        assert_eq!(text.is_some(), shown.is_some(), "{text:?}");
+        assert!(text.unwrap_or_default().starts_with(shown.unwrap_or_default()), "{text:?}");
+        assert!(!text.unwrap_or_default().contains("Canary"), "{text:?}");
+    }
+}
+
 #[tokio::test]
 async fn participant_changes_never_install_the_current_row_or_a_plan_by_numeric_session() {
     for changes in [

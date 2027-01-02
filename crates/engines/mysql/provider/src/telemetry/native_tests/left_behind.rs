@@ -2,7 +2,7 @@
 //! its last transaction still stand there. None of that may be told about the new session.
 use super::*;
 use crate::{connect::Scope, native::activity::test_support::participants_query, read::QueryRead, rows::Value};
-use culprit_mysql_knowledge::lock_capture::LAST_STATEMENTS_SQLS;
+use culprit_mysql_knowledge::lock_capture::last_statements_sqls;
 use mysql_async::{Conn, OptsBuilder, prelude::Queryable};
 
 /// The server has room for 256 sessions in each of its pages, and uses each place once before it uses one again.
@@ -50,7 +50,7 @@ async fn nothing_that_an_ended_session_left_behind_is_told_about_a_new_one() {
     let list = ids.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
     let left = found(&mut admin, "events_statements_current", &list, keeps_indexes).await;
     assert_eq!(left > 0, keeps_indexes, "{version}: {left} of {NEW}");
-    for sql in LAST_STATEMENTS_SQLS {
+    for sql in last_statements_sqls() {
         let texts: Vec<(u64, u32, u64, String)> = admin.query(sql).await.unwrap();
         assert!(!texts.iter().any(|(id, ..)| ids.contains(id)), "{texts:?}");
     }

@@ -6,12 +6,33 @@ use crate::reads::{
     session::{QueryRead, Rec},
 };
 use crate::request_work::{self, MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlStageObservation};
-use culprit_model::Result;
+use culprit_model::{
+    Result,
+    plan::{DefinitionPayload, PayloadUnavailable},
+};
 
 pub(super) struct StatementPoint {
     pub observation: MysqlCurrentRequestWorkObservation,
     pub state: String,
     pub sql: Option<String>,
+    pub has_listed_text: bool,
+}
+impl StatementPoint {
+    /// The server reads the list of sessions before the statement beside it. So only a look before this one can say whether
+    /// the text is of this statement, or of the one that the session ran a moment earlier.
+    pub fn has_no_look_before(&mut self) {
+        if self.has_listed_text {
+            self.sql = None;
+            self.observation.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::SessionMovedOn };
+        }
+    }
+    /// The same statement at a later look. If it just ends, the list has its text no longer.
+    pub fn seen_again(&mut self, later: Self) {
+        if later.sql.is_some() {
+            self.sql = later.sql;
+            self.observation.statement = later.observation.statement;
+        }
+    }
 }
 pub(super) enum StatementRead {
     Observed(Box<StatementPoint>),
@@ -58,7 +79,7 @@ fn decode(
     };
     // An explicit foreign request schema cannot inherit the session default database. Missing native request
     // schema remains the weaker SessionDatabase context supplied by the shared Activity decoder.
-    let (statement, sql) = native::activity::payload::decode(row, sql_bytes, grammar)?;
+    let text = native::activity::payload::decode(row, sql_bytes, grammar)?;
     let observation = request_work::decode_statement(
         row,
         request_work::StatementActor {
@@ -67,9 +88,10 @@ fn decode(
             statement_identity: actor.statement_identity.as_ref().ok_or_else(native::invalid)?,
             database,
         },
-        statement,
+        text.masked,
     )?;
-    Ok(StatementRead::Observed(Box::new(StatementPoint { observation, state: actor.state, sql })))
+    let point = StatementPoint { observation, state: actor.state, sql: text.raw, has_listed_text: text.is_listed };
+    Ok(StatementRead::Observed(Box::new(point)))
 }
 
 pub(super) async fn stage<R: QueryRead>(

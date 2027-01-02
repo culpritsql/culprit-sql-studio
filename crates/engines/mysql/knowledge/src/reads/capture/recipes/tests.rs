@@ -364,7 +364,7 @@ impl Session {
                 let unread = is_unread.then(|| ticket(4, 4, "", "GRANTED"));
                 endpoint(AT).into_iter().chain(unread).collect()
             }
-            _ if sql == crate::activity::selected_request_query(self.host.flavor(), payload::COLUMNS, 2) => {
+            _ if sql == payload::request_query(self.host.flavor()) => {
                 let waits_for_a_row = without_list || self.host.left_out || self.host.prepared_owner;
                 vec![if waits_for_a_row { updating() } else { waiter() }]
             }
@@ -388,10 +388,10 @@ impl Session {
                 .filter(|row| row.unsigned("id").is_ok_and(|id| parameters.contains(&Value::UInt(id.unwrap()))))
                 .map(|row| if self.host.left_out { without_the_list(row) } else { row })
                 .collect(),
-            _ if sql.contains("e.THREAD_ID IN (") && self.host.in_get_lock => {
+            _ if sql.contains("t.THREAD_ID IN (") && self.host.in_get_lock => {
                 vec![actor::text(2, 3, "SELECT GET_LOCK('order 4711', 30)")]
             }
-            _ if sql.contains("e.THREAD_ID IN (") => vec![actor::text(2, 3, "UPDATE shop.items SET price = 2")],
+            _ if sql.contains("t.THREAD_ID IN (") => vec![actor::text(2, 3, "UPDATE shop.items SET price = 2")],
             _ if lock_capture::queues::test_support::is_the_question(sql, parameters.len()) => {
                 vec![behind_the_second()]
             }
@@ -1070,7 +1070,7 @@ fn guarded_lock_templates_budget_the_root_separately_and_use_the_correct_project
             templates
                 .contains(&crate::activity::selected_participants_query(cap, cap + 1, InnodbLists::Cheap).unwrap())
         );
-        assert!(templates.contains(&payload::texts_query(cap).unwrap()));
+        assert!(templates.contains(&payload::texts_query(Flavor::Mysql, cap).unwrap()));
     }
 }
 

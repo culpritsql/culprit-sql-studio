@@ -54,11 +54,13 @@ pub async fn by_name<R: QueryRead>(
     grammar: &GrammarProfile,
 ) -> Result<Edges> {
     let parameters = [MAX_STATEMENT_BYTES as u64].iter().chain(threads).copied().map(Value::UInt).collect();
-    let texts = reader.read(&payload::texts_query(threads.len())?, parameters, threads.len() + 1).await?;
+    let texts = reader
+        .read(&payload::texts_query(meta.connection.flavor, threads.len())?, parameters, threads.len() + 1)
+        .await?;
     let mut awaited = Vec::new();
     for text in &texts {
         let thread = native::integer(text, "thread_id")?;
-        let (_, sql) = payload::decode(text, MAX_STATEMENT_BYTES, grammar)?;
+        let sql = payload::decode(text, MAX_STATEMENT_BYTES, grammar)?.raw;
         awaited.extend(sql.and_then(|sql| AwaitedLock::of(&sql, grammar)).map(|lock| (thread, lock)));
     }
     if awaited.is_empty() {
