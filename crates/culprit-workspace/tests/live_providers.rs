@@ -696,11 +696,15 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
             CollectionSelection::plain_activity(),
         ]);
     }
+    // The statement that brings the texts may take one second, and that includes our work between two pages. The server can
+    // have more than a hundred of them, so with two to a page a busy machine needed more.
+    let texts = CollectionSelection::plain_snapshot(SnapshotDataset::StatementDefinitions);
     for (number, selection) in selections.into_iter().enumerate() {
+        let page_rows = if selection == texts { 20 } else { 2 };
         let request = CollectionRequest {
             subject: culprit_protocol::CollectionSubject::Database,
             selection: selection.clone(),
-            budget: CollectionBudget { page_rows: 2, max_snapshot_rows: 10000, max_pages: 1000, ..Default::default() },
+            budget: CollectionBudget { page_rows, max_snapshot_rows: 10000, max_pages: 1000, ..Default::default() },
         };
         let manifest = workspace
             .collect_into_outbox(
@@ -712,6 +716,11 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
             .await
             .unwrap();
         assert_eq!(manifest.status, CollectionStatus::Complete, "{selection:?}: {manifest:?}");
+        if selection == texts {
+            let of_texts = manifest.files.iter().filter(|file| file.stream == TelemetryStream::ObjectDefinitions);
+            let pages: u32 = of_texts.map(|file| file.pages).sum();
+            assert!(pages > 1, "one page doesn't show that the next one goes on behind it: {:?}", manifest.files);
+        }
         drop(outbox);
         outbox = Outbox::open(workspace.shared_roster(), &path).unwrap();
         if matches!(selection, CollectionSelection::Activity { focus: None, .. }) {
