@@ -1639,20 +1639,43 @@ wait began. If somebody who waited in the last poll is missing there and their s
 asks the view once more after 1.5 seconds. So such a moment doesn't end an incident.
 
 Each node counts its own statements, so `yugabyte.statement-counters` is about the node that answered. Its tables and
-indexes are those of the whole database, and only how often an index was read is about that node. Such a read costs 0.3 to 0.6 seconds of CPU, and most of that is the new session.
+indexes are those of the whole database, and only how often an index was read is about that node.
 
 Every five minutes, `yugabyte.operational` asks for everything that opens an incident by itself: slow storage, long waits,
-memory at its limit, and statements that the server ended. Beside a busy workload such a read took up to 3 seconds on one
-node and 3.3 seconds in a cluster of 18, and 4.8 seconds when one of those nodes used all its memory. It took up to 0.5
-seconds of the node's CPU. One of its questions goes to all nodes.
+memory at its limit, and statements that the server ended. Beside a busy workload such a read took up to 2.6 seconds on one
+node and 3.4 seconds in a cluster of 18. One of its questions goes to all nodes, and another one never takes less than half
+a second: the server waits that long by itself before it says how busy its processors are. That costs it no CPU.
 If a request waited and nobody on this node knows why, up to five more questions go to four other nodes each, or to more in
 a cluster of more than 21. A node that hangs keeps such a question waiting for up to five seconds, whatever the limit of a
 statement says. Nobody asks the nodes after it then, and the rest of the read stays complete.
 If the node has no free processor for such a long time that a statement reaches its limit, the read can fail as a whole. The
 collector says so, and the next one asks again five minutes later.
 
-`yugabyte.operational` was measured on YugabyteDB 2025.2 and 2026.1, and the other reads on 2026.1. Both releases get the
-same limits.
+What these reads cost on both releases, on one node and in a cluster of 18 nodes. All of those shared the four processors of
+one machine, which no real cluster does, so these are the highest numbers and not the usual ones. The busy workload kept 92 to
+97% of the processors at work:
+
+| Read | CPU of the whole node | Slowest statement | Beside the busy workload |
+|---|---|---|---|
+| `yugabyte.activity` | 0.21 to 0.40 s | 0.15 s | 0.77 s |
+| `yugabyte.operational` | 0.24 to 0.42 s | 0.53 s | 1.24 s |
+| `yugabyte.statement-counters` | 0.21 to 0.35 s | 0.10 s | 0.71 s |
+| `yugabyte.tables` | 0.13 to 0.20 s | 0.09 s | 0.44 s |
+| `yugabyte.indexes` | 0.21 to 0.34 s | 0.17 s | 0.89 s |
+| `yugabyte.node-work` about the node itself | 0.06 to 0.21 s | | 0.18 s |
+| `yugabyte.node-work` about another node | 0.20 to 0.23 s, in its session alone | | 0.80 s |
+
+Every one of these reads got its answer. Most of the CPU goes to the new session, for which the server fetches its catalog. A
+statement may take one second, and 1.5 seconds in `yugabyte.node-work`. In `yugabyte.operational`, the question why requests
+waited has two seconds, and the one about the memory and the processors of all nodes has six. So on a node without a free
+processor the server can end a statement, and then the read says so. `yugabyte.node-work` comes only with an incident, once, and
+it doesn't wait for a quieter moment, because the node forgets what it knows. If the node that it is about hangs, it waits up to
+five seconds for it.
+
+These reads ask the server in shorter questions than before what it is and what it has. So a read of the tables costs a node of
+2026.1 half as much CPU, and one of the indexes 0.22 instead of 0.38 seconds. Beside the busy workload, their slowest statements
+took 0.36 and 0.65 seconds there instead of 0.82 and 0.93.
+
 The settings of YugabyteDB aren't in the table, because no saved settings can be compared for it yet.
 
 On SQL Server a release counts as a whole. **The collector polls by itself on:** SQL Server 2017 and later, Azure SQL

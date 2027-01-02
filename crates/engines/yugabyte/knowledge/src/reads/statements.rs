@@ -3,7 +3,7 @@
 #[cfg(any(test, feature = "native-test-support"))]
 use super::recorded;
 use super::{
-    MEASURED_BY_HAND, NOT_MEASURED,
+    NOT_MEASURED,
     declaration::{DeclaredRecipe, Form, FormedRead, PAGES, TELEMETRY},
     native::statements::Layout,
     paged::Pages,
@@ -42,7 +42,11 @@ impl DeclaredRecipe for StatementCounters {
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         repeats: Repeats::AsForEveryEngine,
-        approval: Approval::WithoutNumbers(Releases::Every, MEASURED_BY_HAND),
+        approval: Approval::WithoutNumbers(
+            Releases::Every,
+            "One statement took up to 705 ms on 2025.2 and 443 on 2026.1 beside work that kept 95 to 97 % of the \
+             processors busy, and never more than 95 otherwise.",
+        ),
         on_standby: OnStandby::Answers,
         sources: &[SOURCE],
         limit: LIMIT,

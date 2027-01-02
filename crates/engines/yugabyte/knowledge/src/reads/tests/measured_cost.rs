@@ -1,9 +1,10 @@
 //! What `dev/yugabyte_read_cost.py` measured on a cluster of the same release.
 use super::*;
 use crate::family::{
-    declared::test_support::{measured, mistaken_costs, sends},
+    declared::test_support::{measured, mistaken_costs, sends, too_slow},
     sql_lint::{limits_without_an_order, orders_by_a_constant},
 };
+use culprit_protocol::declared_reads::Approval as Approved;
 
 /// What was measured on each release. A read can send other statements to each of them.
 const MEASURED: &[(&str, &str)] = &[
@@ -14,6 +15,17 @@ const MEASURED: &[(&str, &str)] = &[
 #[test]
 fn every_approval_says_what_was_measured_of_its_statements() {
     assert_eq!(mistaken_costs(&PRODUCT, DECLARED, &measured(&PRODUCT, MEASURED)), [""; 0]);
+}
+
+/// Whoever reads the declaration sees that one of its statements can take longer than half a second, and when.
+#[test]
+fn no_read_with_a_slow_statement_is_approved_as_if_it_had_none() {
+    let measured = measured(&PRODUCT, MEASURED);
+    let mut slow = too_slow(&measured);
+    let without_reason =
+        |id: &str| DECLARED.iter().any(|read| read.id == id && matches!(read.approval, Approved::Measured(_)));
+    slow.retain(|(id, _)| without_reason(id));
+    assert_eq!(slow, []);
 }
 
 /// Its leader ends a parallel worker with a signal. If that reaches a thread that may not handle it, the server ends all

@@ -57,7 +57,13 @@ impl DeclaredRecipe for WhoWorked {
         purpose: RecipePurpose::Investigation,
         subjects: &[RecipeSubject::Database],
         repeats: Repeats::WhenAsked,
-        approval: Approved::Measured(Releases::Every),
+        approval: Approved::WithoutNumbers(
+            Releases::Every,
+            "The samples of a slow node that another one has to ask for took up to 804 ms on 2026.1, with 18 nodes \
+             on the same four processors, and the samples of the asked node never more than 184. A node that hangs \
+             can keep the question waiting for five seconds. It waits then and uses no processor. An incident needs \
+             the answer, and it asks once.",
+        ),
         on_standby: OnStandby::Answers,
         sources: &[NODE_WORK_SOURCE],
         limit: LIMIT,

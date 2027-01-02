@@ -74,7 +74,12 @@ impl DeclaredRecipe for Operational {
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         repeats: Repeats::AsForEveryEngine,
-        approval: Approved::Measured(Releases::Every),
+        approval: Approved::WithoutNumbers(
+            Releases::Every,
+            "The server waits half a second by itself before it says how busy its processors are, and that costs it \
+             no processor. Beside other work on the same four processors, one statement took up to 670 ms on \
+             2025.2, 904 with 5 nodes of 2026.1 and 1241 with 18.",
+        ),
         on_standby: OnStandby::Answers,
         sources: &Kind::SOURCES,
         limit: LIMIT,

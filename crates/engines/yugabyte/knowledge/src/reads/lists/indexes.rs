@@ -4,10 +4,7 @@ use crate::{
     catalog_scan::{OriginalCatalogRow, OriginalRelation},
     family::{declared::Recipe, rights::OPEN},
     own_scans::NodeAnalysis,
-    reads::{
-        MEASURED_BY_HAND,
-        declaration::{Asked, DeclaredRecipe, ListRead, Whose, WithoutRows},
-    },
+    reads::declaration::{Asked, DeclaredRecipe, ListRead, Whose, WithoutRows},
 };
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::{
@@ -39,7 +36,11 @@ impl DeclaredRecipe for Indexes {
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
         repeats: Repeats::AsForEveryEngine,
-        approval: Approval::WithoutNumbers(Releases::Every, MEASURED_BY_HAND),
+        approval: Approval::WithoutNumbers(
+            Releases::Every,
+            "One statement took up to 894 ms on 2025.2 and 844 on 2026.1 beside work that kept 93 to 95 % of the \
+             processors busy, and never more than 167 otherwise.",
+        ),
         on_standby: OnStandby::Answers,
         sources: &["pg_index"],
         limit: LIMIT,
