@@ -345,6 +345,11 @@ mod telemetry_model {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         #[ts(as = "Option<Vec<LiveShortage>>", optional)]
         pub shortages: Vec<LiveShortage>,
+        /// The server doesn't show this login what the sessions of others do. Then nobody can say that nothing waits or runs,
+        /// and every count is a minimum. The engine's read says it, with what would show them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub unseen_sessions: Option<culprit_model::i18n::ReportText>,
     }
 
     impl FinishedRead {
@@ -434,18 +439,19 @@ mod telemetry_model {
 
         /// Everything that a reader has to know about this answer. What concerns the chains comes first.
         pub fn all_notes(&self) -> impl Iterator<Item = &culprit_model::i18n::ReportText> {
-            self.blocking.iter().filter_map(|blocking| blocking.note.as_ref()).chain(&self.notes)
+            let about_chains = self.blocking.iter().filter_map(|blocking| blocking.note.as_ref());
+            self.finished.unseen_sessions.iter().chain(about_chains).chain(&self.notes)
         }
 
-        /// Whether someone who waits may be missing: the read has limitations that concern blocking, or a session waits
-        /// and the read names no other session that it waits for.
+        /// Whether someone who waits may be missing: this login may not see everybody, the read has limitations that concern
+        /// blocking, or a session waits and the read names no other session that it waits for.
         pub fn blocking_incomplete(&self) -> bool {
             let unnamed = |s: &Session| s.blocked_by.as_ref().is_none_or(|blocker| *blocker == s.id);
             let limited = !self.notes.is_empty() && !self.finished.notes_beside_blocking;
             let waits = |s: &Session| {
                 s.waiting_on_lock == Some(true) || s.blocking_status == Some(ActivityBlockingStatus::Unknown)
             };
-            limited || self.sessions.iter().any(|s| waits(s) && unnamed(s))
+            self.finished.unseen_sessions.is_some() || limited || self.sessions.iter().any(|s| waits(s) && unnamed(s))
         }
 
         pub fn action_request_in(

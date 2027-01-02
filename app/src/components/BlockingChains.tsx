@@ -42,7 +42,7 @@ function headLabel({ head_kind, tree }: BlockingChain): string {
     case "idle":
       return t("ui.blocking_chains.head.idle");
     case "unknown":
-      return tree.transaction ?? t("ui.blocking_chains.not_visible");
+      return tree.context ? t("ui.blocking_chains.head.hidden") : (tree.transaction ?? t("ui.blocking_chains.not_visible"));
   }
 }
 

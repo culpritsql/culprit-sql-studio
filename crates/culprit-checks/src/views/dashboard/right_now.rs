@@ -17,6 +17,8 @@ const VISIBLE_ROWS_PER_GROUP: usize = 3;
 
 pub struct LiveStateInput<'a, Native> {
     pub taken_at: &'a str,
+    /// Why the sessions of others are missing, if this login may not see what they do.
+    pub unseen_sessions: Option<&'a ReportText>,
     pub notes: &'a [ReportText],
     pub sessions: &'a [Session],
     pub chains: &'a [BlockingChain<Native>],
@@ -51,7 +53,7 @@ impl<'a> Activity<'a> {
                     }
                 }
                 SessionActivity::IdleInTransaction => activity.record_idle(session),
-                SessionActivity::Idle => {}
+                SessionActivity::Idle | SessionActivity::Unknown => {}
             }
         }
         activity
@@ -141,38 +143,27 @@ fn word_now<Native>(profile: &Profile, live: &LiveStateInput<'_, Native>) -> Til
         (TileStatus::Good, takeaway)
     };
     let mut tile = Tile::new(TileKey::Now, status, takeaway);
-    tile.metrics = vec![
-        TileMetric::measured(
-            "active",
-            catalog_key!("view.dashboard.now.metric.running"),
-            Some(activity.running as f64),
-            MetricFormat::Integer,
-        ),
-        TileMetric::measured(
+    let counted = |count: usize, is_all: bool| match is_all {
+        true => (Some(count as f64), MetricFormat::Integer),
+        false => (None, MetricFormat::AtLeast(count)),
+    };
+    let sees_everybody = live.unseen_sessions.is_none();
+    let metrics = [
+        ("active", catalog_key!("view.dashboard.now.metric.running"), counted(activity.running, sees_everybody)),
+        (
             "blocked",
             catalog_key!("view.dashboard.now.metric.blocked"),
-            (!live.blocking_incomplete).then_some(f64::from(blocked)),
-            if live.blocking_incomplete { MetricFormat::AtLeast(blocked as usize) } else { MetricFormat::Integer },
+            counted(blocked as usize, !live.blocking_incomplete),
         ),
-        TileMetric::measured(
-            "idle-in-transaction",
-            catalog_key!("view.dashboard.now.metric.idle"),
-            Some(activity.idle as f64),
-            MetricFormat::Integer,
-        ),
-        TileMetric::measured(
+        ("idle-in-transaction", catalog_key!("view.dashboard.now.metric.idle"), counted(activity.idle, sees_everybody)),
+        (
             "long-idle-in-transaction",
             catalog_key!("view.dashboard.now.metric.long_idle"),
-            Some(activity.long_idle as f64),
-            MetricFormat::Integer,
+            counted(activity.long_idle, sees_everybody),
         ),
-        TileMetric::measured(
-            "sessions",
-            catalog_key!("view.dashboard.now.metric.sessions"),
-            Some(live.sessions.len() as f64),
-            MetricFormat::Integer,
-        ),
+        ("sessions", catalog_key!("view.dashboard.now.metric.sessions"), counted(live.sessions.len(), sees_everybody)),
     ];
+    tile.metrics = metrics.map(|(key, label, (value, format))| TileMetric::measured(key, label, value, format)).into();
     let mut items: Vec<TileItem> = chains
         .iter()
         .take(VISIBLE_ROWS_PER_GROUP)
@@ -197,7 +188,7 @@ fn word_now<Native>(profile: &Profile, live: &LiveStateInput<'_, Native>) -> Til
     tile.items = items;
     // The time it was read, then what the read couldn't see.
     let read = t!("view.dashboard.now.read_at", time = short_time(live.taken_at));
-    let notes = live.notes.iter().map(|note| note.message().render());
+    let notes = live.unseen_sessions.into_iter().chain(live.notes).map(|note| note.message().render());
     tile.detail = Some(std::iter::once(read).chain(notes).collect::<Vec<_>>().join(" "));
     tile
 }

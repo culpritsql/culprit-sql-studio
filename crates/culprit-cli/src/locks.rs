@@ -4,10 +4,11 @@ use std::path::PathBuf;
 
 use clap::Args;
 use culprit_checks::case::words;
-use culprit_core::{BlockNode, Blocking};
-use culprit_model::disclosure::SqlDisclosure;
+use culprit_core::{BlockNode, LiveState};
 use culprit_model::{
+    Engine,
     deadlock::{Deadlock, DeadlockReport},
+    disclosure::SqlDisclosure,
     error::{Error, Result},
     format, t,
 };
@@ -57,34 +58,35 @@ pub async fn blocking(ws: &Workspace, connection: &str, out: &Out) -> Result<u8>
         out.value(&records::blocking(live));
         return Ok(0);
     }
-    for shortage in &live.finished.shortages {
-        out.line(native::live_shortage(&prepared.engine().id(), shortage));
-        out.line("");
-    }
-    let Some(blocking) = live.blocking.as_ref().filter(|b| !b.chains.is_empty()) else {
-        if live.blocking_incomplete() {
-            out.line(t!("cli.blocking.incomplete"));
-            for note in &live.notes {
-                out.line(t!("cli.live.limitation", note = note));
-            }
-            return Ok(0);
-        }
-        if live.finished.shortages.is_empty() {
-            let active = prepared.active_session_count();
-            out.line(t!("cli.blocking.none", n = active, count = active.to_string()));
-        }
-        return Ok(0);
-    };
-    print_chains(blocking, out, SqlDisclosure::redacted(prepared.engine()));
+    print_blocking(live, prepared.engine(), prepared.active_session_count(), out);
     Ok(0)
 }
 
-fn print_chains(blocking: &Blocking, out: &Out, policy: SqlDisclosure) {
-    if let Some(note) = &blocking.note {
-        out.line(t!("cli.live.limitation", note = note));
+fn print_blocking(live: &LiveState, engine: Engine, active: usize, out: &Out) {
+    for shortage in &live.finished.shortages {
+        out.line(native::live_shortage(&engine.id(), shortage));
         out.line("");
     }
-    for chain in &blocking.chains {
+    let chains = live.blocking.as_ref().map(|blocking| &blocking.chains[..]).unwrap_or_default();
+    if chains.is_empty() {
+        if live.blocking_incomplete() {
+            out.line(t!("cli.blocking.incomplete"));
+        } else if live.finished.shortages.is_empty() {
+            return out.line(t!("cli.blocking.none", n = active, count = active.to_string()));
+        } else {
+            return;
+        }
+    }
+    // Somebody who waits can be missing beside chains too.
+    let notes: Vec<_> = live.all_notes().collect();
+    for note in &notes {
+        out.line(t!("cli.live.limitation", note = note));
+    }
+    if !notes.is_empty() && !chains.is_empty() {
+        out.line("");
+    }
+    let policy = SqlDisclosure::redacted(engine);
+    for chain in chains {
         out.line(out.bold(&chain.headline));
         print_node(&chain.tree, out, policy, 0);
         for sentence in chain.case.iter().flat_map(|case| words::confidence(&case.confidence)) {
@@ -395,24 +397,47 @@ mod tests {
         }
     }
 
+    fn printed(live: &LiveState) -> String {
+        let engine =
+            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
+        let mut file = tempfile::tempfile().unwrap();
+        let out = Out::plain(Format::Text, Some(file.try_clone().unwrap()));
+        print_blocking(live, engine, 3, &out);
+        out.flush().unwrap();
+        file.rewind().unwrap();
+        std::io::read_to_string(file).unwrap()
+    }
+
     #[test]
-    fn what_is_missing_about_the_locks_stands_before_the_chains() {
-        let mut blocking = blocking_live(&[]).blocking.unwrap();
-        let printed = |blocking: &Blocking| {
-            let mut file = tempfile::tempfile().unwrap();
-            let out = Out::plain(Format::Text, Some(file.try_clone().unwrap()));
-            print_chains(blocking, &out, test_policy());
-            out.flush().unwrap();
-            file.rewind().unwrap();
-            std::io::read_to_string(file).unwrap()
-        };
-        let chains = printed(&blocking);
-        assert!(chains.starts_with(blocking.chains[0].headline.as_str()));
-        blocking.note = Some("The question about the locks ran out of time.".into());
+    fn what_is_missing_stands_before_the_chains() {
+        let mut live = blocking_live(&[]);
+        let chains = printed(&live);
+        assert!(chains.starts_with(live.blocking.as_ref().unwrap().chains[0].headline.as_str()));
+        live.blocking.as_mut().unwrap().note = Some("The question about the locks ran out of time.".into());
+        live.finished.unseen_sessions = Some("The login reader can't see others.".into());
         assert_eq!(
-            printed(&blocking),
-            format!("Collection limitation: The question about the locks ran out of time.\n\n{chains}")
+            printed(&live),
+            format!(
+                "Collection limitation: The login reader can't see others.\n\
+                 Collection limitation: The question about the locks ran out of time.\n\n{chains}"
+            )
         );
+    }
+
+    /// Somebody looks for the reason of an incident, and would look elsewhere.
+    #[test]
+    fn nobody_reads_that_nothing_is_blocked_if_the_login_cannot_see_who_waits() {
+        let mut live = blocking_live(&[]);
+        (live.blocking, live.sessions) = (None, vec![]);
+        assert_eq!(printed(&live), "Nothing is blocked: 3 active sessions, none waiting on another.\n");
+        live.finished.unseen_sessions = Some("The login reader can't see others.".into());
+        assert_eq!(
+            printed(&live),
+            "No blocking chain was established; lock visibility is incomplete.\n\
+             Collection limitation: The login reader can't see others.\n"
+        );
+        assert_eq!(records::blocking(&live)["incomplete"], true);
+        assert_eq!(records::blocking(&live)["notes"], json!(["The login reader can't see others."]));
     }
 
     #[test]

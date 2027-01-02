@@ -1,5 +1,5 @@
 //! Bind YugabyteDB's plans, sessions and progress to what an open connection shows.
-use culprit_core::{LiveState, QueryProgress, blocking::analyze_in};
+use culprit_core::{LiveState, QueryProgress, blocking::analyze_in, model::FinishedRead};
 use culprit_model::{Engine, EngineRefusal, Result};
 use culprit_portable_roster::{BuiltinPlan, lift_plan};
 use culprit_yugabyte_knowledge::{
@@ -20,7 +20,7 @@ pub(crate) fn bind_sessions(owner: Engine, read: YsqlSessions) -> LiveState {
     let waits = read.locks.into_iter().map(|lock| lock.map_native(|never| match never {})).collect::<Vec<_>>();
     let blocking = analyze_in(owner.spec(), &read.sessions, &waits, &read.unresolved_owners);
     LiveState {
-        finished: Default::default(),
+        finished: FinishedRead { unseen_sessions: read.unseen_sessions, ..Default::default() },
         taken_at: read.taken_at,
         sessions: read.sessions,
         blocking,
@@ -57,6 +57,7 @@ mod tests {
             missing: vec![],
             session_actions: vec![],
             session_actions_note: None,
+            unseen_sessions: None,
         };
         let chain = bind_sessions(owner, read).blocking.unwrap().chains.remove(0);
         assert_eq!(chain.tree.owner, Some(blocker));

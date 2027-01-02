@@ -63,6 +63,17 @@ test("an unqualified head retains native topology without SQL, client details, i
   expect(live.sessions[0]!.sql).toBe("SELECT original_request_30");
 });
 
+test("a head whose state the server hides is named, and the card says that nobody knows what it does", () => {
+  const live = blockingEvidence();
+  const chain = live.blocking!.chains[0]!;
+  chain.head_kind = "unknown";
+  const html = markup(live);
+  expect(html).toContain("native-login-30@native-host-30");
+  expect(html).toContain("native-program-30");
+  expect(html).toContain(`<span class="fact">${t("ui.blocking_chains.head.hidden")}</span>`);
+  expect(html).not.toContain(t("ui.blocking_chains.not_visible"));
+});
+
 test("a blocker without a current statement shows its batch or procedure, and never as its statement", () => {
   const live = blockingEvidence();
   const head = live.blocking!.chains[0]!.tree.context!;

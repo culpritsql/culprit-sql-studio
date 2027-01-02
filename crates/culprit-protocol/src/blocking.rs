@@ -105,6 +105,7 @@ impl BlockingClassifier for Profile {
             SessionActivity::IdleInTransaction => HeadKind::IdleInTransaction,
             SessionActivity::Idle => HeadKind::Idle,
             SessionActivity::Running => HeadKind::Running,
+            SessionActivity::Unknown => HeadKind::Unknown,
         }
     }
 

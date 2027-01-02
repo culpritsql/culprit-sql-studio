@@ -49,6 +49,7 @@ impl BlockingClassifier for MadeUpEngine {
             "parked" if has_transaction_ms => HeadKind::IdleInTransaction,
             "parked in transaction" => HeadKind::IdleInTransaction,
             "parked" => HeadKind::Idle,
+            UNKNOWN_SESSION_STATE => HeadKind::Unknown,
             _ => HeadKind::Running,
         }
     }

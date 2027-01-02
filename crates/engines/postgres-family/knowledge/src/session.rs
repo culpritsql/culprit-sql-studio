@@ -1,7 +1,7 @@
 //! Driver-neutral execution and EXPLAIN contracts. Session owners supply capabilities and wording.
 
 pub use crate::read_sql::{GenericExplain, NativeRow};
-use culprit_model::{Error, Result};
+use culprit_model::{Error, Profile, Result, i18n::ReportText, message};
 use culprit_protocol::{
     CollectionStop,
     text_query::{ArrayParameter, QueryRead, Row, TimedQuery},
@@ -17,6 +17,16 @@ pub async fn elevated(reader: &mut dyn QueryRead) -> Result<bool> {
     let sql = format!("SELECT {} AS elevated", crate::elevated_sql());
     let rows = reader.query(&sql, 2).await?;
     Ok(!matches!(rows.as_slice(), [row] if row.value("elevated") == Some(Some("f"))))
+}
+
+/// Why a view of the live sessions lacks those of other logins, for a login that may not see what they do. `right` is the
+/// one that shows them.
+/// https://www.postgresql.org/docs/current/monitoring-stats.html#MONITORING-STATS-VIEWS
+pub async fn unseen_sessions(reader: &mut impl QueryRead, profile: &Profile, right: &str) -> Result<ReportText> {
+    let rows = reader.query("SELECT CURRENT_USER::text AS login", 1).await?;
+    let login = rows.first().and_then(|row| row.value("login").flatten()).unwrap_or_default();
+    let login = crate::quote_ident_for(profile, login).map_err(|_| CollectionStop::InvalidPage.error())?;
+    Ok(message!("provider.postgres.sessions.unseen", login = login, right = right).into())
 }
 
 /// Gives the server a shorter limit for the later statements of this session.

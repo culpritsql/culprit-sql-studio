@@ -280,7 +280,7 @@ fn build_chain_in<Native: Clone, C: BlockingClassifier + ?Sized>(
         }
         Some(ActivityWaitOwner::Transaction { .. }) => t!("core.blocking.advice.transaction"),
         Some(_) if session.is_some() && kind != HeadKind::Waiting => t!("core.blocking.advice.native_session"),
-        _ => advice(classifier, kind, head, wait_type.as_deref()),
+        _ => advice(classifier, kind, head, session, wait_type.as_deref()),
     });
     BlockingChain {
         head: head.to_string(),
@@ -303,7 +303,7 @@ fn build_chain_in<Native: Clone, C: BlockingClassifier + ?Sized>(
 mod tests {
     use super::{analyze_graph_in, doubt_heads};
     use crate::blocking::made_up_engine::{ENGINE, MadeUpEngine};
-    use culprit_model::{dialect::MaintenanceKind, reports::dashboard::TileStatus};
+    use culprit_model::{dialect::MaintenanceKind, profile::UNKNOWN_SESSION_STATE, reports::dashboard::TileStatus};
     use culprit_protocol::{
         ActivityWaitOwner, Session, TransactionWaitOwner,
         activity::LockWait,
@@ -431,6 +431,31 @@ mod tests {
             assert_eq!(chain.headline.contains("may only be ahead in the queue"), is_unsure, "{}", chain.headline);
             assert_eq!(chain.headline.contains("holding locks"), !is_unsure, "{}", chain.headline);
             assert_eq!(chain.advice.contains("Whom session 1 waits for"), is_unsure, "{}", chain.advice);
+        }
+    }
+
+    /// PostgreSQL shows everybody whose session it is, and only some logins what it does.
+    #[test]
+    fn a_head_whose_state_is_hidden_is_named_and_is_said_neither_to_run_nor_to_be_idle() {
+        for (application, from) in [(Some("nightly"), "application nightly"), (None, "an unknown application")] {
+            let head = Session {
+                user: Some("payroll".into()),
+                application: application.map(Into::into),
+                waiting_on_lock: None,
+                elapsed_ms: None,
+                transaction_ms: None,
+                ..session("1", UNKNOWN_SESSION_STATE, None, None)
+            };
+            let chain = analyze(&[head, waiter("2", "1")], &[], &[]).unwrap().chains.remove(0);
+            assert_eq!(chain.head_kind, HeadKind::Unknown);
+            let headline = format!(
+                "Session 1 is reported as a blocker; 1 session waits behind it (a shared row lock). The session came \
+                 from {from} and login payroll, but Culprit's login may not see what it does."
+            );
+            assert_eq!(chain.headline.as_str(), headline);
+            let advice = "Ask whoever runs session 1 what it does, or look again with a login that may see all \
+                          sessions. Ending it undoes whatever transaction it has open, so find that out first.";
+            assert_eq!(chain.advice.as_str(), advice);
         }
     }
 

@@ -1637,7 +1637,11 @@ impl Profile {
         self.reporting.reader_lock_advice.as_ref().map(TextSpec::render)
     }
 
+    /// An engine takes every state that it doesn't know for a running one. So it isn't asked about one that nobody saw.
     pub fn session_activity(&self, state: &str, has_transaction_ms: bool) -> SessionActivity {
+        if state == UNKNOWN_SESSION_STATE {
+            return SessionActivity::Unknown;
+        }
         (self.reporting.session_activity)(state, has_transaction_ms)
     }
 
@@ -1852,7 +1856,12 @@ pub enum SessionActivity {
     Running,
     Idle,
     IdleInTransaction,
+    /// The server doesn't show this login what the session does.
+    Unknown,
 }
+
+/// Stands in place of the state that a server hides from this login.
+pub const UNKNOWN_SESSION_STATE: &str = "unknown";
 
 pub fn default_session_activity(state: &str, has_transaction_ms: bool) -> SessionActivity {
     let lower = state.to_ascii_lowercase();

@@ -12,7 +12,9 @@ use crate::{
 };
 use culprit_model::{
     ActivityScopeBasis, ClientName, EngineId, NativeIdentity,
+    derived_diagnosis::DerivedSessionState,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
+    profile::UNKNOWN_SESSION_STATE,
 };
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityWaitOwner, EvidenceOrigin, Session,
@@ -360,5 +362,30 @@ fn a_session_stays_in_its_chain_whatever_its_code_says() {
                 );
             }
         }
+    }
+}
+
+/// PostgreSQL doesn't show a login without the right for it what the sessions of others do. Their names are there, and what
+/// the server does show of the others stays.
+#[test]
+fn the_answer_names_a_session_whose_state_is_hidden_and_does_not_say_that_it_runs() {
+    let did = |sessions: &[Session]| {
+        let case = judged(sessions, true);
+        [Role::HeadBlocker, Role::IntermediateBlocker].map(|role| {
+            let one = the_one_with(role, &case);
+            (one.client.clone(), one.sightings[0].state, one.sightings[0].native_state.clone())
+        })
+    };
+    let sessions: Vec<_> =
+        rows().iter().map(|row| Session { activity_key: None, state: "busy".into(), ..on_screen(row) }).collect();
+    let (runs, waits, busy) = (DerivedSessionState::Running, DerivedSessionState::Waiting, Some("busy".to_owned()));
+    let all_shown = [(client("billing"), Some(runs), busy.clone()), (None, Some(waits), busy)];
+    assert_eq!(did(&sessions), all_shown);
+    for (hidden, known) in [(0, None), (1, Some(waits))] {
+        let mut sessions = sessions.clone();
+        sessions[hidden].state = UNKNOWN_SESSION_STATE.into();
+        let mut expected = all_shown.clone();
+        (expected[hidden].1, expected[hidden].2) = (known, None);
+        assert_eq!(did(&sessions), expected, "session {hidden}");
     }
 }

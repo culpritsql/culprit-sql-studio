@@ -28,7 +28,11 @@ pub(crate) fn bind_sessions(owner: Engine, read: LiveSessions) -> LiveState {
     let locks = read.locks.into_iter().map(bind_backend_lock).collect::<Vec<_>>();
     let blocking = analyze_in(owner.spec(), &read.sessions, &locks, &read.unresolved_owners);
     LiveState {
-        finished: FinishedRead { notes_beside_blocking: read.blocking_is_complete, ..Default::default() },
+        finished: FinishedRead {
+            notes_beside_blocking: read.blocking_is_complete,
+            unseen_sessions: read.unseen_sessions,
+            ..Default::default()
+        },
         taken_at: read.taken_at,
         sessions: read.sessions,
         waits,

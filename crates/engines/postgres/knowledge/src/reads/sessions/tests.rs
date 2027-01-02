@@ -41,6 +41,10 @@ fn row(fields: &[(&str, Option<&str>)]) -> Row {
     Row::from_fields(fields.iter().map(|(key, value)| ((*key).into(), value.map(str::to_owned))))
 }
 fn metadata() -> Row {
+    metadata_of("t")
+}
+/// Whether the login may see what the sessions of others do.
+fn metadata_of(full_visibility: &str) -> Row {
     row(&[
         ("build", Some("PostgreSQL 18.0")),
         ("database_oid", Some("16384")),
@@ -50,7 +54,7 @@ fn metadata() -> Row {
         ("standby", Some("f")),
         ("started_at", Some("2026-11-14T00:00:00Z")),
         ("observed_at", Some(AT)),
-        ("full_visibility", Some("t")),
+        ("full_visibility", Some(full_visibility)),
         ("replay_pause_requested_access", Some("f")),
         ("replay_pause_state_access", Some("f")),
         ("pgss_schema", None),
@@ -497,4 +501,109 @@ fn a_view_with_too_many_waits_says_which_part_of_the_blocking_it_shows() {
          usually stand behind it."
     );
     assert_eq!(said(1, 0), "A session here waits for more sessions than this view can show. It names 64 of them.");
+}
+
+/// What a login without `pg_read_all_stats` gets: only its own sessions, and of the others those in `hidden`.
+async fn seen_by_a_limited_login(sessions: Vec<Row>, walk: Vec<Row>, hidden: Vec<Row>) -> LiveSessions {
+    let login = row(&[("login", Some("Shop \"reader\""))]);
+    let mut replies = vec![Ok(vec![metadata_of("f")]), Ok(vec![login]), Ok(sessions)];
+    let locks = vec![row(&[("pid", Some("42")), ("locktype", Some("relation"))])];
+    if !walk.is_empty() {
+        replies.extend([Ok(walk), Ok(vec![]), Ok(locks)]);
+    }
+    replies.extend([Ok(hidden), Ok(vec![])]);
+    let mut reader = Reader { replies: replies.into(), ..Default::default() };
+    let live = view(&mut reader, Environment::Production).await.unwrap();
+    assert!(reader.replies.is_empty(), "{:#?}", reader.calls);
+    live
+}
+
+/// Somebody else's session, of which the server shows only whose it is.
+fn hidden(pid: &str, user: &str, owners: Option<&str>, waiting: &str) -> Row {
+    row(&[
+        ("pid", Some(pid)),
+        ("database", Some("shop")),
+        ("username", Some(user)),
+        ("application_name", Some("jobs")),
+        ("state", None),
+        ("wait_event_type", owners.map(|_| "Lock")),
+        ("owners", owners),
+        ("waiting", owners.map(|_| waiting)),
+        ("elapsed_ms", owners.map(|_| "90000")),
+        ("locktype", owners.map(|_| "relation")),
+        ("object", owners.map(|_| "public.orders")),
+    ])
+}
+
+/// The worst that Live can say is that nobody waits, when it couldn't look.
+#[tokio::test]
+async fn a_login_that_sees_only_its_own_sessions_never_says_that_nobody_waits() {
+    let live = seen_by_a_limited_login(vec![one_of("42", false, "1", Some("0"))], vec![], vec![]).await;
+    assert_eq!((live.sessions.len(), live.blocking_is_complete), (1, false));
+    assert_eq!(
+        live.unseen_sessions.as_ref().map(|note| note.as_str()),
+        Some(
+            "Culprit's login \"Shop \"\"reader\"\"\" can't see what the sessions of other logins do, because it lacks the \
+             right pg_read_all_stats. Somebody who waits can be missing here. An administrator can change that: GRANT \
+             pg_read_all_stats TO \"Shop \"\"reader\"\"\";"
+        )
+    );
+    let calm = vec![Ok(vec![metadata()]), Ok(vec![one_of("42", false, "1", Some("0"))]), Ok(vec![])];
+    let mut reader = Reader { replies: calm.into(), ..Default::default() };
+    let live = view(&mut reader, Environment::Production).await.unwrap();
+    assert_eq!((live.unseen_sessions, live.blocking_is_complete), (None, true), "this login sees everybody");
+}
+
+/// The server shows everybody who waits for whom, and whose sessions these are.
+#[tokio::test]
+async fn a_wait_between_sessions_of_others_has_their_names_and_its_length() {
+    let names = |live: &LiveSessions| -> Vec<_> {
+        let sessions = live.sessions.iter().map(|one| {
+            let user = one.user.as_ref().map(|user| user.to_string()).unwrap_or_default();
+            (one.id.clone(), user, one.state.clone(), one.blocked_by.clone(), one.wait_ms)
+        });
+        sessions.collect()
+    };
+    let one = |id: &str, user: &str, blocker: Option<&str>| {
+        let wait_ms = blocker.map(|_| 90_000.0);
+        (id.to_owned(), user.to_owned(), "unknown".to_owned(), blocker.map(str::to_owned), wait_ms)
+    };
+    let waits = |owners| vec![hidden("7", "billing", Some(owners), "1"), hidden("8", "payroll", None, "1")];
+    let live = seen_by_a_limited_login(vec![], vec![], waits("[8]")).await;
+    assert_eq!(names(&live), [one("7", "billing", Some("8")), one("8", "payroll", None)]);
+    assert_eq!(live.unresolved_owners, []);
+    assert_eq!(live.locks.iter().map(|lock| lock.object.as_deref()).collect::<Vec<_>>(), [Some("public.orders")]);
+    assert_eq!(live.sessions[0].waiting_on_lock, Some(true));
+
+    let prepared = culprit_protocol::TransactionWaitOwner::Prepared;
+    let prepared = ActivityWaitOwner::Transaction { native_id: "0".into(), owner: prepared };
+    let live = seen_by_a_limited_login(vec![], vec![], waits("[0]")).await;
+    assert_eq!((names(&live)[0].3.as_deref(), live.unresolved_owners), (Some("0"), vec![prepared]));
+    let live = seen_by_a_limited_login(vec![], vec![], waits("[0,8]")).await;
+    assert_eq!((names(&live)[0].3.as_deref(), live.unresolved_owners), (Some("8"), vec![]));
+}
+
+/// A session of this login waits for one of another login. The server named it without saying what it does.
+#[tokio::test]
+async fn whoever_blocks_a_session_of_this_login_has_a_name() {
+    let waiter = vec![one_of("42", true, "1", Some("1"))];
+    let walk = vec![row(&[("pid", Some("42")), ("owners", Some("[43]"))])];
+    let live = seen_by_a_limited_login(waiter.clone(), walk.clone(), vec![hidden("43", "payroll", None, "0")]).await;
+    assert_eq!((live.sessions.len(), &live.unresolved_owners[..]), (2, &[][..]));
+    assert_eq!(live.sessions[0].blocked_by.as_deref(), Some("43"));
+    assert_eq!(live.sessions[1].user.as_ref().map(|user| user.to_string()).as_deref(), Some("payroll"));
+    // It ended in between, and a session that is there already stays as it is.
+    let live = seen_by_a_limited_login(waiter, walk, vec![hidden("42", "somebody", None, "0")]).await;
+    assert_eq!((live.sessions.len(), live.sessions[0].state.as_str()), (1, "active"));
+    assert_eq!(live.unresolved_owners, [ActivityWaitOwner::Session { id: "43".into(), generation: None }]);
+}
+
+#[tokio::test]
+async fn a_view_with_too_many_hidden_waits_says_how_many_it_shows() {
+    for (waiting, said) in [("64", None), ("65", Some("Asked whom 64 of the 65 waiting sessions wait for."))] {
+        let live = seen_by_a_limited_login(vec![], vec![], vec![hidden("7", "billing", Some("[8]"), waiting)]).await;
+        let notes: Vec<_> = live.notes.iter().map(|note| note.as_str().to_owned()).collect();
+        assert_eq!(notes.len(), usize::from(said.is_some()), "{notes:?}");
+        assert!(said.is_none_or(|said| notes[0].starts_with(said)), "{notes:?}");
+    }
 }

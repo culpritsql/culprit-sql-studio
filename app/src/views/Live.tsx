@@ -174,6 +174,7 @@ function LiveSessions({ owner }: { owner: ConnectionInfo }) {
       ) : (
         <LiveCalm state={state} active={census.active} stopped={paused || hidden} />
       )}
+      {state?.unseen_sessions && <p className="notice" role="status">{state.unseen_sessions}</p>}
       {state?.notes?.length ? <details className="notice"><summary>{t("ui.live.limitations", { count: String(state.notes.length) })}</summary>{state.notes.map((note) => <p key={note}>{note}</p>)}</details> : null}
       {state?.session_census && censusOpen && <div id="live-census" className="live-census"><SessionCensus report={state.session_census} /></div>}
       <div className="table-wrap" ref={tableRef} style={detail.selected ? { flex: "0 1 auto", maxHeight: "34%" } : undefined}>

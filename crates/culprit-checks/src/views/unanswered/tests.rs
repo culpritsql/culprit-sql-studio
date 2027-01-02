@@ -242,7 +242,7 @@ fn a_blocker_that_the_server_withholds_is_told_with_its_client_and_the_right_tha
     blocker.unseen =
         Some(DerivedUnseen::Withheld { user: Some("payroll".into()), application: Some("nightly".into()) });
     let mechanism = words(BLOCKED, &waiter, &behind(blocker)).mechanism.unwrap();
-    let told = "The session came from application nightly and login payroll, but the collector's login may not see what \
+    let told = "The session came from application nightly and login payroll, but Culprit's login may not see what \
                 it does.";
     assert!(mechanism.contains(told), "{mechanism}");
     assert!(mechanism.contains(&message!("view.blocking.limit.session").render()), "{mechanism}");

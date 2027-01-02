@@ -26,7 +26,7 @@ type Point<L> = ActivityPoint<BackendSample, L>;
 const MAX_LOCKS: usize = 512;
 
 /// The number that the server gives every one of them.
-const ANY: &str = "0";
+pub(crate) const ANY: &str = "0";
 
 /// A prepared transaction, as `pg_blocking_pids` names it.
 pub(crate) fn any() -> ActivityWaitOwner {

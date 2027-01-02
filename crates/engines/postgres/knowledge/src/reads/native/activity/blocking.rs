@@ -4,7 +4,8 @@ use crate::{
     family::{activity::withheld, session::parts::Parts},
     prepared_transactions,
 };
-use culprit_protocol::activity::AnswerPart;
+use crate::relation_locks::PostgresLockPoint;
+use culprit_protocol::activity::{AnswerPart, LockWait};
 pub mod capture;
 pub mod relation_locks;
 #[cfg(test)]
@@ -363,6 +364,18 @@ async fn owner_context<R: QueryRead, D: DatabaseOid + ?Sized>(
     Ok(result)
 }
 
+/// The lock that `session` waits for.
+pub(in crate::reads) fn lock_wait(row: &Row, session: String) -> LockWait<PostgresLockPoint> {
+    LockWait {
+        session,
+        mode: row.text("mode"),
+        resource: row.text("locktype"),
+        object: row.text("object"),
+        index: row.text("index_name"),
+        native: None,
+    }
+}
+
 /// Names what the waiting sessions of a finished walk wait for.
 pub async fn name_locks<R: QueryRead>(
     reader: &mut R,
@@ -382,14 +395,7 @@ pub async fn name_locks<R: QueryRead>(
     {
         let pid = pid(&row)?;
         let index = *by_pid.get(&pid).filter(|index| visited.contains(index)).ok_or_else(invalid)?;
-        let resource = culprit_protocol::activity::LockWait {
-            session: pid.to_string(),
-            mode: row.text("mode"),
-            resource: row.text("locktype"),
-            object: row.text("object"),
-            index: row.text("index_name"),
-            native: None,
-        };
+        let resource = lock_wait(&row, pid.to_string());
         if let Some(wait) = frame.records[index].facts.as_mut().and_then(|facts| facts.wait.as_mut()) {
             wait.elapsed_ms = optional_counter(&row, "elapsed_ms")?;
             wait.resources.get_or_insert_with(Vec::new).push(resource.clone());

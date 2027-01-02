@@ -5,7 +5,7 @@ use crate::{
     backend_activity::LiveSessions,
     family::{
         activity::left_out,
-        session::{actions, parts::Parts},
+        session::{actions, parts::Parts, unseen_sessions},
     },
     prepared_transactions::put_names_into_ids,
 };
@@ -21,6 +21,9 @@ use culprit_protocol::{
     text_query::{ArrayParameter, QueryRead},
 };
 
+mod unseen;
+use unseen::Unseen;
+
 pub const ACTION_QUERIES: u32 = 7; // Owned setup, two metadata/member bounds, one backend point and one signal.
 const SESSION_OVERHEAD_BYTES: usize = 1024;
 
@@ -33,6 +36,10 @@ pub async fn live(
     budget: &CollectionBudget,
 ) -> Result<LiveSessions> {
     let meta = native::metadata::read(reader, host, port).await?;
+    let unseen_sessions = match meta.full_visibility {
+        true => None,
+        false => Some(unseen_sessions(reader, owner.spec(), "pg_read_all_stats").await?),
+    };
     let action_context = if environment.is_production() { None } else { Context::observe(reader, &meta).await? };
     let mut frame = native::activity::observe(reader, &meta, budget).await?;
     let mut notes: Vec<_> = left_out(frame.records.len(), frame.native_rows).into_iter().collect();
@@ -66,6 +73,14 @@ pub async fn live(
         notes.extend(rows.filter_map(put_names_into_ids).max().and_then(|why| without_a_name(&why)));
         notes.extend(walk.status.is_limited().then(|| limited_walk(walk)));
     }
+    let mut unresolved_owners = native::activity::unresolved_owners(&frame);
+    let mut unseen = Unseen::default();
+    if walk.is_some() && unseen_sessions.is_some() {
+        let read = unseen::read(reader, meta.version, &frame, &mut unresolved_owners);
+        unseen = parts.ask(AnswerPart::Locks, read).await?.unwrap_or_default();
+        let most = MAX_BLOCKING_LOOKUPS as usize;
+        notes.extend((unseen.waiting > most).then(|| not_followed(most, unseen.waiting)));
+    }
     let keys = frame.observations().into_iter().map(|row| row.key).collect();
     let cap = (budget.page_bytes as usize / frame.records.len().max(1))
         .saturating_sub(SESSION_OVERHEAD_BYTES)
@@ -82,20 +97,24 @@ pub async fn live(
                 action_context.as_ref().and_then(|context| actions::target(context, record.facts.as_ref()?));
             session
         })
+        .chain(unseen.sessions)
         .filter(|row| row.application.as_deref() != Some("culprit"))
         .collect();
-    let unresolved_owners = native::activity::unresolved_owners(&frame);
+    frame.locks.extend(unseen.locks);
     let session_actions = actions::offered(&sessions, environment, owner.spec());
     Ok(LiveSessions {
         taken_at: frame.at,
         notes,
         missing: parts.into_missing(),
-        blocking_is_complete: has_every_wait && walk.is_some_and(|walk| !walk.status.is_limited()),
+        blocking_is_complete: unseen_sessions.is_none()
+            && has_every_wait
+            && walk.is_some_and(|walk| !walk.status.is_limited()),
         sessions,
         unresolved_owners,
         locks: frame.locks,
         session_actions,
         session_actions_note,
+        unseen_sessions,
     })
 }
 
@@ -115,12 +134,15 @@ fn without_a_name(why: &PreparedTransaction) -> Option<ReportText> {
 fn limited_walk(walk: &native::activity::BlockingWalk) -> ReportText {
     let count = |sessions: usize| MessageValue::Digits(sessions.to_string());
     if walk.not_asked > 0 {
-        let asked = walk.asked.len();
-        let waiting = count(asked + walk.not_asked);
-        message!("provider.postgres.sessions.waits_not_followed", asked = count(asked), waiting = waiting).into()
+        not_followed(walk.asked.len(), walk.asked.len() + walk.not_asked)
     } else {
         message!("provider.postgres.sessions.blockers_missing", limit = count(MAX_BLOCKING_LOOKUPS as usize)).into()
     }
+}
+
+fn not_followed(asked: usize, waiting: usize) -> ReportText {
+    let count = |sessions: usize| MessageValue::Digits(sessions.to_string());
+    message!("provider.postgres.sessions.waits_not_followed", asked = count(asked), waiting = count(waiting)).into()
 }
 
 pub async fn interrupt_from<R: QueryRead>(

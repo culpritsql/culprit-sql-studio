@@ -56,6 +56,7 @@ fn tile_of(sessions: &[Session], blocking_incomplete: bool) -> Tile {
     let blocking = analyze_graph_in::<(), _>(&PROFILE, sessions, &[], &[]);
     let input = LiveStateInput {
         taken_at: "2026-10-11T12:00:00Z",
+        unseen_sessions: None,
         notes: &[],
         sessions,
         chains: blocking.as_ref().map_or(&[], |blocking| &blocking.chains),

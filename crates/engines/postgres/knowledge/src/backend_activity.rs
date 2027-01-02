@@ -5,6 +5,7 @@ use crate::{
 };
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, ClientName, GrammarProfile, Result, i18n::ReportText, plan::PayloadUnavailable,
+    profile::UNKNOWN_SESSION_STATE,
 };
 use culprit_postgres_portable::PROFILE;
 use culprit_protocol::{
@@ -231,7 +232,7 @@ pub fn project(record: &ActivityRecord<impl NativeRow>, command: fn(&str) -> Opt
         } else {
             None
         },
-        state: text("state").unwrap_or_default().into(),
+        state: text("state").unwrap_or(UNKNOWN_SESSION_STATE).into(),
     }
 }
 
@@ -247,6 +248,8 @@ pub struct LiveSessions {
     pub locks: Vec<LockWait<PostgresLockPoint>>,
     pub session_actions: Vec<culprit_model::SessionAction>,
     pub session_actions_note: Option<String>,
+    /// Why the sessions of others are missing, if this login may not see what they do.
+    pub unseen_sessions: Option<ReportText>,
 }
 
 /// Active PostgreSQL backend wait bucket parsed from `"wait_event_type: wait_event"` (or `"CPU"` when none).
@@ -398,6 +401,14 @@ pub fn blocking_owner_context_sql(version: u32, owners: &std::collections::BTree
     )
 }
 
+/// How long somebody has waited for the lock `w`.
+pub(crate) const LOCK_WAITED_MS: &str = "CASE WHEN stamp.at>=w.waitstart THEN floor(extract(epoch FROM stamp.at-w.waitstart)*1000)::text END";
+/// The table that the lock `w` is on, if it's one of this database, and its index.
+pub(crate) const LOCK_OBJECT: &str = "n.nspname||'.'||o.relname AS object,CASE WHEN c.relkind IN ('i','I') THEN c.relname END AS index_name";
+pub(crate) const LOCK_OBJECT_JOINS: &str = "LEFT JOIN pg_catalog.pg_class c ON c.oid=w.relation AND (w.database=0 OR w.database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()))
+        LEFT JOIN pg_catalog.pg_index ix ON ix.indexrelid=c.oid LEFT JOIN pg_catalog.pg_class o ON o.oid=coalesce(ix.indrelid,c.oid)
+        LEFT JOIN pg_catalog.pg_namespace n ON n.oid=o.relnamespace";
+
 /// One global lock snapshot per troubled poll, never one scan per waiter. Healthy polls do not read pg_locks.
 pub fn blocking_lock_resources_sql() -> String {
     format!(
@@ -405,12 +416,10 @@ pub fn blocking_lock_resources_sql() -> String {
         current_waiters AS MATERIALIZED (SELECT a.pid FROM targets t JOIN pg_catalog.pg_stat_activity a ON a.pid=t.pid AND a.backend_start=t.backend_start AND a.query_start IS NOT DISTINCT FROM t.query_start WHERE a.wait_event_type='Lock'),
         waits AS MATERIALIZED (SELECT w.pid,w.waitstart,w.mode,w.locktype,w.relation,w.database FROM pg_catalog.pg_locks w WHERE NOT w.granted AND w.pid IN (SELECT pid FROM current_waiters)),
         stamp AS (SELECT pg_catalog.clock_timestamp() AS at)
-        SELECT w.pid::text AS pid,CASE WHEN stamp.at>=w.waitstart THEN floor(extract(epoch FROM stamp.at-w.waitstart)*1000)::text END AS elapsed_ms,
-        w.mode,w.locktype,n.nspname||'.'||o.relname AS object,CASE WHEN c.relkind IN ('i','I') THEN c.relname END AS index_name
+        SELECT w.pid::text AS pid,{LOCK_WAITED_MS} AS elapsed_ms,
+        w.mode,w.locktype,{LOCK_OBJECT}
         FROM waits w CROSS JOIN stamp
-        LEFT JOIN pg_catalog.pg_class c ON c.oid=w.relation AND (w.database=0 OR w.database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()))
-        LEFT JOIN pg_catalog.pg_index ix ON ix.indexrelid=c.oid LEFT JOIN pg_catalog.pg_class o ON o.oid=coalesce(ix.indrelid,c.oid)
-        LEFT JOIN pg_catalog.pg_namespace n ON n.oid=o.relnamespace",
+        {LOCK_OBJECT_JOINS}",
         crate::family::activity::BOUND_TARGETS_CTE
     )
 }
@@ -483,6 +492,18 @@ mod tests {
             record.sql = Ok("UPDATE orders SET total = 0".into());
             assert_eq!(shown(&record), (Some(context), None), "{state}");
         }
+    }
+
+    /// A login without `pg_read_all_stats` sees whose session it is, and nothing in place of its state.
+    #[test]
+    fn a_session_whose_state_the_server_hides_has_an_unknown_one_and_keeps_its_name() {
+        let fields = [("pid", Some("101")), ("username", Some("payroll")), ("state", None)];
+        let row = culprit_protocol::text_query::Row::from_fields(
+            fields.map(|(name, value)| (name.to_owned(), value.map(str::to_owned))),
+        );
+        let hidden = ActivityRecord { facts: None, row, sql: Err(PayloadUnavailable::Restricted) };
+        let session = project(&hidden, |_| None);
+        assert_eq!((session.state.as_str(), session.user), (UNKNOWN_SESSION_STATE, Some("payroll".into())));
     }
 
     /// Both came with PostgreSQL 14.

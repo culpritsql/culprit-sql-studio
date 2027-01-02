@@ -4,9 +4,11 @@ use super::{Case, JudgedCase, who};
 use crate::blocking::{SeenAt, doubt_heads, taking_part};
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, Counter, EngineId, Error, GrammarProfile, NativeActivityIdentity, Result,
+    derived_diagnosis::DerivedSessionState,
     i18n::ReportText,
     identity::valid_activity_label,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
+    profile::UNKNOWN_SESSION_STATE,
     t,
     wait_resources::MAX_IDENTIFIED_WAIT_RESOURCES,
 };
@@ -129,6 +131,13 @@ fn around(
     let mut taken = taking_part(&seen, &waiter.key, None, classifier)?;
     for entry in &mut taken.entries {
         let Some(DerivedActor::Activity(key)) = &entry.actor else { continue };
+        // Its row looks like that of a session that runs, because nothing in it says that it waits or is idle.
+        if rows.iter().any(|row| row.key == *key && row.state == UNKNOWN_SESSION_STATE) {
+            for seen in &mut entry.sightings {
+                seen.native_state = None;
+                seen.state = seen.state.filter(|state| *state != DerivedSessionState::Running);
+            }
+        }
         if key.session.generation == ONLY_IN_THIS_LOOK {
             let party = ActivityWaitOwner::Session { id: key.session.id.clone(), generation: None };
             entry.actor = Some(DerivedActor::WaitOwner(party));

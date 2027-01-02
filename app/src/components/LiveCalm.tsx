@@ -18,7 +18,8 @@ export function LiveCalm({ state, active, stopped }: { state: LiveState | null; 
     <div className={`live-calm ${incomplete ? "" : "good"}`}>
       <span className={seenWaiting ? "sev medium" : incomplete ? "sev unknown" : "pulse"} aria-hidden />{" "}
       {seenWaiting ? t("ui.live.lock_waits") : incomplete ? t("ui.live.limited") : t("ui.live.no_blocking")}
-      {` · ${t("ui.live.active_sessions", { n: active, count: String(active) })}`}
+      {/* A login that sees only its own sessions can't say how many are active. */}
+      {!state.unseen_sessions && ` · ${t("ui.live.active_sessions", { n: active, count: String(active) })}`}
       {state.session_actions_note && (
         <span className="muted live-note" title={t("ui.live.actions_note")}>
           <Lock size={12} /> {state.session_actions_note}

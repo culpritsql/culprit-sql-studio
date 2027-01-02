@@ -226,7 +226,7 @@ impl SessionIndex {
             application: row.client.application,
             host: row.client.host,
             database: row.database,
-            state: row.state.unwrap_or_else(|| "unknown".into()),
+            state: row.state.unwrap_or_else(|| UNKNOWN_SESSION_STATE.into()),
             command: None,
             waiting_on_lock: Some(row.waiting_on_lock),
             wait: row.wait,

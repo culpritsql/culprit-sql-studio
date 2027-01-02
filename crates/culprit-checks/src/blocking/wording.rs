@@ -1,5 +1,7 @@
 //! The words for a lock, for the session that holds it and for what to do about it.
+use crate::case::words::not_shown;
 use culprit_model::{
+    derived_diagnosis::DerivedUnseen,
     format,
     i18n::{Message, MessageValue},
     message,
@@ -143,7 +145,12 @@ pub(super) fn session_headline(kind: HeadKind, head: &str, session: Option<&Sess
         }
         HeadKind::Waiting => t!("core.blocking.headline.waiting", head = head, behind = behind),
         HeadKind::Idle => t!("core.blocking.headline.idle", head = head, behind = behind),
-        HeadKind::Unknown => t!("core.blocking.headline.unknown", head = head, behind = behind),
+        HeadKind::Unknown => {
+            let reported = t!("core.blocking.headline.unknown", head = head, behind = behind);
+            let Some(Session { user, application, .. }) = session else { return reported };
+            let whose = DerivedUnseen::Withheld { user: user.clone(), application: application.clone() };
+            [reported, not_shown(&whose).render()].join(" ")
+        }
     }
 }
 
@@ -151,6 +158,7 @@ pub(super) fn advice<C: BlockingClassifier + ?Sized>(
     classifier: &C,
     kind: HeadKind,
     head: &str,
+    session: Option<&Session>,
     wait_type: Option<&str>,
 ) -> String {
     let readers = wait_type.is_some_and(|w| classifier.is_reader_lock_wait(w));
@@ -168,6 +176,7 @@ pub(super) fn advice<C: BlockingClassifier + ?Sized>(
         }
         HeadKind::Waiting => t!("core.blocking.advice.waiting", head = head),
         HeadKind::Idle => t!("core.blocking.advice.idle", head = head),
+        HeadKind::Unknown if session.is_some() => t!("core.blocking.advice.hidden", head = head),
         HeadKind::Unknown => t!("core.blocking.advice.unknown"),
     }
 }
@@ -267,7 +276,7 @@ mod tests {
             (HeadKind::Idle, None, "Session 1 isn't running anything", None),
             (HeadKind::Unknown, None, "Culprit could not safely match this blocker", None),
         ] {
-            let advice = advice(&ENGINE, kind, "1", wait);
+            let advice = advice(&ENGINE, kind, "1", None, wait);
             assert!(advice.starts_with(start), "{advice}");
             assert_eq!(engine_part.is_some_and(|part| advice.contains(part)), engine_part.is_some(), "{advice}");
             assert_eq!(advice.contains("custom engine"), wait == Some("CUSTOM_READ_LOCK"), "{advice}");

@@ -526,7 +526,13 @@ pub fn live(live: &mut culprit_core::LiveState, policy: SqlDisclosure) {
         taken_at,
         sessions,
         finished:
-            culprit_core::model::FinishedRead { idle_in_transaction, blocking_incomplete, notes_beside_blocking, shortages },
+            culprit_core::model::FinishedRead {
+                idle_in_transaction,
+                blocking_incomplete,
+                notes_beside_blocking,
+                shortages,
+                unseen_sessions,
+            },
         waits,
         session_actions,
         session_actions_note,
@@ -539,7 +545,7 @@ pub fn live(live: &mut culprit_core::LiveState, policy: SqlDisclosure) {
     session_actions.clear();
     *session_actions_note = None;
     *session_action_route = None;
-    for note in notes {
+    for note in notes.iter_mut().chain(unseen_sessions) {
         *note = policy.report_text(note);
     }
     withhold_invalid_instant(taken_at);

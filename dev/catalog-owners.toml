@@ -1456,6 +1456,7 @@ keys = [
   "provider.postgres.plan.guessed",
   "provider.postgres.plan.no_root",
   "provider.postgres.sessions.left_out",
+  "provider.postgres.sessions.unseen",
   "provider.postgres.source.columns",
   "provider.postgres.source.constraints",
   "provider.postgres.source.foreign_keys",
@@ -2571,6 +2572,7 @@ prefixes = [
   "view.waits.detail.",
 ]
 keys = [
+  "core.blocking.advice.hidden",
   "core.blocking.advice.idle",
   "core.blocking.advice.idle_in_transaction",
   "core.blocking.advice.may_go_on",

@@ -117,6 +117,7 @@ fn dashboard_with_plans(
 fn live_input(live: &LiveState) -> portable_now::LiveStateInput<'_, crate::blocking::NativeLockEvidence> {
     portable_now::LiveStateInput {
         taken_at: &live.taken_at,
+        unseen_sessions: live.finished.unseen_sessions.as_ref(),
         notes: &live.notes,
         sessions: &live.sessions,
         chains: live.blocking.as_ref().map_or(&[], |blocking| blocking.chains.as_slice()),

@@ -15,6 +15,8 @@ use std::{panic::AssertUnwindSafe, time::Duration};
 use tokio::task::JoinHandle;
 use tokio_postgres::Client;
 
+mod unseen_sessions;
+
 struct RecordingReader {
     inner: ReadSession,
     calls: Vec<ObservedRead>,

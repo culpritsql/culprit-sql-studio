@@ -25,6 +25,8 @@ pub struct YsqlSessions {
     pub missing: Vec<MissingPart>,
     pub session_actions: Vec<culprit_model::SessionAction>,
     pub session_actions_note: Option<String>,
+    /// Why the sessions of others are missing, if this login may not see what they do.
+    pub unseen_sessions: Option<ReportText>,
 }
 #[derive(Default)]
 pub struct YsqlProgress {
