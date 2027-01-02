@@ -104,6 +104,27 @@ async fn reused_connection_and_advanced_request_generations_are_never_replaced_b
     assert_eq!(reader.queries.last().unwrap().0, "KILL CONNECTION 7");
 }
 
+/// A signal on a wrong answer ends the work of somebody else.
+#[tokio::test]
+async fn only_one_valid_row_about_the_session_sends_a_signal() {
+    let target = original().await;
+    let nobody = || point(&[("thread_id", Value::Null)]);
+    for action in [SessionAction::Cancel, SessionAction::Terminate] {
+        for (case, rows) in [
+            ("two rows", vec![point(&[]), point(&[])]),
+            ("no row", vec![]),
+            ("a row that isn't valid", vec![nobody()]),
+            ("a valid row and one that isn't", vec![point(&[]), nobody()]),
+        ] {
+            let mut reader = attempt(point(&[]), UUID, false, 100, ACTION_QUERIES);
+            let answer = reader.replies.len() - 2;
+            reader.replies[answer] = Ok(rows);
+            assert!(act(&mut reader, &target, action).await.is_err(), "{case}");
+            assert!(!reader.queries.iter().any(|(sql, _, _)| sql.starts_with("KILL")), "{case} sends a signal");
+        }
+    }
+}
+
 #[tokio::test]
 async fn member_role_and_native_process_changes_stop_before_signalling() {
     let target = original().await;

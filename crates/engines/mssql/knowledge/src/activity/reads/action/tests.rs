@@ -114,6 +114,11 @@ async fn a_session_that_is_not_the_chosen_one_is_refused_with_the_reason() {
     ] {
         assert_refused(Server::with(sessions).confirm(&target()).await, reason, case);
     }
+    // Without a confirmed target nobody can write the statement that ends a session.
+    let without_its_login = || session(&[("session_generation", Val::Null)]);
+    for sessions in [vec![without_its_login()], vec![session(&[]), without_its_login()]] {
+        assert!(Server::with(sessions).confirm(&target()).await.is_err(), "a row that isn't valid");
+    }
 }
 
 #[tokio::test]

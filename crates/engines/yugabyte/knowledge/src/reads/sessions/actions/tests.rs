@@ -95,6 +95,28 @@ async fn different_backend_request_node_or_process_cannot_inherit_the_observed_t
     }
 }
 
+/// A signal on a wrong answer ends the work of somebody else.
+#[tokio::test]
+async fn only_one_valid_row_about_the_session_sends_a_signal() {
+    let target = original_target().await;
+    let good = || point(BACKEND, REQUEST, "app");
+    let invalid = || point("no time", REQUEST, "app");
+    for (case, rows) in [
+        ("two rows", vec![good(), good()]),
+        ("no row", vec![]),
+        ("a row that isn't valid", vec![invalid()]),
+        ("a valid row and one that isn't", vec![good(), invalid()]),
+    ] {
+        for action in [SessionAction::Cancel, SessionAction::Terminate] {
+            let mut reader = attempt(good(), NODE, "2020-01-01T05:00:00Z", true);
+            let answer = reader.replies.len() - 2;
+            reader.replies[answer] = Ok(rows.clone());
+            assert!(act(&mut reader, &target, action).await.is_err(), "{case}");
+            assert!(!reader.calls.iter().any(|sql| sql.contains("_backend(a.pid)")), "{case} sends a signal");
+        }
+    }
+}
+
 #[tokio::test]
 async fn termination_remains_session_scoped_and_native_false_is_failure() {
     let target = original_target().await;
