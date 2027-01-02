@@ -128,7 +128,7 @@ fn exact_reset_counter_windows_keep_zero_large_values_and_every_comparability_ga
     for case in [
         Case::PostgresRelation,
         Case::PostgresZero,
-        Case::PostgresUnknownReset,
+        Case::PostgresNeverReset,
         Case::PostgresResetChanged,
         Case::PostgresCounterDecreased,
         Case::PostgresUnknownStatsMode,
@@ -141,6 +141,14 @@ fn exact_reset_counter_windows_keep_zero_large_values_and_every_comparability_ga
         assert_eq!(changes.len(), PostgresRecoveryConflictKind::ALL.len());
         match case {
             Case::PostgresRelation=>assert!(changes.iter().all(|change|matches!(change,RecoveryConflictChange::Observed{before,after,change,..} if before=="9007199254740993"&&after=="9007199254740994"&&change=="1"))),
+            Case::PostgresNeverReset => {
+                assert!(changes.iter().all(|change| matches!(
+                    change, RecoveryConflictChange::Observed { reset_at: None, change, .. } if change == "1"
+                )));
+                let said: Vec<_> = report.limitations.iter().map(|text| text.as_str()).collect();
+                let never = said.iter().filter(|text| text.ends_with("Nobody has ever reset this counter."));
+                assert_eq!(never.count(), changes.len(), "{said:?}");
+            }
             Case::PostgresZero=>assert!(changes.iter().all(|change|matches!(change,RecoveryConflictChange::Observed{change,..}if change=="0"))),
             _=>assert!(changes.iter().all(|change|matches!(change,RecoveryConflictChange::Unavailable{..}))),
         }

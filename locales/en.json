@@ -15262,6 +15262,7 @@
   "view.schedulers.value.unqualified": "Unqualified raw value: {value}",
   "view.secondary_recovery.action_unknown": "Use an admitted selected recovery source and retain member, role, clock, and visibility gaps.",
   "view.secondary_recovery.delta": "Native {counter} increased by {count} from {from} to {until}, under reset {reset}.",
+  "view.secondary_recovery.delta_never_reset": "Native {counter} increased by {count} from {from} to {until}. Nobody has ever reset this counter.",
   "view.secondary_recovery.delta_unavailable": "Native {counter} has no comparable reset-qualified endpoint change in this capture.",
   "view.secondary_recovery.in_no_group": "The database takes no writes and belongs to no availability group. If it's a log shipping standby, its next restore waits for this request.",
   "view.secondary_recovery.in_no_group_action": "If it isn't a standby, look for another cause.",

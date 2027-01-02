@@ -12,6 +12,7 @@ mod failure;
 mod follow;
 mod json;
 mod kind;
+mod looked_up;
 mod record;
 #[cfg(test)]
 mod tests;
