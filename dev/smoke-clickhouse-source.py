@@ -758,11 +758,12 @@ def verify_table_functions(db):
         return {"only-here": f"INSERT INTO orders.loaded {rows}", "also-elsewhere": f"INSERT INTO orders.loaded {rows} WHERE number NOT IN (SELECT n FROM elsewhere.copies)",
                 "nowhere": rows}
 
+    # Without the setting, 26.12 hands a small insert over to its queue, and the log then has a second statement that writes it.
     for name, query in loads("throwIf(number = 5)").items():
         for number in range(5):
-            db.refused(query, query_id=f"fails-{name}-{number}")
+            db.refused(query, query_id=f"fails-{name}-{number}", async_insert=0)
     with ThreadPoolExecutor() as workers:
-        for run in [workers.submit(db.ask, query, query_id=f"slow-{name}") for name, query in loads("sleepEachRow(0.13)").items()]:
+        for run in [workers.submit(db.ask, query, query_id=f"slow-{name}", async_insert=0) for name, query in loads("sleepEachRow(0.13)").items()]:
             run.result()
     # The server that answers a part of it knows whose tables these are, and the one that asks doesn't.
     db.ask("SELECT count() FROM cluster('default', orders.events) WHERE n IN (SELECT number FROM numbers(10))", query_id="sent-away", prefer_localhost_replica=0)
