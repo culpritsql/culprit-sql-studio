@@ -143,3 +143,72 @@ impl<Row> Default for WaitPlace<'_, Row> {
         Self { blocker: None, behind: None, root: None, waiters: 0, longest: None, lock_start: None }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::NativeActivityIdentity;
+
+    fn session(id: &str, generation: Option<&str>) -> ActivityWaitOwner {
+        ActivityWaitOwner::Session { id: id.into(), generation: generation.map(Into::into) }
+    }
+
+    fn head(owner: ActivityWaitOwner, transaction: Option<&str>) -> WaitHead {
+        WaitHead { owner, transaction: transaction.map(Into::into) }
+    }
+
+    /// Another session can get the same number later. With a transaction, such a name would look like a proven one.
+    #[test]
+    fn a_session_with_only_its_number_has_no_transaction() {
+        assert!(head(session("42", Some("g1")), Some("7")).is_valid());
+        assert!(head(session("42", None), None).is_valid());
+        assert!(!head(session("42", None), Some("7")).is_valid());
+        assert!(!head(session("", Some("g1")), None).is_valid());
+        assert!(!head(session("42", Some("g1")), Some("")).is_valid());
+        let key = |id: &str| {
+            let session = NativeActivityIdentity { id: id.into(), generation: "g1".into() };
+            ActivityKey { session, request: None, transaction: None }
+        };
+        let known = head(session("42", Some("g1")), None);
+        assert!(known.is_session_of(&key("42")) && !known.is_session_of(&key("43")));
+    }
+
+    /// The next poll recognizes the queue by this. Without it, two queues would go on in one incident.
+    #[test]
+    fn a_queue_is_either_only_counted_or_known_by_somebody_or_by_its_lock() {
+        let known = || Some(head(session("42", Some("g1")), None));
+        let lock = || Some(OriginalDigest::from("a".repeat(64)));
+        let queue = |head, lock_digest, only_counted| SeenQueue { head, lock_digest, only_counted };
+        for right in [queue(known(), None, false), queue(None, lock(), false), queue(None, None, true)] {
+            assert!(right.is_valid(), "{right:?}");
+        }
+        for wrong in [
+            queue(None, None, false),
+            queue(known(), None, true),
+            queue(None, lock(), true),
+            queue(Some(head(session("", None), None)), None, false),
+            queue(None, Some(OriginalDigest::from("a".repeat(63))), false),
+        ] {
+            assert!(!wrong.is_valid(), "{wrong:?}");
+        }
+        assert!(queue(known(), lock(), false).for_everybody().is_valid());
+    }
+
+    /// The incident names the blocker. A later poll may find one, but not put another in its place.
+    #[test]
+    fn nobody_takes_back_whom_a_queue_waits_for() {
+        let queue = |head, lock: Option<char>| SeenQueue {
+            head,
+            lock_digest: lock.map(|lock| OriginalDigest::from(lock.to_string().repeat(64))),
+            only_counted: false,
+        };
+        let (one, other) = (head(session("42", Some("g1")), None), head(session("43", Some("g1")), None));
+        let nobody_yet = queue(None, Some('a'));
+        assert!(nobody_yet.may_become(&queue(Some(one.clone()), Some('a')), true));
+        assert!(!nobody_yet.may_become(&queue(Some(one.clone()), Some('a')), false), "only a poll finds it out");
+        let known = queue(Some(one.clone()), Some('a'));
+        assert!(known.may_become(&known, false) && known.may_become(&queue(Some(one), Some('b')), true));
+        assert!(!known.may_become(&nobody_yet, true));
+        assert!(!known.may_become(&queue(Some(other), Some('a')), true));
+    }
+}

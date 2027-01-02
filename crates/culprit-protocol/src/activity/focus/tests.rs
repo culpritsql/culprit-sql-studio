@@ -77,7 +77,7 @@ pub(crate) type Point = RequestPoint<Plan, Infallible>;
 type Request = ActivityRequestFocus<Point>;
 
 /// A request that a poll saw at 10:00:00 and that had run for so long by then.
-fn request(database: &str, query: Option<&str>, plan: Option<&'static str>, ran_ms: Option<u64>) -> Request {
+pub(crate) fn request(database: &str, query: Option<&str>, plan: Option<&'static str>, ran_ms: Option<u64>) -> Request {
     let named = |id: &str| NativeActivityIdentity { id: id.into(), generation: "first".into() };
     let key = ActivityKey { session: named("42"), request: Some(named("0")), transaction: None };
     let engine = profile::ID;

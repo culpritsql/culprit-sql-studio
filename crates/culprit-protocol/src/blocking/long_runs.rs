@@ -162,4 +162,4 @@ impl UsualRun {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

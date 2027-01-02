@@ -29,6 +29,8 @@ use culprit_model::{
 };
 use std::convert::Infallible;
 
+mod records;
+
 type Row = RequestPoint<Details, Infallible>;
 
 /// What an engine says of a session. The tests need nothing but the name of its statement in the query history.
@@ -155,7 +157,7 @@ pub(super) fn seen(session: &str, role: Role, at: &str, waited: Option<bool>) ->
     DerivedParticipant::from_activity(&row(session), [role], at, waited, receipt(session))
 }
 
-fn head(session: &str) -> DerivedParticipant {
+pub(crate) fn head(session: &str) -> DerivedParticipant {
     seen(session, Role::HeadBlocker, FIRST, Some(false))
 }
 
@@ -182,7 +184,7 @@ fn edge(waiter: &str, blocker: &str, elapsed_ms: u64) -> DerivedWaitEdge {
     }
 }
 
-pub(super) fn case(entries: impl IntoIterator<Item = DerivedParticipant>) -> DerivedParticipants {
+pub(crate) fn case(entries: impl IntoIterator<Item = DerivedParticipant>) -> DerivedParticipants {
     let mut case = DerivedParticipants::default();
     for entry in entries {
         case.add(entry).unwrap();

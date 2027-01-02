@@ -43,11 +43,11 @@ pub(super) fn keep(kept: &mut Vec<EarlierTexts>, read: EarlierTexts) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use culprit_model::{CaptureIdentity, identity::CaptureRevision};
 
-    fn read(id: &str, statements: &[char]) -> EarlierTexts {
+    pub(in crate::blocking) fn read(id: &str, statements: &[char]) -> EarlierTexts {
         EarlierTexts {
             capture: DiagnosticCaptureRef {
                 capture: CaptureIdentity {

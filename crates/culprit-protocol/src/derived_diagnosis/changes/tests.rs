@@ -58,7 +58,7 @@ fn comparison(family: CatalogFamily) -> DerivedChangeEvaluation {
     }
 }
 
-fn header(family: CatalogFamily) -> DerivedDiagnosisDescription {
+pub(crate) fn header(family: CatalogFamily) -> DerivedDiagnosisDescription {
     DerivedDiagnosisDescription {
         analysis_id: digest(b"analysis"),
         analyzer: ComponentVersion::package("analyzer", "1", None),

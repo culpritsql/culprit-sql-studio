@@ -319,9 +319,6 @@ impl AskedChain {
         if self.saved_texts.is_empty() {
             return true;
         }
-        if self.saved_texts.len() > self.members.len() + 1 {
-            return false;
-        }
         let possible = std::iter::once(original).chain(&self.members).filter_map(ChainMember::text_key).collect();
         self.saved_texts.is_subset(&possible)
     }
@@ -415,16 +412,17 @@ impl ChainAnswer {
     }
 
     fn is_about(&self, asked: &ChainMember) -> bool {
-        let waited_for = |lock: &ObservedWaitResource| {
-            asked.lock_wait().is_some_and(|wait| asked.key.request.is_some() && wait.resources.contains(lock))
-        };
+        let waited = asked.lock_wait().filter(|_| asked.key.request.is_some());
         self.key == asked.key
             && self.ran == asked.work_name()
             && self.query_hash == asked.query_hash
             // What the server says later counts for the poll only as long as the same transaction has the lock.
             && self.held.as_ref().is_none_or(|held| asked.transaction.as_ref() == Some(&held.transaction))
-            && self.waited_for.as_ref().is_none_or(|object| waited_for(&object.resource))
-            && (self.object_lookup.is_none() || asked.lock_wait().is_some_and(|_| asked.key.request.is_some()))
+            && self
+                .waited_for
+                .as_ref()
+                .is_none_or(|object| waited.is_some_and(|wait| wait.resources.contains(&object.resource)))
+            && (self.object_lookup.is_none() || waited.is_some())
     }
 }
 

@@ -93,3 +93,108 @@ fn only_an_incident_that_says_when_it_happened_names_its_trouble() {
     assert!(!incident(named(digest(b"job 7")), None).is_valid(), "it doesn't say how often that happened");
     assert!(!incident(named("job 7".into()), once()).is_valid(), "that key could be a name out of the database");
 }
+
+/// Who reads a saved incident can open every capture that it names, or is told which answer had read it.
+#[test]
+fn an_incident_says_where_all_of_its_evidence_was_read() {
+    use crate::{
+        derived_diagnosis::{
+            DerivedDiagnosisDescription, DerivedEarlierAnswer, DerivedInputReference,
+            changes::tests::header,
+            participants::tests::{case, head},
+        },
+        saved_catalog::CatalogFamily,
+    };
+    let mut open = incident(None, None);
+    open.case.participants = case([head("61")]);
+    assert!(open.is_valid());
+    let seen = open.case.captures().next().unwrap();
+    let mut read = header(CatalogFamily::Indexes);
+    (read.analysis_id, read.display) = (open.analysis_id.clone(), open.display.clone());
+    read.inputs.truncate(1);
+    read.inputs[0].capture = open.revision_reference.capture_ref();
+    let mut both = read.clone();
+    both.inputs.push(DerivedInputReference { capture: seen.clone(), ..both.inputs[0].clone() });
+    assert!(open.fits_description(&both) && !open.fits_description(&read), "nobody read that capture");
+    for other in [
+        DerivedDiagnosisDescription { analysis_id: digest(b"another"), ..both.clone() },
+        DerivedDiagnosisDescription { inputs: both.inputs[1..].to_vec(), ..both.clone() },
+    ] {
+        assert!(!open.fits_description(&other));
+    }
+
+    let mut kept = open.clone();
+    kept.case.name_kept([&seen, &seen, &read.inputs[0].capture]);
+    assert_eq!(kept.case.kept_captures, std::slice::from_ref(&seen), "only what the case cites, and once");
+    assert!(kept.fits_description(&read));
+    kept.take_over_from(&open, &read);
+    assert_eq!(kept.earlier, None, "the case itself says where it comes from");
+    for wrong in [vec![seen.clone(), seen.clone()], vec![read.inputs[0].capture.clone()]] {
+        let mut case = kept.case.clone();
+        case.kept_captures = wrong;
+        assert!(!case.is_valid());
+    }
+
+    let mut later = open.clone();
+    later.take_over_from(&open, &both);
+    assert_eq!(later.earlier, None, "it read all of it itself");
+    later.take_over_from(&DerivedIncident { analysis_id: digest(b"before"), ..open.clone() }, &read);
+    let earlier = later.earlier.clone().unwrap();
+    assert_eq!(earlier.captures, [seen]);
+    assert!(later.fits_description(&read));
+    let fits = |change: fn(&mut DerivedEarlierAnswer)| {
+        let mut earlier = earlier.clone();
+        change(&mut earlier);
+        DerivedIncident { earlier: Some(earlier), ..open.clone() }.fits_description(&both)
+    };
+    assert!(fits(|_| {}));
+    assert!(!fits(|one| one.analysis_id = digest(b"analysis")), "this answer isn't an earlier one");
+    assert!(!fits(|one| one.analysis_id = "before".into()) && !fits(|one| one.revision_id = "before".into()));
+    assert!(!fits(|one| one.captures.clear()) && !fits(|one| one.captures[0].source_scope_id.clear()));
+}
+
+/// A report shows these as they are, in the language of its reader.
+#[test]
+fn a_saved_case_has_a_score_and_sentences_that_can_be_shown_in_another_language() {
+    use crate::derived_diagnosis::{
+        DerivedClaim, DerivedMachines, DerivedWaiting,
+        participants::tests::{case, head},
+    };
+    use culprit_model::{derived_diagnosis::DerivedClaimKind, error::ReadInterval, i18n::LocalizedText};
+    let sentence = || LocalizedText::new(message!("view.synthesis.verify"));
+    let foreign = || LocalizedText::engine("Nobody can translate this");
+    let read = ReadInterval { from: "2026-10-11T09:00:00Z".into(), until: "2026-10-11T09:00:01Z".into() };
+    let mut whole = incident(None, None).case;
+    whole.participants = case([head("61")]);
+    whole.headline = Some(sentence());
+    whole.claims = vec![DerivedClaim { kind: DerivedClaimKind::Observed, text: sentence() }];
+    whole.confidence.reasons = vec![sentence()];
+    whole.machines = Some(DerivedMachines { read: Some(read), said: vec![sentence()] });
+    let observed_at = "2026-10-11T09:00:00Z".into();
+    whole.impact.waiting = Some(DerivedWaiting { observed_at, requests: 3, at_least: false, longest_ms: None });
+    let valid = |change: fn(&mut DerivedCase)| {
+        let mut case = whole.clone();
+        change(&mut case);
+        case.is_valid()
+    };
+    assert!(valid(|_| {}));
+    assert!(!valid(|case| case.status = DerivedAttributionStatus::Ring), "nobody waits in a ring");
+    assert!(!valid(|case| case.impact.score = 101.0));
+    assert!(!valid(|case| case.impact.waiting.as_mut().unwrap().requests = 0));
+    assert!(!valid(|case| case.impact.waiting.as_mut().unwrap().observed_at = "at nine".into()));
+    assert!(!valid(|case| case.machines.as_mut().unwrap().said.clear()));
+    assert!(valid(|case| case.machines.as_mut().unwrap().read = None));
+    assert!(!valid(|case| case.machines.as_mut().unwrap().read.as_mut().unwrap().from = "at nine".into()));
+    assert!(!valid(|case| case.machines.as_mut().unwrap().read.as_mut().unwrap().until = "at nine".into()));
+    for at in 0..4 {
+        let mut case = whole.clone();
+        match at {
+            0 => case.headline = Some(foreign()),
+            1 => case.claims[0].text = foreign(),
+            2 => case.confidence.reasons = vec![foreign()],
+            _ => case.machines.as_mut().unwrap().said = vec![foreign()],
+        }
+        assert!(!case.is_valid(), "{at}");
+        assert!(!DerivedIncident { case, ..incident(None, None) }.is_valid(), "the incident shows its case");
+    }
+}

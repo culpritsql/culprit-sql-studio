@@ -55,3 +55,51 @@ impl SeenWaits {
             && (self.others > 0 || self.longest_other.is_none())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        blocking::earlier_texts::tests::read,
+        derived_diagnosis::participants::tests::{case, head},
+    };
+    use culprit_model::{NativeIdentity, wait_resources::WaitResourceKind};
+
+    fn wait(longest: Option<u64>) -> SeenWait {
+        SeenWait {
+            at: UtcInstant::parse("2027-01-10T08:00:00Z").unwrap(),
+            capture: read("poll", &['a']).capture,
+            waiting: 2,
+            longest: longest.map(Counter::new),
+            taken: case([head("61")]),
+        }
+    }
+
+    /// The incident shows the first one as its worst moment.
+    #[test]
+    fn a_kept_wait_has_somebody_who_waited_and_the_longest_one_comes_first() {
+        let valid = |change: fn(&mut SeenWaits)| {
+            let native = NativeIdentity::new("2:1:128");
+            let mut seen = SeenWaits {
+                waited_for: Some(ObservedWaitResource { kind: WaitResourceKind::MemoryPage, native }),
+                hour: UtcInstant::parse("2027-01-10T08:00:00Z").unwrap(),
+                kept: vec![wait(Some(90)), wait(Some(90)), wait(None)],
+                others: 1,
+                longest_other: Some(Counter::new(40)),
+            };
+            change(&mut seen);
+            seen.is_valid()
+        };
+        assert!(valid(|_| {}) && valid(|seen| seen.waited_for = None));
+        assert!(!valid(|seen| seen.waited_for.as_mut().unwrap().native = NativeIdentity::new("")));
+        assert!(!valid(|seen| seen.kept.clear()));
+        assert!(!valid(|seen| seen.kept.push(wait(None))), "more than fit");
+        assert!(!valid(|seen| seen.kept.swap(1, 2)), "the longest one isn't first");
+        assert!(!valid(|seen| seen.others = 0), "the longest of no others");
+        assert!(valid(|seen| (seen.others, seen.longest_other) = (0, None)));
+        assert!(!valid(|seen| seen.kept[1].waiting = 0));
+        assert!(!valid(|seen| seen.kept[1].capture.source_scope_id.clear()));
+        assert!(!valid(|seen| seen.kept[1].taken = DerivedParticipants::default()), "nobody took part");
+        assert!(!valid(|seen| seen.kept[1].taken.entries.push(head("61"))), "one session twice");
+    }
+}

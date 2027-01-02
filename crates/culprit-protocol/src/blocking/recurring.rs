@@ -326,7 +326,8 @@ impl WaitRecurrence {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::{NativeIdentity, wait_resources::WaitResourceKind};
+    use crate::blocking::{earlier_texts::tests::read, long_runs::tests::long_request};
+    use culprit_model::{NativeActivityIdentity, NativeIdentity, wait_resources::WaitResourceKind};
 
     fn seen() -> WaitRecurrence {
         WaitRecurrence {
@@ -406,5 +407,106 @@ mod tests {
         assert_eq!(watch.ended[0].id, format!("{:064x}", 1));
         watch.reached.polls = 0;
         assert!(!watch.is_valid());
+    }
+    fn still(session: &str) -> StillRequest {
+        StillRequest {
+            request: ActivityKey {
+                session: NativeActivityIdentity { id: session.into(), ..long_request().request.session },
+                ..long_request().request
+            },
+            wait_type: "LOCK".into(),
+            since: long_request().seen_at,
+            work: ActivityCounters::default(),
+        }
+    }
+
+    fn ended(id: &str) -> EndedCase {
+        EndedCase { id: id.repeat(64), waited_for: seen().waited_for, last_seen_at: long_request().seen_at }
+    }
+
+    /// The next poll compares itself with these, so none of them may be made up or grow without an end.
+    #[test]
+    fn what_the_polls_remember_is_named_and_has_its_limits() {
+        let valid = |change: fn(&mut PollWatch)| {
+            let mut watch = PollWatch {
+                ended: vec![ended("b")],
+                pausing: vec![PausingRequest { request: long_request().request, at_work_ms: None }],
+                long: vec![long_request()],
+                texts: vec![read("poll", &['a'])],
+                ..watch()
+            };
+            change(&mut watch);
+            watch.is_valid()
+        };
+        assert!(valid(|_| {}));
+        assert!(!valid(|watch| watch.scope_id.clear()));
+        assert!(!valid(|watch| watch.hides_its_start = true), "its server says when it started");
+        assert!(!valid(|watch| watch.ended = vec![ended("b"); MAX_ENDED_CASES + 1]));
+        assert!(!valid(|watch| watch.ended.push(ended("bc"))));
+        let of_nothing = |watch: &mut PollWatch| {
+            let Contended::Resource(resource) = &mut watch.ended[0].waited_for else { unreachable!() };
+            resource.native = NativeIdentity::new("");
+        };
+        assert!(!valid(of_nothing));
+        assert!(!valid(|watch| watch.pausing = vec![watch.pausing[0].clone(); MAX_PAUSING_REQUESTS + 1]));
+        assert!(!valid(|watch| watch.pausing[0].request.request = None));
+        assert!(!valid(|watch| watch.pausing[0].request.session.id.clear()));
+        assert!(!valid(|watch| watch.long = vec![long_request(); MAX_LONG_REQUESTS + 1]));
+        assert!(!valid(|watch| watch.long[0].request.request = None));
+        assert!(!valid(|watch| watch.texts = vec![read("poll", &['a']); MAX_EARLIER_READS + 1]));
+        assert!(!valid(|watch| watch.texts.push(read("empty", &[]))));
+        assert!(!valid(|watch| watch.short.still = vec![still("")]), "the short waits count as well");
+    }
+
+    /// They decide whether a crowd opens an incident. One that names nobody would count for every trouble.
+    #[test]
+    fn the_short_waits_are_named_and_have_their_limits() {
+        let crowd = |length: usize| WaitCrowd { trouble: "c".repeat(length), at: long_request().seen_at };
+        let unmeasured = |session: &str, wait_type: &str| {
+            let request = still(session).request;
+            UnmeasuredWait { request, wait_type: wait_type.into() }
+        };
+        let full = ShortWaits {
+            unmeasured: vec![unmeasured("42", "LOCK"); MAX_SHORT_WAITS],
+            crowds: vec![crowd(1_024); MAX_SHORT_WAITS],
+            still: vec![still("42"); MAX_SHORT_WAITS],
+            left_out: 0,
+        };
+        assert!(full.is_valid() && ShortWaits::default().is_valid());
+        let some = ShortWaits::default;
+        let impossible = ActivityCounters { page_server_reads: Some(Counter::new(u64::MAX)), ..Default::default() };
+        for wrong in [
+            ShortWaits { unmeasured: vec![unmeasured("42", "LOCK"); MAX_SHORT_WAITS + 1], ..some() },
+            ShortWaits { unmeasured: vec![unmeasured("", "LOCK")], ..some() },
+            ShortWaits { unmeasured: vec![unmeasured("42", "")], ..some() },
+            ShortWaits { crowds: vec![crowd(1); MAX_SHORT_WAITS + 1], ..some() },
+            ShortWaits { crowds: vec![crowd(0)], ..some() },
+            ShortWaits { crowds: vec![crowd(1_025)], ..some() },
+            ShortWaits { still: vec![still("42"); MAX_SHORT_WAITS + 1], ..some() },
+            ShortWaits { still: vec![still("")], ..some() },
+            ShortWaits { still: vec![StillRequest { wait_type: String::new(), ..still("42") }], ..some() },
+            ShortWaits { still: vec![StillRequest { work: impossible, ..still("42") }], ..some() },
+        ] {
+            assert!(!wrong.is_valid(), "{wrong:?}");
+        }
+    }
+
+    /// A request that stands still is one line, and each wait behind the limit is counted once.
+    #[test]
+    fn a_later_poll_replaces_what_it_knew_of_a_request_and_counts_those_without_room() {
+        let mut short = ShortWaits::default();
+        short.remember_still(still("42"));
+        let later = UtcInstant::parse("2026-11-13T10:05:00Z").unwrap();
+        short.remember_still(StillRequest { since: later.clone(), ..still("42") });
+        assert_eq!((short.still.len(), &short.still[0].since), (1, &later));
+        short.remember_still(StillRequest { wait_type: "IO".into(), ..still("42") });
+        short.remember_still(still("43"));
+        assert_eq!((short.still.len(), short.left_out), (3, 0), "another wait, and another request");
+        for session in 100..100 + MAX_SHORT_WAITS {
+            short.remember_still(still(&session.to_string()));
+        }
+        assert_eq!((short.still.len(), short.left_out), (MAX_SHORT_WAITS, 3));
+        short.remember_still(short.still[5].clone());
+        assert_eq!((short.still.len(), short.left_out), (MAX_SHORT_WAITS, 3), "it's there already");
     }
 }

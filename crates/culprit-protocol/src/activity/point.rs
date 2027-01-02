@@ -607,7 +607,7 @@ mod tests {
             None
         }
         fn remembers_ended_work(&self) -> bool {
-            false
+            self.0
         }
 
         fn query_memory(&self) -> Option<&[crate::activity::QueryMemory]> {
@@ -618,7 +618,7 @@ mod tests {
             None
         }
         fn run_keys(&self, _: RunningRequest<'_>) -> Vec<RunKey> {
-            vec![]
+            vec![RunKey::Statement { hash: "1".into() }]
         }
     }
 
@@ -780,6 +780,52 @@ mod tests {
         running.waiting_on_lock = Some(true);
         assert_eq!(added(all, &running), counted([Some(2), Some(2), Some(2), Some(1)]));
         assert_eq!(added([Some(1), None, None, None], &running), counted([Some(2), None, None, None]));
+    }
+
+    /// Somebody who asks about it later needs the name of what it did when the trouble was seen.
+    #[test]
+    fn a_session_is_named_by_the_statement_that_it_runs_or_by_the_code_around_it() {
+        use culprit_model::dialect::MaintenanceKind;
+        let code = RequestCode {
+            identity: CodeIdentity::new(NativeIdentity::new("procedure")),
+            content: CodeContent::Unknown,
+            phase: CodePhase::Running,
+        };
+        let row = |statement: bool, code: Option<&RequestCode>, remembers| {
+            let mut row = Row { idle: false, code: code.cloned(), ..idle_row() };
+            row.session_context = Some(Box::new(StrictSession(remembers)));
+            row.statement_identity = statement.then(|| NativeIdentity::new("statement"));
+            row.key.request = Some(NativeActivityIdentity { id: "1".into(), generation: "1".into() });
+            row
+        };
+        assert_eq!(row(false, Some(&code), true).code_without_a_statement(), Some(&code.identity));
+        assert_eq!(row(true, Some(&code), true).code_without_a_statement(), None);
+        assert!(row(true, None, true).can_be_named_later() && !row(true, None, false).can_be_named_later());
+        assert!(!row(false, None, true).can_be_named_later(), "nobody knows what it ran");
+
+        let mut running = row(true, None, true);
+        assert_eq!(running.run_keys().len(), 1);
+        for (class, pauses) in [(ActivityWaitClass::OwnPause, true), (ActivityWaitClass::WorkerQueue, false)] {
+            running.wait = Some(ActivityWait {
+                class: Some(class),
+                identified_resources: vec![],
+                native_type: None,
+                elapsed_ms: None,
+                owners: vec![],
+                resources: None,
+            });
+            assert_eq!(running.is_pausing(), pauses, "{class:?}");
+        }
+        for (statement, is_maintenance) in [
+            (None, false),
+            (Some(StatementMaintenance::OtherStatement), false),
+            (Some(StatementMaintenance::Maintenance { kind: MaintenanceKind::IndexRebuild }), true),
+        ] {
+            running.statement_maintenance = statement;
+            assert_eq!(running.is_maintenance(), is_maintenance, "{statement:?}");
+        }
+        running.key.request = None;
+        assert!(running.run_keys().is_empty(), "it runs nothing");
     }
 
     #[test]
