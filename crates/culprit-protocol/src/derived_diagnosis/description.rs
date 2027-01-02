@@ -134,3 +134,28 @@ impl DerivedDiagnosisDescription {
         self.inputs.iter().any(|input| input.capture == *capture)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{derived_diagnosis::changes::tests::header, saved_catalog::CatalogFamily};
+
+    /// Every other record of an analysis is read with its description. So a false one would show all of them wrongly.
+    #[test]
+    fn an_analysis_says_when_it_judged_what_and_what_it_left_out() {
+        let valid = |change: fn(&mut DerivedDiagnosisDescription)| {
+            let mut description = header(CatalogFamily::Indexes);
+            change(&mut description);
+            description.analysis_id = description.expected_analysis_id().unwrap();
+            description.is_valid()
+        };
+        assert!(valid(|_| {}));
+        assert!(valid(|one| one.left_out = DerivedLeftOut::new(1, 0, [])));
+        assert!(!valid(|one| one.left_out = Some(DerivedLeftOut::default())), "it left out nothing");
+        assert!(!valid(|one| one.judged_read_from = "at ten".into()));
+        assert!(!valid(|one| one.judged_read_until = "at ten".into()));
+        assert!(!valid(|one| one.judged_read_from = "2026-10-11T10:00:01Z".into()), "it began after its end");
+        let other = DerivedDiagnosisDescription { analysis_id: "a".repeat(64), ..header(CatalogFamily::Indexes) };
+        assert!(!other.is_valid(), "the ID of another analysis");
+    }
+}

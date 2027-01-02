@@ -43,7 +43,7 @@ mod relations;
 mod resources;
 mod statements;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use end_counts::DerivedEndCount;
 pub use holding::{DerivedHolding, DerivedSmallHolders, HeldAmount, HeldUnit};
