@@ -75,7 +75,7 @@ impl DeclaredRecipe for TimescaleJobs {
         version: 6,
         purpose: RecipePurpose::Baseline,
         subjects: &[RecipeSubject::Database],
-        // The standard period of five minutes finds a failed job soon, and the most that the read took is 0.3% of one core
+        // The standard period of five minutes finds a failed job soon, and the most that the read took is 0.2% of one core
         // then.
         repeats: Repeats::AsForEveryEngine,
         approval: Approval::Measured(Releases::Every),

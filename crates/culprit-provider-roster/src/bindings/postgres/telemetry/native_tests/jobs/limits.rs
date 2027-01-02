@@ -130,6 +130,28 @@ async fn paused_and_running_jobs_stay_in_a_list_that_has_no_room_for_all() {
     assert_eq!(statistics.reported_job_state, Some(TimescaleReportedJobState::Running));
 }
 
+/// The server can give out a number that no run gets. The newest run is below it all the same, near it or far away. Every
+/// login may read the last number, so the read's row doesn't name a right for it.
+#[tokio::test]
+#[ignore = "requires nonce-owned Timescale jobs fixture; see dev/timescale/jobs.md"]
+async fn the_runs_are_found_below_numbers_that_belong_to_none() {
+    let fixture = Fixture::open().await;
+    let provider = PostgresProvider::new(&fixture.admin).unwrap();
+    let admin = held_connector(&provider).connect_unconfigured().await.unwrap().into_fixture_client();
+    let may_read = "SELECT pg_catalog.has_sequence_privilege('public', '_timescaledb_internal.bgw_job_stat_history_id_seq', 'SELECT')";
+    assert!(admin.query_one(may_read, &[]).await.unwrap().get::<_, bool>(0));
+    for numbers in [0, 2_000, 150_000] {
+        let given = format!(
+            "SELECT count(nextval('_timescaledb_internal.bgw_job_stat_history_id_seq')) FROM pg_catalog.generate_series(1, {numbers})"
+        );
+        admin.batch_execute(&given).await.unwrap();
+        let captured = capture(&fixture.admin, request()).await;
+        for job in fixture.jobs.values() {
+            assert_eq!(runs(&captured.snapshot, job).len(), 1, "{numbers} numbers belong to no run");
+        }
+    }
+}
+
 #[tokio::test]
 #[ignore = "requires nonce-owned Timescale jobs fixture; see dev/timescale/jobs.md"]
 async fn native_query_and_byte_failures_close_before_returning_without_a_successful_description() {

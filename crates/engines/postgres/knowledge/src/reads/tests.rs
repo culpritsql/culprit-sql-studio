@@ -28,6 +28,7 @@ use crate::{
     relation_locks,
     retention::{self, RetentionCoverage},
     statements::shipped_catalog,
+    timescale::jobs::NUMBERS_OF_RUNS,
 };
 use culprit_model::{
     ActivityKey, NativeIdentity, UtcInstant, coverage::UnplacedAnswer, error::SourceRefusal, releases::Release,
@@ -605,7 +606,8 @@ fn a_row_names_the_right_that_opens_what_its_statements_read() {
         let own: BTreeSet<_> = read.rights.iter().map(|right| right.right).collect();
         let sent: Vec<_> = VERSIONS.iter().filter_map(|version| read.statements(version).ok()).flatten().collect();
         let timescale = sent.iter().any(|sql| sql.contains("timescaledb_information."));
-        let of_views = sent.iter().flat_map(|sql| rights::of_statement(sql).unwrap());
+        // Everybody may read this one sequence. Any other still needs its right.
+        let of_views = sent.iter().flat_map(|sql| rights::of_statement(&sql.replace(NUMBERS_OF_RUNS, "")).unwrap());
         let needed: BTreeSet<_> =
             of_views.chain(timescale.then_some(jobs::RIGHTS)).flatten().map(|right| right.right).collect();
         if own != needed {
