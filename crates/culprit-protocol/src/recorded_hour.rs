@@ -63,3 +63,69 @@ impl RecordedHour {
             && self.texts.iter().all(|text| self.heavy.iter().any(|heavy| heavy.queries.contains(&text.query)))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_read::tests::episode::evidence;
+    use culprit_model::{
+        ledger::TextRules,
+        workload::{
+            family::{StatementId, WorkExtent},
+            heavy::{HeavyMeasure, HeavyWork},
+        },
+    };
+
+    fn at(minute: u32) -> UtcInstant {
+        UtcInstant::parse(&format!("2026-10-01T{:02}:{:02}:00Z", 10 + minute / 60, minute % 60)).unwrap()
+    }
+
+    /// One statement failed half of the time, its text is in another original, and the hour is over.
+    fn hour() -> RecordedHour {
+        let (statement, text_rules) =
+            (StatementId::HashOnly { hash: "0x1".into(), schema: None }, TextRules { redaction: 1, comparison: 1 });
+        let query = NativeQueryIdentity { query_id: "7".into(), qualifiers: Default::default() };
+        let work = vec![HeavyWork {
+            measure: HeavyMeasure::FailedRuns,
+            own: 5,
+            whole: 10,
+            extent: WorkExtent::Exact,
+            highest_before: 0,
+            hours_read: 24,
+            last: None,
+            is_unusual: true,
+        }];
+        let heavy = HeavyStatement {
+            statement: statement.clone(),
+            text_rules,
+            hour: at(0),
+            so_far: None,
+            queries: vec![query.clone()],
+            work: work.clone(),
+        };
+        RecordedHour {
+            heavy: vec![heavy],
+            texts: vec![RecordedText { query, row: evidence("text") }],
+            finished: vec![FinishedHour { statement, text_rules, work }],
+            ..RecordedHour::new(CollectedQueryPopulation::Unpartitioned, at(0), at(60))
+        }
+    }
+
+    /// The incidents of the statements are made from it after a restart of the collector.
+    #[test]
+    fn a_kept_hour_is_one_hour_with_the_statements_and_the_texts_of_that_hour() {
+        let valid = |change: fn(&mut RecordedHour)| {
+            let mut hour = hour();
+            change(&mut hour);
+            hour.is_valid()
+        };
+        assert!(valid(|_| {}) && valid(|hour| hour.until = at(20)));
+        assert!(!valid(|hour| hour.hour = at(5)), "no hour starts then");
+        assert!(!valid(|hour| hour.until = at(0)), "nothing of it was read");
+        assert!(!valid(|hour| hour.until = at(61)), "more than the hour");
+        assert!(!valid(|hour| hour.heavy[0].hour = at(60)), "the work of the next hour");
+        assert!(!valid(|hour| hour.heavy[0].work.clear()));
+        assert!(!valid(|hour| hour.finished[0].work.clear()));
+        assert!(!valid(|hour| hour.texts[0].query.query_id = "8".into()), "the text of a statement that isn't here");
+    }
+}

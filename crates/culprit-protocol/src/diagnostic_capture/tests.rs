@@ -276,3 +276,91 @@ fn a_later_part_of_a_checkpoint_cannot_bring_what_the_polls_or_the_ended_stateme
         assert!(!later.is_valid(), "{name}");
     }
 }
+
+/// The next start goes on from it. With a damaged one an incident would go on with the evidence of another.
+#[test]
+fn a_checkpoint_is_of_one_read_of_one_database_and_has_only_whole_records() {
+    use crate::diagnostic_revision::EndedStatement;
+    use culprit_model::workload::family::StatementId;
+    let valid = |change: fn(&mut DiagnosticCheckpointPart<Episode>)| {
+        let mut part = part(0);
+        part.ended = vec![EndedStatement {
+            id: digest(b"incident"),
+            scope: digest(b"scope"),
+            statement: StatementId::HashOnly { hash: "0x1".into(), schema: None },
+            last_seen_at: UtcInstant::parse("2026-12-26T14:00:00Z").unwrap(),
+        }];
+        part.recorded = vec![Recorded::Crowd(RecordedCrowd {
+            scope: digest(b"scope"),
+            source: "statement-history".into(),
+            crowd: WaitCrowd { trouble: "page-7".into(), at: UtcInstant::parse("2026-12-26T14:00:00Z").unwrap() },
+        })];
+        change(&mut part);
+        part.id = part.expected_id().unwrap_or_default();
+        let is_valid = part.is_valid();
+        let DiagnosticCheckpointPart { controller_version, target, input, watches, ended, recorded, episodes, .. } =
+            part;
+        let whole = DiagnosticCheckpoint { controller_version, target, input, watches, ended, recorded, episodes };
+        assert_eq!(whole.is_valid(), is_valid);
+        is_valid
+    };
+    assert!(valid(|_| {}) && valid(|part| part.episodes.clear()));
+    assert!(!valid(|part| part.controller_version = 0));
+    assert!(!valid(|part| {
+        part.episodes.clear();
+        part.input.source_scope_id.clear();
+    }));
+    assert!(!valid(|part| {
+        part.episodes.clear();
+        part.target = database(" ");
+    }));
+    assert!(!valid(|part| {
+        let named = |id: usize| Episode { id: id.to_string(), ..part.episodes[0].clone() };
+        part.episodes = (0..=MAX_DIAGNOSTIC_EPISODES).map(named).collect();
+    }));
+    assert!(!valid(|part| part.ended[0].scope.clear()));
+    assert!(!valid(|part| {
+        let Recorded::Crowd(crowd) = &mut part.recorded[0] else { unreachable!() };
+        crowd.scope.clear();
+    }));
+}
+
+/// An incident that ends by mistake hides a trouble that goes on.
+#[test]
+fn only_another_read_that_covers_the_trouble_can_show_that_it_is_over() {
+    use crate::{NativeRecordIdentity, source_read::tests::episode::evidence};
+    use DiagnosticRecoveryProof::{ObservedHealthySubject, QuietHours, ReplicationGaugeReturned};
+    let original = evidence("first");
+    let of = |proof: &DiagnosticRecoveryProof, spans| proof.qualifies(&original, |_| spans);
+    let (capture, now) = (evidence("later").capture_ref(), UtcInstant::parse("2026-12-26T14:00:00Z").unwrap());
+    let whole = DiagnosticRecoveryProof::CompleteScope { capture: capture.clone() };
+    assert!(of(&whole, true) && !of(&whole, false));
+    assert!(!of(&DiagnosticRecoveryProof::CompleteScope { capture: original.capture_ref() }, true), "it shows it");
+
+    let healthy = |observation: DiagnosticEvidenceRef, compared_with: Option<DiagnosticEvidenceRef>| {
+        let (capture, observed_at) = (capture.clone(), now.clone());
+        let compared_with = compared_with.map(Box::new);
+        of(&ObservedHealthySubject { observation: observation.into(), compared_with, capture, observed_at }, true)
+    };
+    let native_key = NativeRecordIdentity::Operational { source: "waits".into(), key: digest(b"another row") };
+    let other_row = || DiagnosticEvidenceRef { native_key: native_key.clone(), ..evidence("later") };
+    assert!(healthy(evidence("later"), None) && !healthy(other_row(), None));
+    assert!(!healthy(evidence("another read"), None));
+    assert!(!healthy(DiagnosticEvidenceRef { batch_id: String::new(), ..evidence("later") }, None));
+    assert!(healthy(other_row(), Some(evidence("first"))), "one row can have several subjects");
+    assert!(!healthy(evidence("later"), Some(evidence("later"))), "a read can't be compared with itself");
+    assert!(!healthy(evidence("later"), Some(DiagnosticEvidenceRef { batch_id: String::new(), ..evidence("first") })));
+
+    let returned = |reference: DiagnosticEvidenceRef| {
+        let point = ReplicationPressurePoint { reference, value: culprit_model::Counter::new(1) };
+        of(&ReplicationGaugeReturned { capture: capture.clone(), observed_at: now.clone(), point: point.into() }, true)
+    };
+    assert!(returned(evidence("later")) && !returned(evidence("another read")));
+    assert!(!returned(DiagnosticEvidenceRef { batch_id: String::new(), ..evidence("later") }));
+
+    let quiet = |since: &str| {
+        let since = UtcInstant::parse(since).unwrap();
+        of(&QuietHours { capture: capture.clone(), since, until: now.clone() }, true)
+    };
+    assert!(quiet("2026-12-26T12:00:00Z") && !quiet("2026-12-26T14:00:00Z"), "no hour was read");
+}

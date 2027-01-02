@@ -1,4 +1,5 @@
 use super::*;
+use crate::diagnostic_revision::Recorded;
 use std::collections::BTreeMap;
 
 /// Hours after midnight of the first day.
@@ -162,4 +163,23 @@ fn only_the_newest_failures_are_remembered_and_none_for_longer_than_it_counts() 
     assert_eq!(all.len(), MAX_FAILED_WORK);
     follow(&mut all, "other", 4 + HOURS_TO_COME_BACK, true, &[]);
     assert!(all.is_empty(), "also those of a server that nobody reads any more");
+}
+
+#[test]
+fn failed_work_is_known_by_its_scope_its_name_its_list_and_its_time() {
+    let valid = |change: fn(&mut FailedWork)| {
+        let mut one = FailedWork { went_well: Some(run(9)), ..failure("one", "backup", 3) };
+        change(&mut one);
+        let one = Recorded::FailedWork(Box::new(one));
+        Recorded::are_valid(std::slice::from_ref(&one)) && Recorded::are_valid(&vec![one; MAX_FAILED_WORK])
+    };
+    assert!(valid(|_| {}) && valid(|one| one.went_well = None));
+    assert!(!valid(|one| one.scope = "one".into()));
+    assert!(!valid(|one| one.work = "backup".into()));
+    assert!(!valid(|one| one.listed_in.clear()));
+    assert!(!valid(|one| one.failed.mark.clear()));
+    assert!(!valid(|one| one.went_well.as_mut().unwrap().mark.clear()));
+    assert!(!valid(|one| one.went_well = Some(run(3))), "the failure itself repaired nothing");
+    let all = vec![Recorded::FailedWork(Box::new(failure("one", "backup", 3))); MAX_FAILED_WORK + 1];
+    assert!(!Recorded::are_valid(&all));
 }

@@ -172,3 +172,81 @@ impl CapturedSnapshotOrigin {
         Ok(stream)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        DatasetFields, SourcePartition, StateSnapshotDescription,
+        own_rows::test_support::SavedRead,
+        source_read::tests::{
+            at,
+            episode::{Signal, evidence},
+            incident,
+        },
+    };
+    use culprit_model::{Digest, SourceContinuity};
+
+    fn digest(name: &str) -> OriginalDigest {
+        Digest::sha256(name.as_bytes()).into_string().into()
+    }
+
+    /// A reader opens the rows that a finding rests on by these positions. So each one has to lead to a row of this read.
+    #[test]
+    fn a_saved_snapshot_names_each_of_its_rows_once() {
+        let source = SavedRead::<()> {
+            target: incident(Signal::Waits).scope.target,
+            partition: SourcePartition::Target,
+            source: Digest::sha256(b"scope").into_string(),
+            snapshot: StateSnapshotDescription {
+                dataset: DatasetFields::Operational,
+                observed_from: at(0).to_string(),
+                observed_until: at(1).to_string(),
+                records: 2,
+                sources: vec![],
+            },
+            continuity: SourceContinuity::Unverified,
+            bare: true,
+        };
+        let valid = |read_complete: bool, change: fn(&mut CapturedSnapshotOrigin)| {
+            let capture =
+                DiagnosticCaptureRef { source_scope_id: source.source.clone(), ..evidence("poll").capture_ref() };
+            let position = |row_ordinal| CapturedSnapshotPosition { row_ordinal, payload_sha256: digest("row") };
+            let mut origin =
+                CapturedSnapshotOrigin::captured(&source, capture, vec![position(1), position(0)]).unwrap();
+            change(&mut origin);
+            origin.validate_positions(&source, read_complete).is_ok()
+        };
+        assert!(valid(true, |_| {}));
+        assert!(!valid(true, |origin| origin.positions[0].row_ordinal = 2), "the read had two rows");
+        assert!(!valid(true, |origin| origin.positions[0].row_ordinal = 0), "one row twice");
+        assert!(!valid(true, |origin| origin.positions.truncate(1)) && valid(false, |origin| origin.positions.clear()));
+        assert!(!valid(true, |origin| origin.capture.source_scope_id = digest("other").to_string()));
+        assert!(!valid(true, |origin| origin.source_sha256 = digest("other")), "the digest of another read");
+        assert!(!valid(true, |origin| origin.positions[1].payload_sha256 = "row".into()));
+
+        // The copy for a reader without the originals has none of the digests.
+        fn withhold(origin: &mut CapturedSnapshotOrigin) {
+            origin.capture.manifest_sha256 = OriginalDigest::withheld();
+            origin.source_sha256 = OriginalDigest::withheld();
+            origin.positions.iter_mut().for_each(|row| row.payload_sha256 = OriginalDigest::withheld());
+        }
+        assert!(valid(true, withhold));
+        for one_is_there in [
+            |origin: &mut CapturedSnapshotOrigin| {
+                withhold(origin);
+                origin.capture.manifest_sha256 = digest("manifest");
+            },
+            |origin: &mut CapturedSnapshotOrigin| {
+                withhold(origin);
+                origin.source_sha256 = digest("source");
+            },
+            |origin: &mut CapturedSnapshotOrigin| {
+                withhold(origin);
+                origin.positions[1].payload_sha256 = digest("row");
+            },
+        ] {
+            assert!(!valid(true, one_is_there));
+        }
+    }
+}

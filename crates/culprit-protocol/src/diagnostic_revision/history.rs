@@ -870,6 +870,8 @@ impl<Episode: RevisionEpisode<Intent = Intent>, Intent: FocusIntent<Episode = Ep
 }
 
 #[cfg(test)]
+mod record_tests;
+#[cfg(test)]
 mod restart_tests;
 
 #[cfg(test)]
